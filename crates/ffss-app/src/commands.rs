@@ -65,6 +65,12 @@ pub enum Cmd {
     Select(Select),
     /// Keep this folder among the bookmarks, or take it out.
     Bookmark,
+    /// The list of the bookmarks, each with a number, to go to one; and
+    /// of the other Files panes, to go to the folder one of them shows.
+    Bookmarks,
+    /// Whether typing in that list goes at once to the one bookmark it
+    /// leaves, or waits for Enter.
+    GoWhenAlone,
     /// The list of the folders shown lately.
     Recent,
     /// Type the path of a folder to show.
@@ -127,6 +133,8 @@ impl Command for Cmd {
             Cmd::PreviousFilesPane,
             Cmd::GoTo,
             Cmd::Recent,
+            Cmd::Bookmarks,
+            Cmd::GoWhenAlone,
             Cmd::Bookmark,
             Cmd::Reload,
             Cmd::ToggleHidden,
@@ -210,6 +218,8 @@ impl Command for Cmd {
             Cmd::SearchNames => "search.names".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::Bookmark => "bookmark".into(),
+            Cmd::Bookmarks => "go.bookmark".into(),
+            Cmd::GoWhenAlone => "go.bookmark.when_alone".into(),
             Cmd::Recent => "go.recent".into(),
             Cmd::GoTo => "go.to".into(),
             Cmd::NewWorkspace => "new_workspace".into(),
@@ -274,6 +284,12 @@ impl Command for Cmd {
             Cmd::SearchNames => "Search the names of all your files…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
+            Cmd::Bookmarks => {
+                "Go to a bookmark by its number or name, or to the folder of another pane…".into()
+            }
+            Cmd::GoWhenAlone => {
+                "Bookmarks: go at once when typing leaves one, or wait for Enter".into()
+            }
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
             Cmd::NewWorkspace => "New workspace".into(),
@@ -332,6 +348,7 @@ impl Command for Cmd {
             Cmd::SearchNames => vec![ks(cmd, Key::F)],
             Cmd::Recent => vec![ks(cmd, Key::E)],
             Cmd::Bookmark => vec![ks(cmd, Key::D)],
+            Cmd::Bookmarks => vec![ks(cmd, Key::G)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
             Cmd::ToggleHidden => vec![ks(cmd, Key::H)],
             // A desktop window hands these three over as clipboard events,
@@ -409,6 +426,8 @@ impl Cmd {
             Cmd::SearchNames => Action::ShowSearch,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::Bookmark => Action::ToggleBookmark,
+            Cmd::Bookmarks => Action::OpenBookmarks,
+            Cmd::GoWhenAlone => Action::ToggleGoWhenAlone,
             Cmd::Recent => Action::OpenRecent,
             Cmd::GoTo => Action::AskGoTo,
             Cmd::NewWorkspace => Action::Shell(Ask::NewWorkspace),

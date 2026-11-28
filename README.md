@@ -89,6 +89,7 @@ its own".
 | Ctrl+L | Go to a folder by typing its path |
 | Ctrl+E | Go to a folder shown lately |
 | Ctrl+D | Add this folder to the bookmarks, or take it out |
+| Ctrl+G | Go to a bookmark by its number or name, or to the folder of another Files pane |
 | Space | Select what is under the cursor, and go to the next |
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
@@ -282,6 +283,23 @@ Places. The star in the header of a Files pane adds the folder it shows
 and is lit while that folder is a bookmark; a click on a lit star takes
 it out again. So does Ctrl+D. The right-click menu of a folder in the
 list, and of any entry in Places, has the same.
+
+Ctrl+G lists the bookmarks, each with a number, and goes to one in the
+Files pane last used:
+
+- A number goes there at once, without Enter: Ctrl+G and then 2 is the
+  second bookmark. With ten or more, 1 waits for Enter or for the second
+  digit of 10.
+- Letters narrow the list to the bookmarks whose path has them in that
+  order: `hve` leaves `/hive` and `/home/verso`. The arrows choose among
+  them and Enter goes there, as does a click.
+- When typing leaves one bookmark, Enter is still waited for. Tick "Go
+  at once when typing leaves one" at the foot of the list to go there
+  without it.
+- Line 0, "Go to the same folder as in pane:", unfolds into the other
+  Files panes on screen, numbered in the same way: Ctrl+G, 0 and then 3
+  shows the folder of the third one. Backspace goes back to the
+  bookmarks.
 
 ## Dragging
 

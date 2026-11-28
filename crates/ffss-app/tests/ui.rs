@@ -1979,3 +1979,136 @@ fn two_previews_anchored_to_one_another_zoom_and_move_together() {
     assert!(said.contains("was anchored to was closed"), "{said}");
     assert_eq!(link_of(&h, PaneKind::Preview).lock, None);
 }
+
+/// Opens the list of bookmarks with the folders of the sample as its
+/// two bookmarks: letters is 1 and photos is 2.
+fn bookmark_list(h: &mut Harness<'static, FfssApp>, at: &Path) {
+    h.state_mut().state.bookmarks = vec![at.join("letters"), at.join("photos")];
+    h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    wait_for(h, "Go to the same folder as in pane:");
+    assert!(shown(h, "1 letters") && shown(h, "2 photos"));
+}
+
+#[test]
+fn a_number_goes_to_its_bookmark_without_enter() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    bookmark_list(&mut h, &at);
+    type_keys(&mut h, "2");
+    h.run_steps(3);
+    assert!(!h.state().bookmark_list.open);
+    let photos = at.join("photos");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(photos.as_path())
+    );
+}
+
+#[test]
+fn letters_narrow_the_bookmarks_and_wait_for_enter_until_told_not_to() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // A bookmark is found by its whole path, and the path of the sample
+    // is made of letters that differ from run to run: = and + are in
+    // none, so each of them leaves one bookmark whatever the path is.
+    for (folder, file) in [("to=do", "monday.txt"), ("in+out", "ledger.txt")] {
+        std::fs::create_dir(at.join(folder)).unwrap();
+        std::fs::write(at.join(folder).join(file), "").unwrap();
+    }
+    let open = |h: &mut Harness<'static, FfssApp>| {
+        h.state_mut().state.bookmarks = vec![at.join("to=do"), at.join("in+out")];
+        h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+        wait_for(h, "1 to=do");
+        assert!(shown(h, "2 in+out"));
+    };
+    open(&mut h);
+    type_keys(&mut h, "=");
+    h.run_steps(3);
+    // One is left, and it is still asked for with Enter.
+    assert!(shown(&h, "1 to=do") && !shown(&h, "2 in+out"));
+    assert!(h.state().bookmark_list.open);
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "monday.txt");
+    assert!(!h.state().bookmark_list.open);
+
+    // The box at the foot of the list lets typing go there by itself.
+    open(&mut h);
+    h.get_by_label("Go at once when typing leaves one").click();
+    h.run_steps(3);
+    assert!(h.state().state.go_when_alone);
+    type_keys(&mut h, "+");
+    wait_for(&mut h, "ledger.txt");
+    assert!(!h.state().bookmark_list.open);
+    let there = at.join("in+out");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(there.as_path()));
+}
+
+#[test]
+fn the_arrows_and_the_mouse_choose_a_bookmark() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    bookmark_list(&mut h, &at);
+    // The cursor starts on the first bookmark, not on line 0.
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let photos = at.join("photos");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(photos.as_path())
+    );
+    bookmark_list(&mut h, &at);
+    h.get_by_label_contains("1 letters").click();
+    wait_for(&mut h, "to-anna.txt");
+    assert!(!h.state().bookmark_list.open);
+}
+
+#[test]
+fn zero_unfolds_into_the_other_files_panes_to_show_the_folder_of_one() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // With one Files pane there is nothing to unfold, and 0 does nothing.
+    bookmark_list(&mut h, &at);
+    assert!(shown(&h, "no other Files pane is open"));
+    type_keys(&mut h, "0");
+    assert!(h.state().bookmark_list.open && shown(&h, "1 letters"));
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!h.state().bookmark_list.open);
+
+    let (first, second) = two_files_panes(&mut h);
+    let photos = at.join("photos");
+    let go = Action::Go {
+        tile: Some(second),
+        to: photos.clone(),
+    };
+    h.state_mut().run(go);
+    use_pane(&mut h, first);
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    bookmark_list(&mut h, &at);
+    // 0 shows the other pane in place of the bookmarks, as number 1.
+    type_keys(&mut h, "0");
+    assert!(shown(&h, "1 photos") && !shown(&h, "1 letters"));
+    // Backspace is the way back, and 0 and 1 the way there.
+    h.key_press(Key::Backspace);
+    h.run_steps(3);
+    assert!(shown(&h, "1 letters"));
+    type_keys(&mut h, "01");
+    h.run_steps(3);
+    assert!(!h.state().bookmark_list.open);
+    assert_eq!(h.state().state.active_files, Some(first));
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(photos.as_path())
+    );
+}

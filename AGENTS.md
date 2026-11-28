@@ -83,7 +83,8 @@ In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
 drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 (changes to a tree), `windows.rs` (panes in windows of their own),
 `app.rs` (the app's name, version and icon, given by the app),
-`keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `theme.rs`,
+`keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `numbered.rs`
+(a list to pick from by number, as the bookmarks are), `theme.rs`,
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`, `wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
