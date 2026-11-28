@@ -70,6 +70,23 @@ be pasted in any other, also in another workspace or window.
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.
 
+## Dragging
+
+Rows can be dragged with the mouse: onto a folder, into another Files
+pane, onto a place or a bookmark, or onto a part of the path. That moves
+them; with Ctrl held it copies them. The selection goes along when the
+row that is dragged is part of it. A label at the pointer says what a
+drop would do.
+
+Files dragged from another program and dropped on a Files pane are
+copied into its folder. This works on X11, macOS and Windows. On Wayland
+the window library ffss is built on (winit) does not pass drops on yet;
+starting ffss with `WAYLAND_DISPLAY` unset runs it through XWayland,
+where they arrive.
+
+Dragging files out of ffss into another program is not there yet: the
+same library cannot start such a drag on any system.
+
 ## Folders stay up to date
 
 A folder on screen is watched: when any program adds, changes or removes
@@ -78,7 +95,8 @@ watch a folder, as on some network disks, F5 reads it again.
 
 ## What is not there yet
 
-Files cannot be dragged yet, and many files cannot be renamed at once.
+Files cannot be dragged out into other programs, and many files cannot
+be renamed at once.
 
 ## Build and run
 

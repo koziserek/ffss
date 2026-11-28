@@ -508,6 +508,8 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
     let mut go = None;
     let mut new_pane = None;
     let mut forget = None;
+    let mut dropped = Vec::new();
+    let mut drop_hint = None;
     // The bookmarks are listed as places are: by the name of the folder.
     let bookmarks: Vec<places::Place> = (state.bookmarks.iter())
         .map(|dir| places::Place {
@@ -538,6 +540,7 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
                     if r.clicked() {
                         go = Some(place.path.clone());
                     }
+                    dropped.extend(crate::state::drop_on(&r, &place.path, &mut drop_hint));
                     if r.middle_clicked() {
                         new_pane = Some(place.path.clone());
                     }
@@ -564,6 +567,10 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
     }
     if let Some(dir) = forget {
         state.request(Action::RemoveBookmark(dir));
+    }
+    state.pending.extend(dropped);
+    if drop_hint.is_some() {
+        state.drop_hint = drop_hint;
     }
 }
 

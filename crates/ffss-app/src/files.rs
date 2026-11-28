@@ -8,6 +8,11 @@
 //! Typing letters moves the cursor to the first name that starts with
 //! them; a pause starts over.
 //!
+//! Rows can be dragged: onto a folder, into another Files pane, onto a
+//! place or a part of the path. That moves them, and copies them with
+//! Ctrl held. Files dropped from another program are copied into the
+//! pane they are dropped on.
+//!
 //! Space selects the entry under the cursor and goes to the next, Shift
 //! with an arrow or a click selects a range, Ctrl with a click one more,
 //! and Esc none. What is selected is what Copy, Cut, the trash and Delete
@@ -25,7 +30,7 @@ use ffss_ui::widgets;
 
 use crate::commands::Cmd;
 use crate::panes::{FilesPane, counted, entry_icon, when};
-use crate::state::{Action, AppState, Folder, Select};
+use crate::state::{Action, AppState, Dragged, Folder, Select, drop_on};
 
 /// How long a pause may be between two letters of a name typed to jump
 /// to it, in seconds. After it the next letter starts a new name.
@@ -93,6 +98,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
 
     header(head.bar(), tile, pane, state);
     let ui = &mut head.body();
+    let area = ui.max_rect();
+    let over = (ui.input(|i| i.pointer.latest_pos())).is_some_and(|p| area.contains(p));
+    if over {
+        state.drop_dir = Some(pane.dir.clone());
+    }
 
     let listing = match state.folder(&pane.dir) {
         Folder::Reading => {
@@ -296,6 +306,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     }
 
     let mut clicked = None;
+    let mut drag_from = None;
+    let mut drop_hint = None;
     let mut menu_on = None;
     let held = ui.input(|i| i.modifiers);
     let marked = ui.visuals().warn_fg_color;
@@ -321,7 +333,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let mut table = TableBuilder::new(ui)
         .id_salt(("files", tile))
         .striped(true)
-        .sense(egui::Sense::click())
+        .sense(egui::Sense::click_and_drag())
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .auto_shrink([false, false])
         .column(Column::remainder().at_least(80.0).clip(true))
@@ -381,6 +393,12 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     enter = Some(i);
                 }
                 let path = pane.dir.join(&entry.name);
+                if r.drag_started() {
+                    drag_from = Some(i);
+                }
+                if entry.is_folder() {
+                    asked.extend(drop_on(&r, &path, &mut drop_hint));
+                }
                 if r.middle_clicked() && entry.is_folder() {
                     asked.push(Action::GoInNewPane(path.clone()));
                 }
@@ -423,6 +441,39 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         });
 
     pane.sort = sort;
+    if let Some(i) = drag_from {
+        // The selection goes along when the row is part of it, else the
+        // row alone.
+        let name = &entries[i].name;
+        let paths = match pane.selected.contains(name) {
+            true => (entries.iter())
+                .filter(|e| pane.selected.contains(&e.name))
+                .map(|e| pane.dir.join(&e.name))
+                .collect(),
+            false => vec![pane.dir.join(name)],
+        };
+        egui::DragAndDrop::set_payload(ui.ctx(), Dragged { paths });
+    }
+    // Anywhere else in the pane is its folder.
+    if over
+        && drop_hint.is_none()
+        && asked.is_empty()
+        && let Some(dragged) = egui::DragAndDrop::payload::<Dragged>(ui.ctx())
+        && dragged.fits(&pane.dir)
+    {
+        drop_hint = Some(pane.dir.clone());
+        if ui.input(|i| i.pointer.any_released()) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            asked.push(Action::Transfer {
+                from: dragged.paths.clone(),
+                to: pane.dir.clone(),
+                moving: !ui.input(|i| i.modifiers.command),
+            });
+        }
+    }
+    if drop_hint.is_some() {
+        state.drop_hint = drop_hint;
+    }
     if let Some(i) = clicked {
         let name = entries[i].name.clone();
         if held.shift {
@@ -549,6 +600,7 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
 
     // The path, a button for each folder on the way.
     let mut go: Option<PathBuf> = None;
+    let mut dropped = Vec::new();
     let crumbs = places::crumbs(&pane.dir);
     let last = crumbs.len().saturating_sub(1);
     ui.spacing_mut().item_spacing.x = 2.0;
@@ -563,6 +615,9 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
         if r.clicked() && i != last {
             go = Some(crumb.path.clone());
         }
+        if let Some(action) = drop_on(&r, &crumb.path, &mut state.drop_hint) {
+            dropped.push(action);
+        }
         r.context_menu(|ui| {
             if ui.button("Copy path").clicked() {
                 ui.ctx().copy_text(crumb.path.display().to_string());
@@ -576,6 +631,7 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
     if let Some(to) = go {
         pane.go(to);
     }
+    state.pending.extend(dropped);
     ui.spacing_mut().item_spacing.x = 6.0;
     ui.add_space(4.0);
 
