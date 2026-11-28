@@ -52,6 +52,12 @@ use licences::LicencesWindow;
 use panes::{Link, Pane, PaneKind};
 use state::{Action, AppState, Clip, Select, Wake};
 
+/// The name of the key that changes what a swipe does.
+const SWIPE_KEY: &str = match cfg!(target_os = "macos") {
+    true => "⌘",
+    false => "Ctrl",
+};
+
 /// What the Vim keys entry of the Edit menu says when pointed at.
 const VIM_HINT: &str = "Letters are keys as in ranger, lf and yazi, in place of jumping to a name:
 j k  down and up, 5j five down
@@ -171,6 +177,10 @@ struct Saved {
     /// Whether letters are vim keys in a Files pane.
     #[serde(default)]
     vim: bool,
+    /// Whether two fingers moved sideways go back and forward, and up
+    /// and down the folders only with Ctrl held.
+    #[serde(default)]
+    swipe_history: bool,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
@@ -262,6 +272,7 @@ impl FfssApp {
             state.bookmarks = s.bookmarks;
             state.recent = s.recent;
             state.vim = s.vim;
+            state.swipe_history = s.swipe_history;
             state.programs = s.programs;
             Some(Self::with(
                 state,
@@ -647,6 +658,16 @@ impl FfssApp {
                     false => "Vim keys are off: letters jump to the name that starts with them",
                 });
             }
+            Action::ToggleSwipe => {
+                self.state.swipe_history = !self.state.swipe_history;
+                let (plain, held) = match self.state.swipe_history {
+                    true => ("back and forward", "up and down the folders"),
+                    false => ("up and down the folders", "back and forward"),
+                };
+                self.state.info(format!(
+                    "Two fingers moved sideways go {plain}, and with {SWIPE_KEY} held {held}"
+                ));
+            }
             Action::OpenThemes => self.themes_window.toggle(),
             Action::OpenLicences => self.licences_window.toggle(),
             Action::Zoom(step) => self.zoom_steps.push(step),
@@ -930,6 +951,18 @@ impl FfssApp {
                 let r = ui.checkbox(&mut on, "Vim keys").on_hover_text(VIM_HINT);
                 if r.changed() {
                     s.request(Action::ToggleVim);
+                }
+                let mut on = s.swipe_history;
+                let r = ui
+                    .checkbox(&mut on, "Swipe goes back and forward")
+                    .on_hover_text(format!(
+                        "Two fingers moved sideways on a touchpad turn the page in a Files pane.
+Off: they go up to the folder this one is in and down into the one under the cursor, \
+and with {SWIPE_KEY} held back and forward.
+On: they go back and forward, and with {SWIPE_KEY} held up and down the folders."
+                    ));
+                if r.changed() {
+                    s.request(Action::ToggleSwipe);
                 }
             });
             ui.menu_button("Go", |ui| {
@@ -1423,6 +1456,7 @@ impl eframe::App for FfssApp {
             bookmarks: self.state.bookmarks.clone(),
             recent: self.state.recent.clone(),
             vim: self.state.vim,
+            swipe_history: self.state.swipe_history,
             programs: self.state.programs.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);

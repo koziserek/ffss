@@ -68,13 +68,22 @@ used" and "Pane: choose the Files pane it follows or is locked to…".
 
 Every command is in the search (F3) and can be given another shortcut.
 
-Two fingers moved sideways on a touchpad also go back and forward. The
-list follows the fingers and the folder before or after it slides in
-beside it, with the rows of both tinted while they move. The tint is
-full once the swipe is far enough: lift the fingers then and ffss goes
-there. A short swipe slides back.
-A swipe that starts upright stays a scroll, and Shift with the wheel
-still scrolls sideways.
+Two fingers moved sideways on a touchpad turn the page in a Files pane.
+To the right they go up to the folder this one is in, as far as the
+root. To the left they go down again: into the folder under the cursor,
+which after going up is the folder you came from. With Ctrl held (⌘ on
+a Mac) they go back and forward through the folders shown before
+instead. Edit > Swipe goes back and forward swaps the two, so that Ctrl
+is for up and down.
+
+The list follows the fingers and the folder gone to slides in beside it
+as a page of its own, with its name and path at the top and a shadow
+where the two meet. A label over the pane says where the swipe leads
+("Up to anna", "Back to photos"), and an arrow rides on the edge. Both
+take the colour of a selected row once the swipe is far enough: lift the
+fingers then and ffss goes there. A short swipe slides back.
+A swipe that starts upright stays a scroll, Shift with the wheel still
+scrolls sideways, and Ctrl with the wheel still zooms.
 
 ## The terminal
 

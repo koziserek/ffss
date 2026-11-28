@@ -1,7 +1,7 @@
 //! The whole window, driven as a person would: each test starts the app
 //! in a folder made for it, clicks and types, and looks at what is shown.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::{Key, Modifiers};
@@ -129,14 +129,52 @@ fn the_mouse_s_back_and_forward_buttons_go_back_and_forward() {
     );
 }
 
-#[test]
-fn two_fingers_swiped_sideways_go_back() {
-    let dir = sample();
-    let mut h = harness(dir.path());
+/// Two fingers moved sideways over the Files pane and lifted: to the
+/// right with `by` above zero.
+fn swipe(h: &mut Harness<'static, FfssApp>, by: f32, modifiers: Modifiers) {
+    let fingers = |x, phase| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(x, 0.0),
+        phase,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers,
+    };
+    h.event(fingers(by, egui::TouchPhase::Start));
+    for _ in 0..10 {
+        h.event(fingers(by, egui::TouchPhase::Move));
+        h.run_steps(1);
+    }
+    h.event(fingers(0.0, egui::TouchPhase::End));
+    // Until the page that came in is at rest.
+    h.run_steps(60);
+}
+
+/// In `letters`, then in `photos`: back leads to one folder and up to
+/// another. The pointer is over the Files pane.
+fn in_photos_after_letters(dir: &Path) -> Harness<'static, FfssApp> {
+    std::fs::write(dir.join("photos/cat.txt"), "a cat\n").unwrap();
+    let mut h = harness(dir);
     wait_for(&mut h, "budget.csv");
-    h.key_press(Key::ArrowDown);
+    for to in ["letters", "photos"] {
+        let to = dir.join(to);
+        h.state_mut().run(Action::Go { tile: None, to });
+        h.run_steps(3);
+    }
+    wait_for(&mut h, "cat.txt");
+    h.hover_at(middle_of(&h, "cat.txt"));
     h.run_steps(2);
-    h.key_press(Key::Enter);
+    h
+}
+
+fn active_dir(h: &Harness<'static, FfssApp>) -> PathBuf {
+    h.state().state.active_dir.clone().unwrap()
+}
+
+#[test]
+fn two_fingers_swiped_sideways_go_up_and_down_the_folders() {
+    let dir = sample();
+    // Started in a folder: there is nowhere to go back to, only up.
+    let mut h = harness(&dir.path().join("letters"));
     wait_for(&mut h, "to-anna.txt");
     h.hover_at(middle_of(&h, "to-anna.txt"));
     h.run_steps(2);
@@ -153,13 +191,73 @@ fn two_fingers_swiped_sideways_go_back() {
         h.run_steps(1);
     }
     // Still where it was while the fingers are down.
-    assert_eq!(
-        h.state().state.active_dir.as_deref(),
-        Some(dir.path().join("letters").as_path())
-    );
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
     h.event(fingers(0.0, egui::TouchPhase::End));
     wait_for(&mut h, "budget.csv");
-    assert_eq!(h.state().state.active_dir.as_deref(), Some(dir.path()));
+    assert_eq!(active_dir(&h), dir.path());
+    // The cursor is on the folder that was left: to the left goes into it.
+    h.run_steps(60);
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    // And from a folder that was gone into, up all the way to the root.
+    let mut ups = 0;
+    while active_dir(&h).parent().is_some() {
+        swipe(&mut h, 30.0, Modifiers::NONE);
+        ups += 1;
+        assert!(ups < 100, "never at the root: {:?}", active_dir(&h));
+    }
+    // There it only gives a little.
+    let root = active_dir(&h);
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), root);
+}
+
+#[test]
+fn two_fingers_go_down_into_the_folder_under_the_cursor() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.hover_at(middle_of(&h, "budget.csv"));
+    h.run_steps(2);
+    // With the cursor nowhere there is no folder to go into.
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path());
+    // letters, then photos.
+    for _ in 0..2 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path().join("photos"));
+}
+
+#[test]
+fn two_fingers_with_ctrl_held_go_back_and_forward() {
+    let dir = sample();
+    let mut h = in_photos_after_letters(dir.path());
+    swipe(&mut h, 30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    swipe(&mut h, -30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path().join("photos"));
+    // The interface was not zoomed by it.
+    assert_eq!(h.ctx.zoom_factor(), 1.0);
+    // Without the key the same swipe goes up.
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path());
+}
+
+#[test]
+fn what_two_fingers_do_with_and_without_ctrl_can_be_swapped() {
+    let dir = sample();
+    let mut h = in_photos_after_letters(dir.path());
+    assert!(!h.state().state.swipe_history);
+    h.state_mut().run(Action::ToggleSwipe);
+    assert!(h.state().state.swipe_history);
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    swipe(&mut h, 30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path());
 }
 
 #[test]
