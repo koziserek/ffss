@@ -9,7 +9,8 @@
 //! under the pointer. So does a swipe with two fingers on a touchpad:
 //! the list follows the fingers and the folder before or after it slides
 //! in beside it, as far as the system says where the fingers are (see
-//! `ffss_ui::swipe`).
+//! `ffss_ui::swipe`). The rows of both are marked in the accent colour,
+//! the more the further the swipe is on its way.
 //!
 //! Typing letters moves the cursor to the first name that starts with
 //! them; a pause starts over. With the vim keys turned on, letters are
@@ -155,13 +156,25 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         None => {}
     }
     let clip = area.intersect(body.clip_rect());
+    // What moves is marked, the more the further the swipe is on its way.
+    let mark = (slide.progress > 0.0).then(|| {
+        ffss_ui::theme::colors(body.ctx())
+            .accent
+            .gamma_multiply(0.3 * slide.progress)
+    });
     if let Some(way) = slide.beside() {
         let by = match way {
             Went::Back => slide.offset - area.width(),
             Went::Forward => slide.offset + area.width(),
         };
         let beside = area.translate(egui::vec2(by, 0.0));
-        peek(&body, tile, pane, state, way, beside, clip);
+        let at = Beside {
+            way,
+            rect: beside,
+            clip,
+            mark,
+        };
+        peek(&body, tile, pane, state, at);
     }
     let moved = area.translate(egui::vec2(slide.offset, 0.0));
     let mut slid = body.new_child(egui::UiBuilder::new().id_salt("slid").max_rect(moved));
@@ -548,6 +561,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     };
     let (size_width, date_width) = (wide(ui, "1023.9 MB"), wide(ui, "2026-11-28 23:59"));
     let list_font = fonts::list_font(ui.style());
+    let mark_painter = ui.painter().clone();
+    let mut shown_rows = egui::Rect::NOTHING;
     let mut table = TableBuilder::new(ui)
         .id_salt(("files", tile))
         .striped(true)
@@ -596,6 +611,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     }
                 });
                 row.col(|ui| {
+                    // The column that is not cut to its cell: what the list shows.
+                    shown_rows = ui.clip_rect();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let text = entry.size.map(size::human).unwrap_or_default();
                         let text = RichText::new(text).weak().font(list_font.clone());
@@ -608,6 +625,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     ui.add(egui::Label::new(text).selectable(false));
                 });
                 let r = row.response();
+                if let Some(mark) = mark {
+                    mark_painter
+                        .with_clip_rect(shown_rows)
+                        .rect_filled(r.rect, 0.0, mark);
+                }
                 if r.clicked() {
                     clicked = Some(i);
                 }
@@ -811,18 +833,24 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     }
 }
 
-/// The folder beside the list while two fingers slide it aside: the one
-/// gone back or forward to, and as many of its names as fit. Painted, not
-/// made of widgets: it is only a picture until the fingers lift.
-fn peek(
-    ui: &Ui,
-    tile: TileId,
-    pane: &FilesPane,
-    state: &mut AppState,
+/// Where the folder beside the list is drawn, and how it is marked.
+struct Beside {
     way: Went,
     rect: egui::Rect,
     clip: egui::Rect,
-) {
+    mark: Option<egui::Color32>,
+}
+
+/// The folder beside the list while two fingers slide it aside: the one
+/// gone back or forward to, and as many of its names as fit. Painted, not
+/// made of widgets: it is only a picture until the fingers lift.
+fn peek(ui: &Ui, tile: TileId, pane: &FilesPane, state: &mut AppState, at: Beside) {
+    let Beside {
+        way,
+        rect,
+        clip,
+        mark,
+    } = at;
     let (dir, arrow, edge) = match way {
         Went::Back => (pane.back.last(), "⏴", rect.right()),
         Went::Forward => (pane.forward.last(), "⏵", rect.left()),
@@ -862,6 +890,10 @@ fn peek(
             true => v.weak_text_color(),
             false => v.text_color(),
         };
+        if let Some(mark) = mark {
+            let at = egui::Rect::from_x_y_ranges(rect.x_range(), y..=y + row);
+            painter.rect_filled(at, 0.0, mark);
+        }
         painter.text(
             egui::pos2(left, y + row / 2.0),
             egui::Align2::LEFT_CENTER,
