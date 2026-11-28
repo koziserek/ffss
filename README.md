@@ -407,6 +407,39 @@ The system does not tell what another machine changes in such a folder,
 so one on screen is read again every 15 seconds on Linux. F5 reads it at
 once.
 
+## Servers (SFTP)
+
+A folder on a server that speaks SSH is gone to without mounting it.
+Connect to a server… in the Go menu and in the command list, or a path
+typed at the top, takes `sftp://anna@nas.local` or, with a port and a
+folder, `sftp://anna@nas.local:2222/srv/films`. Without a folder it is
+the home folder there, which is written `~`: `sftp://nas.local/~/films`.
+ffss can be started with such a path as well.
+
+- **Signing in** goes as with `ssh`. A name that `~/.ssh/config` knows
+  stands for its machine, user, port and keys. The keys of the agent are
+  tried first, then the key files, then a password. A machine seen for
+  the first time shows the fingerprint of its key and asks; one that is
+  trusted is written to `~/.ssh/known_hosts`. A machine whose key is no
+  longer the one written there is refused.
+- **A password or the passphrase of a key** is kept while ffss runs, to
+  sign in again when the connection is lost, and nowhere else.
+- **Files** are listed, previewed, copied and moved there and back,
+  between two servers, renamed, deleted, made, and their permissions
+  set. A file is written under another name and then takes its place,
+  so a copy that fails leaves what was there. Enter on a file fetches it
+  and opens it; when its program saves it, ffss asks whether to put it
+  back.
+- **A server has no trash.** Delete asks there, and then deletes for
+  good.
+- A folder there on screen is read again every 15 seconds.
+
+Not there yet: an archive on a server opens as a file, not as a folder;
+a picture there is not previewed as a picture; nothing is copied straight
+between an archive and a server; a server that asks more than a password
+when signing in, or whose key is signed by a certificate, cannot be
+signed in to. WebDAV is to come.
+
 ## What is not there yet
 
 Files can be dragged out into other programs only on Wayland (see

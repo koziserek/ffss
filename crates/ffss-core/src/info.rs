@@ -30,8 +30,12 @@ pub struct Info {
     pub group: Option<String>,
 }
 
-/// Asks the disk about `path`. A link is described as the link it is.
+/// Asks the disk about `path`, or the server it names. A link is
+/// described as the link it is.
 pub fn of(path: &Path) -> Result<Info, String> {
+    if let Some(info) = crate::remote::info(path) {
+        return info;
+    }
     let meta = fs::symlink_metadata(path)
         .map_err(|e| format!("Could not read about {}: {e}", path.display()))?;
     let kind = kind_of(&meta);

@@ -108,6 +108,10 @@ const TAKEN: usize = 32;
 /// On Windows the system lists the size and the date along with the
 /// names, so there they are in the first step too.
 pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listing, String> {
+    // A folder on a server arrives whole, with all its details.
+    if let Some(listing) = crate::remote::list(dir) {
+        return listing;
+    }
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(e) => {
@@ -312,7 +316,7 @@ fn entry_named(dir: &Path, name: &std::ffi::OsStr) -> Option<Entry> {
 }
 
 /// Why a folder could not be read, in words that name it.
-fn could_not_read(dir: &Path, e: &std::io::Error) -> String {
+pub(crate) fn could_not_read(dir: &Path, e: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
     let dir = dir.display();
     match e.kind() {

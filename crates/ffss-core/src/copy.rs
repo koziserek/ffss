@@ -662,12 +662,12 @@ impl Buffer {
 }
 
 #[cfg(unix)]
-fn link(target: &Path, at: &Path) -> io::Result<()> {
+pub(crate) fn link(target: &Path, at: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, at)
 }
 
 #[cfg(windows)]
-fn link(target: &Path, at: &Path) -> io::Result<()> {
+pub(crate) fn link(target: &Path, at: &Path) -> io::Result<()> {
     // Windows has two kinds of link, and asks which one.
     let to = at.parent().map(|p| p.join(target)).unwrap_or_default();
     match to.is_dir() {

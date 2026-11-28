@@ -64,6 +64,13 @@ pub fn read(path: &Path) -> Result<Preview, String> {
 /// the long part, and by then another file may be the one to show. None
 /// when it said no.
 pub fn read_if(path: &Path, go: &mut dyn FnMut() -> bool) -> Result<Option<Preview>, String> {
+    // A file on a server: its start is all that is fetched.
+    if let Some(head) = crate::remote::head(path, HEAD + 1) {
+        let mut head = head?;
+        let more = head.len() > HEAD;
+        head.truncate(HEAD);
+        return Ok(Some(of_bytes(&head, more)));
+    }
     let failed = |e: std::io::Error| format!("Could not read {}: {e}", path.display());
     let file = match std::fs::File::open(path) {
         Ok(file) => file,

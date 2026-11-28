@@ -267,6 +267,9 @@ impl Outcome {
 /// in `to` already is not among them: copied there it gets another name,
 /// and moved there it stays.
 pub fn clashes(from: &[PathBuf], to: &Path) -> Vec<String> {
+    if let Some(clashes) = crate::remote::clashes(from, to) {
+        return clashes;
+    }
     from.iter()
         .filter(|path| path.parent() != Some(to))
         .filter_map(|path| path.file_name())
@@ -314,6 +317,10 @@ pub(crate) fn free_name_by(name: &str, taken: impl Fn(&str) -> bool) -> String {
 /// Carries out `job`. Meant for a thread of its own.
 pub fn run(job: &Job, progress: &Progress) -> Outcome {
     progress.items_total.store(job.count() as u64, Relaxed);
+    // A path may name a server: then the job is done there.
+    if let Some(out) = crate::remote::run(job, progress) {
+        return out;
+    }
     // A path may lead into an archive: then the job is done there.
     if let Some(out) = archive::run(job, progress) {
         return out;

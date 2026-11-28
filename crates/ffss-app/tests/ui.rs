@@ -1749,6 +1749,138 @@ fn vim_keys_filter_the_list_in_focus_mode() {
     assert!(!shown(&h, "budget.csv"), "the list is not filtered");
 }
 
+#[test]
+fn a_server_is_signed_in_to_and_files_go_there_and_back() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    // A folder of this machine stands in for the server, and asks for
+    // a password.
+    let served = tempfile::tempdir().unwrap();
+    std::fs::create_dir(served.path().join("inbox")).unwrap();
+    std::fs::write(served.path().join("on-server.txt"), "far away\n").unwrap();
+    let server = ffss_core::remote::serve_folder("ui-server", served.path(), Some("sesame"));
+    let far = server.path("/");
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+
+    // Going there asks for the password, and says when it is wrong.
+    h.state_mut().run(Action::GoToPath(far.clone()));
+    wait_for(&mut h, "The password of tester on ui-server");
+    assert!(shown(&h, "Not signed in to ui-server yet"));
+    h.get_by_label("Password").type_text("wrong");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "That password was not taken");
+    h.get_by_label("Password").type_text("sesame");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "on-server.txt");
+    wait_for(&mut h, "Signed in to ui-server");
+    // The path bar starts at the server.
+    assert!(shown(&h, "ui-server"));
+    assert_eq!(active_dir(&h), far);
+
+    // The file there is copied, and pasted here.
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run_steps(2);
+    h.state_mut().run(Action::GoToPath(at.clone()));
+    wait_for(&mut h, "budget.csv");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    wait_until(&mut h, "the copy from the server", || {
+        at.join("on-server.txt").exists()
+    });
+    assert_eq!(text(at.join("on-server.txt")), "far away\n");
+
+    // A file from here is pasted into a folder there, and listed.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    for _ in 0..2 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run_steps(2);
+    h.state_mut().run(Action::GoToPath(far.join("inbox")));
+    h.run_steps(6);
+    assert_eq!(active_dir(&h), far.join("inbox"));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    wait_until(&mut h, "the copy to the server", || {
+        served.path().join("inbox/budget.csv").exists()
+    });
+    wait_for(&mut h, "Copied 1 item to inbox");
+    wait_for(&mut h, "budget.csv");
+
+    // There is no trash there: Delete asks, and then it is gone.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press(Key::Delete);
+    wait_for(&mut h, "Delete this for good?");
+    h.get_by_label("Delete").click();
+    wait_until(&mut h, "the delete on the server", || {
+        !served.path().join("inbox/budget.csv").exists()
+    });
+
+    // Up from a folder of the server is the server, and no further.
+    h.key_press(Key::Backspace);
+    wait_for(&mut h, "on-server.txt");
+    assert_eq!(active_dir(&h), far);
+    h.key_press(Key::Backspace);
+    h.run_steps(3);
+    assert_eq!(active_dir(&h), far);
+}
+
+#[test]
+fn a_server_seen_for_the_first_time_and_a_locked_key_are_asked_about() {
+    use ffss_app::dialogs::Dialog;
+    use ffss_core::remote::{Answers, Ask};
+    let dir = sample();
+    let served = tempfile::tempdir().unwrap();
+    std::fs::write(served.path().join("on-server.txt"), "").unwrap();
+    let server = ffss_core::remote::serve_folder("asking", served.path(), Some("sesame"));
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+
+    // The key a server shows is named, to be compared, before anything
+    // is sent to it.
+    let trust = Ask::Trust {
+        fingerprint: "SHA256:abcdefgh".into(),
+        kind: "ssh-ed25519".into(),
+    };
+    h.state_mut().state.dialog = Some(Dialog::sign_in(server.clone(), trust, Answers::default()));
+    wait_for(&mut h, "ffss has not signed in to asking before");
+    assert!(shown(&h, "ssh-ed25519 SHA256:abcdefgh"));
+    h.get_by_label("Trust and sign in").click();
+    // Trusted, it goes on to what it needs next.
+    wait_for(&mut h, "The password of tester on asking");
+    let Some(Dialog::SignIn { answers, .. }) = &h.state().state.dialog else {
+        panic!("asks for the password");
+    };
+    assert_eq!(answers.trust.as_deref(), Some("SHA256:abcdefgh"));
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    // A key that is locked asks for its passphrase, or is left out.
+    let locked = Ask::Passphrase {
+        key: "/home/anna/.ssh/id_ed25519".into(),
+        wrong: true,
+    };
+    h.state_mut().state.dialog = Some(Dialog::sign_in(server.clone(), locked, Answers::default()));
+    wait_for(
+        &mut h,
+        "The passphrase of the key /home/anna/.ssh/id_ed25519",
+    );
+    assert!(shown(&h, "That passphrase was not taken"));
+    h.get_by_label("Use a password instead").click();
+    wait_for(&mut h, "The password of tester on asking");
+    let Some(Dialog::SignIn { answers, .. }) = &h.state().state.dialog else {
+        panic!("asks for the password");
+    };
+    assert!(answers.no_locked_keys);
+}
+
 /// A folder with pictures in it: `wide.ppm`, 2048 pixels wide and 1024
 /// high, and three small ones of the newer kinds.
 fn pictures() -> tempfile::TempDir {

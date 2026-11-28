@@ -909,7 +909,10 @@ impl FfssApp {
             },
             Action::GoToPath(path) => {
                 // A file is shown in its folder, with the cursor on it.
-                let folder = path.is_dir() || ffss_core::archive::is_folder(&path);
+                // What is on a server is taken to be a folder: asking it
+                // here would hold up the window.
+                let far = ffss_core::remote::is_inside(&path);
+                let folder = far || path.is_dir() || ffss_core::archive::is_folder(&path);
                 let (to, on) = match folder {
                     true => (path, None),
                     false => match path.parent() {
@@ -1080,7 +1083,10 @@ impl FfssApp {
                 // The files go to the clipboard of the system, where another
                 // file manager can paste them. Where there is none they go
                 // as text, the paths one to a line.
-                let put = (self.state.clipboard.as_mut()).map(|c| c.put(&paths));
+                // What is on a server is no file another program can
+                // take: its paths go as text.
+                let far = paths.iter().any(|p| ffss_core::remote::is_inside(p));
+                let put = (self.state.clipboard.as_mut().filter(|_| !far)).map(|c| c.put(&paths));
                 if !matches!(put, Some(Ok(()))) {
                     let lines: Vec<String> =
                         paths.iter().map(|p| p.display().to_string()).collect();
@@ -1113,6 +1119,10 @@ impl FfssApp {
                 // An archive has no trash: there it is asked, and then
                 // deleted for good.
                 paths if self.state.active_archive.is_some() => {
+                    self.state.dialog = Some(Dialog::Delete(paths))
+                }
+                // And so has a server.
+                paths if paths.iter().any(|p| ffss_core::remote::is_inside(p)) => {
                     self.state.dialog = Some(Dialog::Delete(paths))
                 }
                 paths => self.state.start(Job::Trash(paths)),
@@ -1171,6 +1181,11 @@ impl FfssApp {
                 let from = self.state.active_dir.clone().unwrap_or_else(places::start);
                 self.state.dialog = Some(Dialog::go_to(from));
             }
+            Action::AskConnect => {
+                let from = self.state.active_dir.clone().unwrap_or_else(places::start);
+                self.state.dialog = Some(Dialog::connect(from));
+            }
+            Action::SignIn(server, answers) => self.state.sign_in(server, answers),
             Action::AskNewFolder => match self.state.active_dir.clone() {
                 Some(dir) => self.state.dialog = Some(Dialog::new_folder(dir)),
                 None => self.state.info("No folder is shown to make one in"),
@@ -1367,6 +1382,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::GoHome, "Home");
                 ui.separator();
                 menu_item(ui, s, Cmd::GoTo, "Go to a folder…");
+                menu_item(ui, s, Cmd::Connect, "Connect to a server…");
                 menu_item(ui, s, Cmd::Recent, "Recent folders…");
                 menu_item(ui, s, Cmd::Bookmarks, "Bookmarks and other panes…");
                 let marked = (s.active_dir.as_ref()).is_some_and(|d| s.bookmarks.contains(d));
@@ -1598,9 +1614,13 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
                 // As the system writes it, so that going up works from a
                 // path like `.`.
                 // A path into an archive is not one the system knows.
+                // Nor is one on a server, which is taken as it is given.
                 let inside = || {
-                    (std::path::absolute(&folder).ok())
-                        .filter(|path| ffss_core::archive::is_inside(path))
+                    (ffss_core::remote::typed(&folder.to_string_lossy()))
+                        .or_else(|| {
+                            (std::path::absolute(&folder).ok())
+                                .filter(|path| ffss_core::archive::is_inside(path))
+                        })
                         .ok_or(())
                 };
                 match std::fs::canonicalize(&folder).or_else(|e| inside().map_err(|()| e)) {

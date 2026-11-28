@@ -75,6 +75,8 @@ pub enum Cmd {
     Recent,
     /// Type the path of a folder to show.
     GoTo,
+    /// Name a server to show the files of.
+    Connect,
     ShowTasks,
     /// Search the names of all files for a text.
     SearchNames,
@@ -132,6 +134,7 @@ impl Command for Cmd {
             Cmd::NextFilesPane,
             Cmd::PreviousFilesPane,
             Cmd::GoTo,
+            Cmd::Connect,
             Cmd::Recent,
             Cmd::Bookmarks,
             Cmd::GoWhenAlone,
@@ -222,6 +225,7 @@ impl Command for Cmd {
             Cmd::GoWhenAlone => "go.bookmark.when_alone".into(),
             Cmd::Recent => "go.recent".into(),
             Cmd::GoTo => "go.to".into(),
+            Cmd::Connect => "go.connect".into(),
             Cmd::NewWorkspace => "new_workspace".into(),
             Cmd::NewEmptyWorkspace => "new_empty_workspace".into(),
             Cmd::CloseWorkspace => "close_workspace".into(),
@@ -292,6 +296,7 @@ impl Command for Cmd {
             }
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
+            Cmd::Connect => "Connect to a server (SFTP)…".into(),
             Cmd::NewWorkspace => "New workspace".into(),
             Cmd::NewEmptyWorkspace => "New empty workspace".into(),
             Cmd::CloseWorkspace => "Close workspace".into(),
@@ -430,6 +435,7 @@ impl Cmd {
             Cmd::GoWhenAlone => Action::ToggleGoWhenAlone,
             Cmd::Recent => Action::OpenRecent,
             Cmd::GoTo => Action::AskGoTo,
+            Cmd::Connect => Action::AskConnect,
             Cmd::NewWorkspace => Action::Shell(Ask::NewWorkspace),
             Cmd::NewEmptyWorkspace => Action::Shell(Ask::NewEmptyWorkspace),
             Cmd::CloseWorkspace => Action::Shell(Ask::CloseWorkspace(None)),

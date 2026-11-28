@@ -302,9 +302,28 @@ fn unescape(path: &str) -> String {
     out
 }
 
+/// The folder `dir` is in: where going up leads. None at a root, and at
+/// the root of a server.
+pub fn parent(dir: &Path) -> Option<PathBuf> {
+    match crate::remote::at(dir) {
+        Some((_, inner)) if inner == "/" => None,
+        _ => dir.parent().map(Path::to_owned),
+    }
+}
+
 /// The folders from the root down to `path`, each with the name its
 /// button in a path bar shows: `/`, `home`, `anna`.
 pub fn crumbs(path: &Path) -> Vec<Place> {
+    // On a server the first is the server, and the rest are its folders.
+    if let Some((server, inner)) = crate::remote::at(path) {
+        let mut so_far = server.path("/");
+        let mut crumbs = vec![place(&server.host, &so_far)];
+        for part in inner.split('/').filter(|part| !part.is_empty()) {
+            so_far.push(part);
+            crumbs.push(place(part, &so_far));
+        }
+        return crumbs;
+    }
     let mut crumbs = Vec::new();
     let mut so_far = PathBuf::new();
     for part in path.components() {
@@ -405,6 +424,28 @@ server:/export /srv/shared nfs4 rw 0 0
         for (folder, name) in named {
             assert_eq!(gvfs_name(folder), name);
         }
+    }
+
+    #[test]
+    fn a_path_on_a_server_starts_at_the_server() {
+        let crumbs = crumbs(Path::new("sftp://anna@nas.local/srv/My files"));
+        let found: Vec<_> = (crumbs.iter())
+            .map(|p| (p.name.as_str(), p.path.clone()))
+            .collect();
+        let root = PathBuf::from("sftp://anna@nas.local");
+        assert_eq!(
+            found,
+            [
+                ("nas.local", root.clone()),
+                ("srv", root.join("srv")),
+                ("My files", root.join("srv").join("My files")),
+            ]
+        );
+        // Up from the server's root there is nothing.
+        assert_eq!(parent(&root), None);
+        assert_eq!(parent(&root.join("srv")), Some(root));
+        assert_eq!(parent(Path::new("/home")), Some(PathBuf::from("/")));
+        assert_eq!(parent(Path::new("/")), None);
     }
 
     #[cfg(unix)]
