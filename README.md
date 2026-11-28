@@ -249,6 +249,20 @@ A folder on screen is watched: when any program adds, changes or removes
 something in it, the list follows by itself. Where the system cannot
 watch a folder, as on some network disks, F5 reads it again.
 
+## Folders on other machines
+
+On Linux, what is mounted from another machine is listed in Places
+wherever it is mounted: shares of Windows and NFS, and what `sshfs`,
+`rclone mount` and the like mount. So are the servers that GNOME's Files
+is connected to (SFTP, WebDAV, SMB, FTP, Google Drive), under names such
+as `nas.local (SFTP)`: connect there, or with `gio mount sftp://nas.local`.
+On macOS and Windows such shares are volumes and drives, and listed as
+those.
+
+The system does not tell what another machine changes in such a folder,
+so one on screen is read again every 15 seconds on Linux. F5 reads it at
+once.
+
 ## What is not there yet
 
 Files can be dragged out into other programs only on Wayland (see
