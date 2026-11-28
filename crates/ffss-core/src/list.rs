@@ -90,6 +90,13 @@ pub fn read(dir: &Path) -> Result<Listing, String> {
 /// is known so far is shown.
 const STEP: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// How many entries of a folder are asked for their details at once, at
+/// most. Each question is a wait for the disk, and on a network disk a
+/// wait for the server: several at once shorten the whole by as much.
+const ASKING: usize = 8;
+/// How many entries one of them takes at a time.
+const TAKEN: usize = 32;
+
 /// As [`read`], in steps that can be shown as they come: `step` is given
 /// the names first, which the system lists at once, and then the listing
 /// with the details of more and more entries (size, date, what a link
@@ -97,6 +104,9 @@ const STEP: std::time::Duration = std::time::Duration::from_millis(250);
 /// is known. Asking every entry for its details can take long, as on a
 /// network disk or in a folder of many thousands, and the names are
 /// worth showing in the meantime. What it returns is complete.
+///
+/// On Windows the system lists the size and the date along with the
+/// names, so there they are in the first step too.
 pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listing, String> {
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
@@ -108,6 +118,9 @@ pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listi
         }
     };
     let mut entries = Vec::new();
+    // What the system gave for each, which can be asked for more without
+    // finding the entry by its path again.
+    let mut listed = Vec::new();
     let mut unreadable = 0;
     for entry in read {
         let Ok(entry) = entry else {
@@ -125,9 +138,9 @@ pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listi
             Some(t) if t.is_file() => Kind::File,
             _ => Kind::Other,
         };
-        // On Windows that comes with the hidden mark too; elsewhere it
-        // would mean asking the entry.
-        let quick = match cfg!(windows) {
+        // On Windows that comes with the size, the date and the hidden
+        // mark too; elsewhere it would mean asking the entry.
+        let quick = match cfg!(windows) && !link {
             true => entry.metadata().ok(),
             false => None,
         };
@@ -137,11 +150,14 @@ pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listi
             file_name,
             kind,
             link,
-            size: None,
-            modified: None,
+            size: (quick.as_ref())
+                .filter(|_| kind == Kind::File)
+                .map(|m| m.len()),
+            modified: quick.as_ref().and_then(|m| m.modified().ok()),
             names: 1,
             complete: false,
         });
+        listed.push(entry);
     }
     let mut listing = Listing {
         dir: dir.to_owned(),
@@ -151,35 +167,148 @@ pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listi
         complete: false,
     };
     step(&listing);
-    let mut since = std::time::Instant::now();
-    for i in 0..listing.entries.len() {
-        let path = listing.entries[i].path_in(dir);
-        fill(&mut listing.entries[i], &path);
-        if since.elapsed() >= STEP {
-            step(&listing);
-            since = std::time::Instant::now();
+    let asking = (listed.len() / TAKEN).clamp(1, ASKING);
+    if asking < 2 {
+        let mut since = std::time::Instant::now();
+        for (i, entry) in listed.iter().enumerate() {
+            details(entry, listing.entries[i].link).put_in(&mut listing.entries[i]);
+            if since.elapsed() >= STEP {
+                step(&listing);
+                since = std::time::Instant::now();
+            }
         }
+    } else {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let links: Vec<bool> = listing.entries.iter().map(|e| e.link).collect();
+        let (found, arriving) = std::sync::mpsc::channel::<Vec<(usize, Details)>>();
+        std::thread::scope(|scope| {
+            for _ in 0..asking {
+                let (found, next, listed, links) = (found.clone(), &next, &listed, &links);
+                scope.spawn(move || {
+                    loop {
+                        let from = next.fetch_add(TAKEN, std::sync::atomic::Ordering::Relaxed);
+                        if from >= listed.len() {
+                            return;
+                        }
+                        let to = (from + TAKEN).min(listed.len());
+                        let some = (from..to)
+                            .map(|i| (i, details(&listed[i], links[i])))
+                            .collect();
+                        if found.send(some).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+            // What is left is the one each of them holds.
+            drop(found);
+            let mut since = std::time::Instant::now();
+            for some in arriving {
+                for (i, details) in some {
+                    details.put_in(&mut listing.entries[i]);
+                }
+                if since.elapsed() >= STEP {
+                    step(&listing);
+                    since = std::time::Instant::now();
+                }
+            }
+        });
     }
     listing.complete = true;
     Ok(listing)
 }
 
-/// Asks the entry at `path` for its details.
-fn fill(entry: &mut Entry, path: &Path) {
-    // Follows a link, so that a link to a folder opens as a folder.
-    let meta = std::fs::metadata(path).ok();
-    entry.kind = match &meta {
-        Some(m) if m.is_dir() => Kind::Folder,
-        Some(m) if m.is_file() => Kind::File,
-        _ => Kind::Other,
+/// What an entry says when it is asked itself.
+struct Details {
+    meta: Option<std::fs::Metadata>,
+    names: u32,
+}
+
+impl Details {
+    fn put_in(self, entry: &mut Entry) {
+        let meta = self.meta;
+        entry.kind = match &meta {
+            Some(m) if m.is_dir() => Kind::Folder,
+            Some(m) if m.is_file() => Kind::File,
+            _ => Kind::Other,
+        };
+        entry.hidden = is_hidden(&entry.name, meta.as_ref());
+        entry.size = (meta.as_ref())
+            .filter(|_| entry.kind == Kind::File)
+            .map(|m| m.len());
+        entry.modified = meta.as_ref().and_then(|m| m.modified().ok());
+        entry.names = self.names;
+        entry.complete = true;
+    }
+}
+
+/// Asks `entry` for its details. Anything but a link is asked of the
+/// folder that is open, which spares the system the way down the whole
+/// path; a link is asked what it leads to, so that a link to a folder
+/// opens as a folder.
+fn details(entry: &std::fs::DirEntry, link: bool) -> Details {
+    let own = match link {
+        true => None,
+        false => entry.metadata().ok(),
     };
-    entry.hidden = is_hidden(&entry.name, meta.as_ref());
-    entry.size = (meta.as_ref())
-        .filter(|_| entry.kind == Kind::File)
-        .map(|m| m.len());
-    entry.modified = meta.as_ref().and_then(|m| m.modified().ok());
-    entry.names = (meta.as_ref()).map_or(1, |m| crate::hardlinks::count(path, m));
-    entry.complete = true;
+    let path = entry.path();
+    let meta = match own {
+        // A disk that does not say what an entry is along with its name
+        // may still have a link here.
+        Some(own) if !own.is_symlink() => Some(own),
+        _ => std::fs::metadata(&path).ok(),
+    };
+    let names = (meta.as_ref()).map_or(1, |m| crate::hardlinks::count(&path, m));
+    Details { meta, names }
+}
+
+/// The folder `listing` with the entries named `names` asked again: one
+/// that is new is added, one that is gone is taken out, and the others
+/// have the details they have now. For a folder in which the system said
+/// which names changed: the rest of it is not asked at all, where
+/// reading it again would ask every entry.
+pub fn patch<'a>(
+    listing: &Listing,
+    names: impl IntoIterator<Item = &'a std::ffi::OsStr>,
+) -> Listing {
+    let mut patched = listing.clone();
+    for name in names {
+        let now = entry_named(&listing.dir, name);
+        let at = (patched.entries.iter()).position(|e| e.file_name == name);
+        match (at, now) {
+            (Some(at), Some(now)) => patched.entries[at] = now,
+            (Some(at), None) => drop(patched.entries.swap_remove(at)),
+            (None, Some(now)) => patched.entries.push(now),
+            (None, None) => {}
+        }
+    }
+    patched
+}
+
+/// The entry `name` of the folder `dir` as it is now, if it is there.
+fn entry_named(dir: &Path, name: &std::ffi::OsStr) -> Option<Entry> {
+    let path = dir.join(name);
+    let own = std::fs::symlink_metadata(&path).ok()?;
+    let link = own.is_symlink();
+    // Follows a link, so that a link to a folder opens as a folder.
+    let meta = match link {
+        true => std::fs::metadata(&path).ok(),
+        false => Some(own),
+    };
+    let names = (meta.as_ref()).map_or(1, |m| crate::hardlinks::count(&path, m));
+    let mut entry = Entry {
+        name: name.to_string_lossy().into_owned(),
+        file_name: name.to_owned(),
+        kind: Kind::Other,
+        link,
+        size: None,
+        modified: None,
+        names: 1,
+        complete: false,
+        hidden: false,
+    };
+    Details { meta, names }.put_in(&mut entry);
+    Some(entry)
 }
 
 /// Why a folder could not be read, in words that name it.
@@ -238,70 +367,112 @@ pub fn sorted<'a>(entries: &'a [Entry], sort: Sort, hidden: bool, filter: &str) 
 
 /// As [`sorted`], as the places of the entries in `entries`: for a list
 /// that is kept while the entries stay the same.
+///
+/// What a name is ordered by is worked out once for each entry
+/// ([`name_key`]) and not anew each time two of them are compared, which
+/// is what makes a folder of a hundred thousand quick to order.
 pub fn order(entries: &[Entry], sort: Sort, hidden: bool, filter: &str) -> Vec<usize> {
-    let filter = filter.trim().to_lowercase();
-    let mut listed: Vec<usize> = (0..entries.len())
-        .filter(|i| hidden || !entries[*i].hidden)
-        .filter(|i| filter.is_empty() || entries[*i].name.to_lowercase().contains(&filter))
-        .collect();
-    listed.sort_by(|a, b| {
-        let (a, b) = (&entries[*a], &entries[*b]);
+    let listed = unordered(entries, hidden, filter);
+    // The keys of all of them end to end, and where each starts.
+    let mut keys = Vec::with_capacity(listed.iter().map(|i| entries[*i].name.len() + 8).sum());
+    let mut starts = Vec::with_capacity(listed.len() + 1);
+    for i in &listed {
+        starts.push(keys.len());
+        push_name_key(&entries[*i].name, &mut keys);
+    }
+    starts.push(keys.len());
+    let key = |at: usize| &keys[starts[at]..starts[at + 1]];
+    let endings: Vec<Option<String>> = match sort.by {
+        SortBy::Type => listed.iter().map(|i| entries[*i].extension()).collect(),
+        _ => Vec::new(),
+    };
+    // The places in `listed`, which is where the keys are.
+    let mut places: Vec<usize> = (0..listed.len()).collect();
+    places.sort_unstable_by(|x, y| {
+        let (a, b) = (&entries[listed[*x]], &entries[listed[*y]]);
         // Folders stay on top whichever way the rest is turned.
         b.is_folder().cmp(&a.is_folder()).then_with(|| {
             let order = match sort.by {
                 SortBy::Name => Ordering::Equal,
                 SortBy::Size => a.size.cmp(&b.size),
                 SortBy::Modified => a.modified.cmp(&b.modified),
-                SortBy::Type => a.extension().cmp(&b.extension()),
+                SortBy::Type => endings[*x].cmp(&endings[*y]),
             }
-            .then_with(|| by_name(&a.name, &b.name));
+            .then_with(|| key(*x).cmp(key(*y)));
             match sort.descending {
                 true => order.reverse(),
                 false => order,
             }
         })
     });
-    listed
+    places.into_iter().map(|at| listed[at]).collect()
+}
+
+/// The entries [`order`] would list, in the order they were read in:
+/// for a list that is shown while it is being ordered.
+pub fn unordered(entries: &[Entry], hidden: bool, filter: &str) -> Vec<usize> {
+    let filter = filter.trim().to_lowercase();
+    (0..entries.len())
+        .filter(|i| hidden || !entries[*i].hidden)
+        .filter(|i| filter.is_empty() || entries[*i].name.to_lowercase().contains(&filter))
+        .collect()
 }
 
 /// Names as people order them: whatever the case, and a number in a name
 /// by its value, so that `file2` comes before `file10`.
 pub fn by_name(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
-                let n = digits(&mut x);
-                let m = digits(&mut y);
-                // Without their leading zeros, the longer number is larger.
-                let (n, m) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
-                let order = n.len().cmp(&m.len()).then_with(|| n.cmp(m));
-                if order != Ordering::Equal {
-                    return order;
-                }
-            }
-            (Some(p), Some(q)) => {
-                let order = p.to_lowercase().cmp(q.to_lowercase());
-                if order != Ordering::Equal {
-                    return order;
-                }
-                x.next();
-                y.next();
-            }
-        }
-    }
+    name_key(a).cmp(&name_key(b))
 }
 
-fn digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
-    let mut out = String::new();
-    while let Some(c) = chars.peek().copied().filter(char::is_ascii_digit) {
-        out.push(c);
-        chars.next();
+/// What a name is ordered by, as bytes that compare the way people order
+/// names: see [`by_name`]. Two names have the same key only when they
+/// are the same.
+pub fn name_key(name: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(name.len() + 8);
+    push_name_key(name, &mut key);
+    key
+}
+
+/// Adds the key of `name` to `key`: its letters in lower case, each
+/// number as how many digits it has and then the digits, so that the
+/// longer number is the larger, and at the end the name as it is, which
+/// tells apart two names that differ only in case or in the zeros
+/// before a number.
+fn push_name_key(name: &str, key: &mut Vec<u8>) {
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let digits = &bytes[start..i];
+            let zeros = digits.iter().take_while(|d| **d == b'0').count();
+            let digits = &digits[zeros..];
+            // Where a number meets a letter, it is ordered as a digit is.
+            key.push(b'0');
+            key.extend((digits.len().min(usize::from(u16::MAX)) as u16).to_be_bytes());
+            key.extend_from_slice(digits);
+        } else if b.is_ascii() {
+            key.push(b.to_ascii_lowercase());
+            i += 1;
+        } else {
+            // Letters of more than one byte, up to the next plain one.
+            let end = (i..bytes.len())
+                .find(|at| bytes[*at].is_ascii())
+                .unwrap_or(bytes.len());
+            for c in name[i..end].chars().flat_map(char::to_lowercase) {
+                key.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            }
+            i = end;
+        }
     }
-    out
+    // No name has a nul in it, so a name that ends here comes before
+    // one that goes on.
+    key.push(0);
+    key.extend_from_slice(bytes);
 }
 
 #[cfg(test)]
@@ -426,12 +597,11 @@ mod tests {
         let mut names: Vec<_> = first.entries.iter().map(|e| e.name.as_str()).collect();
         names.sort();
         assert_eq!(names, ["a.txt", "sub"]);
-        assert!(
-            first
-                .entries
-                .iter()
-                .all(|e| !e.complete && e.size.is_none())
-        );
+        assert!(first.entries.iter().all(|e| !e.complete));
+        // Windows lists the size along with the name.
+        if !cfg!(windows) {
+            assert!(first.entries.iter().all(|e| e.size.is_none()));
+        }
         let sub = first.entries.iter().find(|e| e.name == "sub").unwrap();
         assert_eq!(sub.kind, Kind::Folder);
         // What is returned has them all.
@@ -512,5 +682,104 @@ mod tests {
         );
         assert_eq!(entries[0].extension().as_deref(), Some("txt"));
         assert_eq!(entries[4].extension(), None);
+    }
+
+    #[test]
+    fn a_key_orders_names_as_people_read_them() {
+        let in_order = [
+            "!first",
+            "01",
+            "1",
+            "2",
+            "10",
+            "a",
+            "A1",
+            "a02",
+            "a2",
+            "a10",
+            "a10b",
+            "ab",
+            "b",
+            "file",
+            "file1",
+            "File2",
+            "file10",
+            "file10a",
+            "zeta",
+            "\u{c9}tude",
+            "\u{e9}t\u{e9}",
+        ];
+        for pair in in_order.windows(2) {
+            assert_eq!(
+                by_name(pair[0], pair[1]),
+                Ordering::Less,
+                "{} before {}",
+                pair[0],
+                pair[1]
+            );
+            assert_eq!(by_name(pair[1], pair[0]), Ordering::Greater);
+        }
+        assert_eq!(by_name("same", "same"), Ordering::Equal);
+        // A number of any length does not break the key.
+        let long = "9".repeat(70_000);
+        assert_eq!(by_name(&long, "1"), Ordering::Greater);
+    }
+
+    #[test]
+    fn a_large_folder_has_the_details_of_every_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..400 {
+            std::fs::write(dir.path().join(format!("{i}.txt")), "x".repeat(i)).unwrap();
+        }
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("sub"), dir.path().join("to-sub")).unwrap();
+        let listing = read(dir.path()).unwrap();
+        assert!(listing.complete && listing.entries.iter().all(|e| e.complete));
+        for i in [0, 1, 250, 399] {
+            let name = format!("{i}.txt");
+            let entry = listing.entries.iter().find(|e| e.name == name).unwrap();
+            assert_eq!(entry.size, Some(i as u64));
+            assert!(entry.modified.is_some());
+        }
+        #[cfg(unix)]
+        {
+            let link = listing.entries.iter().find(|e| e.name == "to-sub").unwrap();
+            assert_eq!((link.kind, link.link), (Kind::Folder, true));
+        }
+    }
+
+    #[test]
+    fn a_folder_is_patched_with_the_names_that_changed() {
+        use std::ffi::OsStr;
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        std::fs::write(at.join("stays.txt"), "same").unwrap();
+        std::fs::write(at.join("grows.txt"), "1").unwrap();
+        std::fs::write(at.join("goes.txt"), "bye").unwrap();
+        let before = read(at).unwrap();
+        std::fs::write(at.join("grows.txt"), "12345").unwrap();
+        std::fs::remove_file(at.join("goes.txt")).unwrap();
+        std::fs::create_dir(at.join("new")).unwrap();
+        let names = ["grows.txt", "goes.txt", "new", "never-there"].map(OsStr::new);
+        let patched = patch(&before, names);
+        // The same as reading it again.
+        let key = |l: &Listing| {
+            let mut entries = l.entries.clone();
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
+            entries
+        };
+        assert_eq!(key(&patched), key(&read(at).unwrap()));
+        let size = |name: &str| {
+            patched
+                .entries
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap()
+                .size
+        };
+        assert_eq!(size("grows.txt"), Some(5));
+        assert_eq!(size("stays.txt"), Some(4));
+        assert!(patched.complete);
     }
 }

@@ -14,12 +14,12 @@
 //! can be asked once.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use crate::archive;
+use crate::{archive, copy};
 
 /// What happens when a name is already in the folder copied or moved to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -344,9 +344,7 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
         // Always done among the archives: see `archive::run`.
         Job::Pack { .. } => {}
         Job::Trash(paths) => {
-            each(paths, progress, out, "move to the trash", |path| {
-                trash::delete(path).map_err(|e| e.to_string())
-            });
+            to_trash(paths, progress, out);
             if UNTRASH && out.done > 0 {
                 out.undo = Some(Job::Untrash(paths.clone()));
             }
@@ -420,6 +418,41 @@ fn each(
                 .push(format!("Could not {verb} {}: {e}", name_of(path))),
         }
         progress.items.fetch_add(1, Relaxed);
+    }
+}
+
+/// How many things are moved to the trash in one request. The system's
+/// trash is found anew for each request, which costs more than the move
+/// itself; and a job can only be stopped between two of them.
+const TRASHED_AT_ONCE: usize = 64;
+
+/// Moves each of `paths` to the trash, some at a time.
+fn to_trash(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) {
+    for some in paths.chunks(TRASHED_AT_ONCE) {
+        if progress.stopped() {
+            out.stopped = true;
+            return;
+        }
+        progress.set_now(&some[0]);
+        if trash::delete_all(some).is_ok() {
+            out.done += some.len();
+            progress.items.fetch_add(some.len() as u64, Relaxed);
+            continue;
+        }
+        // One of them could not go: each is tried by itself, so that
+        // the rest still goes and the one is named. What went already
+        // is not there any more.
+        let left: Vec<PathBuf> = (some.iter())
+            .filter(|path| fs::symlink_metadata(path).is_ok())
+            .cloned()
+            .collect();
+        out.done += some.len() - left.len();
+        progress
+            .items
+            .fetch_add((some.len() - left.len()) as u64, Relaxed);
+        each(&left, progress, out, "move to the trash", |path| {
+            trash::delete(path).map_err(|e| e.to_string())
+        });
     }
 }
 
@@ -589,8 +622,8 @@ fn restore(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome)
             Ok(_) => Err(format!("{} is there again", name_of(back))),
             Err(_) => match fs::rename(now, back) {
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-                    match copy_tree(now, back, progress) {
-                        Ok(true) => remove(now).map_err(|e| e.to_string()),
+                    match copy::tree(now, back, progress, !copy::FLUSHES_DISK) {
+                        Ok(true) => take_away(now, back),
                         Ok(false) => {
                             out.stopped = true;
                             return;
@@ -684,26 +717,40 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<u32> {
     Ok(old)
 }
 
-/// The bytes of the files under `path`, as far as they can be read.
-fn bytes_under(path: &Path, progress: &Progress) -> u64 {
-    if progress.stopped() {
-        return 0;
-    }
+/// Adds the bytes of the files under `path` to what there is to copy,
+/// as far as they can be read, and as they are found: the copy does not
+/// wait for the count.
+fn count_under(path: &Path, progress: &Progress) {
     let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
+        return;
     };
-    if meta.is_dir() {
-        let Ok(inside) = fs::read_dir(path) else {
-            return 0;
+    if meta.is_file() {
+        progress.bytes_total.fetch_add(meta.len(), Relaxed);
+    } else if meta.is_dir() {
+        count_in(path, progress);
+    }
+}
+
+/// As [`count_under`], for what is in the folder `dir`. Each entry is
+/// asked of the folder that is open, which is the cheapest way.
+fn count_in(dir: &Path, progress: &Progress) {
+    let Ok(inside) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in inside.flatten() {
+        if progress.stopped() {
+            return;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
         };
-        inside
-            .flatten()
-            .map(|e| bytes_under(&e.path(), progress))
-            .sum()
-    } else if meta.is_file() {
-        meta.len()
-    } else {
-        0
+        if kind.is_dir() {
+            count_in(&entry.path(), progress);
+        } else if kind.is_file()
+            && let Ok(meta) = entry.metadata()
+        {
+            progress.bytes_total.fetch_add(meta.len(), Relaxed);
+        }
     }
 }
 
@@ -717,34 +764,49 @@ pub(crate) fn transfer(
     progress: &Progress,
     out: &mut Outcome,
 ) -> Vec<(PathBuf, PathBuf)> {
-    let mut went = Vec::new();
     let verb = if moving { "move" } else { "copy" };
-    if !moving {
-        let total = from.iter().map(|p| bytes_under(p, progress)).sum();
-        progress.bytes_total.fetch_add(total, Relaxed);
-    }
-    for source in from {
-        if progress.stopped() {
-            out.stopped = true;
-            return went;
+    // The bytes are counted while the first of them are copied already.
+    let went = std::thread::scope(|scope| {
+        if !moving {
+            scope.spawn(|| from.iter().for_each(|path| count_under(path, progress)));
         }
-        progress.set_now(source);
-        match transfer_one(source, to, clash, moving, progress) {
-            Ok(Moved::Done(made)) => {
-                went.push((source.clone(), made.clone()));
-                out.made.push(made);
-                out.done += 1;
-            }
-            Ok(Moved::Skipped) => out.skipped += 1,
-            Ok(Moved::Stopped) => {
+        let mut went = Vec::new();
+        for source in from {
+            if progress.stopped() {
                 out.stopped = true;
                 return went;
             }
-            Err(e) => out
-                .errors
-                .push(format!("Could not {verb} {}: {e}", name_of(source))),
+            progress.set_now(source);
+            match transfer_one(source, to, clash, moving, progress) {
+                Ok(Moved::Done(made)) => {
+                    went.push((source.clone(), made.clone()));
+                    out.made.push(made);
+                    out.done += 1;
+                }
+                Ok(Moved::Skipped) => out.skipped += 1,
+                Ok(Moved::Stopped) => {
+                    out.stopped = true;
+                    return went;
+                }
+                Err(e) => out
+                    .errors
+                    .push(format!("Could not {verb} {}: {e}", name_of(source))),
+            }
+            progress.items.fetch_add(1, Relaxed);
         }
-        progress.items.fetch_add(1, Relaxed);
+        went
+    });
+    // A disk that is made to be pulled out has what was copied to it
+    // when the job says it is done.
+    if !moving
+        && !went.is_empty()
+        && copy::pulled_out(to)
+        && let Err(e) = copy::flush_disk(to)
+    {
+        out.errors.push(format!(
+            "Could not make sure that all of it is on the disk of {}: {e}",
+            name_of(to)
+        ));
     }
     went
 }
@@ -812,16 +874,27 @@ fn transfer_one(
     }
     if moving {
         // A move that turned out to be a copy has bytes to count.
-        let bytes = bytes_under(source, progress);
-        progress.bytes_total.fetch_add(bytes, Relaxed);
+        count_under(source, progress);
     }
-    if !copy_tree(source, &dest, progress).map_err(|e| e.to_string())? {
+    if !copy::tree(source, &dest, progress, moving && !copy::FLUSHES_DISK)
+        .map_err(|e| e.to_string())?
+    {
         return Ok(Moved::Stopped);
     }
     if moving {
-        remove(source).map_err(|e| format!("it was copied, but not taken away here: {e}"))?;
+        take_away(source, &dest)?;
     }
     Ok(Moved::Done(dest))
+}
+
+/// Takes `source` away after it was copied to `dest` on another disk,
+/// once the copy is on that disk for good: a power cut must not find
+/// the file gone here and not yet written there.
+fn take_away(source: &Path, dest: &Path) -> Result<(), String> {
+    copy::flush_disk(dest).map_err(|e| {
+        format!("it was copied, but it is not sure that the copy is on the disk, so it stays here too: {e}")
+    })?;
+    remove(source).map_err(|e| format!("it was copied, but not taken away here: {e}"))
 }
 
 /// Moves what is in the folder `source` into the folder `dest` on the
@@ -860,158 +933,25 @@ fn move_into(source: &Path, dest: &Path, progress: &Progress) -> io::Result<bool
     Ok(true)
 }
 
-/// Copies a file, a link, or a folder with all that is in it. A folder
-/// that is there already is filled; a file that is there is replaced,
-/// but only once its copy is whole.
-/// False when it was asked to stop.
-fn copy_tree(source: &Path, dest: &Path, progress: &Progress) -> io::Result<bool> {
-    if progress.stopped() {
-        return Ok(false);
-    }
-    let meta = fs::symlink_metadata(source)?;
-    if meta.is_symlink() {
-        // A link stays a link to the same place. It is made beside and
-        // then takes the place of what is there, so that a link that
-        // cannot be made leaves that alone.
-        let target = fs::read_link(source)?;
-        let part = part_name(dest);
-        link(&target, &part)?;
-        if let Err(e) = put_in_place(&part, dest) {
-            let _ = fs::remove_file(&part);
-            return Err(e);
-        }
-    } else if meta.is_dir() {
-        match fs::create_dir(dest) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dest.is_dir() => {}
-            made => made?,
-        }
-        for entry in fs::read_dir(source)? {
-            let entry = entry?;
-            progress.set_now(&entry.path());
-            if !copy_tree(&entry.path(), &dest.join(entry.file_name()), progress)? {
-                return Ok(false);
-            }
-        }
-        keep_folder_time(dest, &meta);
-        // Last, so that a folder that may not be written to can be filled.
-        let _ = fs::set_permissions(dest, meta.permissions());
-    } else if meta.is_file() {
-        return copy_file(source, dest, &meta, progress);
-    } else {
-        return Err(io::Error::other(
-            "it is not a file, a folder or a link, so it cannot be copied",
-        ));
-    }
-    Ok(true)
-}
-
-/// A folder that was filled is as old as the one it was copied from.
-#[cfg(unix)]
-fn keep_folder_time(dir: &Path, meta: &fs::Metadata) {
-    if let (Ok(modified), Ok(opened)) = (meta.modified(), fs::File::open(dir)) {
-        let _ = opened.set_modified(modified);
-    }
-}
-
-/// Windows opens a folder only with a flag the standard library does not
-/// set, so a folder there keeps the time it was filled at.
-#[cfg(not(unix))]
-fn keep_folder_time(_dir: &Path, _meta: &fs::Metadata) {}
-
-/// A hidden name beside `dest` that is free, for a copy that is not
-/// whole yet: `.notes.txt.ffss-part`, then `.notes.txt.ffss-part-2`.
-pub(crate) fn part_name(dest: &Path) -> PathBuf {
-    let mut base = std::ffi::OsString::from(".");
-    base.push(dest.file_name().unwrap_or_default());
-    base.push(".ffss-part");
-    let free = |name: &std::ffi::OsStr| fs::symlink_metadata(dest.with_file_name(name)).is_err();
-    let mut name = base.clone();
-    let mut n = 2;
-    while !free(&name) {
-        name = base.clone();
+/// The hidden name beside `dest` for a copy that is not whole yet, the
+/// `n`th of them: `.notes.txt.ffss-part`, then `.notes.txt.ffss-part-2`.
+pub(crate) fn part_numbered(dest: &Path, n: u32) -> PathBuf {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(dest.file_name().unwrap_or_default());
+    name.push(".ffss-part");
+    if n > 1 {
         name.push(format!("-{n}"));
-        n += 1;
     }
     dest.with_file_name(name)
 }
 
-/// Puts the whole copy `part` where `dest` is. A rename in one folder
-/// takes the place of a file at once, so there is never a moment when
-/// neither the old file nor the new one is there.
-fn put_in_place(part: &Path, dest: &Path) -> io::Result<()> {
-    fs::rename(part, dest)
-}
-
-#[cfg(unix)]
-fn link(target: &Path, at: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(target, at)
-}
-
-#[cfg(windows)]
-fn link(target: &Path, at: &Path) -> io::Result<()> {
-    // Windows has two kinds of link, and asks which one.
-    let to = at.parent().map(|p| p.join(target)).unwrap_or_default();
-    match to.is_dir() {
-        true => std::os::windows::fs::symlink_dir(target, at),
-        false => std::os::windows::fs::symlink_file(target, at),
-    }
-}
-
-/// How much of a file is copied before the job says how far it is and
-/// looks whether it was asked to stop.
-const PIECE: u64 = 8 << 20;
-
-/// Copies one file a piece at a time, so that it can say how far it is
-/// and be stopped. The copy is written under a hidden name beside, made
-/// to reach the disk, and only then takes the place of a file that is
-/// there: a copy that fails or is stopped leaves that file as it was.
-///
-/// Each piece goes through `io::copy` from file to file, which on Linux
-/// lets the kernel copy it (`copy_file_range`): no bytes pass through
-/// ffss, and on btrfs or XFS the copy shares the blocks of the file.
-fn copy_file(
-    source: &Path,
-    dest: &Path,
-    meta: &fs::Metadata,
-    progress: &Progress,
-) -> io::Result<bool> {
-    let mut read = fs::File::open(source)?;
-    let part = part_name(dest);
-    let mut write = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part)?;
-    let give_up = |write: fs::File, e: Option<io::Error>| {
-        drop(write);
-        let _ = fs::remove_file(&part);
-        e.map_or(Ok(false), Err)
-    };
-    loop {
-        if progress.stopped() {
-            return give_up(write, None);
-        }
-        let n = match io::copy(&mut (&mut read).take(PIECE), &mut write) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return give_up(write, Some(e)),
-        };
-        progress.bytes.fetch_add(n, Relaxed);
-    }
-    // The copy is as old as the file, and may be used as it may.
-    if let Ok(modified) = meta.modified() {
-        let _ = write.set_modified(modified);
-    }
-    if let Err(e) = write.sync_all() {
-        return give_up(write, Some(e));
-    }
-    drop(write);
-    let _ = fs::set_permissions(&part, meta.permissions());
-    if let Err(e) = put_in_place(&part, dest) {
-        let _ = fs::remove_file(&part);
-        return Err(e);
-    }
-    Ok(true)
+/// A hidden name beside `dest` that is free, for a copy that is not
+/// whole yet.
+pub(crate) fn part_name(dest: &Path) -> PathBuf {
+    (1..)
+        .map(|n| part_numbered(dest, n))
+        .find(|part| fs::symlink_metadata(part).is_err())
+        .expect("a number that is free")
 }
 
 #[cfg(test)]
@@ -1528,10 +1468,12 @@ mod tests {
             ["Could not rename first.txt: b.txt is already there. Choose another name"]
         );
         assert_eq!(text(at.join("b.txt")), "beta");
-        assert_eq!(
-            done(rename("b.txt", "x/y")).errors,
-            ["A name cannot contain /"]
-        );
+        // Windows keeps more characters out of a name, and says so.
+        let cannot = match cfg!(windows) {
+            true => r#"A name cannot contain any of \ / : * ? " < > |"#,
+            false => "A name cannot contain /",
+        };
+        assert_eq!(done(rename("b.txt", "x/y")).errors, [cannot]);
         assert_eq!(done(rename("b.txt", "")).errors, ["A name cannot be empty"]);
         // Only the case of a letter changes.
         let out = done(rename("b.txt", "B.txt"));

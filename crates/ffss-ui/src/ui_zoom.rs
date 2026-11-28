@@ -1,7 +1,8 @@
 //! Zooming the whole interface: everything is drawn larger or smaller.
 //!
 //! - Ctrl (⌘ on a Mac) + wheel zooms a step for each notch, wherever the
-//!   pointer is.
+//!   pointer is. Only a turn that is more upright than sideways counts:
+//!   two fingers moved sideways with Ctrl held are a swipe (see `swipe`).
 //! - Zoom in, zoom out and reset zoom are commands, with the usual keys
 //!   for them: they are under View, in the command search
 //!   and in Keyboard shortcuts. egui's own keys for zooming are turned
@@ -89,11 +90,13 @@ pub fn wheel(ctx: &Context) -> Option<Step> {
                     delta,
                     modifiers,
                     ..
-                } if modifiers.matches_any(zoom_modifier) => Some(match unit {
-                    MouseWheelUnit::Point => (delta.x + delta.y) / line,
-                    MouseWheelUnit::Line => delta.x + delta.y,
-                    MouseWheelUnit::Page => (delta.x + delta.y).signum(),
-                }),
+                } if modifiers.matches_any(zoom_modifier) && delta.y.abs() >= delta.x.abs() => {
+                    Some(match unit {
+                        MouseWheelUnit::Point => (delta.x + delta.y) / line,
+                        MouseWheelUnit::Line => delta.x + delta.y,
+                        MouseWheelUnit::Page => (delta.x + delta.y).signum(),
+                    })
+                }
                 _ => None,
             })
             .sum();
@@ -166,5 +169,30 @@ mod tests {
             f = next(f, Step::Out);
         }
         assert_eq!(f, MIN);
+    }
+
+    #[test]
+    fn ctrl_with_the_wheel_zooms_but_not_two_fingers_moved_sideways() {
+        let turned = |x: f32, y: f32| {
+            let ctx = Context::default();
+            let mut step = None;
+            let input = egui::RawInput {
+                time: Some(1.0),
+                events: vec![Event::MouseWheel {
+                    unit: MouseWheelUnit::Line,
+                    delta: egui::vec2(x, y),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| step = wheel(ui.ctx()));
+            output.textures_delta.clear();
+            step
+        };
+        assert_eq!(turned(0.0, 1.0), Some(Step::In));
+        assert_eq!(turned(0.0, -1.0), Some(Step::Out));
+        assert_eq!(turned(3.0, 0.5), None);
     }
 }
