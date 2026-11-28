@@ -8,11 +8,8 @@
   outputs = { self, nixpkgs }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
-      # The licence of ffss is not a free one, and nixpkgs builds such a
-      # package only when told it may.
       forAll = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs {
         inherit system;
-        config.allowUnfreePredicate = pkg: nixpkgs.lib.getName pkg == "ffss";
       }));
       build = pkgs:
         let
@@ -52,12 +49,7 @@
             meta = {
               description = "File manager made of panes";
               homepage = "https://github.com/koziserek/ffss";
-              license = {
-                shortName = "ffss";
-                fullName = "ffss, all rights reserved";
-                free = false;
-                redistributable = false;
-              };
+              license = with lib.licenses; [ mit asl20 ];
               mainProgram = "ffss-app";
             };
           };
