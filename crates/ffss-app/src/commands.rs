@@ -69,6 +69,8 @@ pub enum Cmd {
     Zoom(Step),
     /// The Themes window.
     Themes,
+    /// The window with ffss's licence and those of its components.
+    Licences,
     AddPane(PaneKind),
     /// A change to the layout around the pane last clicked.
     Pane(PaneOp),
@@ -117,6 +119,7 @@ impl Command for Cmd {
             Cmd::Shortcuts,
             Cmd::VimKeys,
             Cmd::Themes,
+            Cmd::Licences,
         ];
         v.extend(PaneKind::all().iter().copied().map(Cmd::AddPane));
         v.extend(PaneOp::ALL.into_iter().map(Cmd::Pane));
@@ -162,6 +165,7 @@ impl Command for Cmd {
             Cmd::Shortcuts => "keyboard_shortcuts".into(),
             Cmd::VimKeys => "vim_keys".into(),
             Cmd::Themes => "themes".into(),
+            Cmd::Licences => "licences".into(),
             Cmd::AddPane(k) => format!("add_pane.{k:?}").to_lowercase(),
             Cmd::Pane(op) => op.id().into(),
             Cmd::MoveToNewWindow => "pane.to_new_window".into(),
@@ -207,6 +211,7 @@ impl Command for Cmd {
             Cmd::Shortcuts => "Keyboard shortcuts…".into(),
             Cmd::VimKeys => "Vim keys: h, j, k, l and the like, on or off".into(),
             Cmd::Themes => "Themes…".into(),
+            Cmd::Licences => "Licences…".into(),
             Cmd::AddPane(k) => format!("Add pane: {}", k.label()),
             Cmd::Pane(op) => op.label().into(),
             Cmd::MoveToNewWindow => "Pane: move to a new window".into(),
@@ -300,6 +305,7 @@ impl Cmd {
             Cmd::Shortcuts => Action::OpenShortcuts,
             Cmd::VimKeys => Action::ToggleVim,
             Cmd::Themes => Action::OpenThemes,
+            Cmd::Licences => Action::OpenLicences,
             Cmd::AddPane(kind) => Action::Shell(Ask::AddPane { kind, into: None }),
             Cmd::Pane(op) => Action::Shell(Ask::Pane { op, tile: None }),
             Cmd::MoveToNewWindow => Action::Shell(Ask::MovePane {

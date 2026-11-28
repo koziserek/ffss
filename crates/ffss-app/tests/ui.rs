@@ -697,6 +697,68 @@ fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
     assert_eq!(h.state().state.bookmarks, std::slice::from_ref(&at));
 }
 
+#[test]
+fn the_licences_window_shows_ffss_s_licence_and_each_component_s() {
+    use egui::accesskit::Role;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.get_by_label("Help").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Licences").click();
+    h.run_steps(3);
+    // ffss's own licence comes first.
+    assert!(shown(&h, "Jakub Sadowski"));
+    h.get_by_label_contains("Other components").click();
+    h.run_steps(3);
+    // A library, with the text of its licence and not only its name.
+    let filter = |h: &mut Harness<'static, FfssApp>, text: &str| {
+        h.get_by_role(Role::TextInput).focus();
+        h.run_steps(3);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run_steps(3);
+        h.get_by_role(Role::TextInput).type_text(text);
+        h.run_steps(3);
+    };
+    filter(&mut h, "egui_tiles");
+    h.get_by_label_contains("egui_tiles 0").click();
+    h.run_steps(3);
+    assert!(shown(&h, "Permission is hereby granted"));
+    // The fonts the app comes with are in the same list.
+    for (font, holder) in [
+        ("Iosevka", "Renzhi Li"),
+        ("IBM Plex Mono", "IBM Corp."),
+        ("Terminus TTF", "Dimitar Toshkov Zhekov"),
+    ] {
+        filter(&mut h, font);
+        h.get_by_label_contains(&format!("{font} ")).click();
+        h.run_steps(3);
+        assert!(shown(&h, &format!("By: {holder}")), "{font}");
+        assert!(shown(&h, "SIL OPEN FONT LICENSE"), "{font}");
+    }
+}
+
+#[test]
+fn the_font_menu_offers_iosevka_and_plex_and_the_list_is_still_drawn() {
+    use ffss_ui::fonts::FontChoice;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    for (label, choice) in [
+        ("Iosevka", FontChoice::Iosevka),
+        ("IBM Plex", FontChoice::Plex),
+    ] {
+        h.get_by_label("View").click();
+        h.run_steps(3);
+        h.get_by_label("Font").click();
+        h.run_steps(3);
+        h.get_by_label_contains(label).click();
+        h.run_steps(3);
+        assert_eq!(h.state().font, choice);
+        wait_for(&mut h, "budget.csv");
+        assert!(shown(&h, "notes.txt"));
+    }
+}
 /// Packs `letters` and `notes.txt` of [`sample`] into `box.zip` beside
 /// them.
 fn with_archive(at: &Path) -> std::path::PathBuf {

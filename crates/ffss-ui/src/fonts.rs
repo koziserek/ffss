@@ -1,6 +1,16 @@
-//! The UI font: egui's default, or Terminus without anti-aliasing.
-//! Either way egui's monospace font stands behind the proportional one,
-//! for the arrows and other signs it lacks.
+//! The UI font: egui's default, Iosevka, IBM Plex, or Terminus without
+//! anti-aliasing. Whichever it is, egui's fonts stand behind it for the
+//! signs it lacks (emoji, and the arrows of egui's monospace font).
+//!
+//! Text is drawn in one of three kinds: the interface (egui's
+//! proportional family), text that needs columns (egui's monospace
+//! family), and the lists of files ([`list_font`]). Most choices use one
+//! font for all three. IBM Plex is Plex Sans for the interface and Plex
+//! Mono for the other two.
+//!
+//! Iosevka is a trimmed build (see `assets/fonts/README.md`): it has no
+//! ligatures, so `->` in a file name stays two signs. The Plex fonts are
+//! unmodified, as their licence reserves the name for unmodified files.
 //!
 //! egui draws every font from its outlines, anti-aliased. Terminus TTF
 //! (bundled unmodified, SIL Open Font License, see `assets/fonts/`) also
@@ -22,6 +32,9 @@ use skrifa::bitmap::{BitmapData, BitmapStrikes};
 use skrifa::{FontRef, MetadataProvider as _};
 
 static TERMINUS: &[u8] = include_bytes!("../assets/fonts/TerminusTTF.ttf");
+static IOSEVKA: &[u8] = include_bytes!("../assets/fonts/Iosevka-Trimmed.ttf");
+static PLEX_SANS: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf");
+static PLEX_MONO: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
 
 /// The pixel sizes Terminus has bitmaps for.
 pub const TERMINUS_SIZES: [u8; 9] = [12, 14, 16, 18, 20, 22, 24, 28, 32];
@@ -38,6 +51,11 @@ pub enum FontChoice {
     Default,
     /// Terminus at this many pixels, one of [`MENU_SIZES`].
     Terminus(u8),
+    /// Iosevka for everything, anti-aliased.
+    Iosevka,
+    /// IBM Plex Sans for the interface and IBM Plex Mono for the lists
+    /// of files and for text in columns, anti-aliased.
+    Plex,
 }
 
 impl FontChoice {
@@ -45,6 +63,8 @@ impl FontChoice {
         match self {
             FontChoice::Default => "Default (smooth)".into(),
             FontChoice::Terminus(px) => format!("Terminus {px}"),
+            FontChoice::Iosevka => "Iosevka".into(),
+            FontChoice::Plex => "IBM Plex (Sans, lists in Mono)".into(),
         }
     }
 
@@ -76,12 +96,37 @@ pub fn apply(ctx: &egui::Context, choice: FontChoice) {
     {
         proportional.push("Hack".into());
     }
+    let front = |defs: &mut FontDefinitions, name: &str, data: &'static [u8], of: &[FontFamily]| {
+        defs.font_data
+            .insert(name.into(), Arc::new(FontData::from_static(data)));
+        for family in of {
+            defs.families
+                .entry(family.clone())
+                .or_default()
+                .insert(0, name.into());
+        }
+    };
+    let both = [FontFamily::Proportional, FontFamily::Monospace];
     match choice {
-        FontChoice::Default => {
+        FontChoice::Default | FontChoice::Iosevka | FontChoice::Plex => {
+            match choice {
+                FontChoice::Iosevka => front(&mut defs, "Iosevka", IOSEVKA, &both),
+                FontChoice::Plex => {
+                    front(&mut defs, "IBM Plex Sans", PLEX_SANS, &both[..1]);
+                    front(&mut defs, "IBM Plex Mono", PLEX_MONO, &both[1..]);
+                }
+                _ => {}
+            }
             ctx.set_fonts(defs);
             ctx.set_glyph_rasterizers(Vec::new());
             ctx.all_styles_mut(|s| {
                 s.text_styles = defaults.text_styles.clone();
+                let body = TextStyle::Body.resolve(s);
+                let list = match choice {
+                    FontChoice::Plex => egui::FontId::monospace(body.size),
+                    _ => body,
+                };
+                s.text_styles.insert(list_style(), list);
                 s.spacing.interact_size = defaults.spacing.interact_size;
             });
         }
@@ -111,6 +156,8 @@ pub fn apply(ctx: &egui::Context, choice: FontChoice) {
                 .find(|s| *s >= px + 6)
                 .unwrap_or(px);
             ctx.all_styles_mut(|s| {
+                s.text_styles
+                    .insert(list_style(), egui::FontId::proportional(size));
                 for (style, font) in s.text_styles.iter_mut() {
                     font.size = match style {
                         TextStyle::Heading => f32::from(heading),
@@ -123,6 +170,18 @@ pub fn apply(ctx: &egui::Context, choice: FontChoice) {
             });
         }
     }
+}
+
+fn list_style() -> TextStyle {
+    TextStyle::Name("list".into())
+}
+
+/// The font for the lists of files: their names, sizes and dates. It is
+/// the font of the interface, except with a choice that has one of its
+/// own for lists.
+pub fn list_font(style: &egui::Style) -> egui::FontId {
+    (style.text_styles.get(&list_style()).cloned())
+        .unwrap_or_else(|| TextStyle::Body.resolve(style))
 }
 
 fn choice_id() -> egui::Id {
@@ -260,7 +319,12 @@ mod tests {
 
     #[test]
     fn arrows_are_drawn_in_every_font() {
-        for choice in [FontChoice::Default, FontChoice::Terminus(16)] {
+        for choice in [
+            FontChoice::Default,
+            FontChoice::Terminus(16),
+            FontChoice::Iosevka,
+            FontChoice::Plex,
+        ] {
             let ctx = egui::Context::default();
             apply(&ctx, choice);
             ctx.run_ui(Default::default(), |_| {})
@@ -272,6 +336,93 @@ mod tests {
                 "{choice:?}"
             );
         }
+    }
+
+    /// How wide `text` is in `font`, after `choice` was applied.
+    fn width(ctx: &egui::Context, font: egui::FontId, text: &str) -> f32 {
+        let color = egui::Color32::WHITE;
+        ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, color).size().x)
+    }
+
+    fn with(choice: FontChoice) -> egui::Context {
+        let ctx = egui::Context::default();
+        apply(&ctx, choice);
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        ctx
+    }
+
+    #[test]
+    fn iosevka_is_one_font_with_columns_everywhere() {
+        let ctx = with(FontChoice::Iosevka);
+        let list = list_font(&ctx.global_style());
+        assert_eq!(list.family, FontFamily::Proportional);
+        for font in [
+            egui::FontId::proportional(14.0),
+            egui::FontId::monospace(14.0),
+        ] {
+            assert_eq!(
+                width(&ctx, font.clone(), "iiii"),
+                width(&ctx, font, "MMMM"),
+                "every letter is as wide as another"
+            );
+        }
+    }
+
+    #[test]
+    fn iosevka_draws_a_name_as_it_is_written() {
+        let ctx = with(FontChoice::Iosevka);
+        let font = egui::FontId::proportional(14.0);
+        // A ligature would draw these as fewer signs.
+        for name in ["a->b", "a!=b", "a==b", "www", "a<=>b"] {
+            let galley = ctx.fonts_mut(|f| {
+                f.layout_no_wrap(name.to_owned(), font.clone(), egui::Color32::WHITE)
+            });
+            let one = width(&ctx, font.clone(), "a");
+            let signs = name.chars().count() as f32;
+            assert!((galley.size().x - signs * one).abs() < 0.5, "{name}");
+        }
+    }
+
+    #[test]
+    fn plex_has_one_font_for_the_interface_and_one_for_lists() {
+        let ctx = with(FontChoice::Plex);
+        let style = ctx.global_style();
+        let (body, list) = (TextStyle::Body.resolve(&style), list_font(&style));
+        assert_eq!(body.family, FontFamily::Proportional);
+        assert_eq!(list.family, FontFamily::Monospace);
+        assert_eq!(list.size, body.size);
+        assert_ne!(
+            width(&ctx, body.clone(), "iiii"),
+            width(&ctx, body, "MMMM"),
+            "Plex Sans is proportional"
+        );
+        assert_eq!(
+            width(&ctx, list.clone(), "iiii"),
+            width(&ctx, list, "MMMM"),
+            "Plex Mono has columns"
+        );
+    }
+
+    #[test]
+    fn lists_use_the_font_of_the_interface_in_the_other_choices() {
+        for choice in [
+            FontChoice::Default,
+            FontChoice::Terminus(16),
+            FontChoice::Iosevka,
+        ] {
+            let ctx = with(choice);
+            let style = ctx.global_style();
+            assert_eq!(
+                list_font(&style),
+                TextStyle::Body.resolve(&style),
+                "{choice:?}"
+            );
+        }
+        // Before any choice was applied, too.
+        let style = egui::Style::default();
+        assert_eq!(list_font(&style), TextStyle::Body.resolve(&style));
     }
 
     #[test]

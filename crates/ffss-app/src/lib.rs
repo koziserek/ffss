@@ -17,6 +17,7 @@
 pub mod commands;
 pub mod dialogs;
 pub mod files;
+pub mod licences;
 pub mod panes;
 pub mod state;
 pub mod vim;
@@ -41,6 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use commands::Cmd;
 use dialogs::Dialog;
+use licences::LicencesWindow;
 use panes::{Pane, PaneKind};
 use state::{Action, AppState, Clip, Select, Wake};
 
@@ -176,6 +178,7 @@ pub struct FfssApp {
     pub recent: Palette,
     pub shortcuts_window: ShortcutsWindow<Cmd>,
     pub themes_window: ThemesWindow,
+    pub licences_window: LicencesWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
     wayland: Option<ffss_ui::wl_dnd::Dnd>,
     /// The mouse button that began a drag is to be let go for egui: the
@@ -214,6 +217,7 @@ impl FfssApp {
             recent: Palette::default(),
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
+            licences_window: LicencesWindow::default(),
             wayland: None,
             let_go: false,
             gone: false,
@@ -371,6 +375,7 @@ impl FfssApp {
                 });
             }
             Action::OpenThemes => self.themes_window.toggle(),
+            Action::OpenLicences => self.licences_window.toggle(),
             Action::Zoom(step) => self.zoom_steps.push(step),
             Action::ShowMessages => {
                 let is = |p: &Pane| matches!(p, Pane::Messages).then_some(0);
@@ -678,6 +683,9 @@ impl FfssApp {
                 ui.menu_button("Font", |ui| {
                     let d = FontChoice::Default;
                     changed |= ui.radio_value(&mut self.font, d, d.label()).clicked();
+                    for f in [FontChoice::Iosevka, FontChoice::Plex] {
+                        changed |= ui.radio_value(&mut self.font, f, f.label()).clicked();
+                    }
                     ui.separator();
                     ui.weak("Terminus, sharp pixels");
                     for px in MENU_SIZES {
@@ -692,6 +700,9 @@ impl FfssApp {
             });
             ui.menu_button("Help", |ui| {
                 ui.weak(format!("ffss {}", env!("CARGO_PKG_VERSION")));
+                ui.separator();
+                let s = &mut self.state;
+                menu_item(ui, s, Cmd::Licences, "Licences…");
             });
             ui.separator();
 
@@ -784,6 +795,7 @@ impl FfssApp {
             || self.recent.open
             || self.shortcuts_window.open
             || self.themes_window.open
+            || self.licences_window.open
             || self.state.dialog.is_some();
         if dialog && !self.raised_for_dialog && !self.desk.windows.is_empty() {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
@@ -934,6 +946,7 @@ impl eframe::App for FfssApp {
             || self.recent.open
             || self.shortcuts_window.open
             || self.themes_window.open
+            || self.licences_window.open
             || self.state.dialog.is_some();
         // A shortcut being recorded takes the key press first.
         self.shortcuts_window.capture(&ctx, &mut self.state.keymap);
@@ -1019,6 +1032,7 @@ impl eframe::App for FfssApp {
         if self.themes_window.show(&ctx, &mut self.themes) {
             theme::apply(&ctx, self.themes.current());
         }
+        self.licences_window.show(&ctx);
         self.run_pending();
         if let Some(text) = self.state.to_clipboard.take() {
             ctx.copy_text(text);
