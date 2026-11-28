@@ -108,7 +108,7 @@
           # Flatpak itself comes with the system, which runs its sandbox.
           flatpak = pkgs.mkShell {
             packages = with pkgs; [
-              flatpak-builder flatpak-builder-tools appstream desktop-file-utils git gh
+              flatpak-builder flatpak-builder-tools appstream desktop-file-utils git gh gnupg
             ];
           };
           # For the macOS part of release-nix.sh, on Linux: Rust with the
