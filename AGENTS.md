@@ -60,7 +60,12 @@ In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, permissions, and putting things back, each a `Job` that says how
 far it is and can be stopped, and whose `Outcome` says which job undoes
-it).
+it), `copy.rs` (the bytes of a copy: the fastest way each system has to
+copy a file, the workers that copy the files of a folder, and when a
+copy is made to reach the disk), `hardlinks.rs` (how many names a file
+has, and where the others are), `index.rs` (every name under a folder
+in one table in memory: the search for a part of a name, the size of a
+folder, the other names of a file).
 
 Also there, `archive.rs` and `archive/`: archives as folders. A path
 may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
@@ -81,7 +86,7 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`, `wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
 library leaves out), `swipe.rs` (two fingers moved sideways on a
-touchpad, as a way back and forward), `grip.rs` (the handle a row of a
+touchpad, with Ctrl held or not, as a way back and forward), `grip.rs` (the handle a row of a
 list is moved by), `testpane.rs` (a kind of pane for this crate's own
 tests).
 
@@ -89,7 +94,7 @@ In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
 `commands.rs` (every command), `clipboard.rs` (lists of files on the
 system's clipboard), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
-of pane), `files.rs` (the Files pane), `licences.rs` (the Licences window and the
+of pane, and the Search pane), `files.rs` (the Files pane), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
 asked before files change), `terminal.rs` (the Terminal pane: the grid,
@@ -129,6 +134,19 @@ key, of pasted text and of the mouse).
   it changed something. A folder on another machine
   (`places::is_remote`) is also read again every few seconds, since
   nothing tells what is changed there from elsewhere.
+- **Never ask the disk what the table of names knows, and never trust
+  the table with a file.** `AppState::names` holds an `index::Index` of
+  the home folder, read in the background and again after each task.
+  Show what it says (a search, a folder's size, a file's other names),
+  and ask the disk about a path before acting on it: the table can be
+  behind. A search is one pass over all names (`Index::search`); do not
+  add a second structure that has to be kept in step with them.
+- **A flush costs more than a copy.** `copy.rs` makes a file reach the
+  disk only where it is lost otherwise: before it replaces another, and
+  before a move takes away where it came from. Keep that when adding a
+  job that writes files.
+- **Order by a key, not by comparing names.** `list::name_key` gives the
+  bytes a name is ordered by; work it out once for each entry.
 - **Changes to files** are a `Job` in `ffss-core`'s `ops.rs`, started
   with `AppState::start`, so that each is a task that shows its progress
   and can be stopped. Nothing replaces a file without a question first,

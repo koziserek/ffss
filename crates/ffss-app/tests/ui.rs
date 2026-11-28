@@ -1,7 +1,7 @@
 //! The whole window, driven as a person would: each test starts the app
 //! in a folder made for it, clicks and types, and looks at what is shown.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::{Key, Modifiers};
@@ -136,14 +136,52 @@ fn the_mouse_s_back_and_forward_buttons_go_back_and_forward() {
     );
 }
 
-#[test]
-fn two_fingers_swiped_sideways_go_back() {
-    let dir = sample();
-    let mut h = harness(dir.path());
+/// Two fingers moved sideways over the Files pane and lifted: to the
+/// right with `by` above zero.
+fn swipe(h: &mut Harness<'static, FfssApp>, by: f32, modifiers: Modifiers) {
+    let fingers = |x, phase| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(x, 0.0),
+        phase,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers,
+    };
+    h.event(fingers(by, egui::TouchPhase::Start));
+    for _ in 0..10 {
+        h.event(fingers(by, egui::TouchPhase::Move));
+        h.run_steps(1);
+    }
+    h.event(fingers(0.0, egui::TouchPhase::End));
+    // Until the page that came in is at rest.
+    h.run_steps(60);
+}
+
+/// In `letters`, then in `photos`: back leads to one folder and up to
+/// another. The pointer is over the Files pane.
+fn in_photos_after_letters(dir: &Path) -> Harness<'static, FfssApp> {
+    std::fs::write(dir.join("photos/cat.txt"), "a cat\n").unwrap();
+    let mut h = harness(dir);
     wait_for(&mut h, "budget.csv");
-    h.key_press(Key::ArrowDown);
+    for to in ["letters", "photos"] {
+        let to = dir.join(to);
+        h.state_mut().run(Action::Go { tile: None, to });
+        h.run_steps(3);
+    }
+    wait_for(&mut h, "cat.txt");
+    h.hover_at(middle_of(&h, "cat.txt"));
     h.run_steps(2);
-    h.key_press(Key::Enter);
+    h
+}
+
+fn active_dir(h: &Harness<'static, FfssApp>) -> PathBuf {
+    h.state().state.active_dir.clone().unwrap()
+}
+
+#[test]
+fn two_fingers_swiped_sideways_go_up_and_down_the_folders() {
+    let dir = sample();
+    // Started in a folder: there is nowhere to go back to, only up.
+    let mut h = harness(&dir.path().join("letters"));
     wait_for(&mut h, "to-anna.txt");
     h.hover_at(middle_of(&h, "to-anna.txt"));
     h.run_steps(2);
@@ -160,13 +198,73 @@ fn two_fingers_swiped_sideways_go_back() {
         h.run_steps(1);
     }
     // Still where it was while the fingers are down.
-    assert_eq!(
-        h.state().state.active_dir.as_deref(),
-        Some(dir.path().join("letters").as_path())
-    );
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
     h.event(fingers(0.0, egui::TouchPhase::End));
     wait_for(&mut h, "budget.csv");
-    assert_eq!(h.state().state.active_dir.as_deref(), Some(dir.path()));
+    assert_eq!(active_dir(&h), dir.path());
+    // The cursor is on the folder that was left: to the left goes into it.
+    h.run_steps(60);
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    // And from a folder that was gone into, up all the way to the root.
+    let mut ups = 0;
+    while active_dir(&h).parent().is_some() {
+        swipe(&mut h, 30.0, Modifiers::NONE);
+        ups += 1;
+        assert!(ups < 100, "never at the root: {:?}", active_dir(&h));
+    }
+    // There it only gives a little.
+    let root = active_dir(&h);
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), root);
+}
+
+#[test]
+fn two_fingers_go_down_into_the_folder_under_the_cursor() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.hover_at(middle_of(&h, "budget.csv"));
+    h.run_steps(2);
+    // With the cursor nowhere there is no folder to go into.
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path());
+    // letters, then photos.
+    for _ in 0..2 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path().join("photos"));
+}
+
+#[test]
+fn two_fingers_with_ctrl_held_go_back_and_forward() {
+    let dir = sample();
+    let mut h = in_photos_after_letters(dir.path());
+    swipe(&mut h, 30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    swipe(&mut h, -30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path().join("photos"));
+    // The interface was not zoomed by it.
+    assert_eq!(h.ctx.zoom_factor(), 1.0);
+    // Without the key the same swipe goes up.
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path());
+}
+
+#[test]
+fn what_two_fingers_do_with_and_without_ctrl_can_be_swapped() {
+    let dir = sample();
+    let mut h = in_photos_after_letters(dir.path());
+    assert!(!h.state().state.swipe_history);
+    h.state_mut().run(Action::ToggleSwipe);
+    assert!(h.state().state.swipe_history);
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    swipe(&mut h, 30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path());
 }
 
 #[test]
@@ -681,17 +779,25 @@ fn vim_keys_h_and_l_go_to_the_files_pane_before_and_the_next_one() {
     let second = h.state().state.active_files;
     assert_ne!(first, second);
     let dir_is = |h: &Harness<'static, FfssApp>| h.state().state.active_dir.clone();
+    // The folder of a tab that was hidden is read again when it shows,
+    // and the pane takes no keys until it is listed: so each step waits
+    // for the list before the next key.
     type_keys(&mut h, "h");
     assert_eq!(h.state().state.active_files, first);
     assert_eq!(dir_is(&h).as_deref(), Some(at.as_path()));
+    wait_for(&mut h, "budget.csv");
     type_keys(&mut h, "l");
     assert_eq!(h.state().state.active_files, second);
     assert_eq!(dir_is(&h).as_deref(), Some(at.join("letters").as_path()));
+    wait_for(&mut h, "to-anna.txt");
     // Round the end: after the last one is the first again.
     type_keys(&mut h, "l");
     assert_eq!(h.state().state.active_files, first);
+    wait_for(&mut h, "budget.csv");
     // The keys now go to the pane that was stepped to: gg moves its cursor.
-    type_keys(&mut h, "lgg");
+    type_keys(&mut h, "l");
+    wait_for(&mut h, "to-anna.txt");
+    type_keys(&mut h, "gg");
     assert_eq!(h.state().state.targets, [at.join("letters/to-anna.txt")]);
 }
 
@@ -1265,6 +1371,100 @@ fn a_picture_under_the_cursor_is_previewed() {
         h.run_steps(2);
     }
     wait_for(&mut h, "1 × 1 pixels");
+}
+
+#[test]
+fn a_part_of_a_name_is_searched_in_every_folder_and_gone_to() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The names under the folder are read beside the window.
+    h.state_mut().state.read_names_of(&at);
+    // A folder now says how large it is with what is in it: the letter.
+    wait_for(&mut h, "11 B");
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    // The keys are in the text box of the pane.
+    type_keys(&mut h, "ANNA to");
+    wait_for(&mut h, "1 found");
+    h.get_by_label_contains("to-anna.txt").click();
+    // It is shown in its folder, with the cursor on it.
+    wait_for(&mut h, "Dear Anna");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("letters").as_path())
+    );
+    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+    assert_eq!(picked, Some(at.join("letters/to-anna.txt")));
+}
+
+#[test]
+fn a_search_is_switched_between_the_home_folder_and_all_disks() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    // Another disk, with a letter to Anna of its own.
+    let disk = tempfile::tempdir().unwrap();
+    std::fs::write(disk.path().join("anna-on-a-disk.txt"), "Dear Anna").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.names.disks = Some(vec![disk.path().to_owned()]);
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "anna");
+    wait_for(&mut h, "1 found");
+    assert!(!shown(&h, "anna-on-a-disk.txt"));
+    // Asked for again while it has the keys, the search is in all disks.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    wait_for(&mut h, "2 found");
+    assert!(shown(&h, "anna-on-a-disk.txt"));
+    // And once more, in the home folder again.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    wait_for(&mut h, "1 found");
+    // The box of the pane does the same.
+    h.get_by_label("All disks").click();
+    wait_for(&mut h, "2 found");
+    h.get_by_label("All disks").click();
+    wait_for(&mut h, "1 found");
+    // The usual choice is the user's: a pane that was not told otherwise
+    // goes by it.
+    h.state_mut().run(Action::ToggleSearchAll);
+    wait_for(&mut h, "2 found");
+    assert!(h.state().state.names.all);
+}
+
+#[test]
+fn the_other_names_of_a_file_are_known_from_the_table_of_names() {
+    let dir = sample();
+    let at = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::hard_link(at.join("notes.txt"), at.join("letters/kept.txt")).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "notes.txt");
+    h.state_mut().state.read_names_of(&at);
+    for _ in 0..200 {
+        h.run_steps(2);
+        if !h.state().state.names.tables().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let frame = 1;
+    let search = h
+        .state_mut()
+        .state
+        .other_names(&at.join("notes.txt"), frame);
+    for _ in 0..200 {
+        if search.is_done() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(search.found(), [at.join("letters/kept.txt")]);
+    // No folder was looked through for it. Windows keeps the list of a
+    // file's names itself, and counts the asking as one folder.
+    #[cfg(unix)]
+    assert_eq!(search.folders.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
 /// The link of the first pane of `kind` in the workspace that shows.

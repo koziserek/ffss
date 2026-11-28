@@ -16,6 +16,7 @@ flate2 = "1.1.11"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 lz4_flex = "0.14.2"
 lzma-rust2 = "0.26.0"
+memchr = "2.8.3"
 rar-rs = "0.17.0"
 roxmltree = "0.21.2"
 ruzstd = "0.9.1"
@@ -25,7 +26,13 @@ tar = { version = "0.4.46", default-features = false }
 trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "deflate64", "lzma", "xz", "ppmd"] }
 
-# How many names a file has, and what they are (see hardlinks.rs).
+# What the system has to copy a file fast, and to make a disk take what
+# was written to it (see copy.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+# How many names a file has, and what they are (see hardlinks.rs), and
+# the system's own copy of a file (see copy.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem"] }
 
