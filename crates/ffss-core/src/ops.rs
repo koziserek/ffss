@@ -447,11 +447,8 @@ fn transfer_one(
     moving: bool,
     progress: &Progress,
 ) -> Result<Moved, String> {
-    let name = source
-        .file_name()
-        .ok_or("it has no name to arrive under")?
-        .to_string_lossy()
-        .into_owned();
+    let raw = source.file_name().ok_or("it has no name to arrive under")?;
+    let name = raw.to_string_lossy().into_owned();
     let meta = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
     if meta.is_dir() && to.starts_with(source) {
         return Err("a folder cannot go into itself".into());
@@ -461,7 +458,7 @@ fn transfer_one(
         // It is where it is asked to be.
         return Ok(Moved::Skipped);
     }
-    let mut dest = to.join(&name);
+    let mut dest = to.join(raw);
     let mut merge = false;
     if let Ok(there) = fs::symlink_metadata(&dest) {
         // A copy into its own folder is a second one by another name.

@@ -545,7 +545,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 if r.double_clicked() {
                     enter = Some(i);
                 }
-                let path = pane.dir.join(&entry.name);
+                let path = entry.path_in(&pane.dir);
                 if r.drag_started() {
                     drag_from = Some(i);
                 }
@@ -628,9 +628,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         let paths = match pane.selected.contains(name) {
             true => (entries.iter())
                 .filter(|e| pane.selected.contains(&e.name))
-                .map(|e| pane.dir.join(&e.name))
+                .map(|e| e.path_in(&pane.dir))
                 .collect(),
-            false => vec![pane.dir.join(name)],
+            false => vec![entries[i].path_in(&pane.dir)],
         };
         egui::DragAndDrop::set_payload(ui.ctx(), Dragged { paths });
     }
@@ -690,15 +690,15 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         state.active_dir = Some(pane.dir.clone());
         state.active_hidden = pane.hidden;
         state.active_archive = listing.archive.clone();
-        state.picked = at.map(|i| (pane.dir.join(&entries[i].name), entries[i].clone()));
+        state.picked = at.map(|i| (entries[i].path_in(&pane.dir), entries[i].clone()));
         state.targets = match pane.selected.is_empty() {
             true => at
-                .map(|i| pane.dir.join(&entries[i].name))
+                .map(|i| entries[i].path_in(&pane.dir))
                 .into_iter()
                 .collect(),
             false => (entries.iter())
                 .filter(|e| pane.selected.contains(&e.name))
-                .map(|e| pane.dir.join(&e.name))
+                .map(|e| e.path_in(&pane.dir))
                 .collect(),
         };
     }
@@ -707,7 +707,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     }
     if let Some(i) = enter {
         let entry = entries[i];
-        let path = pane.dir.join(&entry.name);
+        let path = entry.path_in(&pane.dir);
         // Enter goes into an archive as into a folder.
         match entry.is_folder() || is_archive(entry) {
             true => pane.go(path),

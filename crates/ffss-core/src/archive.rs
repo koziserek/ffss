@@ -700,6 +700,7 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
             let name = name_of(&item.path).to_owned();
             Entry {
                 hidden: name.starts_with('.'),
+                file_name: name.clone().into(),
                 name,
                 kind: item.kind,
                 link: item.link,

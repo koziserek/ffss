@@ -438,7 +438,7 @@ fn parent(mut head: Head<'_>, state: &mut AppState) {
         if let Some(entry) = name_list(ui, "parent", listing, hidden, here.as_deref())
             && entry.is_folder()
         {
-            go = Some(parent.join(&entry.name));
+            go = Some(entry.path_in(&parent));
         }
     });
     if let Some(to) = go {
@@ -494,7 +494,7 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
                 if let Some(inside) = name_list(ui, "preview", listing, hidden, None)
                     && (inside.is_folder() || crate::files::is_archive(inside))
                 {
-                    go = Some(path.join(&inside.name));
+                    go = Some(inside.path_in(&path));
                 }
             });
             if let Some(to) = go {
@@ -820,6 +820,7 @@ mod tests {
     fn a_list_says_how_much_is_in_it() {
         let entry = |name: &str, kind, bytes| Entry {
             name: name.into(),
+            file_name: name.into(),
             kind,
             link: false,
             size: (kind == EntryKind::File).then_some(bytes),

@@ -17,7 +17,12 @@ pub enum Kind {
 /// One entry of a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
+    /// The name as it is shown. A name that is not valid UTF-8, which
+    /// Linux allows, is shown with `�` where it cannot be read.
     pub name: String,
+    /// The name as the file system has it, which leads to the file even
+    /// when [`Entry::name`] had to change it to be shown.
+    pub file_name: std::ffi::OsString,
     /// What it is. For a link, what the link leads to.
     pub kind: Kind,
     /// Whether it is a link to something else.
@@ -32,6 +37,11 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Where the entry is when it is in the folder `dir`.
+    pub fn path_in(&self, dir: &Path) -> PathBuf {
+        dir.join(&self.file_name)
+    }
+
     pub fn is_folder(&self) -> bool {
         self.kind == Kind::Folder
     }
@@ -80,7 +90,8 @@ pub fn read(dir: &Path) -> Result<Listing, String> {
             unreadable += 1;
             continue;
         };
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy().into_owned();
         let link = entry.file_type().is_ok_and(|t| t.is_symlink());
         // Follows a link, so that a link to a folder opens as a folder.
         let meta = std::fs::metadata(entry.path()).ok();
@@ -96,6 +107,7 @@ pub fn read(dir: &Path) -> Result<Listing, String> {
                 .map(|m| m.len()),
             modified: meta.as_ref().and_then(|m| m.modified().ok()),
             name,
+            file_name,
             kind,
             link,
             hidden,
@@ -238,6 +250,7 @@ mod tests {
     fn entry(name: &str, kind: Kind, size: u64) -> Entry {
         Entry {
             name: name.into(),
+            file_name: name.into(),
             kind,
             link: false,
             size: (kind == Kind::File).then_some(size),
@@ -286,6 +299,33 @@ mod tests {
             (find("broken").kind, find("broken").link),
             (Kind::Other, true)
         );
+    }
+
+    /// Linux lets a name be any bytes but `/`, so it need not be UTF-8.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_utf8_still_leads_to_its_file() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let raw = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        std::fs::write(dir.path().join(raw), "latin-1").unwrap();
+        let listing = read(dir.path()).unwrap();
+        let [entry] = listing.entries.as_slice() else {
+            panic!("one entry")
+        };
+        assert_eq!(entry.name, "caf\u{fffd}.txt");
+        let path = entry.path_in(dir.path());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "latin-1");
+        let to = dir.path().join("to");
+        std::fs::create_dir(&to).unwrap();
+        let job = crate::ops::Job::Copy {
+            from: vec![path],
+            to: to.clone(),
+            clash: crate::ops::Clash::Skip,
+        };
+        let out = crate::ops::run(&job, &Default::default());
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(std::fs::read_to_string(to.join(raw)).unwrap(), "latin-1");
     }
 
     #[test]
