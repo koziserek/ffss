@@ -103,6 +103,26 @@ pub fn devices() -> Vec<Place> {
     }
 }
 
+/// The roots of the disks of this machine: [`devices`] without what is
+/// on another machine, and each disk once, whatever names lead to it.
+pub fn local_disks() -> Vec<PathBuf> {
+    let mut disks: Vec<PathBuf> = Vec::new();
+    for place in devices() {
+        if is_remote(&place.path) {
+            continue;
+        }
+        // On a Mac the disk of the system is also listed by its name.
+        let Ok(real) = std::fs::canonicalize(&place.path) else {
+            continue;
+        };
+        let known = |disk: &PathBuf| std::fs::canonicalize(disk).is_ok_and(|d| d == real);
+        if !disks.iter().any(known) {
+            disks.push(place.path);
+        }
+    }
+    disks
+}
+
 /// One line of `/proc/mounts`: where it is mounted, and the kind of file
 /// system.
 fn mounts(text: &str) -> impl Iterator<Item = (String, &str)> {

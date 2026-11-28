@@ -143,6 +143,9 @@ pub enum Action {
     ShowTasks,
     /// Bring the Search pane on screen, with the keys in its text box.
     ShowSearch,
+    /// Whether a search looks through all disks or the home folder,
+    /// unless its pane says otherwise: the other of the two.
+    ToggleSearchAll,
     /// Ask a running task to stop.
     StopTask(u64),
     /// Take the finished tasks off the list.
@@ -303,6 +306,8 @@ enum Arrived {
     Changed(PathBuf),
     /// The entry of this name changed in this folder, came or went.
     ChangedIn(PathBuf, std::ffi::OsString),
+    /// The roots of the disks of this machine, for the names on them.
+    Disks(Vec<PathBuf>),
     /// This folder, just read, is on another machine: see
     /// [`Folders::look_later`].
     Remote(PathBuf),
@@ -352,6 +357,18 @@ pub struct Names {
     /// Counts up each time a table arrives: what was worked out from
     /// the tables before is worked out again.
     stamp: u64,
+    /// The root that is always read: the home folder.
+    home: Option<PathBuf>,
+    /// Whether a search looks through all disks unless its pane says
+    /// otherwise. The user's choice, kept between runs.
+    pub all: bool,
+    /// Whether the other disks were asked for, and so are read.
+    wide: bool,
+    /// Whether the disks there are are being listed now.
+    listing: bool,
+    /// The roots read as the disks of this machine, where a test names
+    /// them: its own folders, not the disks of whoever runs it.
+    pub disks: Option<Vec<PathBuf>>,
 }
 
 /// The shortest time between two readings of the names under a root.
@@ -369,6 +386,29 @@ impl Names {
         (self.tables.iter())
             .filter(|table| table.covers(path))
             .max_by_key(|table| table.root().as_os_str().len())
+    }
+
+    /// The tables a search looks through: of the home folder, or with
+    /// `all` of every disk. A table whose names another one has too is
+    /// left out, so that no name is found twice.
+    pub fn searched(&self, all: bool) -> Vec<&Arc<Index>> {
+        let home = |table: &&Arc<Index>| match &self.home {
+            Some(home) => table.root() == home,
+            None => true,
+        };
+        match all {
+            false => self.tables.iter().filter(home).collect(),
+            true => (self.tables.iter())
+                .filter(|table| !self.tables.iter().any(|other| other.holds(table)))
+                .collect(),
+        }
+    }
+
+    /// Whether the disks beside the home folder are still to be read
+    /// for the first time.
+    pub fn disks_coming(&self) -> bool {
+        self.listing
+            || (self.reading.keys()).any(|root| !self.tables.iter().any(|t| t.root() == root))
     }
 
     /// How many names were read so far of the disks being read now, or
@@ -1154,6 +1194,15 @@ impl AppState {
                         self.read_names(&root);
                     }
                 }
+                Arrived::Disks(roots) => {
+                    self.names.listing = false;
+                    for root in roots {
+                        let known = self.names.tables.iter().any(|t| t.root() == root);
+                        if !known {
+                            self.read_names(&root);
+                        }
+                    }
+                }
                 Arrived::ChangedIn(dir, name) => {
                     self.folders.note(&dir, Some(name), &self.wake);
                 }
@@ -1494,7 +1543,32 @@ impl AppState {
     /// As [`AppState::keep_names`], without the file.
     pub fn read_names_of(&mut self, root: &Path) {
         self.names.on = true;
+        self.names.home.get_or_insert_with(|| root.to_owned());
         self.read_names(root);
+        if self.names.all {
+            self.read_names_of_all_disks();
+        }
+    }
+
+    /// Reads the names of every disk of this machine, for a search that
+    /// looks through all of them. Once asked for, they are read again
+    /// with the home folder when files change. What is on another
+    /// machine is left out: reading all of it can take hours.
+    pub fn read_names_of_all_disks(&mut self) {
+        if !self.names.on || self.names.wide {
+            return;
+        }
+        self.names.wide = true;
+        self.names.listing = true;
+        // A disk that does not answer must not stop the window.
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        let named = self.names.disks.clone();
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let disks = named.unwrap_or_else(places::local_disks);
+            let _ = tx.send(Arrived::Disks(disks));
+            wake.call();
+        });
     }
 
     /// Reads the names under every root again: files changed.

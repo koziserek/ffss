@@ -1305,6 +1305,41 @@ fn a_part_of_a_name_is_searched_in_every_folder_and_gone_to() {
 }
 
 #[test]
+fn a_search_is_switched_between_the_home_folder_and_all_disks() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    // Another disk, with a letter to Anna of its own.
+    let disk = tempfile::tempdir().unwrap();
+    std::fs::write(disk.path().join("anna-on-a-disk.txt"), "Dear Anna").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.names.disks = Some(vec![disk.path().to_owned()]);
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "anna");
+    wait_for(&mut h, "1 found");
+    assert!(!shown(&h, "anna-on-a-disk.txt"));
+    // Asked for again while it has the keys, the search is in all disks.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    wait_for(&mut h, "2 found");
+    assert!(shown(&h, "anna-on-a-disk.txt"));
+    // And once more, in the home folder again.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    wait_for(&mut h, "1 found");
+    // The box of the pane does the same.
+    h.get_by_label("All disks").click();
+    wait_for(&mut h, "2 found");
+    h.get_by_label("All disks").click();
+    wait_for(&mut h, "1 found");
+    // The usual choice is the user's: a pane that was not told otherwise
+    // goes by it.
+    h.state_mut().run(Action::ToggleSearchAll);
+    wait_for(&mut h, "2 found");
+    assert!(h.state().state.names.all);
+}
+
+#[test]
 fn the_other_names_of_a_file_are_known_from_the_table_of_names() {
     let dir = sample();
     let at = std::fs::canonicalize(dir.path()).unwrap();

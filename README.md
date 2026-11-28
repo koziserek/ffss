@@ -64,7 +64,7 @@ used" and "Pane: choose the Files pane it follows or is locked to…".
 | F5 | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
 | F3 | Search the commands and places |
-| Ctrl+F | Search the names of all your files |
+| Ctrl+F | Search the names of all your files; once more, in all disks or in your home folder |
 | Ctrl+S | Go to a workspace or a pane |
 | Ctrl+, | Change the shortcuts |
 
@@ -291,9 +291,21 @@ that, each without reading the disk for the answer:
   name, and every file and folder whose name contains it is listed as
   you type, whatever the case. Of several words, each has to be in the
   name. A click shows the file in its folder.
+  A search looks through your home folder. Tick **All disks** in the
+  pane, or press Ctrl+F once more while the search has the keys, and it
+  looks through every disk of this machine. Edit > Search names in all
+  disks says which of the two a search starts with, and is kept.
 - **How large a folder is** with all that is in it, in the size column
   of the Files pane. A file with several names is counted once.
 - **The other names** of a file with hard links.
+
+The other disks are read the first time a search asks for all disks,
+or when ffss starts if that is your usual choice, and then again with
+the home folder. A large disk takes a while the first time: the search
+lists what was read so far and says that more is coming. What is
+mounted from another machine is not read, since that can take hours; on
+macOS and Windows ffss cannot tell such a disk from one of its own, and
+reads it.
 
 The names are read again after ffss copied, moved, renamed or deleted
 something, and when you press F5. What another program changed in a

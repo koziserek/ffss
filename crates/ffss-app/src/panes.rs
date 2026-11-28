@@ -93,15 +93,36 @@ pub struct SearchPane {
     /// The text a name must contain: every word of it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    /// Whether it looks through all disks, or only the home folder.
+    /// None while it goes by the user's usual choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<bool>,
     /// What was found for a text in the tables as they were then.
     #[serde(skip)]
     found: Option<std::sync::Arc<SearchFound>>,
+}
+
+impl SearchPane {
+    /// Whether it looks through all disks, where `usual` is the user's
+    /// usual choice.
+    pub fn all(&self, usual: bool) -> bool {
+        self.all.unwrap_or(usual)
+    }
+
+    /// Looks through the other of the two: all disks, or the home folder.
+    pub fn switch(&mut self, usual: bool) {
+        let all = !self.all(usual);
+        // Back at the usual choice, it follows it again.
+        self.all = (all != usual).then_some(all);
+    }
 }
 
 /// The names a search found.
 #[derive(Debug, PartialEq)]
 struct SearchFound {
     text: String,
+    /// Whether all disks were looked through.
+    all: bool,
     /// Which tables it was found in: see `Names::stamp`.
     stamp: u64,
     hits: Vec<SearchHit>,
@@ -905,6 +926,20 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
     if std::mem::take(&mut state.search_asked) {
         edit.request_focus();
     }
+    let mut all = pane.all(state.names.all);
+    let key = state.keymap.text(Cmd::SearchNames);
+    let switch = bar.checkbox(&mut all, "All disks").on_hover_text(format!(
+        "Looks through every disk of this machine, not only your home folder. \
+         {key} switches while the search has the keys. \
+         Edit > Search names in all disks says which of the two a search starts with"
+    ));
+    if switch.changed() {
+        pane.switch(state.names.all);
+    }
+    let all = pane.all(state.names.all);
+    if all {
+        state.read_names_of_all_disks();
+    }
     let ui = &mut head.body();
     let reading = state.names.reading();
     if reading.is_some() {
@@ -912,7 +947,8 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(200));
     }
-    if state.names.tables().is_empty() {
+    let tables: Vec<_> = (state.names.searched(all).into_iter().cloned()).collect();
+    if tables.is_empty() {
         ui.weak(match reading {
             Some(read) => format!(
                 "Reading the names of your files: {} so far…",
@@ -924,10 +960,11 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
     }
     let text = pane.text.trim().to_owned();
     let stamp = state.names.stamp();
-    if !(pane.found.as_ref()).is_some_and(|f| f.text == text && f.stamp == stamp) {
+    let same = |f: &std::sync::Arc<SearchFound>| (&f.text, f.all, f.stamp) == (&text, all, stamp);
+    if !pane.found.as_ref().is_some_and(same) {
         let never = std::sync::atomic::AtomicBool::new(false);
         let (mut hits, mut total) = (Vec::new(), 0);
-        for table in state.names.tables() {
+        for table in &tables {
             let found = table.search(&text, SEARCH_SHOWN - hits.len(), &never);
             total += found.total;
             hits.extend(found.rows.into_iter().map(|row| {
@@ -943,6 +980,7 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
         }
         pane.found = Some(std::sync::Arc::new(SearchFound {
             text: text.clone(),
+            all,
             stamp,
             hits,
             total,
@@ -951,9 +989,16 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
     let Some(found) = pane.found.clone() else {
         return;
     };
+    // The other disks take longer than the home folder the first time.
+    if all && state.names.disks_coming() {
+        ui.weak(format!(
+            "Reading the names on the other disks: {} so far. What is listed is from the disks read.",
+            size::thousands(reading.unwrap_or(0))
+        ));
+    }
     if text.is_empty() {
-        let known: usize = state.names.tables().iter().map(|table| table.len()).sum();
-        let roots: Vec<String> = (state.names.tables().iter())
+        let known: usize = tables.iter().map(|table| table.len()).sum();
+        let roots: Vec<String> = (tables.iter())
             .map(|table| table.root().display().to_string())
             .collect();
         ui.weak(format!(

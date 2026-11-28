@@ -129,7 +129,8 @@ impl Index {
         if !meta.is_dir() {
             return Err(io::Error::other("it is not a folder"));
         }
-        let disk = disk_of(&meta);
+        let disks = disks_under(root, &meta);
+        let disks = &disks[..];
         let waiting = Mutex::new(Waiting {
             folders: vec![(root.to_owned(), 0)],
             reading: 0,
@@ -162,7 +163,7 @@ impl Index {
                             };
                         }
                     };
-                    let (entries, below) = read_folder(&dir, disk, &numbers, building);
+                    let (entries, below) = read_folder(&dir, disks, &numbers, building);
                     mine.push((number, entries));
                     if let Ok(mut waiting) = waiting.lock() {
                         waiting.folders.extend(below);
@@ -357,6 +358,16 @@ impl Index {
 
     pub fn is_folder(&self, row: u32) -> bool {
         self.flags[row as usize] & FOLDER != 0
+    }
+
+    /// Whether the names of `other` are in this table too: its root is
+    /// a folder under this one's, on the same disk. A folder where
+    /// another disk is mounted is in the table without what is in it.
+    pub fn holds(&self, other: &Index) -> bool {
+        if other.root == self.root || !other.root.starts_with(&self.root) {
+            return false;
+        }
+        (self.find(&other.root)).is_some_and(|row| other.len() <= 1 || self.count[row as usize] > 0)
     }
 
     /// The row of `path`, when it is in the table.
@@ -650,7 +661,7 @@ pub fn kept_at(root: &Path) -> Option<PathBuf> {
 /// that are to be read too, each with the number it was given.
 fn read_folder(
     dir: &Path,
-    disk: u64,
+    disks: &[u64],
     numbers: &AtomicU32,
     building: &Building,
 ) -> (Vec<Read1>, Vec<(PathBuf, u32)>) {
@@ -674,7 +685,7 @@ fn read_folder(
         if flags == FOLDER {
             // What is mounted here is another disk: it is in the table
             // as a folder, without what is in it.
-            if disk_of(&meta) == disk {
+            if disks.contains(&disk_of(&meta)) && !read_elsewhere(dir, &entry) {
                 folder = numbers.fetch_add(1, Relaxed);
                 below.push((entry.path(), folder));
             }
@@ -707,6 +718,31 @@ fn seconds(at: Option<SystemTime>) -> i64 {
         Some(Err(before)) => -(before.duration().as_secs() as i64),
         None => 0,
     }
+}
+
+/// The disks whose folders are read under `root`: the one it is on. On
+/// a Mac the system and the user's files are two disks that show as one
+/// under `/`, so both are read there.
+fn disks_under(root: &Path, meta: &std::fs::Metadata) -> Vec<u64> {
+    let mut disks = vec![disk_of(meta)];
+    if cfg!(target_os = "macos")
+        && root == Path::new("/")
+        && let Ok(data) = std::fs::metadata(MAC_DATA)
+        && !disks.contains(&disk_of(&data))
+    {
+        disks.push(disk_of(&data));
+    }
+    disks
+}
+
+/// Where a Mac keeps the disk of the user's files beside the system's.
+const MAC_DATA: &str = "/System/Volumes/Data";
+
+/// Whether the folder `entry` of `dir` shows what the table has from
+/// another place. On a Mac all that is under `/System/Volumes` is also
+/// under `/` itself, or is a disk with a place of its own.
+fn read_elsewhere(dir: &Path, entry: &std::fs::DirEntry) -> bool {
+    cfg!(target_os = "macos") && dir == Path::new("/System") && entry.file_name() == "Volumes"
 }
 
 #[cfg(unix)]
@@ -844,6 +880,23 @@ mod tests {
         assert_eq!(index.size(row), 5);
         assert!(!index.is_folder(row));
         assert!(index.modified(row).is_some());
+    }
+
+    #[test]
+    fn a_table_holds_the_table_of_a_folder_under_it() {
+        let dir = sample();
+        let (whole, part) = (built(dir.path()), built(&dir.path().join("docs")));
+        assert!(whole.holds(&part));
+        assert!(!part.holds(&whole));
+        assert!(!whole.holds(&whole));
+        // As where another disk is mounted: the folder is there, and
+        // nothing of what the other table has in it.
+        let other = tempfile::tempdir().unwrap();
+        fs::create_dir(other.path().join("docs")).unwrap();
+        let beside = built(other.path());
+        let mut moved = built(&dir.path().join("docs"));
+        moved.root = other.path().join("docs");
+        assert!(!beside.holds(&moved));
     }
 
     #[test]

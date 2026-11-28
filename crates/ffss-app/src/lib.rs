@@ -171,6 +171,10 @@ struct Saved {
     /// Whether letters are vim keys in a Files pane.
     #[serde(default)]
     vim: bool,
+    /// Whether a search for a name starts in all disks, not in the home
+    /// folder only.
+    #[serde(default)]
+    search_all: bool,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
@@ -262,6 +266,7 @@ impl FfssApp {
             state.bookmarks = s.bookmarks;
             state.recent = s.recent;
             state.vim = s.vim;
+            state.names.all = s.search_all;
             state.programs = s.programs;
             Some(Self::with(
                 state,
@@ -725,8 +730,25 @@ impl FfssApp {
             Action::ShowSearch => {
                 let is = |p: &Pane| matches!(p, Pane::Search(_)).then_some(0);
                 let new = || Pane::Search(Default::default());
-                (self.desk).show_pane(&mut self.state.shell, is, new);
+                let had = self.state.shell.focused_pane;
+                let tile = (self.desk).show_pane(&mut self.state.shell, is, new);
+                // Asked for again while it has the keys: the other of
+                // the home folder and all disks.
+                let usual = self.state.names.all;
+                if had == Some(tile)
+                    && let Some(Pane::Search(search)) = self.desk.pane_mut(tile)
+                {
+                    search.switch(usual);
+                }
+                self.state.shell.focused_pane = Some(tile);
                 self.state.search_asked = true;
+            }
+            Action::ToggleSearchAll => {
+                self.state.names.all = !self.state.names.all;
+                self.state.info(match self.state.names.all {
+                    true => "A search for a name now starts in all disks of this machine",
+                    false => "A search for a name now starts in your home folder",
+                });
             }
             Action::StopTask(id) => self.state.stop_task(id),
             Action::ClearTasks => self.state.clear_tasks(),
@@ -942,6 +964,16 @@ impl FfssApp {
                 let r = ui.checkbox(&mut on, "Vim keys").on_hover_text(VIM_HINT);
                 if r.changed() {
                     s.request(Action::ToggleVim);
+                }
+                let mut all = s.names.all;
+                let r = ui
+                    .checkbox(&mut all, "Search names in all disks")
+                    .on_hover_text(
+                        "Whether a search for a part of a name starts in every disk of this \
+                     machine or in your home folder. The Search pane switches for one search",
+                    );
+                if r.changed() {
+                    s.request(Action::ToggleSearchAll);
                 }
             });
             ui.menu_button("Go", |ui| {
@@ -1442,6 +1474,7 @@ impl eframe::App for FfssApp {
             bookmarks: self.state.bookmarks.clone(),
             recent: self.state.recent.clone(),
             vim: self.state.vim,
+            search_all: self.state.names.all,
             programs: self.state.programs.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
