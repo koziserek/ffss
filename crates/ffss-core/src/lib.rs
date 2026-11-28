@@ -8,11 +8,8 @@
 //! can do can later be done the same from a command line.
 
 pub mod archive;
-<<<<<<< HEAD
-pub mod host;
-=======
 pub mod hardlinks;
->>>>>>> origin/main
+pub mod host;
 pub mod info;
 pub mod list;
 pub mod open;
