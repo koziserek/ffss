@@ -4,6 +4,8 @@
 //! A pane draws and asks: it queues an [`Action`] instead of doing the
 //! work while it draws. Reading a folder or a file happens on another
 //! thread and arrives over a channel, so the window is never held up.
+//! A folder on screen is watched, and read again when something in it
+//! changes, whichever program changed it.
 //! So does what is done to files: each copy, move or delete is a
 //! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
 
@@ -84,6 +86,17 @@ pub enum Action {
         to: PathBuf,
         moving: bool,
     },
+    /// Keep the folder of the Files pane among the bookmarks, or take it
+    /// out when it is one.
+    ToggleBookmark,
+    RemoveBookmark(PathBuf),
+    /// Open the list of the folders shown lately.
+    OpenRecent,
+    /// Ask for the path of a folder to show.
+    AskGoTo,
+    /// Show the folder at this path, or the folder a file is in with the
+    /// cursor on the file.
+    GoToPath(PathBuf),
     /// Bring the Tasks pane on screen.
     ShowTasks,
     /// Ask a running task to stop.
@@ -118,6 +131,9 @@ pub struct Task {
     pub outcome: Option<Outcome>,
 }
 
+/// How many recent folders are kept.
+pub const RECENT_KEPT: usize = 30;
+
 /// How many finished tasks the list keeps.
 const TASKS_KEPT: usize = 50;
 
@@ -135,6 +151,8 @@ pub enum Folder {
 enum Arrived {
     Folder(PathBuf, Result<Listing, String>),
     Preview(PathBuf, Result<Preview, String>),
+    /// Something changed in or at this path, says the system.
+    Changed(PathBuf),
     /// A task ended.
     Done(u64, Outcome),
     /// The names that are already in `to`, found before a copy or move.
@@ -155,8 +173,22 @@ pub struct Folders {
     reading: HashSet<PathBuf>,
     /// The folders a pane asked for since the frame began.
     shown: HashSet<PathBuf>,
+    /// The folders that changed while they were being read, and so are
+    /// read once more.
+    again: HashSet<PathBuf>,
+    /// When each folder was last read, so that one that keeps changing
+    /// is not read without a pause.
+    last_read: HashMap<PathBuf, Instant>,
+    /// Tells when something changes in a folder on screen. `None` until
+    /// the first folder is shown, and where the system has no such thing.
+    watcher: Option<notify::RecommendedWatcher>,
+    /// Why folders are not watched, to be said once.
+    unwatched: Option<String>,
     tx: Sender<Arrived>,
 }
+
+/// The shortest time between two reads of a folder that keeps changing.
+const READ_PAUSE: Duration = Duration::from_millis(400);
 
 impl Folders {
     /// The folder `dir`, as far as it was read. One that was not asked
@@ -167,8 +199,45 @@ impl Folders {
             return folder.clone();
         }
         self.read.insert(dir.to_owned(), Folder::Reading);
+        self.watch(dir, wake);
         self.start(dir, wake);
         Folder::Reading
+    }
+
+    /// Asks the system to tell when something changes in `dir`.
+    fn watch(&mut self, dir: &Path, wake: &Wake) {
+        use notify::Watcher as _;
+        if self.watcher.is_none() && self.unwatched.is_none() {
+            let (tx, wake) = (self.tx.clone(), wake.clone());
+            let made = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                let Ok(event) = event else { return };
+                // Reading a file changes nothing that is listed.
+                if event.kind.is_access() {
+                    return;
+                }
+                for path in event.paths {
+                    // The folder it is in lists it; and it may be a
+                    // folder on screen itself.
+                    if let Some(dir) = path.parent() {
+                        let _ = tx.send(Arrived::Changed(dir.to_owned()));
+                    }
+                    let _ = tx.send(Arrived::Changed(path));
+                }
+                wake.call();
+            });
+            match made {
+                Ok(watcher) => self.watcher = Some(watcher),
+                Err(e) => self.unwatched = Some(e.to_string()),
+            }
+        }
+        if let Some(watcher) = &mut self.watcher
+            && let Err(e) = watcher.watch(dir, notify::RecursiveMode::NonRecursive)
+            // A folder that is not there fails to be read, and says so.
+            && dir.is_dir()
+            && self.unwatched.is_none()
+        {
+            self.unwatched = Some(e.to_string());
+        }
     }
 
     /// Whether `dir` is being read now.
@@ -181,6 +250,9 @@ impl Folders {
     pub fn reload(&mut self, wake: &Wake) {
         let dirs: Vec<PathBuf> = self.read.keys().cloned().collect();
         for dir in dirs {
+            // Asked for, so without the pause of a folder that keeps
+            // changing.
+            self.last_read.remove(&dir);
             self.start(&dir, wake);
         }
     }
@@ -190,8 +262,14 @@ impl Folders {
             return;
         }
         let (tx, wake, dir) = (self.tx.clone(), wake.clone(), dir.to_owned());
+        // A folder that was read a moment ago waits a little: one that
+        // is being copied into changes many times a second.
+        let wait = (self.last_read.get(&dir))
+            .map(|at| READ_PAUSE.saturating_sub(at.elapsed()))
+            .unwrap_or_default();
         diagnostics::count_background();
         std::thread::spawn(move || {
+            std::thread::sleep(wait);
             let listing = list::read(&dir);
             diagnostics::count_read();
             // The window may be gone by now: then nobody waits for it.
@@ -203,8 +281,20 @@ impl Folders {
     /// Forgets the folders no pane asked for since the last call, so that
     /// a folder shown again later is read as it is then.
     fn end_frame(&mut self) {
+        use notify::Watcher as _;
         let shown = std::mem::take(&mut self.shown);
-        self.read.retain(|dir, _| shown.contains(dir));
+        let gone: Vec<PathBuf> = (self.read.keys())
+            .filter(|dir| !shown.contains(*dir))
+            .cloned()
+            .collect();
+        for dir in gone {
+            self.read.remove(&dir);
+            self.last_read.remove(&dir);
+            self.again.remove(&dir);
+            if let Some(watcher) = &mut self.watcher {
+                let _ = watcher.unwatch(&dir);
+            }
+        }
     }
 }
 
@@ -268,6 +358,10 @@ pub struct AppState {
     /// What commands on files act on: the entries selected in that pane,
     /// or the one its cursor is on when none is.
     pub targets: Vec<PathBuf>,
+    /// The folders the user keeps at hand, in the order they were added.
+    pub bookmarks: Vec<PathBuf>,
+    /// The folders the Files panes showed lately, the last one first.
+    pub recent: Vec<PathBuf>,
     /// What Copy or Cut noted.
     pub clip: Option<Clip>,
     /// Text for the clipboard of the system, put there after the frame.
@@ -301,6 +395,10 @@ impl Default for AppState {
                 read: HashMap::new(),
                 reading: HashSet::new(),
                 shown: HashSet::new(),
+                again: HashSet::new(),
+                last_read: HashMap::new(),
+                watcher: None,
+                unwatched: None,
                 tx,
             },
             active_files: None,
@@ -311,6 +409,8 @@ impl Default for AppState {
             preview: None,
             places: None,
             targets: Vec::new(),
+            bookmarks: Vec::new(),
+            recent: Vec::new(),
             clip: None,
             to_clipboard: None,
             tasks: Vec::new(),
@@ -348,10 +448,37 @@ impl AppState {
     /// before the panes are drawn.
     pub fn poll(&mut self) {
         self.folders.end_frame();
+        if let Some(why) = self.folders.unwatched.take() {
+            // Said once: the reason stays, as an empty one, so that
+            // watching is not tried again.
+            if !why.is_empty() {
+                self.info(format!(
+                    "Folders are not watched for changes here ({why}). F5 reads them again"
+                ));
+            }
+            self.folders.unwatched = Some(String::new());
+        }
         while let Ok(arrived) = self.rx.try_recv() {
             match arrived {
+                Arrived::Changed(path) => {
+                    if self.folders.read.contains_key(&path) {
+                        match self.folders.is_reading(&path) {
+                            // What is being read may be from before the change.
+                            true => drop(self.folders.again.insert(path.clone())),
+                            false => self.folders.start(&path, &self.wake),
+                        }
+                    }
+                    // The file that is previewed may read differently now.
+                    if self.preview.as_ref().is_some_and(|(of, _)| *of == path) {
+                        self.preview = None;
+                    }
+                }
                 Arrived::Folder(dir, listing) => {
                     self.folders.reading.remove(&dir);
+                    self.folders.last_read.insert(dir.clone(), Instant::now());
+                    if self.folders.again.remove(&dir) && self.folders.read.contains_key(&dir) {
+                        self.folders.start(&dir, &self.wake);
+                    }
                     // A folder no pane shows any more is not kept.
                     if let Some(folder) = self.folders.read.get_mut(&dir) {
                         *folder = match listing {
@@ -415,6 +542,34 @@ impl AppState {
             wake.call();
         });
         Shown::Reading
+    }
+
+    /// Notes the folder the Files pane shows among the recent ones. Call
+    /// once a frame, after the panes are drawn.
+    pub fn note_recent(&mut self) {
+        let Some(dir) = &self.active_dir else { return };
+        if self.recent.first() == Some(dir) {
+            return;
+        }
+        let dir = dir.clone();
+        self.recent.retain(|d| *d != dir);
+        self.recent.insert(0, dir);
+        self.recent.truncate(RECENT_KEPT);
+    }
+
+    /// Keeps `dir` among the bookmarks, or takes it out when it is one.
+    pub fn toggle_bookmark(&mut self, dir: &Path) {
+        let name = crate::panes::folder_name(dir);
+        match self.bookmarks.iter().position(|b| b == dir) {
+            Some(at) => {
+                self.bookmarks.remove(at);
+                self.info(format!("{name} is not a bookmark any more"));
+            }
+            None => {
+                self.bookmarks.push(dir.to_owned());
+                self.info(format!("{name} is a bookmark now, listed in Places"));
+            }
+        }
     }
 
     /// Starts `job` on a thread of its own, and lists it as a task.
@@ -609,6 +764,42 @@ mod tests {
             more: false,
         };
         assert_eq!(state.preview_of(&path), Shown::Ready(text));
+    }
+
+    #[test]
+    fn a_folder_on_screen_is_read_again_when_another_program_changes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        // As the system writes it: the changes are told by that path.
+        let at = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(at.join("a.txt"), "hello").unwrap();
+        let mut state = AppState::default();
+        settle(&mut state, |s| matches!(s.folder(&at), Folder::Ready(_)));
+        let count = |s: &mut AppState| match s.folder(&at) {
+            Folder::Ready(listing) => listing.entries.len(),
+            _ => 0,
+        };
+        assert_eq!(count(&mut state), 1);
+        // Nobody asks for it to be read again.
+        std::fs::write(at.join("b.txt"), "").unwrap();
+        settle(&mut state, |s| count(s) == 2);
+        std::fs::remove_file(at.join("a.txt")).unwrap();
+        std::fs::remove_file(at.join("b.txt")).unwrap();
+        settle(&mut state, |s| count(s) == 0);
+    }
+
+    #[test]
+    fn recent_folders_are_kept_the_last_one_first_and_once() {
+        let mut state = AppState::default();
+        for dir in ["/a", "/b", "/a", "/a", "/c"] {
+            state.active_dir = Some(dir.into());
+            state.note_recent();
+        }
+        let recent: Vec<&str> = state.recent.iter().filter_map(|p| p.to_str()).collect();
+        assert_eq!(recent, ["/c", "/a", "/b"]);
+        state.toggle_bookmark(Path::new("/a"));
+        state.toggle_bookmark(Path::new("/b"));
+        state.toggle_bookmark(Path::new("/a"));
+        assert_eq!(state.bookmarks, [PathBuf::from("/b")]);
     }
 
     #[test]

@@ -232,8 +232,14 @@ fn f2_renames_what_the_cursor_is_on() {
     assert!(!at.join("notes.txt").exists());
     wait_for(&mut h, "Renamed to shopping.txt");
     // The cursor is on the file under its new name.
-    wait_until(&mut h, "the cursor", || true);
-    assert_eq!(h.state().state.targets, [at.join("shopping.txt")]);
+    for _ in 0..200 {
+        h.run_steps(3);
+        if h.state().state.targets == [at.join("shopping.txt")] {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the cursor is on {:?}", h.state().state.targets);
 }
 
 #[test]
@@ -302,4 +308,88 @@ fn shift_and_the_arrows_select_a_range_and_esc_none() {
     h.run_steps(2);
     // With nothing selected, a command acts on what the cursor is on.
     assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+}
+
+#[test]
+fn typing_letters_jumps_to_the_name_that_starts_with_them() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.event(egui::Event::Text("n".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+    assert!(shown(&h, "typed: n"));
+    // A second letter narrows it: "ph" is photos, not notes.
+    std::thread::sleep(Duration::from_millis(1100));
+    h.run_steps(2);
+    h.event(egui::Event::Text("p".into()));
+    h.event(egui::Event::Text("h".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("photos")]);
+}
+
+#[test]
+fn a_folder_is_bookmarked_and_listed_among_the_recent_ones() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    wait_for(&mut h, "letters is a bookmark now, listed in Places");
+    assert_eq!(h.state().state.bookmarks, [at.join("letters")]);
+    // The folder that was left is the recent one to go back to.
+    assert_eq!(h.state().state.recent, [at.join("letters"), at.clone()]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+    // The list offers the folder that was left, by its path.
+    wait_for(&mut h, &at.display().to_string());
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    // And the bookmark leads back.
+    h.get_by_label_contains("★ letters").click();
+    wait_for(&mut h, "to-anna.txt");
+}
+
+#[test]
+fn a_path_that_is_typed_is_gone_to() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    wait_for(&mut h, "The path of a folder");
+    // The box starts as the folder that shows, to type on from.
+    h.get_by_label("Path").type_text("nowhere");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "There is nothing at");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    wait_for(&mut h, "The path of a folder");
+    h.get_by_label("Path").type_text("letters/to-anna.txt");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    // A file is shown in its folder, with the cursor on it.
+    wait_for(&mut h, "Dear Anna");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("letters").as_path())
+    );
+}
+
+#[test]
+fn a_file_another_program_makes_shows_by_itself() {
+    let dir = sample();
+    // As the system writes it: the changes are told by that path.
+    let at = std::fs::canonicalize(dir.path()).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    std::fs::write(at.join("arrived.txt"), "").unwrap();
+    wait_for(&mut h, "arrived.txt");
 }

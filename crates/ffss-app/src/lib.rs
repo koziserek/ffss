@@ -138,6 +138,11 @@ struct Saved {
     themes: theme::Themes,
     #[serde(default)]
     font: FontChoice,
+    #[serde(default)]
+    bookmarks: Vec<PathBuf>,
+    /// The folders shown lately, the last one first.
+    #[serde(default)]
+    recent: Vec<PathBuf>,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -151,6 +156,8 @@ pub struct FfssApp {
     pub pane_search: Palette,
     /// The list of the kinds of pane that can be added.
     pub new_pane: Palette,
+    /// The list of the folders shown lately.
+    pub recent: Palette,
     pub shortcuts_window: ShortcutsWindow<Cmd>,
     pub themes_window: ThemesWindow,
     /// The zoom steps asked for this frame, taken once it is drawn.
@@ -181,6 +188,7 @@ impl FfssApp {
             palette: Palette::default(),
             pane_search: Palette::default(),
             new_pane: Palette::default(),
+            recent: Palette::default(),
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
             zoom_steps: Vec::new(),
@@ -204,6 +212,8 @@ impl FfssApp {
             let mut state = AppState::default();
             state.keymap = s.keymap;
             state.shell.modules = s.modules;
+            state.bookmarks = s.bookmarks;
+            state.recent = s.recent;
             Some(Self::with(
                 state,
                 desk,
@@ -279,17 +289,43 @@ impl FfssApp {
             Action::OpenSearch => {
                 self.pane_search.open = false;
                 self.new_pane.open = false;
+                self.recent.open = false;
                 self.palette.toggle();
             }
             Action::SearchPanes => {
                 self.palette.open = false;
                 self.new_pane.open = false;
+                self.recent.open = false;
                 self.pane_search.toggle();
             }
             Action::NewPane => {
                 self.palette.open = false;
                 self.pane_search.open = false;
+                self.recent.open = false;
                 self.new_pane.toggle();
+            }
+            Action::OpenRecent => {
+                self.palette.open = false;
+                self.pane_search.open = false;
+                self.new_pane.open = false;
+                self.recent.toggle();
+            }
+            Action::ToggleBookmark => match self.state.active_dir.clone() {
+                Some(dir) => self.state.toggle_bookmark(&dir),
+                None => self.state.info("No folder is shown to bookmark"),
+            },
+            Action::RemoveBookmark(dir) => self.state.bookmarks.retain(|b| *b != dir),
+            Action::GoToPath(path) => {
+                // A file is shown in its folder, with the cursor on it.
+                let (to, on) = match path.is_dir() {
+                    true => (path, None),
+                    false => match path.parent() {
+                        Some(dir) => (dir.to_owned(), Some(path.clone())),
+                        None => (path, None),
+                    },
+                };
+                self.run(Action::Go { tile: None, to });
+                self.state.arrived = on;
             }
             Action::OpenShortcuts => self.shortcuts_window.toggle(),
             Action::OpenThemes => self.themes_window.toggle(),
@@ -404,6 +440,10 @@ impl FfssApp {
                 Some((path, _)) => self.state.dialog = Some(Dialog::rename(path)),
                 None => self.state.info("The cursor is on nothing to rename"),
             },
+            Action::AskGoTo => {
+                let from = self.state.active_dir.clone().unwrap_or_else(places::start);
+                self.state.dialog = Some(Dialog::go_to(from));
+            }
             Action::AskNewFolder => match self.state.active_dir.clone() {
                 Some(dir) => self.state.dialog = Some(Dialog::new_folder(dir)),
                 None => self.state.info("No folder is shown to make one in"),
@@ -429,6 +469,16 @@ impl FfssApp {
                 format!("Pane: move to {}", windows::label(*w)),
                 "",
                 Action::Shell(Ask::MovePane { tile: None, to }),
+            ));
+        }
+        for dir in &self.state.bookmarks {
+            e.push(Entry::new(
+                format!("Go to: {}", panes::folder_name(dir)),
+                dir.display().to_string(),
+                Action::Go {
+                    tile: None,
+                    to: dir.clone(),
+                },
             ));
         }
         for place in own.iter().chain(devices.iter()) {
@@ -477,6 +527,15 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::GoForward, "Forward");
                 menu_item(ui, s, Cmd::GoUp, "Up");
                 menu_item(ui, s, Cmd::GoHome, "Home");
+                ui.separator();
+                menu_item(ui, s, Cmd::GoTo, "Go to a folder…");
+                menu_item(ui, s, Cmd::Recent, "Recent folders…");
+                let marked = (s.active_dir.as_ref()).is_some_and(|d| s.bookmarks.contains(d));
+                let label = match marked {
+                    true => "Take the bookmark away",
+                    false => "Bookmark this folder",
+                };
+                menu_item(ui, s, Cmd::Bookmark, label);
             });
             ui.menu_button("View", |ui| {
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
@@ -657,6 +716,7 @@ impl FfssApp {
         let dialog = self.palette.open
             || self.pane_search.open
             || self.new_pane.open
+            || self.recent.open
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.state.dialog.is_some();
@@ -716,6 +776,7 @@ impl eframe::App for FfssApp {
         self.state.modal = self.palette.open
             || self.pane_search.open
             || self.new_pane.open
+            || self.recent.open
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.state.dialog.is_some();
@@ -730,6 +791,7 @@ impl eframe::App for FfssApp {
         (self.state.diagnostics).stop(bars, || "menu and status bar".into());
 
         self.desk.ui(ui, &mut self.state);
+        self.state.note_recent();
         if let Some(step) = ui_zoom::wheel(&ctx) {
             self.state.request(Action::Zoom(step));
         }
@@ -770,6 +832,28 @@ impl eframe::App for FfssApp {
                 self.state.shell.ask(ask);
             }
         }
+        if self.recent.open {
+            // The folder that shows is where the user is, not where to go.
+            let entries: Vec<Entry<Action>> = (self.state.recent.iter().skip(1))
+                .map(|dir| {
+                    let to = dir.clone();
+                    let name = panes::folder_name(dir);
+                    Entry::new(
+                        name,
+                        dir.display().to_string(),
+                        Action::Go { tile: None, to },
+                    )
+                })
+                .collect();
+            let words = Words {
+                name: "Recent folders",
+                hint: "Go to a recent folder…",
+                none: "No recent folder matches",
+            };
+            if let Some(a) = self.recent.show_entries(&ctx, &words, entries) {
+                self.state.request(a);
+            }
+        }
         dialogs::show(&ctx, &mut self.state);
         self.shortcuts_window.show(&ctx, &mut self.state.keymap);
         if self.themes_window.show(&ctx, &mut self.themes) {
@@ -806,6 +890,8 @@ impl eframe::App for FfssApp {
             theme: self.themes.kind(),
             themes: self.themes.clone(),
             font: self.font,
+            bookmarks: self.state.bookmarks.clone(),
+            recent: self.state.recent.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;
