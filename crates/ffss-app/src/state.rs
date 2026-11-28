@@ -8,6 +8,8 @@
 //! changes, whichever program changed it.
 //! So does what is done to files: each copy, move or delete is a
 //! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
+//! The other names of a file with hard links are looked for on a thread
+//! too, while the menu that lists them is open ([`OtherNames`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,7 +22,7 @@ use egui_tiles::TileId;
 use ffss_core::ops::{self, Clash, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
-use ffss_core::{Listing, list, places, preview};
+use ffss_core::{Listing, hardlinks, list, places, preview};
 use ffss_ui::diagnostics::{self, Diagnostics};
 use ffss_ui::keymap::Keymap;
 use ffss_ui::messages::Messages;
@@ -256,6 +258,9 @@ pub struct Unpacked {
 
 /// What arrives from the threads that read.
 enum Arrived {
+    /// A folder as far as it was read: its names, and the details of
+    /// some of its entries.
+    Step(PathBuf, Listing),
     Folder(PathBuf, Result<Listing, String>),
     Preview(PathBuf, Result<Preview, String>),
     /// Something changed in or at this path, says the system.
@@ -265,6 +270,12 @@ enum Arrived {
     /// A file was handed to its program: one that was unpacked out of
     /// an archive for it, or why it could not be opened.
     Opened(Result<Option<Unpacked>, String>),
+    /// A folder is watched from now on.
+    Watched(PathBuf),
+    /// Why a folder could not be watched.
+    Unwatched(String),
+    /// The user's own folders and the disks, as they were looked for.
+    Places(Vec<Place>, Vec<Place>),
     /// What is known about a path, for its Properties.
     Info(PathBuf, Result<ffss_core::info::Info, String>),
     /// The names that are already in `to`, found before a copy or move.
@@ -298,10 +309,53 @@ pub struct Folders {
     watched: HashMap<PathBuf, usize>,
     /// Tells when something changes in a folder on screen. `None` until
     /// the first folder is shown, and where the system has no such thing.
-    watcher: Option<notify::RecommendedWatcher>,
+    ///
+    /// Asking the system to watch a folder, or to stop, is done on a
+    /// thread of its own, in the order asked: on a network disk it can
+    /// take a while. This sends it there.
+    watcher: Option<Sender<Watch>>,
+    /// The folders the system said it watches.
+    watching: HashSet<PathBuf>,
     /// Why folders are not watched, to be said once.
     unwatched: Option<String>,
     tx: Sender<Arrived>,
+}
+
+/// What the thread that watches folders is asked to do.
+enum Watch {
+    Start(PathBuf),
+    Stop(PathBuf),
+}
+
+/// Starts the thread that asks `watcher` to watch folders and to stop,
+/// and gives what to send it. Why a folder could not be watched comes
+/// back over `tx`.
+fn watching(mut watcher: notify::RecommendedWatcher, tx: Sender<Arrived>) -> Sender<Watch> {
+    use notify::Watcher as _;
+    let (asks, asked) = channel();
+    std::thread::spawn(move || {
+        for ask in asked {
+            match ask {
+                Watch::Start(dir) => {
+                    // A folder that is not there fails to be read, and
+                    // says so.
+                    match watcher.watch(&dir, notify::RecursiveMode::NonRecursive) {
+                        Ok(()) => {
+                            let _ = tx.send(Arrived::Watched(dir));
+                        }
+                        Err(e) if dir.is_dir() => {
+                            let _ = tx.send(Arrived::Unwatched(e.to_string()));
+                        }
+                        Err(_) => {}
+                    }
+                }
+                Watch::Stop(dir) => {
+                    let _ = watcher.unwatch(&dir);
+                }
+            }
+        }
+    });
+    asks
 }
 
 /// The shortest time between two reads of a folder that keeps changing.
@@ -323,7 +377,6 @@ impl Folders {
 
     /// Asks the system to tell when something changes in `dir`.
     fn watch(&mut self, dir: &Path, wake: &Wake) {
-        use notify::Watcher as _;
         if self.watcher.is_none() && self.unwatched.is_none() {
             let (tx, wake) = (self.tx.clone(), wake.clone());
             let made = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -343,7 +396,7 @@ impl Folders {
                 wake.call();
             });
             match made {
-                Ok(watcher) => self.watcher = Some(watcher),
+                Ok(watcher) => self.watcher = Some(watching(watcher, self.tx.clone())),
                 Err(e) => self.unwatched = Some(e.to_string()),
             }
         }
@@ -353,29 +406,30 @@ impl Folders {
         if *interested > 1 {
             return;
         }
-        if let Some(watcher) = &mut self.watcher
-            && let Err(e) = watcher.watch(dir, notify::RecursiveMode::NonRecursive)
-            // A folder that is not there fails to be read, and says so.
-            && dir.is_dir()
-            && self.unwatched.is_none()
-        {
-            self.unwatched = Some(e.to_string());
+        if let Some(watcher) = &self.watcher {
+            let _ = watcher.send(Watch::Start(dir.to_owned()));
         }
     }
 
     /// Stops watching `dir` when nobody else is interested in it.
     fn unwatch(&mut self, dir: &Path) {
-        use notify::Watcher as _;
         let Some(interested) = self.watched.get_mut(dir) else {
             return;
         };
         *interested -= 1;
         if *interested == 0 {
             self.watched.remove(dir);
-            if let Some(watcher) = &mut self.watcher {
-                let _ = watcher.unwatch(dir);
+            self.watching.remove(dir);
+            if let Some(watcher) = &self.watcher {
+                let _ = watcher.send(Watch::Stop(dir.to_owned()));
             }
         }
+    }
+
+    /// Whether the system said it watches `dir`.
+    #[cfg(test)]
+    fn is_watched(&self, dir: &Path) -> bool {
+        self.watching.contains(dir)
     }
 
     /// Whether `dir` is being read now.
@@ -408,7 +462,12 @@ impl Folders {
         diagnostics::count_background();
         std::thread::spawn(move || {
             std::thread::sleep(wait);
-            let listing = list::read(&dir);
+            // The names show as soon as they are there, and the details
+            // as they come in.
+            let listing = list::read_in_steps(&dir, |step| {
+                let _ = tx.send(Arrived::Step(dir.clone(), step.clone()));
+                wake.call();
+            });
             diagnostics::count_read();
             // The window may be gone by now: then nobody waits for it.
             let _ = tx.send(Arrived::Folder(dir, listing));
@@ -503,6 +562,9 @@ pub struct AppState {
     preview: Option<(PathBuf, Shown)>,
     /// The places of this machine, and when they were looked for.
     places: Option<(Instant, Places, Places)>,
+    /// Whether the places are being looked for, in the background: asking
+    /// whether a drive or a network disk is there can take seconds.
+    places_looking: bool,
     /// What commands on files act on: the entries selected in that pane,
     /// or the one its cursor is on when none is.
     pub targets: Vec<PathBuf>,
@@ -547,10 +609,22 @@ pub struct AppState {
     /// Whether a search or a dialog has the keys, so that a pane leaves
     /// them alone.
     pub modal: bool,
+    /// The search for the other names of a file, while a menu that lists
+    /// them is open.
+    pub other_names: Option<OtherNames>,
     /// The shells of the Terminal panes.
     pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
     rx: Receiver<Arrived>,
+}
+
+/// A search for the other names of a file: see `hardlinks`.
+pub struct OtherNames {
+    pub path: PathBuf,
+    pub search: Arc<hardlinks::Search>,
+    /// The frame a menu last asked for it in. A search nobody asks for
+    /// any more is stopped, as it can go on looking for minutes.
+    seen: u64,
 }
 
 impl Default for AppState {
@@ -573,6 +647,7 @@ impl Default for AppState {
                 within: HashMap::new(),
                 watched: HashMap::new(),
                 watcher: None,
+                watching: HashSet::new(),
                 unwatched: None,
                 tx,
             },
@@ -585,6 +660,7 @@ impl Default for AppState {
             picked: None,
             preview: None,
             places: None,
+            places_looking: false,
             targets: Vec::new(),
             bookmarks: Vec::new(),
             recent: Vec::new(),
@@ -604,6 +680,7 @@ impl Default for AppState {
             dialog: None,
             arrived: None,
             modal: false,
+            other_names: None,
             terminals: Default::default(),
             wake: Wake::default(),
             rx,
@@ -693,6 +770,20 @@ impl AppState {
                         self.preview = None;
                     }
                 }
+                // A step of a folder being read is shown while nothing
+                // better is: the folder read before stays until the new
+                // one is complete.
+                Arrived::Step(dir, listing) => {
+                    if let Some(folder) = self.folders.read.get_mut(&dir) {
+                        let better = match folder {
+                            Folder::Ready(shown) => !shown.complete,
+                            Folder::Reading | Folder::Failed(_) => true,
+                        };
+                        if better {
+                            *folder = Folder::Ready(Arc::new(listing));
+                        }
+                    }
+                }
                 Arrived::Folder(dir, listing) => {
                     self.folders.reading.remove(&dir);
                     self.folders.last_read.insert(dir.clone(), Instant::now());
@@ -721,6 +812,21 @@ impl AppState {
                     }
                 }
                 Arrived::Done(id, outcome) => self.finished(id, outcome),
+                // Unless it was given up since.
+                Arrived::Watched(dir) => {
+                    if self.folders.watched.contains_key(&dir) {
+                        self.folders.watching.insert(dir);
+                    }
+                }
+                Arrived::Unwatched(why) => {
+                    if self.folders.unwatched.is_none() {
+                        self.folders.unwatched = Some(why);
+                    }
+                }
+                Arrived::Places(own, devices) => {
+                    self.places_looking = false;
+                    self.places = Some((Instant::now(), Arc::new(own), Arc::new(devices)));
+                }
                 Arrived::Info(path, info) => match &mut self.dialog {
                     Some(Dialog::Properties {
                         path: of,
@@ -957,6 +1063,50 @@ impl AppState {
         });
     }
 
+    /// The search for the other names of the file at `path`, started in
+    /// the background when it is not running yet. A menu asks for it in
+    /// every frame it is open, in frame `frame`.
+    pub fn other_names(&mut self, path: &Path, frame: u64) -> Arc<hardlinks::Search> {
+        if let Some(names) = &mut self.other_names
+            && names.path == path
+        {
+            names.seen = frame;
+            return names.search.clone();
+        }
+        self.forget_other_names();
+        let search = Arc::new(hardlinks::Search::default());
+        self.other_names = Some(OtherNames {
+            path: path.to_owned(),
+            search: search.clone(),
+            seen: frame,
+        });
+        let (path, found, wake) = (path.to_owned(), search.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            hardlinks::find(&path, &found);
+            wake.call();
+        });
+        search
+    }
+
+    /// Stops the search for other names when no menu asked for it in the
+    /// frame before `frame`.
+    pub fn end_other_names(&mut self, frame: u64) {
+        if self
+            .other_names
+            .as_ref()
+            .is_some_and(|n| n.seen + 1 < frame)
+        {
+            self.forget_other_names();
+        }
+    }
+
+    fn forget_other_names(&mut self) {
+        if let Some(names) = self.other_names.take() {
+            names.search.stop.store(true, Relaxed);
+        }
+    }
+
     /// Copies or moves `from` into `to`. The names that are there already
     /// are looked for first, in the background, and asked about.
     pub fn transfer(&mut self, from: Vec<PathBuf>, to: PathBuf, moving: bool) {
@@ -1036,21 +1186,31 @@ impl AppState {
     /// Reads the folders on screen, the places and the preview again.
     pub fn reload(&mut self) {
         self.folders.reload(&self.wake);
-        self.places = None;
+        // Looked for again, and the old list shown until then.
+        if let Some((at, ..)) = &mut self.places {
+            *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
+        }
         self.preview = None;
     }
 
     /// The user's own folders and the disks of this machine. Looked for
     /// again every few seconds, since a disk may have been put in.
     pub fn places(&mut self) -> (Arc<Vec<Place>>, Arc<Vec<Place>>) {
+        let stale = (self.places.as_ref()).is_none_or(|(at, ..)| at.elapsed() >= PLACES_FOR);
+        if stale && !self.places_looking {
+            self.places_looking = true;
+            let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+            diagnostics::count_background();
+            std::thread::spawn(move || {
+                let _ = tx.send(Arrived::Places(places::own(), places::devices()));
+                wake.call();
+            });
+        }
+        // What was found last stays until the new list is there; nothing
+        // at first.
         match &self.places {
-            Some((at, own, devices)) if at.elapsed() < PLACES_FOR => (own.clone(), devices.clone()),
-            _ => {
-                let own = Arc::new(places::own());
-                let devices = Arc::new(places::devices());
-                self.places = Some((Instant::now(), own.clone(), devices.clone()));
-                (own, devices)
-            }
+            Some((_, own, devices)) => (own.clone(), devices.clone()),
+            None => Default::default(),
         }
     }
 
@@ -1262,7 +1422,9 @@ mod tests {
             from: from.clone(),
             seen,
         });
-        state.poll();
+        // Watched on a thread of its own: from when it says so.
+        let beside = temp.parent().unwrap().to_owned();
+        settle(&mut state, |s| s.folders.is_watched(&beside));
         assert!(state.dialog.is_none());
         // The program saves the file.
         std::fs::write(&temp, "buy milk and bread").unwrap();

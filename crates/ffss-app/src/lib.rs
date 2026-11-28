@@ -1023,6 +1023,7 @@ impl eframe::App for FfssApp {
         self.state.diagnostics.begin_frame();
         let polled = self.state.diagnostics.start();
         self.state.poll();
+        self.state.end_other_names(ctx.cumulative_frame_nr());
         (self.state.diagnostics).stop(polled, || "what arrived from the background".into());
         for said in crash::frame(&ctx) {
             self.state.error(said);

@@ -318,6 +318,8 @@ pub fn entry_icon(entry: &Entry) -> &'static str {
         _ if crate::files::is_archive(entry) => "📦",
         (EntryKind::Folder, _) => "📁",
         (_, true) => "🔗",
+        // Pages on pages: a file with names in other places too.
+        (EntryKind::File, _) if entry.names > 1 => "📑",
         (EntryKind::File, _) => "📄",
         (EntryKind::Other, _) => "❔",
     }
@@ -864,6 +866,8 @@ mod tests {
             link: false,
             size: (kind == EntryKind::File).then_some(bytes),
             modified: None,
+            names: 1,
+            complete: true,
             hidden: false,
         };
         let all = [

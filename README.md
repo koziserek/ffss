@@ -16,7 +16,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 
 | Pane | What it shows |
 | --- | --- |
-| Files | A folder: name, size and when it was changed. Click a heading to order by it. |
+| Files | A folder: name, size and when it was changed. Click a heading to order by it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
 | Places | The bookmarks, the home folder, its usual folders, and the disks. |
@@ -227,6 +227,21 @@ Wayland, so ffss speaks that part of Wayland itself, in
   moved out into neither takes drops from other programs nor starts a
   drag to them.
 - Ctrl is not looked at once the compositor carries the files.
+
+## Files with more than one name
+
+A file can have hard links: the same file, under a name in another
+folder too. Such a file has its own icon, 📑 in place of 📄, and its
+right-click menu has **Other names**, which lists the others. A click on
+one shows it in its folder, with the cursor on it. A name in the trash
+says so.
+
+On Windows the list is there at once. Linux and macOS keep no list of a
+file's names, so ffss looks for them while the menu is open: in the
+file's folder and everything under it first, then the folder above, and
+so on up to the top of the disk the file is on. It stops when it has
+found them all, or when the menu closes. On a large disk the last name
+can take a while.
 
 ## Folders stay up to date
 
