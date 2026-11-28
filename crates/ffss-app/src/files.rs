@@ -388,7 +388,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             pane.cursor = Some(entries[to].name.clone());
             pane.reveal = true;
         }
-        if pressed(ui, Key::Enter) || asks.contains(&Ask::In) {
+        if pressed(ui, Key::Enter) {
             enter = at;
         }
         if asks.contains(&Ask::Visual) {
@@ -428,10 +428,6 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // empty folder too.
     for ask in asks {
         let cmd = match ask {
-            Ask::Out => {
-                go_up = true;
-                continue;
-            }
             Ask::Find => {
                 pane.keys.find = Some(vim::Finding {
                     text: String::new(),
@@ -449,6 +445,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             Ask::Back => Cmd::GoBack,
             Ask::Forward => Cmd::GoForward,
             Ask::Home => Cmd::GoHome,
+            Ask::PreviousPane => Cmd::PreviousFilesPane,
+            Ask::NextPane => Cmd::NextFilesPane,
             Ask::Copy => Cmd::Copy,
             Ask::Cut => Cmd::Cut,
             Ask::Paste => Cmd::Paste,
