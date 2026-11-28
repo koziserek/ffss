@@ -1781,30 +1781,40 @@ fn letters_narrow_the_bookmarks_and_wait_for_enter_until_told_not_to() {
     let at = dir.path().to_owned();
     let mut h = harness(&at);
     wait_for(&mut h, "budget.csv");
-    bookmark_list(&mut h, &at);
-    type_keys(&mut h, "lttr");
+    // A bookmark is found by its whole path, and the path of the sample
+    // is made of letters that differ from run to run: = and + are in
+    // none, so each of them leaves one bookmark whatever the path is.
+    for (folder, file) in [("to=do", "monday.txt"), ("in+out", "ledger.txt")] {
+        std::fs::create_dir(at.join(folder)).unwrap();
+        std::fs::write(at.join(folder).join(file), "").unwrap();
+    }
+    let open = |h: &mut Harness<'static, FfssApp>| {
+        h.state_mut().state.bookmarks = vec![at.join("to=do"), at.join("in+out")];
+        h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+        wait_for(h, "1 to=do");
+        assert!(shown(h, "2 in+out"));
+    };
+    open(&mut h);
+    type_keys(&mut h, "=");
     h.run_steps(3);
     // One is left, and it is still asked for with Enter.
-    assert!(shown(&h, "1 letters") && !shown(&h, "2 photos"));
+    assert!(shown(&h, "1 to=do") && !shown(&h, "2 in+out"));
     assert!(h.state().bookmark_list.open);
     assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
     h.key_press(Key::Enter);
-    wait_for(&mut h, "to-anna.txt");
+    wait_for(&mut h, "monday.txt");
     assert!(!h.state().bookmark_list.open);
 
     // The box at the foot of the list lets typing go there by itself.
-    bookmark_list(&mut h, &at);
+    open(&mut h);
     h.get_by_label("Go at once when typing leaves one").click();
     h.run_steps(3);
     assert!(h.state().state.go_when_alone);
-    type_keys(&mut h, "pho");
-    h.run_steps(3);
+    type_keys(&mut h, "+");
+    wait_for(&mut h, "ledger.txt");
     assert!(!h.state().bookmark_list.open);
-    let photos = at.join("photos");
-    assert_eq!(
-        h.state().state.active_dir.as_deref(),
-        Some(photos.as_path())
-    );
+    let there = at.join("in+out");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(there.as_path()));
 }
 
 #[test]

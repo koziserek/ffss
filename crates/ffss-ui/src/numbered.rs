@@ -130,7 +130,8 @@ fn line(
             .atom_align(egui::Align2::RIGHT_CENTER);
         let r = ui.selectable_label(on, (number, label.to_owned()).into_atoms());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(aside).weak())
+            // A long one is cut short: it never pushes the label away.
+            ui.add(egui::Label::new(RichText::new(aside).weak()).truncate())
         });
         r
     })
