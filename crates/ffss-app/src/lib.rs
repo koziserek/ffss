@@ -331,7 +331,8 @@ impl FfssApp {
             },
             Action::GoToPath(path) => {
                 // A file is shown in its folder, with the cursor on it.
-                let (to, on) = match path.is_dir() {
+                let folder = path.is_dir() || ffss_core::archive::is_folder(&path);
+                let (to, on) = match folder {
                     true => (path, None),
                     false => match path.parent() {
                         Some(dir) => (dir.to_owned(), Some(path.clone())),
@@ -385,11 +386,14 @@ impl FfssApp {
                 },
                 "",
             ),
-            Action::Open(path) => {
-                if let Err(e) = ffss_core::open::with_system(&path) {
-                    self.state.error(e);
-                }
-            }
+            Action::Open(path) => self.state.open(path),
+            Action::OpenAsFolder => match self.state.picked.clone() {
+                Some((path, _)) => self.run(Action::Go {
+                    tile: None,
+                    to: path,
+                }),
+                None => self.state.info("The cursor is on nothing to open"),
+            },
             Action::ShowTasks => {
                 let is = |p: &Pane| matches!(p, Pane::Tasks).then_some(0);
                 (self.desk).show_pane(&mut self.state.shell, is, || Pane::Tasks);
@@ -444,8 +448,22 @@ impl FfssApp {
             }
             Action::Trash => match self.state.targets.clone() {
                 paths if paths.is_empty() => self.state.info("Nothing is selected"),
+                // An archive has no trash: there it is asked, and then
+                // deleted for good.
+                paths if self.state.active_archive.is_some() => {
+                    self.state.dialog = Some(Dialog::Delete(paths))
+                }
                 paths => self.state.start(Job::Trash(paths)),
             },
+            Action::AskPack => {
+                let from = self.state.targets.clone();
+                match self.state.active_dir.clone() {
+                    Some(dir) if !from.is_empty() => {
+                        self.state.dialog = Some(Dialog::pack(dir, from))
+                    }
+                    _ => self.state.info("Nothing is selected to pack"),
+                }
+            }
             Action::AskDelete => match self.state.targets.clone() {
                 paths if paths.is_empty() => self.state.info("Nothing is selected"),
                 paths => self.state.dialog = Some(Dialog::Delete(paths)),
@@ -525,6 +543,7 @@ impl FfssApp {
                 ui.separator();
                 menu_item(ui, s, Cmd::Rename, "Rename…");
                 menu_item(ui, s, Cmd::NewFolder, "New folder…");
+                menu_item(ui, s, Cmd::Pack, "Pack into a ZIP archive…");
                 menu_item(ui, s, Cmd::Trash, "Move to the trash");
                 menu_item(ui, s, Cmd::Delete, "Delete for good…");
                 ui.separator();
@@ -755,7 +774,13 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
             if let Some(folder) = folder {
                 // As the system writes it, so that going up works from a
                 // path like `.`.
-                match std::fs::canonicalize(&folder) {
+                // A path into an archive is not one the system knows.
+                let inside = || {
+                    (std::path::absolute(&folder).ok())
+                        .filter(|path| ffss_core::archive::is_inside(path))
+                        .ok_or(())
+                };
+                match std::fs::canonicalize(&folder).or_else(|e| inside().map_err(|()| e)) {
                     Ok(to) => app.run(Action::Go { tile: None, to }),
                     Err(e) => app
                         .state
@@ -765,6 +790,8 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
             Ok(Box::new(app))
         }),
     );
+    // What was unpacked out of archives to work with is not kept.
+    ffss_core::archive::clean_up();
     match &run {
         Ok(()) => crash::closed(),
         Err(e) => crash::failed(&e.to_string()),
@@ -841,7 +868,9 @@ impl FfssApp {
             i.pointer.primary_down()
                 && (i.pointer.latest_pos()).is_some_and(|at| !i.content_rect().contains(at))
         });
-        if out && wayland.start_drag(dragged.paths.clone()) {
+        // What is in an archive is not a file another program can take.
+        let on_disk = || dragged.paths.iter().all(|p| p.symlink_metadata().is_ok());
+        if out && on_disk() && wayland.start_drag(dragged.paths.clone()) {
             egui::DragAndDrop::clear_payload(ctx);
             self.let_go = true;
             ctx.request_repaint();

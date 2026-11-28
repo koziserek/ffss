@@ -13,6 +13,10 @@
 //! Ctrl held. Files dropped from another program are copied into the
 //! pane they are dropped on.
 //!
+//! An archive is a folder: Enter goes into one, and into an archive
+//! that is in it. What is done to files is done the same in a ZIP
+//! archive; the other kinds are read only, and say so above the list.
+//!
 //! Space selects the entry under the cursor and goes to the next, Shift
 //! with an arrow or a click selects a range, Ctrl with a click one more,
 //! and Esc none. What is selected is what Copy, Cut, the trash and Delete
@@ -24,7 +28,7 @@ use std::sync::Arc;
 use egui::{Key, Modifiers, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
-use ffss_core::{Entry, Listing, Sort, SortBy, list, places, size};
+use ffss_core::{Entry, Listing, Sort, SortBy, archive, list, places, size};
 use ffss_ui::shell::Head;
 use ffss_ui::widgets;
 
@@ -125,6 +129,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         if active {
             state.active_dir = Some(pane.dir.clone());
             state.active_hidden = pane.hidden;
+            state.active_archive = None;
             state.picked = None;
             state.targets.clear();
         }
@@ -180,6 +185,15 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 (false, false) => "hidden or not matching",
             };
             ui.weak(format!("· {} {why}", size::thousands(left_out as u64)));
+        }
+        // An archive is a folder like any other, but for what cannot be
+        // done in it.
+        match &listing.archive {
+            Some(within) => match &within.read_only {
+                Some(why) => drop(ui.weak("· archive, read only").on_hover_text(why)),
+                None => drop(ui.weak("· archive")),
+            },
+            None => {}
         }
         if listing.unreadable > 0 {
             ui.colored_label(
@@ -310,6 +324,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let mut drop_hint = None;
     let air = state.air.clone();
     let mut menu_on = None;
+    let mut go_into = None;
     let held = ui.input(|i| i.modifiers);
     let marked = ui.visuals().warn_fg_color;
     let keys = &state.keymap;
@@ -398,22 +413,39 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 if r.drag_started() {
                     drag_from = Some(i);
                 }
-                if entry.is_folder() {
+                // Files are dropped into a ZIP archive as into a folder.
+                let zip = archive::Format::of_name(&entry.name) == Some(archive::Format::Zip);
+                if entry.is_folder() || (zip && entry.kind == ffss_core::Kind::File) {
                     asked.extend(drop_on(&r, &path, air.as_ref(), &mut drop_hint));
                 }
                 if r.middle_clicked() && entry.is_folder() {
                     asked.push(Action::GoInNewPane(path.clone()));
                 }
                 r.context_menu(|ui| {
-                    let open = match entry.is_folder() {
-                        true => "Open",
-                        false => "Open with its usual program",
-                    };
-                    if ui.button(open).clicked() {
+                    // An archive opens as the folder it is, and still
+                    // has a program of its own.
+                    let archive = is_archive(entry);
+                    if (entry.is_folder() || archive) && ui.button("Open").clicked() {
                         enter = Some(i);
                     }
-                    if entry.is_folder() && ui.button("Open in a new pane").clicked() {
+                    if (entry.is_folder() || archive) && ui.button("Open in a new pane").clicked() {
                         asked.push(Action::GoInNewPane(path.clone()));
+                    }
+                    if !entry.is_folder() {
+                        if ui.button("Open with its usual program").clicked() {
+                            asked.push(Action::Open(path.clone()));
+                        }
+                        if !archive
+                            && ui
+                                .button("Open as a folder")
+                                .on_hover_text(
+                                    "For a file that is an archive under another name, \
+                                     as many documents are",
+                                )
+                                .clicked()
+                        {
+                            go_into = Some(path.clone());
+                        }
                     }
                     if entry.is_folder() {
                         let label = match bookmarks.contains(&path) {
@@ -440,6 +472,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     item(ui, "Delete for good…", Cmd::Delete);
                     ui.separator();
                     item(ui, "New folder…", Cmd::NewFolder);
+                    item(ui, "Pack into a ZIP archive…", Cmd::Pack);
                     ui.separator();
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(path.display().to_string());
@@ -519,6 +552,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if active {
         state.active_dir = Some(pane.dir.clone());
         state.active_hidden = pane.hidden;
+        state.active_archive = listing.archive.clone();
         state.picked = at.map(|i| (pane.dir.join(&entries[i].name), entries[i].clone()));
         state.targets = match pane.selected.is_empty() {
             true => at
@@ -537,13 +571,22 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if let Some(i) = enter {
         let entry = entries[i];
         let path = pane.dir.join(&entry.name);
-        match entry.is_folder() {
+        // Enter goes into an archive as into a folder.
+        match entry.is_folder() || is_archive(entry) {
             true => pane.go(path),
             false => state.request(Action::Open(path)),
         }
+    } else if let Some(path) = go_into {
+        pane.go(path);
     } else if go_up {
         pane.go_up();
     }
+}
+
+/// Whether `entry` is a file that its name says is an archive, which
+/// opens as a folder.
+pub fn is_archive(entry: &Entry) -> bool {
+    entry.kind == ffss_core::Kind::File && archive::Format::of_name(&entry.name).is_some()
 }
 
 fn row_height(ui: &Ui) -> f32 {

@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
+use crate::archive;
+
 /// What happens when a name is already in the folder copied or moved to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clash {
@@ -55,6 +57,11 @@ pub enum Job {
         dir: PathBuf,
         name: String,
     },
+    /// Into a new ZIP archive at `to`.
+    Pack {
+        from: Vec<PathBuf>,
+        to: PathBuf,
+    },
 }
 
 /// `3 items`, or the name when it is one.
@@ -65,7 +72,7 @@ fn items(paths: &[PathBuf]) -> String {
     }
 }
 
-fn name_of(path: &Path) -> String {
+pub(crate) fn name_of(path: &Path) -> String {
     match path.file_name() {
         Some(name) => name.to_string_lossy().into_owned(),
         None => path.display().to_string(),
@@ -82,13 +89,14 @@ impl Job {
             Job::Delete(paths) => format!("Delete {}", items(paths)),
             Job::Rename { path, name } => format!("Rename {} to {name}", name_of(path)),
             Job::NewFolder { name, .. } => format!("New folder {name}"),
+            Job::Pack { from, to } => format!("Pack {} into {}", items(from), name_of(to)),
         }
     }
 
     /// How many things it works on.
     fn count(&self) -> usize {
         match self {
-            Job::Copy { from, .. } | Job::Move { from, .. } => from.len(),
+            Job::Copy { from, .. } | Job::Move { from, .. } | Job::Pack { from, .. } => from.len(),
             Job::Trash(paths) | Job::Delete(paths) => paths.len(),
             Job::Rename { .. } | Job::NewFolder { .. } => 1,
         }
@@ -117,7 +125,7 @@ impl Progress {
         self.now.lock().map(|n| n.clone()).unwrap_or_default()
     }
 
-    fn set_now(&self, path: &Path) {
+    pub(crate) fn set_now(&self, path: &Path) {
         if let Ok(mut now) = self.now.lock() {
             *now = name_of(path);
         }
@@ -135,7 +143,7 @@ impl Progress {
             .unwrap_or(0.0)
     }
 
-    fn stopped(&self) -> bool {
+    pub(crate) fn stopped(&self) -> bool {
         self.stop.load(Relaxed)
     }
 }
@@ -167,6 +175,7 @@ impl Outcome {
                 let (verb, to) = match job {
                     Job::Copy { to, .. } => ("Copied", format!(" to {}", name_of(to))),
                     Job::Move { to, .. } => ("Moved", format!(" to {}", name_of(to))),
+                    Job::Pack { to, .. } => ("Packed", format!(" into {}", name_of(to))),
                     Job::Trash(_) => ("Moved", " to the trash".to_owned()),
                     _ => ("Deleted", String::new()),
                 };
@@ -212,7 +221,7 @@ pub fn clashes(from: &[PathBuf], to: &Path) -> Vec<String> {
     from.iter()
         .filter(|path| path.parent() != Some(to))
         .filter_map(|path| path.file_name())
-        .filter(|name| fs::symlink_metadata(to.join(name)).is_ok())
+        .filter(|name| archive::exists(&to.join(name)))
         .map(|name| name.to_string_lossy().into_owned())
         .collect()
 }
@@ -234,7 +243,11 @@ pub fn check_name(name: &str) -> Result<(), String> {
 /// A name like `name` that is not in `dir` yet: `notes (2).txt`, then
 /// `notes (3).txt`. The number goes before the ending of a file's name.
 pub fn free_name(dir: &Path, name: &str) -> String {
-    let taken = |n: &str| fs::symlink_metadata(dir.join(n)).is_ok();
+    free_name_by(name, |n| fs::symlink_metadata(dir.join(n)).is_ok())
+}
+
+/// As [`free_name`], where `taken` says whether a name is in use.
+pub(crate) fn free_name_by(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
         return name.to_owned();
     }
@@ -251,15 +264,27 @@ pub fn free_name(dir: &Path, name: &str) -> String {
 
 /// Carries out `job`. Meant for a thread of its own.
 pub fn run(job: &Job, progress: &Progress) -> Outcome {
-    let mut out = Outcome::default();
     progress.items_total.store(job.count() as u64, Relaxed);
+    // A path may lead into an archive: then the job is done there.
+    if let Some(out) = archive::run(job, progress) {
+        return out;
+    }
+    let mut out = Outcome::default();
+    run_into(job, progress, &mut out);
+    out
+}
+
+/// Carries out a job that is all on the disk, adding to `out`.
+pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
     match job {
-        Job::Copy { from, to, clash } => transfer(from, to, *clash, false, progress, &mut out),
-        Job::Move { from, to, clash } => transfer(from, to, *clash, true, progress, &mut out),
-        Job::Trash(paths) => each(paths, progress, &mut out, "move to the trash", |path| {
+        Job::Copy { from, to, clash } => transfer(from, to, *clash, false, progress, out),
+        Job::Move { from, to, clash } => transfer(from, to, *clash, true, progress, out),
+        // Always done among the archives: see `archive::run`.
+        Job::Pack { .. } => {}
+        Job::Trash(paths) => each(paths, progress, out, "move to the trash", |path| {
             trash::delete(path).map_err(|e| e.to_string())
         }),
-        Job::Delete(paths) => each(paths, progress, &mut out, "delete", |path| {
+        Job::Delete(paths) => each(paths, progress, out, "delete", |path| {
             remove(path).map_err(|e| e.to_string())
         }),
         Job::Rename { path, name } => match rename(path, name) {
@@ -277,7 +302,6 @@ pub fn run(job: &Job, progress: &Progress) -> Outcome {
             Err(e) => out.errors.push(e),
         },
     }
-    out
 }
 
 /// Does `one` to each of `paths` until asked to stop.
@@ -306,7 +330,7 @@ fn each(
 
 /// Takes away a file, a link, or a folder with all that is in it. A link
 /// to a folder is taken away as the link it is.
-fn remove(path: &Path) -> io::Result<()> {
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path)?.is_dir() {
         true => fs::remove_dir_all(path),
         false => fs::remove_file(path),
@@ -373,7 +397,7 @@ fn bytes_under(path: &Path, progress: &Progress) -> u64 {
 }
 
 /// Copies or moves each of `from` into the folder `to`.
-fn transfer(
+pub(crate) fn transfer(
     from: &[PathBuf],
     to: &Path,
     clash: Clash,
@@ -384,7 +408,7 @@ fn transfer(
     let verb = if moving { "move" } else { "copy" };
     if !moving {
         let total = from.iter().map(|p| bytes_under(p, progress)).sum();
-        progress.bytes_total.store(total, Relaxed);
+        progress.bytes_total.fetch_add(total, Relaxed);
     }
     for source in from {
         if progress.stopped() {
