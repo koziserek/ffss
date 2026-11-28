@@ -10,6 +10,13 @@ use egui_kittest::kittest::Queryable;
 use ffss_app::FfssApp;
 use ffss_app::state::Action;
 
+/// The Ctrl key itself. On a Mac it is not the key of the app's commands
+/// (that is Cmd), and the vim keys and the shell of a terminal want it.
+const CTRL: Modifiers = match cfg!(target_os = "macos") {
+    true => Modifiers::CTRL,
+    false => Modifiers::COMMAND,
+};
+
 /// A folder with two folders and two files in it.
 fn sample() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -772,12 +779,12 @@ fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
     wait_for(&mut h, "budget.csv");
     h.state_mut().run(Action::ToggleVim);
     type_keys(&mut h, "gg");
-    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    h.key_press_modifiers(CTRL, Key::D);
     h.run_steps(3);
     assert!(h.state().state.bookmarks.is_empty());
     // Half a page is more than the four entries: the last one.
     assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::U);
+    h.key_press_modifiers(CTRL, Key::U);
     h.run_steps(3);
     assert_eq!(h.state().state.targets, [at.join("letters")]);
     h.state_mut().run(Action::ToggleVim);
@@ -1121,7 +1128,7 @@ fn keys_are_the_shell_s_while_a_terminal_has_them_but_for_ctrl_and_shift() {
     h.run_steps(3);
     h.key_press(Key::Delete);
     h.run_steps(3);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    h.key_press_modifiers(CTRL, Key::L);
     h.run_steps(3);
     type_keys(&mut h, "a");
     h.key_press(Key::ArrowLeft);
