@@ -146,6 +146,9 @@ pub enum Action {
     ClearTasks,
     /// Turn the vim keys of the Files pane on, or off again.
     ToggleVim,
+    /// Swap what two fingers moved sideways do in a Files pane with and
+    /// without Ctrl held.
+    ToggleSwipe,
     /// Open a Terminal pane whose shell starts in the folder of the
     /// Files pane.
     TerminalHere,
@@ -764,6 +767,10 @@ pub struct AppState {
     /// Whether letters are vim keys in a Files pane: see `vim`. Off
     /// until the user asks for them.
     pub vim: bool,
+    /// What two fingers moved sideways do in a Files pane. Off, they go
+    /// up and down the folders, and with Ctrl held (⌘ on a Mac) back and
+    /// forward. On, it is the other way round.
+    pub swipe_history: bool,
     pub pending: Vec<Action>,
     /// What the status line says, and whether it is an error.
     pub status: Option<(String, bool)>,
@@ -872,6 +879,7 @@ impl Default for AppState {
             shell: Shell::default(),
             keymap: Keymap::default(),
             vim: false,
+            swipe_history: false,
             pending: Vec::new(),
             status: None,
             messages: Messages::default(),
