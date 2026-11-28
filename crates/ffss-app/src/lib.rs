@@ -37,6 +37,7 @@ use ffss_core::places;
 use ffss_ui::desk::{self, Desk, Workspace};
 use ffss_ui::fonts::{self, FontChoice, MENU_SIZES};
 use ffss_ui::keymap::{self, Command as _, Keymap};
+use ffss_ui::numbered::{self, Numbered};
 use ffss_ui::palette::{Entry, Palette, Words};
 use ffss_ui::pane::{self, Modules};
 use ffss_ui::shell::Ask;
@@ -171,6 +172,10 @@ struct Saved {
     /// Whether letters are vim keys in a Files pane.
     #[serde(default)]
     vim: bool,
+    /// Whether typing in the list of bookmarks goes at once to the one
+    /// it leaves.
+    #[serde(default)]
+    go_when_alone: bool,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
@@ -196,6 +201,9 @@ pub struct FfssApp {
     pub new_pane: Palette,
     /// The list of the folders shown lately.
     pub recent: Palette,
+    /// The list of the bookmarks and of the other Files panes, to go to
+    /// one by its number.
+    pub bookmark_list: Numbered,
     /// The list of the Files panes a Parent, Preview or Places pane can
     /// go by.
     pub link: Palette,
@@ -244,6 +252,7 @@ impl FfssApp {
             pane_search: Palette::default(),
             new_pane: Palette::default(),
             recent: Palette::default(),
+            bookmark_list: Numbered::default(),
             link: Palette::default(),
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
@@ -277,6 +286,7 @@ impl FfssApp {
             state.bookmarks = s.bookmarks;
             state.recent = s.recent;
             state.vim = s.vim;
+            state.go_when_alone = s.go_when_alone;
             state.programs = s.programs;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
@@ -454,6 +464,51 @@ impl FfssApp {
         entries
     }
 
+    /// What the list of bookmarks offers: line 0, which unfolds into the
+    /// other Files panes on screen, to show the folder one of them shows;
+    /// and the bookmarks. Each goes there in the Files pane last used.
+    fn bookmark_lines(&self) -> (numbered::Fold<Action>, Vec<numbered::Line<Action>>) {
+        let go = |to: &std::path::Path| Action::Go {
+            tile: None,
+            to: to.to_owned(),
+        };
+        let sources = &self.state.sources;
+        let used = self.state.active_files;
+        let panes = (sources.labels().into_iter())
+            .filter(|(tile, _)| Some(*tile) != used)
+            .filter_map(|(tile, name)| {
+                let dir = &sources.get(tile)?.dir;
+                let path = dir.display().to_string();
+                Some(numbered::Line {
+                    // A pane the user named is found by that name too.
+                    find: format!("{name} {path}"),
+                    label: name,
+                    aside: path,
+                    action: go(dir),
+                })
+            })
+            .collect();
+        let fold = numbered::Fold {
+            label: "Go to the same folder as in pane:".into(),
+            hint: "Number or name of a Files pane…",
+            none: "no other Files pane is open",
+            lines: panes,
+        };
+        let bookmarks = (self.state.bookmarks.iter())
+            .map(|dir| {
+                let path = dir.display().to_string();
+                numbered::Line {
+                    label: panes::folder_name(dir),
+                    // By the whole path: h, v and e find /home/verso.
+                    find: path.clone(),
+                    aside: path,
+                    action: go(dir),
+                }
+            })
+            .collect();
+        (fold, bookmarks)
+    }
+
     /// Tells the panes which Files panes are on screen, and keeps the
     /// locks to them right. Call once a frame, after what was asked for
     /// is carried out.
@@ -584,6 +639,7 @@ impl FfssApp {
                 self.new_pane.open = false;
                 self.recent.open = false;
                 self.link.open = false;
+                self.bookmark_list.open = false;
                 self.palette.toggle();
             }
             Action::SearchPanes => {
@@ -591,6 +647,7 @@ impl FfssApp {
                 self.new_pane.open = false;
                 self.recent.open = false;
                 self.link.open = false;
+                self.bookmark_list.open = false;
                 self.pane_search.toggle();
             }
             Action::NewPane => {
@@ -598,6 +655,7 @@ impl FfssApp {
                 self.pane_search.open = false;
                 self.recent.open = false;
                 self.link.open = false;
+                self.bookmark_list.open = false;
                 self.new_pane.toggle();
             }
             Action::OpenRecent => {
@@ -605,7 +663,23 @@ impl FfssApp {
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.link.open = false;
+                self.bookmark_list.open = false;
                 self.recent.toggle();
+            }
+            Action::OpenBookmarks => {
+                self.palette.open = false;
+                self.pane_search.open = false;
+                self.new_pane.open = false;
+                self.recent.open = false;
+                self.link.open = false;
+                self.bookmark_list.toggle();
+            }
+            Action::ToggleGoWhenAlone => {
+                self.state.go_when_alone = !self.state.go_when_alone;
+                self.state.info(match self.state.go_when_alone {
+                    true => "The list of bookmarks goes at once when typing leaves one",
+                    false => "The list of bookmarks waits for Enter when typing leaves one",
+                });
             }
             Action::ChooseLink => {
                 if self.link_panes().is_empty() {
@@ -615,6 +689,7 @@ impl FfssApp {
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.bookmark_list.open = false;
                 self.link.toggle();
             }
             Action::Link { tile, to } => self.set_link(tile, to),
@@ -1041,6 +1116,7 @@ impl FfssApp {
                 ui.separator();
                 menu_item(ui, s, Cmd::GoTo, "Go to a folder…");
                 menu_item(ui, s, Cmd::Recent, "Recent folders…");
+                menu_item(ui, s, Cmd::Bookmarks, "Bookmarks and other panes…");
                 let marked = (s.active_dir.as_ref()).is_some_and(|d| s.bookmarks.contains(d));
                 let label = match marked {
                     true => "Take out of the bookmarks",
@@ -1235,6 +1311,7 @@ impl FfssApp {
             || self.pane_search.open
             || self.new_pane.open
             || self.recent.open
+            || self.bookmark_list.open
             || self.link.open
             || self.shortcuts_window.open
             || self.themes_window.open
@@ -1388,6 +1465,7 @@ impl eframe::App for FfssApp {
             || self.pane_search.open
             || self.new_pane.open
             || self.recent.open
+            || self.bookmark_list.open
             || self.link.open
             || self.shortcuts_window.open
             || self.themes_window.open
@@ -1489,6 +1567,23 @@ impl eframe::App for FfssApp {
                 self.state.request(a);
             }
         }
+        if self.bookmark_list.open {
+            let (fold, lines) = self.bookmark_lines();
+            let words = numbered::Words {
+                name: "Bookmarks to go to",
+                hint: "Number or name of a bookmark…",
+                none: "No bookmark matches",
+                empty: "No folder is a bookmark yet: the star of a Files pane makes one",
+                alone: "Go at once when typing leaves one",
+                back: "Backspace: the bookmarks",
+            };
+            let mut alone = self.state.go_when_alone;
+            let picked = (self.bookmark_list).show(&ctx, &words, fold, lines, &mut alone);
+            self.state.go_when_alone = alone;
+            if let Some(a) = picked {
+                self.state.request(a);
+            }
+        }
         dialogs::show(&ctx, &mut self.state);
         self.shortcuts_window.show(&ctx, &mut self.state.keymap);
         if self.themes_window.show(&ctx, &mut self.themes) {
@@ -1544,6 +1639,7 @@ impl eframe::App for FfssApp {
             bookmarks: self.state.bookmarks.clone(),
             recent: self.state.recent.clone(),
             vim: self.state.vim,
+            go_when_alone: self.state.go_when_alone,
             programs: self.state.programs.clone(),
             focus: self.state.shell.only_panes,
         };

@@ -131,6 +131,12 @@ pub enum Action {
     ToggleBookmark,
     /// The same for this folder.
     ToggleBookmarkAt(PathBuf),
+    /// Open the list of the bookmarks and of the other Files panes, to
+    /// go to one by its number or its name.
+    OpenBookmarks,
+    /// Let typing in that list go at once to the one bookmark it leaves,
+    /// or make it wait for Enter again.
+    ToggleGoWhenAlone,
     /// Open the list of the folders shown lately.
     OpenRecent,
     /// Ask for the path of a folder to show.
@@ -764,6 +770,9 @@ pub struct AppState {
     /// Whether letters are vim keys in a Files pane: see `vim`. Off
     /// until the user asks for them.
     pub vim: bool,
+    /// Whether typing in the list of bookmarks goes at once to the one
+    /// it leaves. Off until the user asks for it: Enter is waited for.
+    pub go_when_alone: bool,
     pub pending: Vec<Action>,
     /// What the status line says, and whether it is an error.
     pub status: Option<(String, bool)>,
@@ -872,6 +881,7 @@ impl Default for AppState {
             shell: Shell::default(),
             keymap: Keymap::default(),
             vim: false,
+            go_when_alone: false,
             pending: Vec::new(),
             status: None,
             messages: Messages::default(),
