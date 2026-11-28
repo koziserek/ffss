@@ -63,7 +63,7 @@ used" and "Pane: choose the Files pane it follows or is locked to…".
 | F5 | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
 | F3 | Search the commands and places |
-| Ctrl+Shift+F | Search the names of all your files |
+| Ctrl+F | Search the names of all your files |
 | Ctrl+S | Go to a workspace or a pane |
 | Ctrl+, | Change the shortcuts |
 
@@ -275,7 +275,7 @@ date of each. What is on another disk that is mounted under your home
 folder, such as a network share, is left out. Three things come from
 that, each without reading the disk for the answer:
 
-- **Search** (Ctrl+Shift+F, or View > Search names): type a part of a
+- **Search** (Ctrl+F, or View > Search names): type a part of a
   name, and every file and folder whose name contains it is listed as
   you type, whatever the case. Of several words, each has to be in the
   name. A click shows the file in its folder.

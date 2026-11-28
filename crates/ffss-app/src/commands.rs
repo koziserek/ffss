@@ -289,7 +289,7 @@ impl Command for Cmd {
             Cmd::GoUp => vec![ks(alt, Key::ArrowUp)],
             Cmd::GoHome => vec![ks(alt, Key::Home)],
             Cmd::GoTo => vec![ks(cmd, Key::L)],
-            Cmd::SearchNames => vec![ks(cmd | Modifiers::SHIFT, Key::F)],
+            Cmd::SearchNames => vec![ks(cmd, Key::F)],
             Cmd::Recent => vec![ks(cmd, Key::E)],
             Cmd::Bookmark => vec![ks(cmd, Key::D)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
