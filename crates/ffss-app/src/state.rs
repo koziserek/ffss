@@ -270,6 +270,8 @@ enum Arrived {
     Preview(PathBuf, Result<Preview, String>),
     /// Something changed in or at this path, says the system.
     Changed(PathBuf),
+    /// The entry of this name changed in this folder, came or went.
+    ChangedIn(PathBuf, std::ffi::OsString),
     /// A task ended.
     Done(u64, Outcome),
     /// A file was handed to its program: one that was unpacked out of
@@ -301,9 +303,9 @@ pub struct Folders {
     reading: HashSet<PathBuf>,
     /// The folders a pane asked for since the frame began.
     shown: HashSet<PathBuf>,
-    /// The folders that changed while they were being read, and so are
-    /// read once more.
-    again: HashSet<PathBuf>,
+    /// The folders that changed and were not read since, and what of
+    /// them: one that changes while it is being read is read once more.
+    changed: HashMap<PathBuf, Change>,
     /// When each folder was last read, so that one that keeps changing
     /// is not read without a pause.
     last_read: HashMap<PathBuf, Instant>,
@@ -325,6 +327,18 @@ pub struct Folders {
     unwatched: Option<String>,
     tx: Sender<Arrived>,
 }
+
+/// What changed in a folder since it was read.
+enum Change {
+    /// The entries of these names: only they are asked again.
+    Names(HashSet<std::ffi::OsString>),
+    /// Anything: the folder is read again.
+    Whole,
+}
+
+/// More names than this that changed in a folder at once, and the folder
+/// is read again as a whole.
+const PATCHED_AT_MOST: usize = 256;
 
 /// What the thread that watches folders is asked to do.
 enum Watch {
@@ -390,11 +404,19 @@ impl Folders {
                 if event.kind.is_access() {
                     return;
                 }
+                // The system lost track of what changed: read it all.
+                let lost = event.need_rescan();
                 for path in event.paths {
                     // The folder it is in lists it; and it may be a
                     // folder on screen itself.
-                    if let Some(dir) = path.parent() {
-                        let _ = tx.send(Arrived::Changed(dir.to_owned()));
+                    match (path.parent(), path.file_name()) {
+                        (Some(dir), Some(name)) if !lost => {
+                            let _ = tx.send(Arrived::ChangedIn(dir.to_owned(), name.to_owned()));
+                        }
+                        (Some(dir), _) => {
+                            let _ = tx.send(Arrived::Changed(dir.to_owned()));
+                        }
+                        _ => {}
                     }
                     let _ = tx.send(Arrived::Changed(path));
                 }
@@ -450,7 +472,28 @@ impl Folders {
             // Asked for, so without the pause of a folder that keeps
             // changing.
             self.last_read.remove(&dir);
+            self.changed.insert(dir.clone(), Change::Whole);
             self.start(&dir, wake);
+        }
+    }
+
+    /// Notes that `dir` changed: the entry `name`, or anything when no
+    /// name is given. It is read again, now or when its reading ends.
+    fn note(&mut self, dir: &Path, name: Option<std::ffi::OsString>, wake: &Wake) {
+        if !self.read.contains_key(dir) {
+            return;
+        }
+        let change =
+            (self.changed.entry(dir.to_owned())).or_insert_with(|| Change::Names(HashSet::new()));
+        match (&mut *change, name) {
+            (Change::Names(names), Some(name)) if names.len() < PATCHED_AT_MOST => {
+                names.insert(name);
+            }
+            _ => *change = Change::Whole,
+        }
+        // What is being read may be from before the change.
+        if !self.is_reading(dir) {
+            self.start(dir, wake);
         }
     }
 
@@ -458,6 +501,16 @@ impl Folders {
         if !self.reading.insert(dir.to_owned()) {
             return;
         }
+        // When only some names changed in a folder that was read to its
+        // end, only they are asked again.
+        let patch = match (self.changed.remove(dir), self.read.get(dir)) {
+            (Some(Change::Names(names)), Some(Folder::Ready(shown)))
+                if shown.complete && shown.archive.is_none() =>
+            {
+                Some((shown.clone(), names))
+            }
+            _ => None,
+        };
         let (tx, wake, dir) = (self.tx.clone(), wake.clone(), dir.to_owned());
         // A folder that was read a moment ago waits a little: one that
         // is being copied into changes many times a second.
@@ -469,10 +522,16 @@ impl Folders {
             std::thread::sleep(wait);
             // The names show as soon as they are there, and the details
             // as they come in.
-            let listing = list::read_in_steps(&dir, |step| {
-                let _ = tx.send(Arrived::Step(dir.clone(), step.clone()));
-                wake.call();
-            });
+            let listing = match patch {
+                Some((shown, names)) => Ok(list::patch(
+                    &shown,
+                    names.iter().map(|name| name.as_os_str()),
+                )),
+                None => list::read_in_steps(&dir, |step| {
+                    let _ = tx.send(Arrived::Step(dir.clone(), step.clone()));
+                    wake.call();
+                }),
+            };
             diagnostics::count_read();
             // The window may be gone by now: then nobody waits for it.
             let _ = tx.send(Arrived::Folder(dir, listing));
@@ -491,7 +550,7 @@ impl Folders {
         for dir in gone {
             self.read.remove(&dir);
             self.last_read.remove(&dir);
-            self.again.remove(&dir);
+            self.changed.remove(&dir);
             self.unwatch(&dir);
             // The folder its archive is in was watched for it.
             let archive = self.within.remove(&dir);
@@ -647,7 +706,7 @@ impl Default for AppState {
                 read: HashMap::new(),
                 reading: HashSet::new(),
                 shown: HashSet::new(),
-                again: HashSet::new(),
+                changed: HashMap::new(),
                 last_read: HashMap::new(),
                 within: HashMap::new(),
                 watched: HashMap::new(),
@@ -760,20 +819,16 @@ impl AppState {
                         .collect();
                     changed.push(path.clone());
                     for dir in changed {
-                        if !self.folders.read.contains_key(&dir) {
-                            continue;
-                        }
-                        match self.folders.is_reading(&dir) {
-                            // What is being read may be from before the change.
-                            true => drop(self.folders.again.insert(dir)),
-                            false => self.folders.start(&dir, &self.wake),
-                        }
+                        self.folders.note(&dir, None, &self.wake);
                     }
                     self.note_unpacked(&path);
                     // The file that is previewed may read differently now.
                     if self.preview.as_ref().is_some_and(|(of, _)| *of == path) {
                         self.preview = None;
                     }
+                }
+                Arrived::ChangedIn(dir, name) => {
+                    self.folders.note(&dir, Some(name), &self.wake);
                 }
                 // A step of a folder being read is shown while nothing
                 // better is: the folder read before stays until the new
@@ -792,9 +847,6 @@ impl AppState {
                 Arrived::Folder(dir, listing) => {
                     self.folders.reading.remove(&dir);
                     self.folders.last_read.insert(dir.clone(), Instant::now());
-                    if self.folders.again.remove(&dir) && self.folders.read.contains_key(&dir) {
-                        self.folders.start(&dir, &self.wake);
-                    }
                     // The file an archive is in is replaced by a new one
                     // when the archive changes, so the folder it is in
                     // is what is watched.
@@ -814,6 +866,13 @@ impl AppState {
                             Ok(listing) => Folder::Ready(Arc::new(listing)),
                             Err(e) => Folder::Failed(e),
                         };
+                    }
+                    // What changed while it was read is asked now, of
+                    // the folder as it was just read.
+                    if self.folders.changed.contains_key(&dir)
+                        && self.folders.read.contains_key(&dir)
+                    {
+                        self.folders.start(&dir, &self.wake);
                     }
                 }
                 Arrived::Done(id, outcome) => self.finished(id, outcome),

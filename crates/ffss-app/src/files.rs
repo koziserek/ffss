@@ -73,7 +73,14 @@ struct Listed {
     listing: Arc<Listing>,
     of: (Sort, bool, String),
     order: Arc<Vec<usize>>,
+    /// The order of a large folder, which is worked out beside the
+    /// window: until it is there, `order` is what can be shown already.
+    coming: Option<Arc<std::sync::OnceLock<Vec<usize>>>>,
 }
+
+/// A folder of more entries than this is ordered beside the window, so
+/// that the window never waits for it.
+const ORDERED_BESIDE: usize = 20_000;
 
 fn listed(ui: &Ui, tile: TileId, listing: &Arc<Listing>, pane: &FilesPane) -> Arc<Vec<usize>> {
     let id = egui::Id::unique(("files-listed", tile));
@@ -92,17 +99,55 @@ fn ordered(
     listing: &Arc<Listing>,
     of: (Sort, bool, String),
 ) -> Arc<Vec<usize>> {
-    if let Some(kept) = ui.data(|d| d.get_temp::<Listed>(id))
+    let kept = ui.data(|d| d.get_temp::<Listed>(id));
+    if let Some(mut kept) = kept.clone()
         && Arc::ptr_eq(&kept.listing, listing)
         && kept.of == of
     {
+        // The order that was being worked out may be there by now.
+        if let Some(order) = kept.coming.as_ref().and_then(|coming| coming.get()) {
+            kept.order = Arc::new(order.clone());
+            kept.coming = None;
+            ui.data_mut(|d| d.insert_temp(id, kept.clone()));
+        }
         return kept.order;
     }
-    let order = Arc::new(list::order(&listing.entries, of.0, of.1, &of.2));
+    let (order, coming) = if listing.entries.len() < ORDERED_BESIDE {
+        let order = list::order(&listing.entries, of.0, of.1, &of.2);
+        (Arc::new(order), None)
+    } else {
+        // Until the order is there: the order of the same folder a
+        // moment ago, when only more of its details are known now, which
+        // keeps the rows where they are while a folder is being read;
+        // else the entries as they were read.
+        let before = kept.filter(|kept| {
+            kept.of == of
+                && kept.listing.dir == listing.dir
+                && kept.listing.entries.len() == listing.entries.len()
+                && !kept.listing.complete
+        });
+        let meanwhile = match before {
+            Some(before) => before.order,
+            None => Arc::new(list::unordered(&listing.entries, of.1, &of.2)),
+        };
+        let coming = Arc::new(std::sync::OnceLock::new());
+        let (listing, of, found, ctx) = (
+            listing.clone(),
+            of.clone(),
+            coming.clone(),
+            ui.ctx().clone(),
+        );
+        std::thread::spawn(move || {
+            let _ = found.set(list::order(&listing.entries, of.0, of.1, &of.2));
+            ctx.request_repaint();
+        });
+        (meanwhile, Some(coming))
+    };
     let kept = Listed {
         listing: listing.clone(),
         of,
         order: order.clone(),
+        coming,
     };
     ui.data_mut(|d| d.insert_temp(id, kept));
     order
