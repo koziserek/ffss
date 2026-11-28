@@ -35,7 +35,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Letters | Jump to the first name that starts with them |
 | Ctrl+L | Go to a folder by typing its path |
 | Ctrl+E | Go to a folder shown lately |
-| Ctrl+D | Bookmark this folder, or take the bookmark away |
+| Ctrl+D | Add this folder to the bookmarks, or take it out |
 | Space | Select what is under the cursor, and go to the next |
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
@@ -70,6 +70,14 @@ be pasted in any other, also in another workspace or window.
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.
 
+## Bookmarks
+
+Folders you go to often can be kept as bookmarks, listed at the top of
+Places. The star in the header of a Files pane adds the folder it shows
+and is lit while that folder is a bookmark; a click on a lit star takes
+it out again. So does Ctrl+D. The right-click menu of a folder in the
+list, and of any entry in Places, has the same.
+
 ## Dragging
 
 Rows can be dragged with the mouse: onto a folder, into another Files
@@ -78,14 +86,26 @@ them; with Ctrl held it copies them. The selection goes along when the
 row that is dragged is part of it. A label at the pointer says what a
 drop would do.
 
-Files dragged from another program and dropped on a Files pane are
-copied into its folder. This works on X11, macOS and Windows. On Wayland
-the window library ffss is built on (winit) does not pass drops on yet;
-starting ffss with `WAYLAND_DISPLAY` unset runs it through XWayland,
-where they arrive.
+Files dragged from another program and dropped on ffss are copied: onto
+a folder, a place or a part of the path into that one, anywhere else in
+a Files pane into its folder.
 
-Dragging files out of ffss into another program is not there yet: the
-same library cannot start such a drag on any system.
+On Wayland, rows can also be dragged out of ffss: once the pointer
+leaves the window, the compositor carries them to whatever program they
+are dropped on. A file manager gets the files, an editor or a terminal
+their paths as text. The program that receives them decides between a
+copy and a move. Dragged out and back into ffss, they are moved.
+
+The window library ffss is built on (winit) does neither of the two on
+Wayland, so ffss speaks that part of Wayland itself, in
+`ffss-ui/src/wl_dnd.rs`. What is not there yet:
+
+- On X11, macOS and Windows files can be dropped on ffss but not dragged
+  out of it.
+- On Wayland only the main window takes part. A window that a pane was
+  moved out into neither takes drops from other programs nor starts a
+  drag to them.
+- Ctrl is not looked at once the compositor carries the files.
 
 ## Folders stay up to date
 

@@ -40,3 +40,4 @@ pub mod themes;
 pub mod ui_zoom;
 pub mod widgets;
 pub mod windows;
+pub mod wl_dnd;

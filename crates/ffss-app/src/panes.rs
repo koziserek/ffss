@@ -507,9 +507,10 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
     let here = state.active_dir.clone();
     let mut go = None;
     let mut new_pane = None;
-    let mut forget = None;
+    let mut toggle = None;
     let mut dropped = Vec::new();
     let mut drop_hint = None;
+    let air = state.air.clone();
     // The bookmarks are listed as places are: by the name of the folder.
     let bookmarks: Vec<places::Place> = (state.bookmarks.iter())
         .map(|dir| places::Place {
@@ -540,7 +541,12 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
                     if r.clicked() {
                         go = Some(place.path.clone());
                     }
-                    dropped.extend(crate::state::drop_on(&r, &place.path, &mut drop_hint));
+                    dropped.extend(crate::state::drop_on(
+                        &r,
+                        &place.path,
+                        air.as_ref(),
+                        &mut drop_hint,
+                    ));
                     if r.middle_clicked() {
                         new_pane = Some(place.path.clone());
                     }
@@ -551,8 +557,13 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
                         if ui.button("Copy path").clicked() {
                             ui.ctx().copy_text(place.path.display().to_string());
                         }
-                        if heading == "Bookmarks" && ui.button("Take the bookmark away").clicked() {
-                            forget = Some(place.path.clone());
+                        ui.separator();
+                        let label = match heading == "Bookmarks" {
+                            true => "Take out of the bookmarks",
+                            false => "Add to the bookmarks",
+                        };
+                        if ui.button(label).clicked() {
+                            toggle = Some(place.path.clone());
                         }
                     });
                 }
@@ -565,8 +576,8 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
     if let Some(to) = new_pane {
         state.request(Action::GoInNewPane(to));
     }
-    if let Some(dir) = forget {
-        state.request(Action::RemoveBookmark(dir));
+    if let Some(dir) = toggle {
+        state.request(Action::ToggleBookmarkAt(dir));
     }
     state.pending.extend(dropped);
     if drop_hint.is_some() {

@@ -308,12 +308,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let mut clicked = None;
     let mut drag_from = None;
     let mut drop_hint = None;
+    let air = state.air.clone();
     let mut menu_on = None;
     let held = ui.input(|i| i.modifiers);
     let marked = ui.visuals().warn_fg_color;
     let keys = &state.keymap;
     let key_of = |cmd: Cmd| keys.text(cmd);
     let has_clip = state.clip.is_some();
+    let bookmarks = &state.bookmarks;
     let mut sort = pane.sort;
     let mut asked: Vec<Action> = Vec::new();
     let row = row_height(ui);
@@ -397,7 +399,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     drag_from = Some(i);
                 }
                 if entry.is_folder() {
-                    asked.extend(drop_on(&r, &path, &mut drop_hint));
+                    asked.extend(drop_on(&r, &path, air.as_ref(), &mut drop_hint));
                 }
                 if r.middle_clicked() && entry.is_folder() {
                     asked.push(Action::GoInNewPane(path.clone()));
@@ -412,6 +414,15 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     }
                     if entry.is_folder() && ui.button("Open in a new pane").clicked() {
                         asked.push(Action::GoInNewPane(path.clone()));
+                    }
+                    if entry.is_folder() {
+                        let label = match bookmarks.contains(&path) {
+                            true => "Take out of the bookmarks",
+                            false => "Add to the bookmarks",
+                        };
+                        if ui.button(label).clicked() {
+                            asked.push(Action::ToggleBookmarkAt(path.clone()));
+                        }
                     }
                     ui.separator();
                     let mut item = |ui: &mut Ui, label: &str, cmd: Cmd| {
@@ -458,16 +469,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if over
         && drop_hint.is_none()
         && asked.is_empty()
-        && let Some(dragged) = egui::DragAndDrop::payload::<Dragged>(ui.ctx())
-        && dragged.fits(&pane.dir)
+        && let Some(air) = &air
+        && air.dragged.fits(&pane.dir)
     {
         drop_hint = Some(pane.dir.clone());
-        if ui.input(|i| i.pointer.any_released()) {
+        if air.released {
             egui::DragAndDrop::clear_payload(ui.ctx());
             asked.push(Action::Transfer {
-                from: dragged.paths.clone(),
+                from: air.dragged.paths.clone(),
                 to: pane.dir.clone(),
-                moving: !ui.input(|i| i.modifiers.command),
+                moving: air.moving,
             });
         }
     }
@@ -615,7 +626,7 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
         if r.clicked() && i != last {
             go = Some(crumb.path.clone());
         }
-        if let Some(action) = drop_on(&r, &crumb.path, &mut state.drop_hint) {
+        if let Some(action) = drop_on(&r, &crumb.path, state.air.as_ref(), &mut state.drop_hint) {
             dropped.push(action);
         }
         r.context_menu(|ui| {
@@ -635,6 +646,27 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
     ui.spacing_mut().item_spacing.x = 6.0;
     ui.add_space(4.0);
 
+    // The star is lit while this folder is among the bookmarks.
+    let bookmark = state.bookmarks.contains(&pane.dir);
+    let star = hint(
+        match bookmark {
+            true => "Take this folder out of the bookmarks",
+            false => "Add this folder to the bookmarks, at the top of Places",
+        },
+        Cmd::Bookmark,
+    );
+    let r = ui.selectable_label(bookmark, if bookmark { "★" } else { "☆" });
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Bookmark"));
+    if r.on_hover_text(star).clicked() {
+        state
+            .pending
+            .push(Action::ToggleBookmarkAt(pane.dir.clone()));
+    }
+    let keys = &state.keymap;
+    let hint = |what: &str, cmd: Cmd| match keys.text(cmd) {
+        k if k.is_empty() => what.to_owned(),
+        k => format!("{what} ({k})"),
+    };
     let hidden = hint("List hidden files too", Cmd::ToggleHidden);
     let r = ui.selectable_label(pane.hidden, "👁");
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show hidden files"));

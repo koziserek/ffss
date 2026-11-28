@@ -89,7 +89,8 @@ pub enum Action {
     /// Keep the folder of the Files pane among the bookmarks, or take it
     /// out when it is one.
     ToggleBookmark,
-    RemoveBookmark(PathBuf),
+    /// The same for this folder.
+    ToggleBookmarkAt(PathBuf),
     /// Open the list of the folders shown lately.
     OpenRecent,
     /// Ask for the path of a folder to show.
@@ -121,22 +122,50 @@ impl Dragged {
     }
 }
 
+/// The files in the air in this frame, wherever they were picked up:
+/// in ffss, or in another program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Air {
+    pub dragged: Dragged,
+    /// They were let go in this frame.
+    pub released: bool,
+    /// A drop moves them; otherwise it copies.
+    pub moving: bool,
+}
+
+/// Files that another program holds over the window. On Wayland the
+/// same goes for files of ffss that were dragged out and came back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outside {
+    pub paths: Vec<PathBuf>,
+    /// A drop moves them; otherwise it copies.
+    pub moving: bool,
+    /// They were dropped in this frame.
+    pub dropped: bool,
+}
+
 /// Makes what `r` drew a place to drop dragged files: the folder `to`.
 /// While files hover over it, it is framed and named in `hint`. Returns
-/// what a drop there asks for: a move, or a copy with Ctrl held.
-pub fn drop_on(r: &egui::Response, to: &Path, hint: &mut Option<PathBuf>) -> Option<Action> {
-    if (r.dnd_hover_payload::<Dragged>()).is_some_and(|d| d.fits(to)) {
-        *hint = Some(to.to_owned());
+/// what a drop there asks for.
+pub fn drop_on(
+    r: &egui::Response,
+    to: &Path,
+    air: Option<&Air>,
+    hint: &mut Option<PathBuf>,
+) -> Option<Action> {
+    let air = air.filter(|a| a.dragged.fits(to) && r.contains_pointer())?;
+    *hint = Some(to.to_owned());
+    if !air.released {
         let stroke = r.ctx.global_style().visuals.selection.stroke;
         // Only the part that shows: a row is wider than its pane.
         let shown = r.interact_rect;
         (r.ctx.layer_painter(r.layer_id)).rect_stroke(shown, 2.0, stroke, egui::StrokeKind::Inside);
+        return None;
     }
-    let dragged = r.dnd_release_payload::<Dragged>()?;
-    dragged.fits(to).then(|| Action::Transfer {
-        from: dragged.paths.clone(),
+    Some(Action::Transfer {
+        from: air.dragged.paths.clone(),
         to: to.to_owned(),
-        moving: !r.ctx.input(|i| i.modifiers.command),
+        moving: air.moving,
     })
 }
 
@@ -410,6 +439,10 @@ pub struct AppState {
     /// The folder of the Files pane the pointer is over in this frame:
     /// where files dropped from another program go.
     pub drop_dir: Option<PathBuf>,
+    /// The files in the air in this frame: see [`AppState::lift`].
+    pub air: Option<Air>,
+    /// Files another program holds over the window.
+    pub outside: Option<Outside>,
     /// A question that is open, about a name or about deleting.
     pub dialog: Option<Dialog>,
     /// Something a task made: the cursor of the Files pane that shows its
@@ -458,6 +491,8 @@ impl Default for AppState {
             next_task: 1,
             drop_hint: None,
             drop_dir: None,
+            air: None,
+            outside: None,
             dialog: None,
             arrived: None,
             modal: false,
@@ -485,6 +520,26 @@ impl AppState {
     pub fn say(&mut self, msg: String, error: bool) {
         self.messages.add(&msg, error);
         self.status = Some((msg, error));
+    }
+
+    /// Works out what is in the air in this frame of this window. Call
+    /// before its panes are drawn.
+    pub fn lift(&mut self, ctx: &egui::Context) {
+        self.air = match &self.outside {
+            Some(outside) => Some(Air {
+                dragged: Dragged {
+                    paths: outside.paths.clone(),
+                },
+                released: outside.dropped,
+                moving: outside.moving,
+            }),
+            None => egui::DragAndDrop::payload::<Dragged>(ctx).map(|dragged| Air {
+                dragged: (*dragged).clone(),
+                released: ctx.input(|i| i.pointer.any_released()),
+                // A move, or a copy with Ctrl held.
+                moving: !ctx.input(|i| i.modifiers.command),
+            }),
+        };
     }
 
     /// Takes in what the threads that read have ready. Call once a frame,
@@ -608,11 +663,13 @@ impl AppState {
         match self.bookmarks.iter().position(|b| b == dir) {
             Some(at) => {
                 self.bookmarks.remove(at);
-                self.info(format!("{name} is not a bookmark any more"));
+                self.info(format!("{name} is not among the bookmarks any more"));
             }
             None => {
                 self.bookmarks.push(dir.to_owned());
-                self.info(format!("{name} is a bookmark now, listed in Places"));
+                self.info(format!(
+                    "{name} is a bookmark now, listed at the top of Places"
+                ));
             }
         }
     }
