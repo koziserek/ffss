@@ -1259,3 +1259,60 @@ fn a_picture_under_the_cursor_is_previewed() {
     }
     wait_for(&mut h, "1 × 1 pixels");
 }
+
+#[test]
+fn a_part_of_a_name_is_searched_in_every_folder_and_gone_to() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The names under the folder are read beside the window.
+    h.state_mut().state.read_names_of(&at);
+    // A folder now says how large it is with what is in it: the letter.
+    wait_for(&mut h, "11 B");
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    // The keys are in the text box of the pane.
+    type_keys(&mut h, "ANNA to");
+    wait_for(&mut h, "1 found");
+    h.get_by_label_contains("to-anna.txt").click();
+    // It is shown in its folder, with the cursor on it.
+    wait_for(&mut h, "Dear Anna");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("letters").as_path())
+    );
+    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+    assert_eq!(picked, Some(at.join("letters/to-anna.txt")));
+}
+
+#[test]
+fn the_other_names_of_a_file_are_known_from_the_table_of_names() {
+    let dir = sample();
+    let at = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::hard_link(at.join("notes.txt"), at.join("letters/kept.txt")).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "notes.txt");
+    h.state_mut().state.read_names_of(&at);
+    for _ in 0..200 {
+        h.run_steps(2);
+        if !h.state().state.names.tables().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let frame = 1;
+    let search = h
+        .state_mut()
+        .state
+        .other_names(&at.join("notes.txt"), frame);
+    for _ in 0..200 {
+        if search.is_done() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(search.found(), [at.join("letters/kept.txt")]);
+    // No folder was looked through for it.
+    assert_eq!(search.folders.load(std::sync::atomic::Ordering::Relaxed), 0);
+}

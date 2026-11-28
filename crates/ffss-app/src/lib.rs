@@ -498,6 +498,18 @@ impl FfssApp {
                 let is = |p: &Pane| matches!(p, Pane::Tasks).then_some(0);
                 (self.desk).show_pane(&mut self.state.shell, is, || Pane::Tasks);
             }
+            Action::ShowInFiles(path) => {
+                let tile = self.files_pane();
+                // It may have been closed since: then a new one shows.
+                let _ = (self.desk).go_to(&mut self.state.shell, None, Some(tile));
+                self.run(Action::GoToPath(path));
+            }
+            Action::ShowSearch => {
+                let is = |p: &Pane| matches!(p, Pane::Search(_)).then_some(0);
+                let new = || Pane::Search(Default::default());
+                (self.desk).show_pane(&mut self.state.shell, is, new);
+                self.state.search_asked = true;
+            }
             Action::StopTask(id) => self.state.stop_task(id),
             Action::ClearTasks => self.state.clear_tasks(),
             Action::Start(job) => self.state.start(job),
@@ -752,6 +764,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::CloseWorkspace, "Close workspace");
                 menu_item(ui, s, Cmd::ResetLayout, "Reset layout");
                 ui.separator();
+                menu_item(ui, s, Cmd::SearchNames, "Search names…");
                 menu_item(ui, s, Cmd::ShowTasks, "Tasks");
                 menu_item(ui, s, Cmd::ShowMessages, "Messages");
                 let mut on = s.diagnostics.is_on();
@@ -937,6 +950,12 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
         options,
         Box::new(|cc| {
             let mut app = FfssApp::from_creation_context(cc);
+            // The names under the user's own folder are read beside the
+            // window, for the search, the sizes of folders and the other
+            // names of files.
+            if let Some(home) = places::home() {
+                app.state.keep_names(&home);
+            }
             if let Some(folder) = folder {
                 // As the system writes it, so that going up works from a
                 // path like `.`.

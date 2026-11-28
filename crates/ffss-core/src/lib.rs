@@ -2,7 +2,8 @@
 //! order its entries are listed in, the places a machine has, the start
 //! of a file for a preview, and what is done to files: copy, move, trash,
 //! delete, rename, and the other names of a file with hard links. An
-//! archive is a folder to all of them: see [`archive`].
+//! archive is a folder to all of them: see [`archive`]. Every name under
+//! a folder can be kept in memory and searched at once: see [`index`].
 //!
 //! The app only asks for these and shows the result, so that anything it
 //! can do can later be done the same from a command line.

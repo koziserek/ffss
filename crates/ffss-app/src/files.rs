@@ -34,6 +34,7 @@
 //! Linux and macOS they are looked for while the menu is open: see
 //! `ffss_core::hardlinks`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -90,6 +91,33 @@ fn listed(ui: &Ui, tile: TileId, listing: &Arc<Listing>, pane: &FilesPane) -> Ar
         listing,
         (pane.sort, pane.hidden, pane.filter.clone()),
     )
+}
+
+/// How large each folder in `listing` is with all that is under it, as
+/// far as a table of names knows: kept while the listing and the tables
+/// stay the same.
+fn sizes_of_folders(
+    ui: &Ui,
+    tile: TileId,
+    listing: &Arc<Listing>,
+    state: &AppState,
+) -> Arc<HashMap<std::ffi::OsString, u64>> {
+    type Kept = (Arc<Listing>, u64, Arc<HashMap<std::ffi::OsString, u64>>);
+    let id = egui::Id::unique(("files-folder-sizes", tile));
+    let stamp = state.names.stamp();
+    if let Some((of, at, sizes)) = ui.data(|d| d.get_temp::<Kept>(id))
+        && Arc::ptr_eq(&of, listing)
+        && at == stamp
+    {
+        return sizes;
+    }
+    let sizes = match (&listing.archive, state.names.of(&listing.dir)) {
+        (None, Some(table)) => table.folder_sizes(&listing.dir),
+        _ => HashMap::new(),
+    };
+    let sizes = Arc::new(sizes);
+    ui.data_mut(|d| d.insert_temp::<Kept>(id, (listing.clone(), stamp, sizes.clone())));
+    sizes
 }
 
 /// The entries of `listing` in the order `of` says, kept under `id`.
@@ -241,6 +269,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         return;
     };
     let order = listed(ui, tile, &listing, pane);
+    let folder_sizes = sizes_of_folders(ui, tile, &listing, state);
     let entries: Vec<&Entry> = order.iter().map(|i| &listing.entries[*i]).collect();
     let names = |range: std::ops::RangeInclusive<usize>| {
         (entries[range].iter().map(|e| e.name.clone())).collect::<std::collections::BTreeSet<_>>()
@@ -642,9 +671,21 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 });
                 row.col(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let text = entry.size.map(size::human).unwrap_or_default();
+                        // A folder is as large as all that is under
+                        // it, where the table of names knows it.
+                        let under = match entry.is_folder() && !entry.link {
+                            true => folder_sizes.get(&entry.file_name).copied(),
+                            false => None,
+                        };
+                        let text = entry.size.or(under).map(size::human).unwrap_or_default();
                         let text = RichText::new(text).weak().font(list_font.clone());
-                        ui.add(egui::Label::new(text).selectable(false));
+                        let r = ui.add(egui::Label::new(text).selectable(false));
+                        if under.is_some() {
+                            r.on_hover_text(
+                                "With all that is in it, as it was when the names of your \
+                                 files were last read. F5 reads them again",
+                            );
+                        }
                     });
                 });
                 row.col(|ui| {

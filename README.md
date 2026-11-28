@@ -16,13 +16,14 @@ own. Workspaces keep a layout each, and the app comes with three:
 
 | Pane | What it shows |
 | --- | --- |
-| Files | A folder: name, size and when it was changed. Click a heading to order by it. A file with hard links lists its other names in its right-click menu. |
+| Files | A folder: name, size and when it was changed. Click a heading to order by it. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
 | Places | The bookmarks, the home folder, its usual folders, and the disks. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
+| Search | The files and folders whose name contains what you type, in every folder under your home folder. |
 
 ## Keys
 
@@ -53,6 +54,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | F5 | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
 | F3 | Search the commands and places |
+| Ctrl+Shift+F | Search the names of all your files |
 | Ctrl+S | Go to a workspace or a pane |
 | Ctrl+, | Change the shortcuts |
 
@@ -135,6 +137,16 @@ be pasted in any other, also in another workspace or window.
 - A file that is replaced stays as it was until its copy is whole: the
   copy is written beside it under a hidden name and then takes its
   place. A copy that fails or is stopped leaves it alone.
+- A copy takes the fastest way the disk has. On btrfs, XFS and APFS a
+  copy on the same disk shares the blocks of the file and is there at
+  once, whatever its size. The files of a folder are copied several at
+  a time.
+- A copy is not made to reach the disk file by file, which would take
+  longer than the copying. It is where a file could be lost otherwise:
+  a file that replaces another is on the disk before it takes its
+  place, and what is moved to another disk is on that disk before it is
+  taken away where it was. A copy to a USB stick is on the stick when
+  its task says it is done.
 - Copied and cut files go to the clipboard of the system as files, so
   another file manager can paste them. Files copied in another program
   are pasted in ffss as a copy. Where the clipboard holds files and no
@@ -236,12 +248,42 @@ right-click menu has **Other names**, which lists the others. A click on
 one shows it in its folder, with the cursor on it. A name in the trash
 says so.
 
-On Windows the list is there at once. Linux and macOS keep no list of a
-file's names, so ffss looks for them while the menu is open: in the
-file's folder and everything under it first, then the folder above, and
-so on up to the top of the disk the file is on. It stops when it has
-found them all, or when the menu closes. On a large disk the last name
-can take a while.
+The list is there at once: on Windows the system keeps it, and on Linux
+and macOS ffss knows the names of the files under your home folder (see
+below) and with them which names are the same file.
+
+Only for a name that is outside your home folder does ffss look through
+the disk while the menu is open: in the file's folder and everything
+under it first, then the folder above, and so on up to the top of the
+disk the file is on. It stops when it has found them all, or when the
+menu closes.
+
+## The names of all your files
+
+ffss reads the names of everything under your home folder beside the
+window when it starts, and keeps them in memory with the size and the
+date of each. What is on another disk that is mounted under your home
+folder, such as a network share, is left out. Three things come from
+that, each without reading the disk for the answer:
+
+- **Search** (Ctrl+Shift+F, or View > Search names): type a part of a
+  name, and every file and folder whose name contains it is listed as
+  you type, whatever the case. Of several words, each has to be in the
+  name. A click shows the file in its folder.
+- **How large a folder is** with all that is in it, in the size column
+  of the Files pane. A file with several names is counted once.
+- **The other names** of a file with hard links.
+
+The names are read again after ffss copied, moved, renamed or deleted
+something, and when you press F5. What another program changed in a
+folder that is not on screen is seen at the next reading, so a search
+can list a file that is gone by now: ffss says so when you click it.
+
+The names are kept in a file between runs, so that the search works as
+soon as the window is there, before the disk was read again. The file is
+in the folder your system has for caches (`~/.cache/ffss` on Linux,
+`~/Library/Caches/ffss` on macOS, `%LOCALAPPDATA%\ffss` on Windows). It
+holds the names of your files and nothing of what is in them.
 
 ## Folders stay up to date
 

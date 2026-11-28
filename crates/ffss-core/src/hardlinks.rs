@@ -16,6 +16,11 @@
 //! on a large disk the last of them can take minutes: it runs on a thread
 //! of its own, says how far it is through a [`Search`], and can be
 //! stopped.
+//!
+//! That search is the last resort. Where a table of names is kept
+//! ([`crate::index`]), it has the other names already, and
+//! [`find_knowing`] only asks each of them whether it is still one: the
+//! disk is looked through for the names the table does not have.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -87,8 +92,11 @@ impl Search {
         self.stop.load(Relaxed)
     }
 
+    /// Adds a name, unless it was found already.
     fn add(&self, path: PathBuf) {
-        if let Ok(mut found) = self.found.lock() {
+        if let Ok(mut found) = self.found.lock()
+            && !found.contains(&path)
+        {
             found.push(path);
         }
     }
@@ -109,7 +117,16 @@ impl Search {
 /// Looks for the other names of the file at `path`, and says what it
 /// finds through `search` as it goes. It returns when it has ended.
 pub fn find(path: &Path, search: &Search) {
-    if let Err(e) = find_names(path, search) {
+    find_knowing(path, search, &[]);
+}
+
+/// As [`find`], when some names are known from before, as a table of
+/// names has them ([`crate::index::Index::other_names`]): each of
+/// `known` is asked whether it is still a name of the file, and the disk
+/// is only looked through when that leaves names to find. With all of
+/// them known, the answer is there at once.
+pub fn find_knowing(path: &Path, search: &Search, known: &[PathBuf]) {
+    if let Err(e) = find_names(path, search, known) {
         search.fail(e);
     }
     search.done.store(true, Relaxed);
@@ -135,7 +152,7 @@ fn could_not_ask(path: &Path, e: &std::io::Error) -> String {
 }
 
 #[cfg(unix)]
-fn find_names(path: &Path, search: &Search) -> Result<(), String> {
+fn find_names(path: &Path, search: &Search, known: &[PathBuf]) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt as _;
     let meta = std::fs::metadata(path).map_err(|e| could_not_ask(path, &e))?;
     let wanted = meta.nlink().saturating_sub(1);
@@ -160,6 +177,17 @@ fn find_names(path: &Path, search: &Search) -> Result<(), String> {
         ino: meta.ino(),
         itself,
     };
+    // What was known before, as far as it is still true.
+    for name in known {
+        let same = std::fs::symlink_metadata(name)
+            .is_ok_and(|m| m.is_file() && m.dev() == file.dev && m.ino() == file.ino);
+        if same && *name != file.itself {
+            search.add(name.clone());
+        }
+    }
+    if search.enough() {
+        return Ok(());
+    }
     let mut done: Option<PathBuf> = None;
     loop {
         unix::walk(&from, done.as_deref(), &file, search);
@@ -239,7 +267,7 @@ mod unix {
 }
 
 #[cfg(windows)]
-fn find_names(path: &Path, search: &Search) -> Result<(), String> {
+fn find_names(path: &Path, search: &Search, _known: &[PathBuf]) -> Result<(), String> {
     let wanted = windows::count(path).map_err(|e| could_not_ask(path, &e))?;
     search
         .wanted
@@ -261,7 +289,7 @@ fn find_names(path: &Path, search: &Search) -> Result<(), String> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn find_names(_path: &Path, _search: &Search) -> Result<(), String> {
+fn find_names(_path: &Path, _search: &Search, _known: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
@@ -479,5 +507,30 @@ mod tests {
         assert!(in_trash(Path::new("/Users/anna/.Trash/a.txt")));
         assert!(!in_trash(Path::new("/home/anna/share/a.txt")));
         assert!(!in_trash(Path::new("/home/anna/Trash/a.txt")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn names_known_from_before_are_asked_and_spare_the_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(at.join("far")).unwrap();
+        std::fs::write(at.join("a.txt"), "one").unwrap();
+        std::fs::hard_link(at.join("a.txt"), at.join("far/b.txt")).unwrap();
+        std::fs::write(at.join("other.txt"), "another file").unwrap();
+        // One that is right, one that is another file now, one that is
+        // gone.
+        let known = [at.join("far/b.txt"), at.join("other.txt"), at.join("gone")];
+        let search = Search::default();
+        find_knowing(&at.join("a.txt"), &search, &known);
+        assert!(search.is_done());
+        assert_eq!(search.found(), [at.join("far/b.txt")]);
+        // No folder had to be looked through.
+        assert_eq!(search.folders.load(Relaxed), 0);
+        // With nothing known that is true, the disk is looked through.
+        let search = Search::default();
+        find_knowing(&at.join("a.txt"), &search, &known[1..]);
+        assert_eq!(search.found(), [at.join("far/b.txt")]);
+        assert!(search.folders.load(Relaxed) > 0);
     }
 }

@@ -69,6 +69,8 @@ pub enum Cmd {
     /// Type the path of a folder to show.
     GoTo,
     ShowTasks,
+    /// Search the names of all files for a text.
+    SearchNames,
     /// Open a Terminal pane in the folder of the Files pane.
     TerminalHere,
     NewWorkspace,
@@ -128,6 +130,7 @@ impl Command for Cmd {
             Cmd::Select(Select::Invert),
             Cmd::TerminalHere,
             Cmd::ShowTasks,
+            Cmd::SearchNames,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
             Cmd::NewEmptyWorkspace,
@@ -180,6 +183,7 @@ impl Command for Cmd {
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
             Cmd::ShowTasks => "show_tasks".into(),
+            Cmd::SearchNames => "search.names".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::Bookmark => "bookmark".into(),
             Cmd::Recent => "go.recent".into(),
@@ -233,6 +237,7 @@ impl Command for Cmd {
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
+            Cmd::SearchNames => "Search the names of all your files…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Recent => "Go to a recent folder…".into(),
@@ -272,6 +277,7 @@ impl Command for Cmd {
             Cmd::GoUp => vec![ks(alt, Key::ArrowUp)],
             Cmd::GoHome => vec![ks(alt, Key::Home)],
             Cmd::GoTo => vec![ks(cmd, Key::L)],
+            Cmd::SearchNames => vec![ks(cmd | Modifiers::SHIFT, Key::F)],
             Cmd::Recent => vec![ks(cmd, Key::E)],
             Cmd::Bookmark => vec![ks(cmd, Key::D)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
@@ -341,6 +347,7 @@ impl Cmd {
             Cmd::Pack => Action::AskPack,
             Cmd::Select(change) => Action::Select(change),
             Cmd::ShowTasks => Action::ShowTasks,
+            Cmd::SearchNames => Action::ShowSearch,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::Bookmark => Action::ToggleBookmark,
             Cmd::Recent => Action::OpenRecent,

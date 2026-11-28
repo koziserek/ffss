@@ -179,6 +179,17 @@ impl Index {
         if building.stop.load(Relaxed) {
             return Err(io::Error::other("it was stopped"));
         }
+        // A place in the table is a number of 32 bits: four thousand
+        // million names, or as many bytes of names, are the most it
+        // holds.
+        let (rows, bytes) = (read.iter().flatten())
+            .flat_map(|(_, entries)| entries)
+            .fold((1u64, 0u64), |(rows, bytes), entry| {
+                (rows + 1, bytes + entry.name.len() as u64)
+            });
+        if rows.max(bytes) >= u64::from(NONE) {
+            return Err(io::Error::other("there are more names than a table holds"));
+        }
         let folders = numbers.load(Relaxed) as usize;
         let mut by_number: Vec<Vec<Read1>> = (0..folders).map(|_| Vec::new()).collect();
         for (number, entries) in read.drain(..).flatten() {
