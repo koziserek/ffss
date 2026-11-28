@@ -177,6 +177,10 @@ struct Saved {
     /// Whether letters are vim keys in a Files pane.
     #[serde(default)]
     vim: bool,
+    /// Whether a search for a name starts in all disks, not in the home
+    /// folder only.
+    #[serde(default)]
+    search_all: bool,
     /// Whether two fingers moved sideways go back and forward, and up
     /// and down the folders only with Ctrl held.
     #[serde(default)]
@@ -287,6 +291,7 @@ impl FfssApp {
             state.bookmarks = s.bookmarks;
             state.recent = s.recent;
             state.vim = s.vim;
+            state.names.all = s.search_all;
             state.swipe_history = s.swipe_history;
             state.programs = s.programs;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
@@ -765,6 +770,35 @@ impl FfssApp {
                 let is = |p: &Pane| matches!(p, Pane::Tasks).then_some(0);
                 (self.desk).show_pane(&mut self.state.shell, is, || Pane::Tasks);
             }
+            Action::ShowInFiles(path) => {
+                let tile = self.files_pane();
+                // It may have been closed since: then a new one shows.
+                let _ = (self.desk).go_to(&mut self.state.shell, None, Some(tile));
+                self.run(Action::GoToPath(path));
+            }
+            Action::ShowSearch => {
+                let is = |p: &Pane| matches!(p, Pane::Search(_)).then_some(0);
+                let new = || Pane::Search(Default::default());
+                let had = self.state.shell.focused_pane;
+                let tile = (self.desk).show_pane(&mut self.state.shell, is, new);
+                // Asked for again while it has the keys: the other of
+                // the home folder and all disks.
+                let usual = self.state.names.all;
+                if had == Some(tile)
+                    && let Some(Pane::Search(search)) = self.desk.pane_mut(tile)
+                {
+                    search.switch(usual);
+                }
+                self.state.shell.focused_pane = Some(tile);
+                self.state.search_asked = true;
+            }
+            Action::ToggleSearchAll => {
+                self.state.names.all = !self.state.names.all;
+                self.state.info(match self.state.names.all {
+                    true => "A search for a name now starts in all disks of this machine",
+                    false => "A search for a name now starts in your home folder",
+                });
+            }
             Action::StopTask(id) => self.state.stop_task(id),
             Action::ClearTasks => self.state.clear_tasks(),
             Action::Start(job) => self.state.start(job),
@@ -1053,6 +1087,16 @@ impl FfssApp {
                 if r.changed() {
                     s.request(Action::ToggleVim);
                 }
+                let mut all = s.names.all;
+                let r = ui
+                    .checkbox(&mut all, "Search names in all disks")
+                    .on_hover_text(
+                        "Whether a search for a part of a name starts in every disk of this \
+                     machine or in your home folder. The Search pane switches for one search",
+                    );
+                if r.changed() {
+                    s.request(Action::ToggleSearchAll);
+                }
                 let mut on = s.swipe_history;
                 let r = ui
                     .checkbox(&mut on, "Swipe goes back and forward")
@@ -1105,6 +1149,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::ResetLayout, "Reset layout");
                 menu_item(ui, s, Cmd::FocusMode, "Focus mode");
                 ui.separator();
+                menu_item(ui, s, Cmd::SearchNames, "Search names…");
                 menu_item(ui, s, Cmd::ShowTasks, "Tasks");
                 menu_item(ui, s, Cmd::ShowMessages, "Messages");
                 let mut on = s.diagnostics.is_on();
@@ -1291,6 +1336,12 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
         options,
         Box::new(|cc| {
             let mut app = FfssApp::from_creation_context(cc);
+            // The names under the user's own folder are read beside the
+            // window, for the search, the sizes of folders and the other
+            // names of files.
+            if let Some(home) = places::home() {
+                app.state.keep_names(&home);
+            }
             if let Some(folder) = folder {
                 // As the system writes it, so that going up works from a
                 // path like `.`.
@@ -1577,6 +1628,7 @@ impl eframe::App for FfssApp {
             bookmarks: self.state.bookmarks.clone(),
             recent: self.state.recent.clone(),
             vim: self.state.vim,
+            search_all: self.state.names.all,
             swipe_history: self.state.swipe_history,
             programs: self.state.programs.clone(),
             focus: self.state.shell.only_panes,

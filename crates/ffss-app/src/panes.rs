@@ -43,6 +43,7 @@ pub enum PaneKind {
     Tasks,
     Messages,
     Terminal,
+    Search,
 }
 
 impl pane::Kind for PaneKind {
@@ -55,6 +56,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Tasks,
             PaneKind::Messages,
             PaneKind::Terminal,
+            PaneKind::Search,
         ]
     }
 
@@ -67,6 +69,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Tasks => "Tasks",
             PaneKind::Messages => "Messages",
             PaneKind::Terminal => "Terminal",
+            PaneKind::Search => "Search",
         }
     }
 
@@ -79,9 +82,67 @@ impl pane::Kind for PaneKind {
             PaneKind::Tasks => "⏳",
             PaneKind::Messages => "📜",
             PaneKind::Terminal => "🖳",
+            PaneKind::Search => "🔍",
         }
     }
 }
+
+/// What a Search pane looks for, and what it found.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SearchPane {
+    /// The text a name must contain: every word of it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Whether it looks through all disks, or only the home folder.
+    /// None while it goes by the user's usual choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<bool>,
+    /// What was found for a text in the tables as they were then.
+    #[serde(skip)]
+    found: Option<std::sync::Arc<SearchFound>>,
+}
+
+impl SearchPane {
+    /// Whether it looks through all disks, where `usual` is the user's
+    /// usual choice.
+    pub fn all(&self, usual: bool) -> bool {
+        self.all.unwrap_or(usual)
+    }
+
+    /// Looks through the other of the two: all disks, or the home folder.
+    pub fn switch(&mut self, usual: bool) {
+        let all = !self.all(usual);
+        // Back at the usual choice, it follows it again.
+        self.all = (all != usual).then_some(all);
+    }
+}
+
+/// The names a search found.
+#[derive(Debug, PartialEq)]
+struct SearchFound {
+    text: String,
+    /// Whether all disks were looked through.
+    all: bool,
+    /// Which tables it was found in: see `Names::stamp`.
+    stamp: u64,
+    hits: Vec<SearchHit>,
+    /// How many there are in all: no more than [`SEARCH_SHOWN`] are
+    /// listed.
+    total: usize,
+}
+
+#[derive(Debug, PartialEq)]
+struct SearchHit {
+    path: PathBuf,
+    name: String,
+    /// The folder it is in, as it is shown.
+    within: String,
+    folder: bool,
+    size: u64,
+}
+
+/// How many of the names that were found are listed.
+const SEARCH_SHOWN: usize = 2000;
 
 /// Which Files pane a Parent, Preview or Places pane goes by.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,6 +329,8 @@ pub enum Pane {
     Messages,
     /// A shell in a folder.
     Terminal(TerminalPane),
+    /// The names of all files that contain a text.
+    Search(SearchPane),
 }
 
 impl Pane {
@@ -304,6 +367,7 @@ impl pane::Pane for Pane {
             PaneKind::Tasks => Pane::Tasks,
             PaneKind::Messages => Pane::Messages,
             PaneKind::Terminal => Pane::Terminal(TerminalPane::default()),
+            PaneKind::Search => Pane::Search(SearchPane::default()),
         }
     }
 
@@ -316,6 +380,7 @@ impl pane::Pane for Pane {
             Pane::Tasks => PaneKind::Tasks,
             Pane::Messages => PaneKind::Messages,
             Pane::Terminal(_) => PaneKind::Terminal,
+            Pane::Search(_) => PaneKind::Search,
         }
     }
 
@@ -361,6 +426,7 @@ impl Host<Pane> for AppState {
             Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
             Pane::Terminal(terminal) => crate::terminal::ui(head, terminal, self),
+            Pane::Search(search) => search_pane(head, search, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;
@@ -862,6 +928,147 @@ fn how_far(task: &Task) -> String {
             format!("{items} of {of}")
         }
         of => format!("{} of {}", size::human(bytes), size::human(of)),
+    }
+}
+
+/// The Search pane: a text, and the names of the user's files that
+/// contain it, from the tables of names that are kept in memory. A
+/// click shows a file in its folder.
+fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) {
+    let bar = head.bar();
+    let edit = egui::TextEdit::singleline(&mut pane.text)
+        .hint_text("Part of a name")
+        .desired_width(240.0);
+    let edit = bar.add(edit).on_hover_text(
+        "Lists the files and folders whose name contains this, whatever the case. \
+         Of several words, each has to be in the name",
+    );
+    if std::mem::take(&mut state.search_asked) {
+        edit.request_focus();
+    }
+    let mut all = pane.all(state.names.all);
+    let key = state.keymap.text(Cmd::SearchNames);
+    let switch = bar.checkbox(&mut all, "All disks").on_hover_text(format!(
+        "Looks through every disk of this machine, not only your home folder. \
+         {key} switches while the search has the keys. \
+         Edit > Search names in all disks says which of the two a search starts with"
+    ));
+    if switch.changed() {
+        pane.switch(state.names.all);
+    }
+    let all = pane.all(state.names.all);
+    if all {
+        state.read_names_of_all_disks();
+    }
+    let ui = &mut head.body();
+    let reading = state.names.reading();
+    if reading.is_some() {
+        // The count moves on without anything else asking for a frame.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    let tables: Vec<_> = (state.names.searched(all).into_iter().cloned()).collect();
+    if tables.is_empty() {
+        ui.weak(match reading {
+            Some(read) => format!(
+                "Reading the names of your files: {} so far…",
+                size::thousands(read)
+            ),
+            None => "The names of your files were not read, so there is nothing to search.".into(),
+        });
+        return;
+    }
+    let text = pane.text.trim().to_owned();
+    let stamp = state.names.stamp();
+    let same = |f: &std::sync::Arc<SearchFound>| (&f.text, f.all, f.stamp) == (&text, all, stamp);
+    if !pane.found.as_ref().is_some_and(same) {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let (mut hits, mut total) = (Vec::new(), 0);
+        for table in &tables {
+            let found = table.search(&text, SEARCH_SHOWN - hits.len(), &never);
+            total += found.total;
+            hits.extend(found.rows.into_iter().map(|row| {
+                let path = table.path(row);
+                SearchHit {
+                    name: table.name(row),
+                    within: (path.parent()).map_or(String::new(), |dir| dir.display().to_string()),
+                    folder: table.is_folder(row),
+                    size: table.size(row),
+                    path,
+                }
+            }));
+        }
+        pane.found = Some(std::sync::Arc::new(SearchFound {
+            text: text.clone(),
+            all,
+            stamp,
+            hits,
+            total,
+        }));
+    }
+    let Some(found) = pane.found.clone() else {
+        return;
+    };
+    // The other disks take longer than the home folder the first time.
+    if all && state.names.disks_coming() {
+        ui.weak(format!(
+            "Reading the names on the other disks: {} so far. What is listed is from the disks read.",
+            size::thousands(reading.unwrap_or(0))
+        ));
+    }
+    if text.is_empty() {
+        let known: usize = tables.iter().map(|table| table.len()).sum();
+        let roots: Vec<String> = (tables.iter())
+            .map(|table| table.root().display().to_string())
+            .collect();
+        ui.weak(format!(
+            "Type a part of a name. {} names under {} are known.",
+            size::thousands(known as u64),
+            roots.join(" and ")
+        ));
+        return;
+    }
+    ui.weak(match (found.total, found.hits.len()) {
+        (0, _) => "No name contains this.".to_owned(),
+        (total, shown) if total > shown => format!(
+            "{} found, the first {} listed",
+            size::thousands(total as u64),
+            size::thousands(shown as u64)
+        ),
+        (total, _) => format!("{} found", size::thousands(total as u64)),
+    });
+    let font = fonts::list_font(ui.style());
+    let height = ui.fonts_mut(|f| f.row_height(&font)) + ui.spacing().item_spacing.y;
+    let mut go = None;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show_rows(ui, height, found.hits.len(), |ui, rows| {
+            for hit in &found.hits[rows] {
+                ui.horizontal(|ui| {
+                    let icon = if hit.folder { "📁" } else { "📄" };
+                    let name = RichText::new(format!("{icon} {}", hit.name)).font(font.clone());
+                    let row = ui
+                        .add(egui::Button::selectable(false, name))
+                        .on_hover_text(hit.path.display().to_string());
+                    if row.clicked() {
+                        go = Some(hit.path.clone());
+                    }
+                    let about = format!("{} · {}", size::human(hit.size), hit.within);
+                    let about = RichText::new(about).weak().font(font.clone());
+                    ui.add(egui::Label::new(about).truncate().selectable(false));
+                });
+            }
+        });
+    if let Some(path) = go {
+        // The table can be behind the disk: only what is still there is
+        // gone to.
+        match ffss_core::archive::exists(&path) {
+            true => state.request(Action::ShowInFiles(path)),
+            false => state.info(format!(
+                "{} is not there any more. Read the folders again (F5) to search what is there now",
+                path.display()
+            )),
+        }
     }
 }
 
