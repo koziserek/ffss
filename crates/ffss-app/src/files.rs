@@ -6,7 +6,8 @@
 //! folder or opens a file, and Backspace goes up.
 //!
 //! Typing letters moves the cursor to the first name that starts with
-//! them; a pause starts over.
+//! them; a pause starts over. With the vim keys turned on, letters are
+//! keys instead, and `/` finds a name: see `vim`.
 //!
 //! Rows can be dragged: onto a folder, into another Files pane, onto a
 //! place or a part of the path. That moves them, and copies them with
@@ -31,6 +32,7 @@ use ffss_ui::widgets;
 use crate::commands::Cmd;
 use crate::panes::{FilesPane, counted, entry_icon, when};
 use crate::state::{Action, AppState, Dragged, Folder, Select, drop_on};
+use crate::vim::{self, Ask};
 
 /// How long a pause may be between two letters of a name typed to jump
 /// to it, in seconds. After it the next letter starts a new name.
@@ -165,6 +167,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         if let Some(typed) = typed.filter(|t| ui.input(|i| i.time) - t.at < TYPING_PAUSE) {
             ui.label(format!("· typed: {}", typed.text));
         }
+        find_box(ui, pane, &entries);
+        if pane.keys.visual {
+            ui.label("· selecting with the cursor");
+        }
+        let waiting = pane.keys.waiting();
+        if !waiting.is_empty() {
+            ui.label(format!("· keys: {waiting}"));
+        }
         if !pane.selected.is_empty() {
             let n = entries
                 .iter()
@@ -205,8 +215,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         .data(|d| d.get_temp::<Typed>(typed_id))
         .filter(|t| now - t.at < TYPING_PAUSE)
         .unwrap_or_default();
-    if keys && !entries.is_empty() {
-        let letters: String = ui.input(|i| {
+    let letters: String = match keys {
+        true => ui.input(|i| {
             // With Ctrl or Alt held, letters are commands.
             let plain = !(i.modifiers.command || i.modifiers.ctrl || i.modifiers.alt);
             (i.events.iter())
@@ -215,7 +225,30 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     _ => None,
                 })
                 .collect()
-        });
+        }),
+        false => String::new(),
+    };
+    // With the vim keys on, letters are keys: what they ask for.
+    let vim = state.vim;
+    let mut asks: Vec<Ask> = Vec::new();
+    if vim {
+        for c in letters.chars() {
+            asks.extend(pane.keys.press(c, now));
+            // What follows is typed into the box that opens.
+            if asks.last() == Some(&Ask::Find) {
+                break;
+            }
+        }
+        // Esc first drops the keys that wait for more, then ends the
+        // selecting with the cursor, and only then selects nothing.
+        if keys
+            && ui.input(|i| i.key_pressed(Key::Escape))
+            && (pane.keys.forget() || std::mem::take(&mut pane.keys.visual))
+        {
+            ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        }
+    }
+    if keys && !entries.is_empty() && !vim {
         // A space selects, unless it is inside a name being typed.
         let letters = match typed.text.is_empty() {
             true => letters.trim_start().to_owned(),
@@ -250,7 +283,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 i.consume_key(Modifiers::NONE, key) || i.consume_key(Modifiers::SHIFT, key)
             })
         };
-        let moved = if pressed(ui, Key::ArrowDown) {
+        let mut moved = if pressed(ui, Key::ArrowDown) {
             Some(at.map_or(0, |i| (i + 1).min(last)))
         } else if pressed(ui, Key::ArrowUp) {
             Some(at.map_or(last, |i| i.saturating_sub(1)))
@@ -265,6 +298,57 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         } else {
             None
         };
+        if vim {
+            // Ctrl itself, also on a Mac, as in vim.
+            let ctrl = |ui: &Ui, key| {
+                ui.input_mut(|i| {
+                    i.consume_key(Modifiers::CTRL, key)
+                        || (!cfg!(target_os = "macos") && i.consume_key(Modifiers::COMMAND, key))
+                })
+            };
+            let half = (page / 2).max(1);
+            for (key, down, by) in [
+                (Key::D, true, half),
+                (Key::U, false, half),
+                (Key::F, true, page),
+                (Key::B, false, page),
+            ] {
+                if ctrl(ui, key) {
+                    moved = Some(match down {
+                        true => at.map_or(0, |i| (i + by).min(last)),
+                        false => at.map_or(0, |i| i.saturating_sub(by)),
+                    });
+                }
+            }
+        }
+        for ask in &asks {
+            let on = moved.or(at);
+            let names = entries.iter().map(|e| e.name.as_str());
+            match *ask {
+                Ask::Down(n) => moved = Some(on.map_or(0, |i| i.saturating_add(n).min(last))),
+                Ask::Up(n) => moved = Some(on.map_or(last, |i| i.saturating_sub(n))),
+                Ask::First => moved = Some(0),
+                Ask::Last => moved = Some(last),
+                Ask::Line(n) => moved = Some(n.saturating_sub(1).min(last)),
+                Ask::Next | Ask::Previous if pane.keys.found.is_empty() => {
+                    state.info("Nothing was looked for yet: / finds a name");
+                }
+                Ask::Next | Ask::Previous => {
+                    let forward = *ask == Ask::Next;
+                    let from = on.unwrap_or(0);
+                    match vim::find(names, &pane.keys.found, from, forward, on.is_none()) {
+                        Some(to) => moved = Some(to),
+                        None => state.info(format!(
+                            "No name in this folder contains \"{}\"",
+                            pane.keys.found
+                        )),
+                    }
+                }
+                _ => {}
+            }
+        }
+        // While selecting with the cursor, it selects as with Shift.
+        let shift = shift || pane.keys.visual;
         if let Some(to) = moved {
             if shift {
                 let from = (pane.anchor.as_deref())
@@ -280,8 +364,20 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             pane.cursor = Some(entries[to].name.clone());
             pane.reveal = true;
         }
-        if pressed(ui, Key::Enter) {
+        if pressed(ui, Key::Enter) || asks.contains(&Ask::In) {
             enter = at;
+        }
+        if asks.contains(&Ask::Visual) {
+            pane.keys.visual = !pane.keys.visual;
+            if pane.keys.visual {
+                // From the entry under the cursor, which is selected.
+                let i = at.unwrap_or(0);
+                let name = entries[i].name.clone();
+                pane.selected = [name.clone()].into();
+                pane.anchor = Some(name.clone());
+                pane.cursor = Some(name);
+                at = Some(i);
+            }
         }
         // Space takes the entry into the selection, or out of it, and
         // goes on to the next, so that holding it selects a run.
@@ -303,6 +399,46 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     }
     if keys && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace)) {
         go_up = true;
+    }
+    // What the vim keys ask for that needs no entry: it works in an
+    // empty folder too.
+    for ask in asks {
+        let cmd = match ask {
+            Ask::Out => {
+                go_up = true;
+                continue;
+            }
+            Ask::Find => {
+                pane.keys.find = Some(vim::Finding {
+                    text: String::new(),
+                    from: pane.cursor.clone(),
+                    focus: true,
+                });
+                ui.ctx().request_repaint();
+                continue;
+            }
+            Ask::Filter => {
+                pane.ask_filter = true;
+                ui.ctx().request_repaint();
+                continue;
+            }
+            Ask::Back => Cmd::GoBack,
+            Ask::Forward => Cmd::GoForward,
+            Ask::Home => Cmd::GoHome,
+            Ask::Copy => Cmd::Copy,
+            Ask::Cut => Cmd::Cut,
+            Ask::Paste => Cmd::Paste,
+            Ask::Trash => Cmd::Trash,
+            Ask::Rename => Cmd::Rename,
+            Ask::Hidden => Cmd::ToggleHidden,
+            Ask::Commands => Cmd::OpenSearch,
+            _ => continue,
+        };
+        // What was selected with the cursor is taken: that is over.
+        if matches!(ask, Ask::Copy | Ask::Cut | Ask::Trash) {
+            pane.keys.visual = false;
+        }
+        state.request(cmd.action());
     }
 
     let mut clicked = None;
@@ -504,6 +640,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             pane.selected.clear();
             pane.anchor = Some(name.clone());
         }
+        pane.keys.visual = false;
         pane.cursor = Some(name);
         at = Some(i);
     }
@@ -543,6 +680,50 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         }
     } else if go_up {
         pane.go_up();
+    }
+}
+
+/// The box a name to find is typed into, after `/` with the vim keys on.
+/// The cursor goes to the first name that contains the text, as it is
+/// typed. Enter leaves it there, and Esc puts it back where it was.
+fn find_box(ui: &mut Ui, pane: &mut FilesPane, entries: &[&Entry]) {
+    let Some(finding) = &mut pane.keys.find else {
+        return;
+    };
+    ui.label("· find:");
+    let r = ui.add(
+        egui::TextEdit::singleline(&mut finding.text)
+            .hint_text("Find a name…")
+            .desired_width(120.0),
+    );
+    if std::mem::take(&mut finding.focus) {
+        r.request_focus();
+    }
+    if r.changed() {
+        let from = (finding.from.as_deref())
+            .and_then(|c| entries.iter().position(|e| e.name == c))
+            .unwrap_or(0);
+        let names = entries.iter().map(|e| e.name.as_str());
+        pane.cursor = match vim::find(names, &finding.text, from, true, true) {
+            Some(to) => Some(entries[to].name.clone()),
+            None => finding.from.clone(),
+        };
+        pane.reveal = true;
+    }
+    if r.lost_focus() {
+        // The keys that closed the box are not the pane's as well: Enter
+        // would go into the folder that was found.
+        let (kept, left) = ui.input_mut(|i| {
+            let kept = i.consume_key(Modifiers::NONE, Key::Enter);
+            (kept, i.consume_key(Modifiers::NONE, Key::Escape))
+        });
+        if left && !kept {
+            pane.cursor = finding.from.clone();
+            pane.reveal = true;
+        } else if !finding.text.is_empty() {
+            pane.keys.found = std::mem::take(&mut finding.text);
+        }
+        pane.keys.find = None;
     }
 }
 
@@ -676,6 +857,11 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
     // The box takes room a narrow pane is short of, so it is there only
     // while it is asked for or holds text.
     let id = ui.scope_id().with(("files-filter", tile));
+    // A key asked for the box: it opens, and takes what is typed.
+    let asked = std::mem::take(&mut pane.ask_filter);
+    if asked {
+        ui.data_mut(|d| d.insert_temp(id, true));
+    }
     let shown = widgets::filter_toggle(
         ui,
         id,
@@ -683,6 +869,6 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
         "List only the names that contain a text",
     );
     if shown.open {
-        widgets::filter_box(ui, &mut pane.filter, 110.0, shown.focus);
+        widgets::filter_box(ui, &mut pane.filter, 110.0, shown.focus || asked);
     }
 }

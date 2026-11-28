@@ -58,8 +58,9 @@ library leaves out).
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
 `commands.rs` (every command), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
-of pane), `files.rs` (the Files pane), `dialogs.rs` (the questions asked
-before files change).
+of pane), `files.rs` (the Files pane), `vim.rs` (what the vim keys of the Files
+pane mean, for the user who turned them on), `dialogs.rs` (the questions
+asked before files change).
 
 ## The app
 

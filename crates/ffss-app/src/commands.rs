@@ -58,6 +58,8 @@ pub enum Cmd {
     CloseWorkspace,
     ResetLayout,
     Shortcuts,
+    /// Turn the vim keys of the Files pane on, or off again.
+    VimKeys,
     /// Zoom the whole interface in, out, or back to 100 %.
     Zoom(Step),
     /// The Themes window.
@@ -106,6 +108,7 @@ impl Command for Cmd {
             Cmd::Zoom(Step::Out),
             Cmd::Zoom(Step::Reset),
             Cmd::Shortcuts,
+            Cmd::VimKeys,
             Cmd::Themes,
         ];
         v.extend(PaneKind::all().iter().copied().map(Cmd::AddPane));
@@ -148,6 +151,7 @@ impl Command for Cmd {
             Cmd::Zoom(Step::Out) => "zoom.out".into(),
             Cmd::Zoom(Step::Reset) => "zoom.reset".into(),
             Cmd::Shortcuts => "keyboard_shortcuts".into(),
+            Cmd::VimKeys => "vim_keys".into(),
             Cmd::Themes => "themes".into(),
             Cmd::AddPane(k) => format!("add_pane.{k:?}").to_lowercase(),
             Cmd::Pane(op) => op.id().into(),
@@ -190,6 +194,7 @@ impl Command for Cmd {
             Cmd::Zoom(Step::Out) => "Interface: zoom out".into(),
             Cmd::Zoom(Step::Reset) => "Interface: reset zoom".into(),
             Cmd::Shortcuts => "Keyboard shortcuts…".into(),
+            Cmd::VimKeys => "Vim keys: h, j, k, l and the like, on or off".into(),
             Cmd::Themes => "Themes…".into(),
             Cmd::AddPane(k) => format!("Add pane: {}", k.label()),
             Cmd::Pane(op) => op.label().into(),
@@ -280,6 +285,7 @@ impl Cmd {
             Cmd::ResetLayout => Action::Shell(Ask::ResetLayout),
             Cmd::Zoom(step) => Action::Zoom(step),
             Cmd::Shortcuts => Action::OpenShortcuts,
+            Cmd::VimKeys => Action::ToggleVim,
             Cmd::Themes => Action::OpenThemes,
             Cmd::AddPane(kind) => Action::Shell(Ask::AddPane { kind, into: None }),
             Cmd::Pane(op) => Action::Shell(Ask::Pane { op, tile: None }),
