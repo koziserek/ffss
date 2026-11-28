@@ -690,7 +690,7 @@ fn vim_keys_h_and_l_go_to_the_files_pane_before_and_the_next_one() {
         h.state().state.shell.focused_pane,
         h.state().state.modal,
         h.ctx.egui_wants_keyboard_input(),
-        h.state().state.is_reading(&at.join("letters")),
+        h.state().state.folders.is_reading(&at.join("letters")),
     );
     // The keys now go to the pane that was stepped to: gg moves its cursor.
     type_keys(&mut h, "lgg");
