@@ -41,7 +41,9 @@ Read it before changing the module, and keep it true.
 In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `places.rs` (home, its folders, the disks, the parts of a path),
 `preview.rs` (the start of a file as text), `open.rs` (the system's
-usual program), `size.rs` (sizes as text).
+usual program), `size.rs` (sizes as text), `ops.rs` (copy, move, trash,
+delete, rename and new folder, each a `Job` that says how far it is and
+can be stopped).
 
 In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
 drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
@@ -51,9 +53,10 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`.
 
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
-`commands.rs` (every command), `state.rs` (what panes share, and the
-folders read in the background), `panes.rs` (the kinds of pane),
-`files.rs` (the Files pane).
+`commands.rs` (every command), `state.rs` (what panes share, the folders
+read in the background, and the tasks on files), `panes.rs` (the kinds
+of pane), `files.rs` (the Files pane), `dialogs.rs` (the questions asked
+before files change).
 
 ## The app
 
@@ -74,6 +77,11 @@ folders read in the background), `panes.rs` (the kinds of pane),
   in a pane. Check a new layout in dark, in light and in Terminus 16.
 - **Long lists in menus** go through `long_list.rs`, which scrolls them
   and lets them be typed into.
+- **Changes to files** are a `Job` in `ffss-core`'s `ops.rs`, started
+  with `AppState::start`, so that each is a task that shows its progress
+  and can be stopped. Nothing replaces a file without a question first.
+  The tests do not move anything to the trash, since that would land in
+  the trash of whoever runs them: try that by hand after a change to it.
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.

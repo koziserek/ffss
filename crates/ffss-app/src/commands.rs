@@ -11,7 +11,7 @@ use ffss_ui::ui_zoom::Step;
 use ffss_ui::windows::MoveTo;
 
 use crate::panes::PaneKind;
-use crate::state::Action;
+use crate::state::{Action, Select};
 
 /// A command that can be given keyboard shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,19 @@ pub enum Cmd {
     /// List hidden files too, or leave them out.
     ToggleHidden,
     ShowMessages,
+    /// Note what is selected, to paste a copy of it.
+    Copy,
+    /// Note what is selected, to move it to where it is pasted.
+    Cut,
+    Paste,
+    /// Move what is selected to the trash.
+    Trash,
+    /// Delete what is selected for good, after asking.
+    Delete,
+    Rename,
+    NewFolder,
+    Select(Select),
+    ShowTasks,
     NewWorkspace,
     /// A workspace without any pane.
     NewEmptyWorkspace,
@@ -62,6 +75,17 @@ impl Command for Cmd {
             Cmd::GoHome,
             Cmd::Reload,
             Cmd::ToggleHidden,
+            Cmd::Copy,
+            Cmd::Cut,
+            Cmd::Paste,
+            Cmd::Rename,
+            Cmd::NewFolder,
+            Cmd::Trash,
+            Cmd::Delete,
+            Cmd::Select(Select::All),
+            Cmd::Select(Select::None),
+            Cmd::Select(Select::Invert),
+            Cmd::ShowTasks,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
             Cmd::NewEmptyWorkspace,
@@ -93,6 +117,17 @@ impl Command for Cmd {
             Cmd::Reload => "reload".into(),
             Cmd::ToggleHidden => "show_hidden".into(),
             Cmd::ShowMessages => "show_messages".into(),
+            Cmd::Copy => "copy".into(),
+            Cmd::Cut => "cut".into(),
+            Cmd::Paste => "paste".into(),
+            Cmd::Trash => "trash".into(),
+            Cmd::Delete => "delete".into(),
+            Cmd::Rename => "rename".into(),
+            Cmd::NewFolder => "new_folder".into(),
+            Cmd::Select(Select::All) => "select.all".into(),
+            Cmd::Select(Select::None) => "select.none".into(),
+            Cmd::Select(Select::Invert) => "select.invert".into(),
+            Cmd::ShowTasks => "show_tasks".into(),
             Cmd::NewWorkspace => "new_workspace".into(),
             Cmd::NewEmptyWorkspace => "new_empty_workspace".into(),
             Cmd::CloseWorkspace => "close_workspace".into(),
@@ -121,6 +156,17 @@ impl Command for Cmd {
             Cmd::Reload => "Read the folder again".into(),
             Cmd::ToggleHidden => "Show hidden files".into(),
             Cmd::ShowMessages => "Show what the status line said".into(),
+            Cmd::Copy => "Copy the selected files".into(),
+            Cmd::Cut => "Cut the selected files, to move them".into(),
+            Cmd::Paste => "Paste into this folder".into(),
+            Cmd::Trash => "Move the selected files to the trash".into(),
+            Cmd::Delete => "Delete the selected files for good…".into(),
+            Cmd::Rename => "Rename…".into(),
+            Cmd::NewFolder => "New folder…".into(),
+            Cmd::Select(Select::All) => "Select all".into(),
+            Cmd::Select(Select::None) => "Select nothing".into(),
+            Cmd::Select(Select::Invert) => "Invert the selection".into(),
+            Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
             Cmd::NewWorkspace => "New workspace".into(),
             Cmd::NewEmptyWorkspace => "New empty workspace".into(),
             Cmd::CloseWorkspace => "Close workspace".into(),
@@ -155,6 +201,18 @@ impl Command for Cmd {
             Cmd::GoHome => vec![ks(alt, Key::Home)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
             Cmd::ToggleHidden => vec![ks(cmd, Key::H)],
+            // A desktop window hands these three over as clipboard events,
+            // not as keys: see `shortcuts` in `lib.rs`.
+            Cmd::Copy => vec![ks(cmd, Key::C)],
+            Cmd::Cut => vec![ks(cmd, Key::X)],
+            // The second one works when the clipboard of the system
+            // holds no text, and Ctrl+V does not arrive.
+            Cmd::Paste => vec![ks(cmd, Key::V), ks(cmd | Modifiers::SHIFT, Key::V)],
+            Cmd::Trash => vec![ks(Modifiers::NONE, Key::Delete)],
+            Cmd::Delete => vec![ks(Modifiers::SHIFT, Key::Delete)],
+            Cmd::Rename => vec![ks(Modifiers::NONE, Key::F2)],
+            Cmd::NewFolder => vec![ks(cmd | Modifiers::SHIFT, Key::N)],
+            Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
             Cmd::SearchPanes => vec![ks(cmd, Key::S)],
             Cmd::Shortcuts => vec![ks(cmd, Key::Comma)],
             Cmd::Pane(PaneOp::ToggleMaximize) => vec![ks(cmd, Key::M)],
@@ -186,6 +244,15 @@ impl Cmd {
             Cmd::Reload => Action::Reload,
             Cmd::ToggleHidden => Action::ToggleHidden,
             Cmd::ShowMessages => Action::ShowMessages,
+            Cmd::Copy => Action::Copy,
+            Cmd::Cut => Action::Cut,
+            Cmd::Paste => Action::Paste,
+            Cmd::Trash => Action::Trash,
+            Cmd::Delete => Action::AskDelete,
+            Cmd::Rename => Action::AskRename,
+            Cmd::NewFolder => Action::AskNewFolder,
+            Cmd::Select(change) => Action::Select(change),
+            Cmd::ShowTasks => Action::ShowTasks,
             Cmd::NewWorkspace => Action::Shell(Ask::NewWorkspace),
             Cmd::NewEmptyWorkspace => Action::Shell(Ask::NewEmptyWorkspace),
             Cmd::CloseWorkspace => Action::Shell(Ask::CloseWorkspace(None)),

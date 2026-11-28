@@ -5,9 +5,12 @@
 //! side by side are the two panes of a commander. The Parent, Preview and
 //! Places panes follow the Files pane that was used last: put Parent on
 //! its left and Preview on its right, and they are the three columns of
-//! ranger.
+//! ranger. The Tasks pane lists what is being copied, moved or deleted,
+//! and how each of those ended.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
 
 use egui::{RichText, Ui};
 use egui_tiles::TileId;
@@ -19,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::Cmd;
 use crate::files;
-use crate::state::{Action, AppState, Folder, Shown};
+use crate::state::{Action, AppState, Folder, Select, Shown, Task};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PaneKind {
@@ -27,6 +30,7 @@ pub enum PaneKind {
     Parent,
     Preview,
     Places,
+    Tasks,
     Messages,
 }
 
@@ -37,6 +41,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Parent,
             PaneKind::Preview,
             PaneKind::Places,
+            PaneKind::Tasks,
             PaneKind::Messages,
         ]
     }
@@ -47,6 +52,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Parent => "Parent folder",
             PaneKind::Preview => "Preview",
             PaneKind::Places => "Places",
+            PaneKind::Tasks => "Tasks",
             PaneKind::Messages => "Messages",
         }
     }
@@ -57,6 +63,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Parent => "⬆",
             PaneKind::Preview => "👁",
             PaneKind::Places => "📌",
+            PaneKind::Tasks => "⏳",
             PaneKind::Messages => "📜",
         }
     }
@@ -87,6 +94,17 @@ pub struct FilesPane {
     /// The list is to scroll to the cursor: a key moved it.
     #[serde(skip)]
     pub reveal: bool,
+    /// The names that are selected: what Copy, Cut, the trash and Delete
+    /// act on. With none selected they act on the entry under the cursor.
+    #[serde(skip)]
+    pub selected: BTreeSet<String>,
+    /// Where a range selected with Shift starts.
+    #[serde(skip)]
+    pub anchor: Option<String>,
+    /// A change to the selection that a command asked for, made when the
+    /// pane is drawn next: only then is it known what is listed.
+    #[serde(skip)]
+    pub select: Option<Select>,
 }
 
 impl FilesPane {
@@ -100,6 +118,9 @@ impl FilesPane {
             forward: Vec::new(),
             cursor: None,
             reveal: false,
+            selected: BTreeSet::new(),
+            anchor: None,
+            select: None,
         }
     }
 
@@ -162,6 +183,10 @@ impl FilesPane {
         self.filter.clear();
         self.reveal = cursor.is_some();
         self.cursor = cursor;
+        // What was selected is in the folder that was left.
+        self.selected.clear();
+        self.anchor = None;
+        self.select = None;
     }
 }
 
@@ -176,6 +201,8 @@ pub enum Pane {
     Preview,
     /// The user's own folders and the disks of the machine.
     Places,
+    /// What is being copied, moved or deleted, and how each ended.
+    Tasks,
     /// What the status line said.
     Messages,
 }
@@ -196,6 +223,7 @@ impl pane::Pane for Pane {
             PaneKind::Parent => Pane::Parent,
             PaneKind::Preview => Pane::Preview,
             PaneKind::Places => Pane::Places,
+            PaneKind::Tasks => Pane::Tasks,
             PaneKind::Messages => Pane::Messages,
         }
     }
@@ -206,6 +234,7 @@ impl pane::Pane for Pane {
             Pane::Parent => PaneKind::Parent,
             Pane::Preview => PaneKind::Preview,
             Pane::Places => PaneKind::Places,
+            Pane::Tasks => PaneKind::Tasks,
             Pane::Messages => PaneKind::Messages,
         }
     }
@@ -249,6 +278,7 @@ impl Host<Pane> for AppState {
             Pane::Parent => parent(head, self),
             Pane::Preview => preview(head, self),
             Pane::Places => places_pane(head, self),
+            Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
         }
         self.diagnostics.stop(drawn, || {
@@ -556,6 +586,92 @@ fn messages(mut head: Head<'_>, state: &mut AppState) {
                 });
             }
         });
+}
+
+/// How far a task is, in words: bytes where it copies, else things.
+fn how_far(task: &Task) -> String {
+    let p = &task.progress;
+    let (bytes, of) = (p.bytes.load(Relaxed), p.bytes_total.load(Relaxed));
+    match of {
+        0 => {
+            let (items, of) = (p.items.load(Relaxed), p.items_total.load(Relaxed));
+            format!("{items} of {of}")
+        }
+        of => format!("{} of {}", size::human(bytes), size::human(of)),
+    }
+}
+
+fn tasks(mut head: Head<'_>, state: &mut AppState) {
+    let bar = head.bar();
+    let over = state.tasks.len() - state.running();
+    if bar
+        .add_enabled(over > 0, egui::Button::new("Clear finished"))
+        .on_hover_text("Take the tasks that are over off the list")
+        .clicked()
+    {
+        state.request(Action::ClearTasks);
+    }
+    let ui = &mut head.body();
+    if state.tasks.is_empty() {
+        ui.weak("Nothing is being copied, moved or deleted.");
+        return;
+    }
+    // A running task moves on without anything else asking for a frame.
+    if state.running() > 0 {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let mut stop = None;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for task in state.tasks.iter().rev() {
+                ui.label(RichText::new(task.job.title()).strong());
+                match &task.outcome {
+                    None => {
+                        ui.horizontal(|ui| {
+                            let stopping = task.progress.stop.load(Relaxed);
+                            let label = if stopping { "Stopping…" } else { "Stop" };
+                            if ui
+                                .add_enabled(!stopping, egui::Button::new(label))
+                                .on_hover_text("What was done so far stays as it is")
+                                .clicked()
+                            {
+                                stop = Some(task.id);
+                            }
+                            let bar = egui::ProgressBar::new(task.progress.part())
+                                .text(how_far(task))
+                                .desired_width(ui.available_width());
+                            ui.add(bar);
+                        });
+                        ui.add(
+                            egui::Label::new(RichText::new(task.progress.now()).weak()).truncate(),
+                        );
+                    }
+                    Some(outcome) => {
+                        let said = outcome.summary(&task.job);
+                        match outcome.errors.is_empty() {
+                            true => ui.weak(said),
+                            false => ui.colored_label(ui.visuals().error_fg_color, said),
+                        };
+                        if outcome.errors.len() > 1 {
+                            let all = format!("All {} problems", outcome.errors.len());
+                            egui::CollapsingHeader::new(all)
+                                .id_salt(("task problems", task.id))
+                                .show(ui, |ui| {
+                                    for error in &outcome.errors {
+                                        ui.label(error);
+                                    }
+                                });
+                        }
+                    }
+                }
+                ui.separator();
+            }
+        });
+    if let Some(id) = stop {
+        state.request(Action::StopTask(id));
+    }
 }
 
 #[cfg(test)]

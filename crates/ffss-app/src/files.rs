@@ -4,6 +4,11 @@
 //! one for each folder on the way. A click on a column's heading orders
 //! the list by it. The arrow keys move the cursor, Enter goes into a
 //! folder or opens a file, and Backspace goes up.
+//!
+//! Space selects the entry under the cursor and goes to the next, Shift
+//! with an arrow or a click selects a range, Ctrl with a click one more,
+//! and Esc none. What is selected is what Copy, Cut, the trash and Delete
+//! act on; with nothing selected they act on the entry under the cursor.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,28 +22,25 @@ use ffss_ui::widgets;
 
 use crate::commands::Cmd;
 use crate::panes::{FilesPane, counted, entry_icon, when};
-use crate::state::{Action, AppState, Folder};
+use crate::state::{Action, AppState, Folder, Select};
 
 /// The entries of a folder in the order a pane lists them, kept while the
 /// folder and the pane's order, filter and hidden files stay the same:
 /// ordering a large folder again for every frame would hold up the window.
 #[derive(Clone)]
 struct Listed {
-    of: (usize, Sort, bool, String),
+    /// The listing itself is kept, not only where it is: a folder that
+    /// is read again may land where the old one was, with other entries.
+    listing: Arc<Listing>,
+    of: (Sort, bool, String),
     order: Arc<Vec<usize>>,
 }
 
 fn listed(ui: &Ui, tile: TileId, listing: &Arc<Listing>, pane: &FilesPane) -> Arc<Vec<usize>> {
     let id = egui::Id::unique(("files-listed", tile));
-    // The listing is told from another by where it is kept: a folder that
-    // is read again is a new one.
-    let of = (
-        Arc::as_ptr(listing) as usize,
-        pane.sort,
-        pane.hidden,
-        pane.filter.clone(),
-    );
+    let of = (pane.sort, pane.hidden, pane.filter.clone());
     if let Some(kept) = ui.data(|d| d.get_temp::<Listed>(id))
+        && Arc::ptr_eq(&kept.listing, listing)
         && kept.of == of
     {
         return kept.order;
@@ -50,6 +52,7 @@ fn listed(ui: &Ui, tile: TileId, listing: &Arc<Listing>, pane: &FilesPane) -> Ar
         &pane.filter,
     ));
     let kept = Listed {
+        listing: listing.clone(),
         of,
         order: order.clone(),
     };
@@ -98,15 +101,47 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             state.active_dir = Some(pane.dir.clone());
             state.active_hidden = pane.hidden;
             state.picked = None;
+            state.targets.clear();
         }
         return;
     };
     let order = listed(ui, tile, &listing, pane);
     let entries: Vec<&Entry> = order.iter().map(|i| &listing.entries[*i]).collect();
+    let names = |range: std::ops::RangeInclusive<usize>| {
+        (entries[range].iter().map(|e| e.name.clone())).collect::<std::collections::BTreeSet<_>>()
+    };
+    match pane.select.take() {
+        Some(Select::All) => pane.selected = entries.iter().map(|e| e.name.clone()).collect(),
+        Some(Select::None) => pane.selected.clear(),
+        Some(Select::Invert) => {
+            pane.selected = (entries.iter())
+                .filter(|e| !pane.selected.contains(&e.name))
+                .map(|e| e.name.clone())
+                .collect()
+        }
+        None => {}
+    }
+    // What a task made in this folder gets the cursor: the copy that was
+    // pasted, the file under its new name, the new folder.
+    if active
+        && let Some(made) = state.arrived.take()
+        && made.parent() == Some(pane.dir.as_path())
+        && let Some(name) = made.file_name()
+    {
+        pane.cursor = Some(name.to_string_lossy().into_owned());
+        pane.reveal = true;
+    }
 
     // What the list holds, and what could not be read of it.
     ui.horizontal(|ui| {
         ui.weak(counted(&entries));
+        if !pane.selected.is_empty() {
+            let n = entries
+                .iter()
+                .filter(|e| pane.selected.contains(&e.name))
+                .count();
+            ui.label(format!("· {} selected", size::thousands(n as u64)));
+        }
         let left_out = listing.entries.len() - entries.len();
         if left_out > 0 {
             let why = match (pane.filter.trim().is_empty(), pane.hidden) {
@@ -136,7 +171,13 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if keys && !entries.is_empty() {
         let last = entries.len() - 1;
         let page = (ui.available_height() / row_height(ui)).floor().max(1.0) as usize;
-        let pressed = |ui: &Ui, key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        // With Shift an arrow selects from where it started to where it is.
+        let shift = ui.input(|i| i.modifiers.shift);
+        let pressed = |ui: &Ui, key| {
+            ui.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, key) || i.consume_key(Modifiers::SHIFT, key)
+            })
+        };
         let moved = if pressed(ui, Key::ArrowDown) {
             Some(at.map_or(0, |i| (i + 1).min(last)))
         } else if pressed(ui, Key::ArrowUp) {
@@ -153,6 +194,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             None
         };
         if let Some(to) = moved {
+            if shift {
+                let from = (pane.anchor.as_deref())
+                    .and_then(|a| entries.iter().position(|e| e.name == a))
+                    .or(at)
+                    .unwrap_or(to);
+                pane.anchor = Some(entries[from].name.clone());
+                pane.selected = names(from.min(to)..=from.max(to));
+            } else {
+                pane.anchor = None;
+            }
             at = Some(to);
             pane.cursor = Some(entries[to].name.clone());
             pane.reveal = true;
@@ -160,12 +211,35 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         if pressed(ui, Key::Enter) {
             enter = at;
         }
+        // Space takes the entry into the selection, or out of it, and
+        // goes on to the next, so that holding it selects a run.
+        if pressed(ui, Key::Space) || pressed(ui, Key::Insert) {
+            let i = at.unwrap_or(0);
+            let name = &entries[i].name;
+            if !pane.selected.remove(name) {
+                pane.selected.insert(name.clone());
+            }
+            let next = (i + 1).min(last);
+            at = Some(next);
+            pane.cursor = Some(entries[next].name.clone());
+            pane.reveal = true;
+        }
+        if !pane.selected.is_empty() && pressed(ui, Key::Escape) {
+            pane.selected.clear();
+            pane.anchor = None;
+        }
     }
     if keys && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace)) {
         go_up = true;
     }
 
     let mut clicked = None;
+    let mut menu_on = None;
+    let held = ui.input(|i| i.modifiers);
+    let marked = ui.visuals().warn_fg_color;
+    let keys = &state.keymap;
+    let key_of = |cmd: Cmd| keys.text(cmd);
+    let has_clip = state.clip.is_some();
     let mut sort = pane.sort;
     let mut asked: Vec<Action> = Vec::new();
     let row = row_height(ui);
@@ -212,10 +286,15 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 let entry = entries[i];
                 row.set_selected(at == Some(i));
                 row.col(|ui| {
-                    let name = format!("{} {}", entry_icon(entry), entry.name);
-                    let name = match entry.hidden {
-                        true => RichText::new(name).weak(),
-                        false => RichText::new(name),
+                    let selected = pane.selected.contains(&entry.name);
+                    let name = match selected {
+                        true => format!("✔ {}", entry.name),
+                        false => format!("{} {}", entry_icon(entry), entry.name),
+                    };
+                    let name = match (selected, entry.hidden) {
+                        (true, _) => RichText::new(name).color(marked),
+                        (false, true) => RichText::new(name).weak(),
+                        (false, false) => RichText::new(name),
                     };
                     ui.add(egui::Label::new(name).selectable(false).truncate());
                 });
@@ -230,8 +309,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     ui.add(egui::Label::new(RichText::new(text).weak()).selectable(false));
                 });
                 let r = row.response();
-                if r.clicked() || r.secondary_clicked() {
+                if r.clicked() {
                     clicked = Some(i);
+                }
+                if r.secondary_clicked() {
+                    menu_on = Some(i);
                 }
                 if r.double_clicked() {
                     enter = Some(i);
@@ -252,6 +334,22 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                         asked.push(Action::GoInNewPane(path.clone()));
                     }
                     ui.separator();
+                    let mut item = |ui: &mut Ui, label: &str, cmd: Cmd| {
+                        if widgets::menu_item(ui, label, key_of(cmd)) {
+                            asked.push(cmd.action());
+                        }
+                    };
+                    item(ui, "Copy", Cmd::Copy);
+                    item(ui, "Cut", Cmd::Cut);
+                    if has_clip {
+                        item(ui, "Paste into this folder", Cmd::Paste);
+                    }
+                    item(ui, "Rename…", Cmd::Rename);
+                    item(ui, "Move to the trash", Cmd::Trash);
+                    item(ui, "Delete for good…", Cmd::Delete);
+                    ui.separator();
+                    item(ui, "New folder…", Cmd::NewFolder);
+                    ui.separator();
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(path.display().to_string());
                     }
@@ -264,6 +362,33 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
 
     pane.sort = sort;
     if let Some(i) = clicked {
+        let name = entries[i].name.clone();
+        if held.shift {
+            // From where the range starts, or from the cursor, to here.
+            let from = (pane.anchor.as_deref())
+                .and_then(|a| entries.iter().position(|e| e.name == a))
+                .or(at)
+                .unwrap_or(i);
+            pane.anchor = Some(entries[from].name.clone());
+            pane.selected = names(from.min(i)..=from.max(i));
+        } else if held.command {
+            if !pane.selected.remove(&name) {
+                pane.selected.insert(name.clone());
+            }
+            pane.anchor = Some(name.clone());
+        } else {
+            pane.selected.clear();
+            pane.anchor = Some(name.clone());
+        }
+        pane.cursor = Some(name);
+        at = Some(i);
+    }
+    if let Some(i) = menu_on {
+        // The menu is about what was clicked: the selection if that is
+        // part of it, else this entry alone.
+        if !pane.selected.contains(&entries[i].name) {
+            pane.selected.clear();
+        }
         pane.cursor = Some(entries[i].name.clone());
         at = Some(i);
     }
@@ -271,6 +396,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         state.active_dir = Some(pane.dir.clone());
         state.active_hidden = pane.hidden;
         state.picked = at.map(|i| (pane.dir.join(&entries[i].name), entries[i].clone()));
+        state.targets = match pane.selected.is_empty() {
+            true => at
+                .map(|i| pane.dir.join(&entries[i].name))
+                .into_iter()
+                .collect(),
+            false => (entries.iter())
+                .filter(|e| pane.selected.contains(&e.name))
+                .map(|e| pane.dir.join(&e.name))
+                .collect(),
+        };
     }
     for action in asked {
         state.request(action);

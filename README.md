@@ -6,7 +6,8 @@ The window is made of panes. Any pane can become any other kind from its
 header, be split, moved into a tab, or taken out into a window of its
 own. Workspaces keep a layout each, and the app comes with three:
 
-- **Browse**: Places, Files, and a Preview with Messages under it.
+- **Browse**: Places, Files, and a Preview with Tasks and Messages as
+  tabs beside it.
 - **Columns**: the parent folder, the folder, and what is under the
   cursor, side by side.
 - **Two panes**: Places and two Files panes.
@@ -19,6 +20,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor as text, or the folder under it as a list. |
 | Places | The home folder, its usual folders, and the disks. |
+| Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
 
 ## Keys
@@ -30,6 +32,16 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Backspace, Alt+Up | Go to the parent folder |
 | Alt+Left, Alt+Right | Back and forward |
 | Alt+Home | Go to the home folder |
+| Space | Select what is under the cursor, and go to the next |
+| Shift+arrows, Shift+click | Select a range |
+| Ctrl+click | Select one more, or one less |
+| Ctrl+A, Esc | Select all, select nothing |
+| Ctrl+C, Ctrl+X | Note the selected files, to copy or to move them |
+| Ctrl+V | Copy or move them into this folder |
+| F2 | Rename |
+| Ctrl+Shift+N | New folder |
+| Delete | Move to the trash |
+| Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
 | F3 | Search the commands and places |
@@ -38,10 +50,27 @@ own. Workspaces keep a layout each, and the app comes with three:
 
 Every command is in the search (F3) and can be given another shortcut.
 
+## Working with files
+
+Copy, Cut, the trash and Delete act on what is selected, or on what is
+under the cursor when nothing is. What was copied or cut in one pane can
+be pasted in any other, also in another workspace or window.
+
+- A copy or a move runs in the background and is listed in the Tasks
+  pane. The status line shows how far it is.
+- When a name is already where the files go, ffss asks once, before
+  anything is copied: skip those, keep both (`notes (2).txt`), or
+  replace. Replacing a folder fills the folder that is there and keeps
+  what else is in it.
+- Delete moves to the trash of the system. Only Shift+Delete deletes for
+  good, and it asks first.
+- A copy into the folder the file is already in makes a second one.
+
 ## What is not there yet
 
-ffss shows files and opens them. It does not copy, move, rename or
-delete yet, and it reads a folder again only when asked to (F5).
+A folder is read again after ffss changed something in it, and when
+asked to (F5), but not when another program changes it. Files cannot be
+dragged yet, and many files cannot be renamed at once.
 
 ## Build and run
 
