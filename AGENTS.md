@@ -14,6 +14,7 @@ system or without threads.
 ./check.sh    # formatting, clippy with -D warnings, tests
 ```
 
+`./check-nix.sh` runs it inside the flake's shell, with no rustup needed.
 `./check.sh` is the gate. The build is `--locked`: commit `Cargo.lock`
 with a dependency change.
 
