@@ -515,7 +515,7 @@ fn the_star_adds_the_folder_to_the_bookmarks_and_takes_it_out() {
     wait_for(&mut h, "budget.csv");
     h.get_by_label("Bookmark").click();
     h.run_steps(3);
-    assert_eq!(h.state().state.bookmarks, [at.clone()]);
+    assert_eq!(h.state().state.bookmarks, std::slice::from_ref(&at));
     // It is listed in Places under its own heading.
     assert!(shown(&h, "Bookmarks"));
     h.get_by_label("Bookmark").click();
