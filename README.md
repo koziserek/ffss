@@ -22,6 +22,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Places | The bookmarks, the home folder, its usual folders, and the disks. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
+| Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 
 ## Keys
 
@@ -53,6 +54,29 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
+
+## The terminal
+
+File > Open a terminal here (Ctrl+Shift+T) opens a Terminal pane beside
+the Files pane, with your shell in the folder that pane shows. Any pane
+can also become a terminal from its header.
+
+While a terminal has the keys, they go to the shell: F5 and Ctrl+L mean
+something to the programs in it. Click another pane to give the keys
+back. These still work in a terminal:
+
+| Key | What it does |
+| --- | --- |
+| Ctrl+Shift+C | Copy what is selected. Ctrl+C does too while something is selected, and stops the program otherwise |
+| Ctrl+Shift+V, Ctrl+V | Paste |
+| Shift+Page Up, Shift+Page Down, the wheel | Scroll back through what was written |
+| Ctrl+Shift+P | Search the commands |
+| Any other shortcut with Ctrl+Shift | Its command |
+
+Drag to select, click twice for a word and three times for a line. A
+program that asks for the mouse gets it: hold Shift to select there.
+When the shell ends, the pane keeps what it wrote, and Enter starts a
+new one.
 
 ## Vim keys
 

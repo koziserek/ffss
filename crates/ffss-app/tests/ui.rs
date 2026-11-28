@@ -907,3 +907,135 @@ fn an_archive_that_can_only_be_read_says_so() {
     wait_for(&mut h, "box.7z can only be read");
     assert_eq!(std::fs::read(at.join("box.7z")).unwrap(), before);
 }
+
+/// Opens a Terminal pane that runs `program`, and waits for it to take
+/// the keys. The tests name a plain shell, whatever the shell of whoever
+/// runs them is.
+#[cfg(unix)]
+fn open_terminal(h: &mut Harness<'static, FfssApp>, program: &str, args: &[&str]) {
+    let args = args.iter().map(|a| a.to_string()).collect();
+    h.state_mut().state.terminals.program = Some((program.into(), args));
+    h.state_mut().run(Action::TerminalHere);
+    wait_until(h, "the shell starts", || true);
+    wait_for(h, "Terminal\n");
+}
+
+/// What the Terminal pane shows.
+#[cfg(unix)]
+fn terminal_text(h: &Harness<'static, FfssApp>) -> String {
+    use ffss_app::panes::Pane;
+    let app = h.state();
+    (app.desk.trees())
+        .flat_map(|tree| tree.tiles.tiles())
+        .find_map(|tile| match tile {
+            egui_tiles::Tile::Pane(Pane::Terminal(pane)) => app.state.terminals.text(pane),
+            _ => None,
+        })
+        .expect("a Terminal pane")
+}
+
+/// Draws until the terminal shows `text`: the shell answers a little
+/// after it was asked.
+#[cfg(unix)]
+fn wait_for_terminal(h: &mut Harness<'static, FfssApp>, text: &str) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        if terminal_text(h).contains(text) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!(
+        "{text:?} was never shown. The terminal:\n{}",
+        terminal_text(h)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_opens_in_the_folder_of_the_files_pane_and_runs_what_is_typed() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    open_terminal(&mut h, "/bin/sh", &[]);
+    // The shell is in the folder that the Files pane shows.
+    type_keys(&mut h, "ls -d p*; echo $((6*7))x");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "42x");
+    assert!(
+        terminal_text(&h).contains("\nphotos\n"),
+        "{}",
+        terminal_text(&h)
+    );
+    // What it shows can be read out, as the rest of the window can.
+    assert!(shown(&h, "42x"));
+    // What is pasted is typed for the shell.
+    h.event(egui::Event::Paste("echo past''ed".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "\npasted");
+}
+
+#[cfg(unix)]
+#[test]
+fn keys_are_the_shell_s_while_a_terminal_has_them_but_for_ctrl_and_shift() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    // A program that writes each key it gets as text: `^[` for Escape.
+    open_terminal(&mut h, "/bin/cat", &["-v"]);
+    // F2 renames in a Files pane, Delete moves to the trash, Ctrl+L asks
+    // for a path and the arrows move the cursor. Here they are keys for
+    // the program, which writes out what it was sent.
+    h.key_press(Key::F2);
+    h.run_steps(3);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    h.run_steps(3);
+    type_keys(&mut h, "a");
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "\n^[OQ^[[3~^La^[[D");
+    assert!(h.state().state.dialog.is_none());
+    assert!(dir.path().join("letters").exists());
+    // Ctrl+Shift+P still opens the search for a command.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+    h.run_steps(3);
+    assert!(shown(&h, "Keyboard shortcuts"), "the search did not open");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_that_ended_starts_again_and_goes_with_its_pane() {
+    use ffss_ui::layout::PaneOp;
+    use ffss_ui::shell::Ask;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    open_terminal(&mut h, "/bin/sh", &[]);
+    type_keys(&mut h, "echo first; exit 3");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "The shell ended with code 3.");
+    // What it wrote stays to be read.
+    wait_for_terminal(&mut h, "\nfirst");
+    // Enter starts a new one in the same folder.
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "a new shell", || true);
+    type_keys(&mut h, "echo sec''ond");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "\nsecond");
+    assert!(!shown(&h, "The shell ended"));
+    assert_eq!(h.state().state.terminals.len(), 1);
+    // Closing the pane ends the shell.
+    let close = Ask::Pane {
+        op: PaneOp::Close,
+        tile: None,
+    };
+    h.state_mut().run(Action::Shell(close));
+    h.run_steps(3);
+    assert!(h.state().state.terminals.is_empty());
+}

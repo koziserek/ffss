@@ -6,7 +6,8 @@
 //! Places panes follow the Files pane that was used last: put Parent on
 //! its left and Preview on its right, and they are the three columns of
 //! ranger. The Tasks pane lists what is being copied, moved or deleted,
-//! and how each of those ended.
+//! and how each of those ended. The Terminal pane is a shell: see
+//! `terminal.rs`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::Cmd;
 use crate::files;
 use crate::state::{Action, AppState, Folder, Select, Shown, Task};
+use crate::terminal::TerminalPane;
 use crate::vim;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +36,7 @@ pub enum PaneKind {
     Places,
     Tasks,
     Messages,
+    Terminal,
 }
 
 impl pane::Kind for PaneKind {
@@ -45,6 +48,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places,
             PaneKind::Tasks,
             PaneKind::Messages,
+            PaneKind::Terminal,
         ]
     }
 
@@ -56,6 +60,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places => "Places",
             PaneKind::Tasks => "Tasks",
             PaneKind::Messages => "Messages",
+            PaneKind::Terminal => "Terminal",
         }
     }
 
@@ -67,6 +72,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places => "📌",
             PaneKind::Tasks => "⏳",
             PaneKind::Messages => "📜",
+            PaneKind::Terminal => "🖳",
         }
     }
 }
@@ -218,6 +224,8 @@ pub enum Pane {
     Tasks,
     /// What the status line said.
     Messages,
+    /// A shell in a folder.
+    Terminal(TerminalPane),
 }
 
 impl Pane {
@@ -238,6 +246,7 @@ impl pane::Pane for Pane {
             PaneKind::Places => Pane::Places,
             PaneKind::Tasks => Pane::Tasks,
             PaneKind::Messages => Pane::Messages,
+            PaneKind::Terminal => Pane::Terminal(TerminalPane::default()),
         }
     }
 
@@ -249,6 +258,7 @@ impl pane::Pane for Pane {
             Pane::Places => PaneKind::Places,
             Pane::Tasks => PaneKind::Tasks,
             Pane::Messages => PaneKind::Messages,
+            Pane::Terminal(_) => PaneKind::Terminal,
         }
     }
 
@@ -293,6 +303,7 @@ impl Host<Pane> for AppState {
             Pane::Places => places_pane(head, self),
             Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
+            Pane::Terminal(terminal) => crate::terminal::ui(head, terminal, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;
