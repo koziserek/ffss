@@ -70,59 +70,11 @@
       # Everything ./check.sh needs, and the libraries a window opens, so
       # that `cargo run -p ffss-app` works in it.
       devShells = forAll (pkgs:
-        let
-          b = build pkgs;
-          # nixpkgs has cargo-zigbuild 0.23, which passes rustc's -Wl,-O1
-          # on to zig. Zig 0.12 and newer ignore that setting and say so,
-          # which rustc shows as a warning for every program it links.
-          # 0.24 leaves the argument out. Drop this once nixpkgs has 0.24.
-          cargo-zigbuild = pkgs.cargo-zigbuild.overrideAttrs (old: rec {
-            version = "0.24.1";
-            src = pkgs.fetchFromGitHub {
-              owner = "rust-cross";
-              repo = "cargo-zigbuild";
-              tag = "v${version}";
-              hash = "sha256-8kwrI0pPCfFoA9tEsle5X/BBtrHFcfw8cMvStHTYaz4=";
-            };
-            cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
-              inherit src;
-              hash = "sha256-pq09R4V0o99HvcnddaAkY4/0PUtMXL+BRg/nWvO+/GU=";
-            };
-            # One of its tests writes to the cache in the home folder.
-            preCheck = (old.preCheck or "") + "export HOME=$TMPDIR\n";
-          });
-        in {
+        let b = build pkgs; in {
           default = pkgs.mkShell {
             inputsFrom = [ b.ffss ];
             packages = with pkgs; [ rustfmt clippy rust-analyzer ];
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath b.runtimeLibs;
-          };
-          # For release-nix.sh: zig links the Linux build against an older
-          # glibc than NixOS has, so it runs on other distributions, and
-          # there are the tools to merge and package.
-          release = pkgs.mkShell {
-            packages = [ cargo-zigbuild ] ++ (with pkgs; [
-              cargo rustc zig git gh jq zip xz gnutar
-            ]);
-          };
-          # For the Windows part of release-nix.sh: nixpkgs' Rust that also
-          # has the standard library for 64-bit Windows, and the MinGW C
-          # compiler and linker, all from the binary cache. Nothing of
-          # Windows (or rustup) is needed, and the program uses only DLLs
-          # that come with Windows.
-          windows = let
-            win = pkgs.pkgsCross.mingwW64;
-            cc = win.stdenv.cc;
-            prefix = "${cc}/bin/${cc.targetPrefix}";
-          in pkgs.mkShell {
-            packages = [ pkgs.cargo win.buildPackages.rustc cc ];
-            CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "${prefix}cc";
-            CC_x86_64_pc_windows_gnu = "${prefix}cc";
-            CXX_x86_64_pc_windows_gnu = "${prefix}c++";
-            AR_x86_64_pc_windows_gnu = "${prefix}ar";
-            # nixpkgs' MinGW threads through mcfgthread; Rust's standard
-            # library asks for winpthreads.
-            CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = "-L native=${win.windows.pthreads}/lib";
           };
         });
     };
