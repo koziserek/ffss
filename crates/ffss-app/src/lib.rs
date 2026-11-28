@@ -52,6 +52,12 @@ use licences::LicencesWindow;
 use panes::{Link, Pane, PaneKind};
 use state::{Action, AppState, Clip, Select, Wake};
 
+/// The name of the key that changes what a swipe does.
+const SWIPE_KEY: &str = match cfg!(target_os = "macos") {
+    true => "⌘",
+    false => "Ctrl",
+};
+
 /// What the Vim keys entry of the Edit menu says when pointed at.
 const VIM_HINT: &str = "Letters are keys as in ranger, lf and yazi, in place of jumping to a name:
 j k  down and up, 5j five down
@@ -175,12 +181,23 @@ struct Saved {
     /// folder only.
     #[serde(default)]
     search_all: bool,
+    /// Whether two fingers moved sideways go back and forward, and up
+    /// and down the folders only with Ctrl held.
+    #[serde(default)]
+    swipe_history: bool,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
+    /// Whether focus mode was on. The window's being full screen is kept
+    /// as well, so the two start together again.
+    #[serde(default)]
+    focus: bool,
 }
 
 const STORAGE_KEY: &str = "ffss";
+
+/// How what is said when focus mode starts begins.
+const FOCUS_HINT: &str = "Focus mode: ";
 
 pub struct FfssApp {
     pub state: AppState,
@@ -214,6 +231,12 @@ pub struct FfssApp {
     /// Whether the main window was already brought to the front for the
     /// search or dialog that is open in it.
     raised_for_dialog: bool,
+    /// While focus mode is on: whether the window was full screen before
+    /// it, and so stays full screen after it.
+    full_before: Option<bool>,
+    /// In focus mode: which thing said to the status line shows over the
+    /// panes, by its number, and the time it came at.
+    note: Option<(u64, f64)>,
 }
 
 impl FfssApp {
@@ -246,6 +269,8 @@ impl FfssApp {
             themes,
             font,
             raised_for_dialog: false,
+            full_before: None,
+            note: None,
         }
     }
 
@@ -267,13 +292,17 @@ impl FfssApp {
             state.recent = s.recent;
             state.vim = s.vim;
             state.names.all = s.search_all;
+            state.swipe_history = s.swipe_history;
             state.programs = s.programs;
-            Some(Self::with(
-                state,
-                desk,
-                s.themes.restored(s.theme),
-                s.font.sanitized(),
-            ))
+            let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
+            if s.focus {
+                // The window comes back full screen by itself, and was
+                // not before focus mode made it so.
+                app.full_before = Some(false);
+                app.state.shell.only_panes = true;
+                app.say_focus_mode();
+            }
+            Some(app)
         });
         let mut app = restored.unwrap_or_else(|| Self::new(&places::start()));
         app.apply_look(&cc.egui_ctx);
@@ -652,9 +681,29 @@ impl FfssApp {
                     false => "Vim keys are off: letters jump to the name that starts with them",
                 });
             }
+            Action::ToggleSwipe => {
+                self.state.swipe_history = !self.state.swipe_history;
+                let (plain, held) = match self.state.swipe_history {
+                    true => ("back and forward", "up and down the folders"),
+                    false => ("up and down the folders", "back and forward"),
+                };
+                self.state.info(format!(
+                    "Two fingers moved sideways go {plain}, and with {SWIPE_KEY} held {held}"
+                ));
+            }
             Action::OpenThemes => self.themes_window.toggle(),
             Action::OpenLicences => self.licences_window.toggle(),
             Action::Zoom(step) => self.zoom_steps.push(step),
+            Action::ToggleFocus => {
+                self.state.shell.only_panes = !self.state.shell.only_panes;
+                let hint = |said: &(String, bool)| said.0.starts_with(FOCUS_HINT);
+                if self.state.shell.only_panes {
+                    self.say_focus_mode();
+                } else if self.state.status.as_ref().is_some_and(hint) {
+                    // The status bar is back, and has no need to say how.
+                    self.state.status = None;
+                }
+            }
             Action::ShowMessages => {
                 let is = |p: &Pane| matches!(p, Pane::Messages).then_some(0);
                 (self.desk).show_pane(&mut self.state.shell, is, || Pane::Messages);
@@ -879,6 +928,79 @@ impl FfssApp {
         }
     }
 
+    /// Says how to leave focus mode: its bars and menus are hidden.
+    fn say_focus_mode(&mut self) {
+        let keys = match self.state.keymap.text(Cmd::FocusMode) {
+            keys if keys.is_empty() => "Esc".to_owned(),
+            keys => format!("{keys} or Esc"),
+        };
+        (self.state).info(format!("{FOCUS_HINT}{keys} brings the bars back"));
+    }
+
+    /// Makes the main window full screen when focus mode starts, and as
+    /// it was before when it ends.
+    fn follow_focus_mode(&mut self, ctx: &egui::Context) {
+        let on = self.state.shell.only_panes;
+        let full = |on| {
+            let cmd = egui::ViewportCommand::Fullscreen(on);
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, cmd);
+        };
+        match self.full_before {
+            None if on => {
+                let before = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                if !before {
+                    full(true);
+                }
+                self.full_before = Some(before);
+            }
+            Some(before) if !on => {
+                if !before {
+                    full(false);
+                }
+                self.full_before = None;
+                self.note = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// In focus mode the status bar is hidden, so what it is given to say
+    /// shows over the bottom of the panes for a few seconds.
+    fn focus_note(&mut self, ctx: &egui::Context) {
+        /// How long a message shows, in seconds.
+        const SHOWN: f64 = 4.0;
+        if !self.state.shell.only_panes {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let said = self.state.said;
+        let since = match self.note {
+            Some((n, since)) if n == said => since,
+            _ => {
+                self.note = Some((said, now));
+                now
+            }
+        };
+        let left = SHOWN - (now - since);
+        let Some((text, error)) = self.state.status.clone().filter(|_| left > 0.0) else {
+            return;
+        };
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        egui::Area::new(egui::Id::unique("ffss::focus note"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    let color = match error {
+                        true => ui.visuals().error_fg_color,
+                        false => ui.visuals().text_color(),
+                    };
+                    ui.label(RichText::new(text).color(color));
+                });
+            });
+    }
+
     /// Every action the command search offers right now.
     fn search_entries(&mut self) -> Vec<Entry<Action>> {
         let (own, devices) = self.state.places();
@@ -975,6 +1097,18 @@ impl FfssApp {
                 if r.changed() {
                     s.request(Action::ToggleSearchAll);
                 }
+                let mut on = s.swipe_history;
+                let r = ui
+                    .checkbox(&mut on, "Swipe goes back and forward")
+                    .on_hover_text(format!(
+                        "Two fingers moved sideways on a touchpad turn the page in a Files pane.
+Off: they go up to the folder this one is in and down into the one under the cursor, \
+and with {SWIPE_KEY} held back and forward.
+On: they go back and forward, and with {SWIPE_KEY} held up and down the folders."
+                    ));
+                if r.changed() {
+                    s.request(Action::ToggleSwipe);
+                }
             });
             ui.menu_button("Go", |ui| {
                 menu_item(ui, s, Cmd::GoBack, "Back");
@@ -1013,6 +1147,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::NewEmptyWorkspace, "New empty workspace");
                 menu_item(ui, s, Cmd::CloseWorkspace, "Close workspace");
                 menu_item(ui, s, Cmd::ResetLayout, "Reset layout");
+                menu_item(ui, s, Cmd::FocusMode, "Focus mode");
                 ui.separator();
                 menu_item(ui, s, Cmd::SearchNames, "Search names…");
                 menu_item(ui, s, Cmd::ShowTasks, "Tasks");
@@ -1344,13 +1479,24 @@ impl eframe::App for FfssApp {
             || self.state.dialog.is_some();
         // A shortcut being recorded takes the key press first.
         self.shortcuts_window.capture(&ctx, &mut self.state.keymap);
+        // Esc leaves focus mode where nothing else has a use for it: not
+        // a search or a dialog, a text box, an open menu or a shell.
+        let focus = self.state.shell.only_panes;
+        let esc_leaves = focus
+            && !self.state.modal
+            && !ctx.egui_wants_keyboard_input()
+            && !egui::Popup::is_any_open(&ctx)
+            && !(ctx.memory(|m| m.focused())).is_some_and(|id| self.state.terminals.has(id));
         shortcuts(&mut self.state, &ctx);
         ui_zoom::frame(&ctx);
 
-        let bars = self.state.diagnostics.start();
-        egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        (self.state.diagnostics).stop(bars, || "menu and status bar".into());
+        // Focus mode leaves the bars out: only the panes are drawn.
+        if !focus {
+            let bars = self.state.diagnostics.start();
+            egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            (self.state.diagnostics).stop(bars, || "menu and status bar".into());
+        }
 
         self.state.lift(&ctx);
         self.desk.ui(ui, &mut self.state);
@@ -1371,6 +1517,12 @@ impl eframe::App for FfssApp {
 
         // The panes are timed one by one; this is all that follows them.
         let after = self.state.diagnostics.start();
+        // A pane that used Esc, as to select nothing, took it already.
+        let esc =
+            |i: &mut egui::InputState| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+        if esc_leaves && ctx.input_mut(esc) {
+            self.state.request(Action::ToggleFocus);
+        }
         if self.palette.open {
             let entries = self.search_entries();
             let words = Words {
@@ -1439,6 +1591,8 @@ impl eframe::App for FfssApp {
             }
         }
         self.run_pending();
+        self.follow_focus_mode(&ctx);
+        self.focus_note(&ctx);
         self.follow_panes();
         self.end_closed_terminals();
         if let Some(text) = self.state.to_clipboard.take() {
@@ -1475,7 +1629,9 @@ impl eframe::App for FfssApp {
             recent: self.state.recent.clone(),
             vim: self.state.vim,
             search_all: self.state.names.all,
+            swipe_history: self.state.swipe_history,
             programs: self.state.programs.clone(),
+            focus: self.state.shell.only_panes,
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;

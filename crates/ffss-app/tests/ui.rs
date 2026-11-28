@@ -1,7 +1,7 @@
 //! The whole window, driven as a person would: each test starts the app
 //! in a folder made for it, clicks and types, and looks at what is shown.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::{Key, Modifiers};
@@ -9,6 +9,13 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use ffss_app::FfssApp;
 use ffss_app::state::Action;
+
+/// The Ctrl key itself. On a Mac it is not the key of the app's commands
+/// (that is Cmd), and the vim keys and the shell of a terminal want it.
+const CTRL: Modifiers = match cfg!(target_os = "macos") {
+    true => Modifiers::CTRL,
+    false => Modifiers::COMMAND,
+};
 
 /// A folder with two folders and two files in it.
 fn sample() -> tempfile::TempDir {
@@ -129,14 +136,52 @@ fn the_mouse_s_back_and_forward_buttons_go_back_and_forward() {
     );
 }
 
-#[test]
-fn two_fingers_swiped_sideways_go_back() {
-    let dir = sample();
-    let mut h = harness(dir.path());
+/// Two fingers moved sideways over the Files pane and lifted: to the
+/// right with `by` above zero.
+fn swipe(h: &mut Harness<'static, FfssApp>, by: f32, modifiers: Modifiers) {
+    let fingers = |x, phase| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(x, 0.0),
+        phase,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers,
+    };
+    h.event(fingers(by, egui::TouchPhase::Start));
+    for _ in 0..10 {
+        h.event(fingers(by, egui::TouchPhase::Move));
+        h.run_steps(1);
+    }
+    h.event(fingers(0.0, egui::TouchPhase::End));
+    // Until the page that came in is at rest.
+    h.run_steps(60);
+}
+
+/// In `letters`, then in `photos`: back leads to one folder and up to
+/// another. The pointer is over the Files pane.
+fn in_photos_after_letters(dir: &Path) -> Harness<'static, FfssApp> {
+    std::fs::write(dir.join("photos/cat.txt"), "a cat\n").unwrap();
+    let mut h = harness(dir);
     wait_for(&mut h, "budget.csv");
-    h.key_press(Key::ArrowDown);
+    for to in ["letters", "photos"] {
+        let to = dir.join(to);
+        h.state_mut().run(Action::Go { tile: None, to });
+        h.run_steps(3);
+    }
+    wait_for(&mut h, "cat.txt");
+    h.hover_at(middle_of(&h, "cat.txt"));
     h.run_steps(2);
-    h.key_press(Key::Enter);
+    h
+}
+
+fn active_dir(h: &Harness<'static, FfssApp>) -> PathBuf {
+    h.state().state.active_dir.clone().unwrap()
+}
+
+#[test]
+fn two_fingers_swiped_sideways_go_up_and_down_the_folders() {
+    let dir = sample();
+    // Started in a folder: there is nowhere to go back to, only up.
+    let mut h = harness(&dir.path().join("letters"));
     wait_for(&mut h, "to-anna.txt");
     h.hover_at(middle_of(&h, "to-anna.txt"));
     h.run_steps(2);
@@ -153,13 +198,73 @@ fn two_fingers_swiped_sideways_go_back() {
         h.run_steps(1);
     }
     // Still where it was while the fingers are down.
-    assert_eq!(
-        h.state().state.active_dir.as_deref(),
-        Some(dir.path().join("letters").as_path())
-    );
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
     h.event(fingers(0.0, egui::TouchPhase::End));
     wait_for(&mut h, "budget.csv");
-    assert_eq!(h.state().state.active_dir.as_deref(), Some(dir.path()));
+    assert_eq!(active_dir(&h), dir.path());
+    // The cursor is on the folder that was left: to the left goes into it.
+    h.run_steps(60);
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    // And from a folder that was gone into, up all the way to the root.
+    let mut ups = 0;
+    while active_dir(&h).parent().is_some() {
+        swipe(&mut h, 30.0, Modifiers::NONE);
+        ups += 1;
+        assert!(ups < 100, "never at the root: {:?}", active_dir(&h));
+    }
+    // There it only gives a little.
+    let root = active_dir(&h);
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), root);
+}
+
+#[test]
+fn two_fingers_go_down_into_the_folder_under_the_cursor() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.hover_at(middle_of(&h, "budget.csv"));
+    h.run_steps(2);
+    // With the cursor nowhere there is no folder to go into.
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path());
+    // letters, then photos.
+    for _ in 0..2 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    swipe(&mut h, -30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path().join("photos"));
+}
+
+#[test]
+fn two_fingers_with_ctrl_held_go_back_and_forward() {
+    let dir = sample();
+    let mut h = in_photos_after_letters(dir.path());
+    swipe(&mut h, 30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    swipe(&mut h, -30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path().join("photos"));
+    // The interface was not zoomed by it.
+    assert_eq!(h.ctx.zoom_factor(), 1.0);
+    // Without the key the same swipe goes up.
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path());
+}
+
+#[test]
+fn what_two_fingers_do_with_and_without_ctrl_can_be_swapped() {
+    let dir = sample();
+    let mut h = in_photos_after_letters(dir.path());
+    assert!(!h.state().state.swipe_history);
+    h.state_mut().run(Action::ToggleSwipe);
+    assert!(h.state().state.swipe_history);
+    swipe(&mut h, 30.0, Modifiers::NONE);
+    assert_eq!(active_dir(&h), dir.path().join("letters"));
+    swipe(&mut h, 30.0, Modifiers::COMMAND);
+    assert_eq!(active_dir(&h), dir.path());
 }
 
 #[test]
@@ -674,26 +779,25 @@ fn vim_keys_h_and_l_go_to_the_files_pane_before_and_the_next_one() {
     let second = h.state().state.active_files;
     assert_ne!(first, second);
     let dir_is = |h: &Harness<'static, FfssApp>| h.state().state.active_dir.clone();
+    // The folder of a tab that was hidden is read again when it shows,
+    // and the pane takes no keys until it is listed: so each step waits
+    // for the list before the next key.
     type_keys(&mut h, "h");
     assert_eq!(h.state().state.active_files, first);
     assert_eq!(dir_is(&h).as_deref(), Some(at.as_path()));
+    wait_for(&mut h, "budget.csv");
     type_keys(&mut h, "l");
     assert_eq!(h.state().state.active_files, second);
     assert_eq!(dir_is(&h).as_deref(), Some(at.join("letters").as_path()));
+    wait_for(&mut h, "to-anna.txt");
     // Round the end: after the last one is the first again.
     type_keys(&mut h, "l");
-    assert_eq!(
-        h.state().state.active_files,
-        first,
-        "the status line: {:?}, the pane with the keys: {:?}, a question: {}, typing: {}, letters is read: {}",
-        h.state().state.status,
-        h.state().state.shell.focused_pane,
-        h.state().state.modal,
-        h.ctx.egui_wants_keyboard_input(),
-        h.state().state.folders.is_reading(&at.join("letters")),
-    );
+    assert_eq!(h.state().state.active_files, first);
+    wait_for(&mut h, "budget.csv");
     // The keys now go to the pane that was stepped to: gg moves its cursor.
-    type_keys(&mut h, "lgg");
+    type_keys(&mut h, "l");
+    wait_for(&mut h, "to-anna.txt");
+    type_keys(&mut h, "gg");
     assert_eq!(h.state().state.targets, [at.join("letters/to-anna.txt")]);
 }
 
@@ -773,15 +877,6 @@ fn vim_keys_find_a_name_with_a_slash() {
     assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
 }
 
-/// The Ctrl key itself. On a Mac the shortcuts are on Cmd, and Ctrl is
-/// left to vim keys and to the programs of a terminal.
-fn ctrl() -> Modifiers {
-    match cfg!(target_os = "macos") {
-        true => Modifiers::CTRL,
-        false => Modifiers::COMMAND,
-    }
-}
-
 #[test]
 fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
     let dir = sample();
@@ -790,12 +885,12 @@ fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
     wait_for(&mut h, "budget.csv");
     h.state_mut().run(Action::ToggleVim);
     type_keys(&mut h, "gg");
-    h.key_press_modifiers(ctrl(), Key::D);
+    h.key_press_modifiers(CTRL, Key::D);
     h.run_steps(3);
     assert!(h.state().state.bookmarks.is_empty());
     // Half a page is more than the four entries: the last one.
     assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
-    h.key_press_modifiers(ctrl(), Key::U);
+    h.key_press_modifiers(CTRL, Key::U);
     h.run_steps(3);
     assert_eq!(h.state().state.targets, [at.join("letters")]);
     h.state_mut().run(Action::ToggleVim);
@@ -1139,7 +1234,7 @@ fn keys_are_the_shell_s_while_a_terminal_has_them_but_for_ctrl_and_shift() {
     h.run_steps(3);
     h.key_press(Key::Delete);
     h.run_steps(3);
-    h.key_press_modifiers(ctrl(), Key::L);
+    h.key_press_modifiers(CTRL, Key::L);
     h.run_steps(3);
     type_keys(&mut h, "a");
     h.key_press(Key::ArrowLeft);
@@ -1533,4 +1628,123 @@ fn commands_lock_a_pane_to_the_files_pane_it_shows_and_the_lock_is_kept() {
     assert_eq!(windows::window_of(there), 1);
     assert_eq!(link_of(&h, PaneKind::Places).lock, Some(there));
     assert_eq!(h.state().state.sources.order, [there]);
+}
+
+fn focus_mode(h: &Harness<'static, FfssApp>) -> bool {
+    h.state().state.shell.only_panes
+}
+
+#[test]
+fn focus_mode_leaves_only_the_panes_and_the_same_keys_bring_the_bars_back() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // The menus, the workspaces, a tab, a pane's controls, the status bar.
+    let bars = ["Help", "Two panes", "Tab bar", "Pane menu", "Ready"];
+    for bar in bars {
+        assert!(shown(&h, bar), "{bar} is not shown to begin with");
+    }
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.run_steps(3);
+    assert!(focus_mode(&h));
+    for bar in bars {
+        assert!(!shown(&h, bar), "{bar} still shows in focus mode");
+    }
+    assert!(shown(&h, "budget.csv"), "the panes are gone too");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.run_steps(2);
+    assert!(!focus_mode(&h));
+    for bar in bars {
+        assert!(shown(&h, bar), "{bar} did not come back");
+    }
+}
+
+#[test]
+fn focus_mode_asks_for_the_window_to_be_full_screen_and_back() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // What the frame that was just drawn asked of the window.
+    let asked = |h: &Harness<'static, FfssApp>, on| {
+        let cmd = egui::ViewportCommand::Fullscreen(on);
+        (h.output().viewport_output.values()).any(|v| v.commands.contains(&cmd))
+    };
+    for on in [true, false] {
+        h.state_mut().run(Action::ToggleFocus);
+        h.run_steps(1);
+        assert!(asked(&h, on), "full screen was not set to {on}");
+        h.run_steps(1);
+        assert!(!asked(&h, on), "it was asked for a second time");
+    }
+}
+
+#[test]
+fn focus_mode_says_how_to_leave_it_and_esc_does_once_nothing_else_wants_it() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // The command search has it.
+    h.key_press(Key::F3);
+    h.run_steps(3);
+    type_keys(&mut h, "focus mode");
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert!(focus_mode(&h));
+    // The status bar is hidden, so what it says shows over the panes.
+    assert!(shown(&h, "Esc brings the bars back"));
+    // Esc first selects nothing, as it does in a Files pane.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    assert_eq!(h.state().state.targets.len(), 4);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.state().state.targets.len(), 1);
+    assert!(
+        focus_mode(&h),
+        "Esc left focus mode and the selection at once"
+    );
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!focus_mode(&h));
+    assert!(shown(&h, "File"));
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_is_the_shell_s_in_focus_mode_while_a_terminal_has_the_keys() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    open_terminal(&mut h, "/bin/sh", &["-c", "exec cat -v"]);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.run_steps(3);
+    assert!(focus_mode(&h));
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    type_keys(&mut h, "a");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "^[a");
+    assert!(focus_mode(&h), "Esc left focus mode from a terminal");
+    // The keys with Ctrl and Shift still leave it.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.run_steps(3);
+    assert!(!focus_mode(&h));
+}
+
+#[test]
+fn vim_keys_filter_the_list_in_focus_mode() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleVim);
+    h.state_mut().run(Action::ToggleFocus);
+    h.run_steps(3);
+    type_keys(&mut h, "f");
+    h.run_steps(3);
+    type_keys(&mut h, "notes");
+    h.run_steps(3);
+    assert!(shown(&h, "notes.txt"));
+    assert!(!shown(&h, "budget.csv"), "the list is not filtered");
 }

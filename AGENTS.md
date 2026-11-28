@@ -85,7 +85,7 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`, `wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
 library leaves out), `swipe.rs` (two fingers moved sideways on a
-touchpad, as a way back and forward), `grip.rs` (the handle a row of a
+touchpad, with Ctrl held or not, as a way back and forward), `grip.rs` (the handle a row of a
 list is moved by), `testpane.rs` (a kind of pane for this crate's own
 tests).
 

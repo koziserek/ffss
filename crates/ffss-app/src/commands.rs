@@ -83,8 +83,12 @@ pub enum Cmd {
     /// Turn the vim keys of the Files pane on, or off again.
     VimKeys,
     SearchAll,
+    /// Swap what a swipe with two fingers does with and without Ctrl.
+    SwipeHistory,
     /// Zoom the whole interface in, out, or back to 100 %.
     Zoom(Step),
+    /// Focus mode: the window full screen with only its panes, and back.
+    FocusMode,
     /// The Themes window.
     Themes,
     /// The window with ffss's licence and those of its components.
@@ -144,12 +148,14 @@ impl Command for Cmd {
             Cmd::SearchPanes,
             Cmd::NewPane,
             Cmd::ResetLayout,
+            Cmd::FocusMode,
             Cmd::Zoom(Step::In),
             Cmd::Zoom(Step::Out),
             Cmd::Zoom(Step::Reset),
             Cmd::Shortcuts,
             Cmd::VimKeys,
             Cmd::SearchAll,
+            Cmd::SwipeHistory,
             Cmd::Themes,
             Cmd::Licences,
         ];
@@ -203,9 +209,11 @@ impl Command for Cmd {
             Cmd::Zoom(Step::In) => "zoom.in".into(),
             Cmd::Zoom(Step::Out) => "zoom.out".into(),
             Cmd::Zoom(Step::Reset) => "zoom.reset".into(),
+            Cmd::FocusMode => "focus_mode".into(),
             Cmd::Shortcuts => "keyboard_shortcuts".into(),
             Cmd::VimKeys => "vim_keys".into(),
             Cmd::SearchAll => "search.all".into(),
+            Cmd::SwipeHistory => "swipe_history".into(),
             Cmd::Themes => "themes".into(),
             Cmd::Licences => "licences".into(),
             Cmd::AddPane(k) => format!("add_pane.{k:?}").to_lowercase(),
@@ -260,10 +268,14 @@ impl Command for Cmd {
             Cmd::Zoom(Step::In) => "Interface: zoom in".into(),
             Cmd::Zoom(Step::Out) => "Interface: zoom out".into(),
             Cmd::Zoom(Step::Reset) => "Interface: reset zoom".into(),
+            Cmd::FocusMode => "Focus mode: full screen with only the panes, or back".into(),
             Cmd::Shortcuts => "Keyboard shortcuts…".into(),
             Cmd::VimKeys => "Vim keys: h, j, k, l and the like, on or off".into(),
             Cmd::SearchAll => {
                 "Search names: start in all disks, or in your home folder only".into()
+            }
+            Cmd::SwipeHistory => {
+                "Swipe: two fingers go back and forward, or up and down the folders".into()
             }
             Cmd::Themes => "Themes…".into(),
             Cmd::Licences => "Licences…".into(),
@@ -329,6 +341,8 @@ impl Command for Cmd {
             Cmd::Zoom(Step::In) => vec![ks(cmd, Key::Plus), ks(cmd, Key::Equals)],
             Cmd::Zoom(Step::Out) => vec![ks(cmd, Key::Minus)],
             Cmd::Zoom(Step::Reset) => vec![ks(cmd, Key::Num0)],
+            // With Shift, so that it also works from a terminal.
+            Cmd::FocusMode => vec![ks(cmd | Modifiers::SHIFT, Key::F)],
             _ => Vec::new(),
         }
     }
@@ -375,9 +389,11 @@ impl Cmd {
             Cmd::CloseWorkspace => Action::Shell(Ask::CloseWorkspace(None)),
             Cmd::ResetLayout => Action::Shell(Ask::ResetLayout),
             Cmd::Zoom(step) => Action::Zoom(step),
+            Cmd::FocusMode => Action::ToggleFocus,
             Cmd::Shortcuts => Action::OpenShortcuts,
             Cmd::VimKeys => Action::ToggleVim,
             Cmd::SearchAll => Action::ToggleSearchAll,
+            Cmd::SwipeHistory => Action::ToggleSwipe,
             Cmd::Themes => Action::OpenThemes,
             Cmd::Licences => Action::OpenLicences,
             Cmd::AddPane(kind) => Action::Shell(Ask::AddPane { kind, into: None }),

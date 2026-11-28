@@ -254,6 +254,26 @@ impl FilesPane {
         }
     }
 
+    /// The folder in this one that a swipe down the folders goes into:
+    /// the one under the cursor, which after going up is the folder that
+    /// was left. With the cursor on no folder it is the one on the way
+    /// to the folder below this one that was shown last. `listing` is
+    /// this folder's, which says what is a folder here.
+    pub fn below(&self, listing: &Listing) -> Option<PathBuf> {
+        let folder = |name: &str| {
+            (listing.entries.iter())
+                .find(|e| e.name == name)
+                .filter(|e| e.is_folder() || crate::files::is_archive(e))
+                .map(|e| e.path_in(&self.dir))
+        };
+        if let Some(under) = self.cursor.as_deref().and_then(folder) {
+            return Some(under);
+        }
+        let on_the_way = (self.back.iter().rev())
+            .find_map(|was| was.strip_prefix(&self.dir).ok()?.components().next())?;
+        folder(&on_the_way.as_os_str().to_string_lossy())
+    }
+
     /// Goes back to the folder shown before. False when there is none.
     pub fn go_back(&mut self) -> bool {
         let Some(to) = self.back.pop() else {
@@ -1129,6 +1149,33 @@ fn tasks(mut head: Head<'_>, state: &mut AppState) {
 mod tests {
     use super::*;
     use ffss_ui::pane::Pane as _;
+
+    #[test]
+    fn below_is_the_folder_under_the_cursor_or_the_one_last_gone_up_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        std::fs::create_dir_all(at.join("docs/tax")).unwrap();
+        std::fs::create_dir(at.join("photos")).unwrap();
+        std::fs::write(at.join("notes.txt"), "").unwrap();
+        let listing = list::read(at).unwrap();
+        let mut pane = FilesPane::at(at.join("docs/tax"));
+        pane.go_up();
+        pane.go_up();
+        // The cursor is on the folder that was left.
+        assert_eq!(pane.below(&listing), Some(at.join("docs")));
+        // On another folder it is that one, and a file is no way down.
+        pane.cursor = Some("photos".into());
+        assert_eq!(pane.below(&listing), Some(at.join("photos")));
+        pane.cursor = Some("notes.txt".into());
+        assert_eq!(pane.below(&listing), Some(at.join("docs")));
+        // Gone into again, the way down goes on to where it came from.
+        pane.go(at.join("docs"));
+        let docs = list::read(&at.join("docs")).unwrap();
+        assert_eq!(pane.cursor, None);
+        assert_eq!(pane.below(&docs), Some(at.join("docs/tax")));
+        // A pane that was nowhere else has no way down.
+        assert_eq!(FilesPane::at(at.into()).below(&listing), None);
+    }
 
     #[test]
     fn a_files_pane_goes_into_folders_back_forward_and_up() {
