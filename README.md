@@ -54,6 +54,42 @@ own. Workspaces keep a layout each, and the app comes with three:
 
 Every command is in the search (F3) and can be given another shortcut.
 
+## Vim keys
+
+Edit > Vim keys turns letters into keys, as in ranger, lf and yazi. They
+are off until you ask for them. While they are on, a letter no longer
+jumps to the name that starts with it: `/` finds a name instead. The
+keys of the table above work as before, but for Ctrl+D, which moves the
+cursor here; the star in a Files pane still adds a bookmark.
+
+| Key | What it does |
+| --- | --- |
+| `j`, `k` | Down and up. A number first says how far: `5j` |
+| `h`, `l` | The parent folder; into the folder, or open the file |
+| `gg`, `G` | The first and the last entry. `7G` is the seventh |
+| Ctrl+D, Ctrl+U | Half a page down and up |
+| Ctrl+F, Ctrl+B | A page down and up |
+| `H`, `L` | Back and forward |
+| `gh` | Go to the home folder |
+| `v` | Select from here to where the cursor goes. Esc ends it |
+| Space | Select what is under the cursor, and go to the next |
+| `y` | Note the selected files, to copy them |
+| `d`, `x` | Note them, to move them |
+| `p` | Copy or move them into this folder |
+| `D` | Move to the trash |
+| `r` | Rename |
+| `/` | Find a name. Enter stays on it, Esc goes back |
+| `n`, `N` | The next name that was found, and the one before |
+| `f` | List only the names that contain a text |
+| `.`, `zh` | Show or hide hidden files |
+| `:` | Search the commands and places |
+| Esc | Drop a number or a `g` that waits, then select nothing |
+
+ranger, lf and yazi do not agree on every key. Where they differ, the
+key does what is safe for a hand used to another of them: `d` only
+notes the files to move them, and no letter deletes for good. `yy`,
+`dd` and `pp` of ranger work as well.
+
 ## Working with files
 
 Copy, Cut, the trash and Delete act on what is selected, or on what is
