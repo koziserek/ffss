@@ -681,17 +681,25 @@ fn vim_keys_h_and_l_go_to_the_files_pane_before_and_the_next_one() {
     let second = h.state().state.active_files;
     assert_ne!(first, second);
     let dir_is = |h: &Harness<'static, FfssApp>| h.state().state.active_dir.clone();
+    // The folder of a tab that was hidden is read again when it shows,
+    // and the pane takes no keys until it is listed: so each step waits
+    // for the list before the next key.
     type_keys(&mut h, "h");
     assert_eq!(h.state().state.active_files, first);
     assert_eq!(dir_is(&h).as_deref(), Some(at.as_path()));
+    wait_for(&mut h, "budget.csv");
     type_keys(&mut h, "l");
     assert_eq!(h.state().state.active_files, second);
     assert_eq!(dir_is(&h).as_deref(), Some(at.join("letters").as_path()));
+    wait_for(&mut h, "to-anna.txt");
     // Round the end: after the last one is the first again.
     type_keys(&mut h, "l");
     assert_eq!(h.state().state.active_files, first);
+    wait_for(&mut h, "budget.csv");
     // The keys now go to the pane that was stepped to: gg moves its cursor.
-    type_keys(&mut h, "lgg");
+    type_keys(&mut h, "l");
+    wait_for(&mut h, "to-anna.txt");
+    type_keys(&mut h, "gg");
     assert_eq!(h.state().state.targets, [at.join("letters/to-anna.txt")]);
 }
 
