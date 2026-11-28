@@ -18,8 +18,8 @@ own. Workspaces keep a layout each, and the app comes with three:
 | --- | --- |
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
-| Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
-| Places | The bookmarks, the home folder, its usual folders, and the disks. |
+| Preview | The file under the cursor as text, as a picture (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO), or as its first bytes; the folder or archive under it as a list. |
+| Places | The bookmarks, the home folder, its usual folders, the disks, and what is mounted from other machines. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
@@ -41,6 +41,7 @@ used" and "Pane: choose the Files pane it follows or is locked to…".
 | Enter | Go into the folder or the archive, or open the file with its usual program |
 | Backspace, Alt+Up | Go to the parent folder |
 | Alt+Left, Alt+Right | Back and forward |
+| The mouse's back and forward buttons | Back and forward, in the Files pane under the pointer |
 | Alt+Home | Go to the home folder |
 | Letters | Jump to the first name that starts with them |
 | Ctrl+L | Go to a folder by typing its path |
@@ -66,6 +67,14 @@ used" and "Pane: choose the Files pane it follows or is locked to…".
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
+
+Two fingers moved sideways on a touchpad also go back and forward. The
+list follows the fingers and the folder before or after it slides in
+beside it, with the rows of both tinted while they move. The tint is
+full once the swipe is far enough: lift the fingers then and ffss goes
+there. A short swipe slides back.
+A swipe that starts upright stays a scroll, and Shift with the wheel
+still scrolls sideways.
 
 ## The terminal
 
@@ -159,6 +168,9 @@ be pasted in any other, also in another workspace or window.
   Names may change places.
 - Open with (File menu, or the menu of a row) opens a file with a
   program you name; the last ones are offered again.
+- On Linux a name need not be UTF-8. Such a name is shown with `�`
+  where it cannot be read, and is copied, moved and renamed as the disk
+  has it.
 
 ## Archives
 
@@ -276,6 +288,22 @@ once.
 
 Files can be dragged out into other programs only on Wayland (see
 Dragging).
+
+## Install
+
+Each release on GitHub has:
+
+- `ffss-<version>-linux-x86_64.tar.xz`: the program, for any
+  distribution with glibc 2.31 or newer. Its `install-desktop.sh` adds
+  the menu entry and the icon.
+- `ffss-<version>-x86_64.flatpak`: `flatpak install` it on a machine
+  that has Flathub, then `flatpak run io.github.koziserek.ffss`.
+- `ffss-<version>-windows-x86_64.zip`: `ffss-app.exe`, which needs no
+  installing.
+- `ffss-<version>-macos-arm64.tar.xz`: `ffss.app`, for Apple silicon
+  (see Making a release for what macOS asks the first time).
+
+On NixOS, use the flake instead (see Build and run).
 
 ## Build and run
 
