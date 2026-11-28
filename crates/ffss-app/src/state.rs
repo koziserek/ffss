@@ -469,7 +469,11 @@ impl Folders {
             // Asked for, so without the pause of a folder that keeps
             // changing.
             self.last_read.remove(&dir);
-            self.start(&dir, wake);
+            match self.is_reading(&dir) {
+                // What is being read may be from before it was asked for.
+                true => drop(self.again.insert(dir)),
+                false => self.start(&dir, wake),
+            }
         }
     }
 
@@ -1343,6 +1347,28 @@ mod tests {
         state.poll();
         state.poll();
         assert!(state.folders.read.is_empty());
+    }
+
+    #[test]
+    fn a_folder_asked_for_again_while_it_is_read_is_read_once_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::default();
+        // Nothing tells of a change: only the asking does.
+        state.folders.unwatched = Some(String::new());
+        settle(&mut state, |s| {
+            matches!(s.folder(dir.path()), Folder::Ready(_)) && !s.folders.is_reading(dir.path())
+        });
+        // As while a read is on its way, which listed the folder before
+        // the file came.
+        let before = list::read_in_steps(dir.path(), |_| {});
+        state.folders.reading.insert(dir.path().to_owned());
+        std::fs::write(dir.path().join("a.txt"), "").unwrap();
+        state.reload();
+        let _ = (state.folders.tx).send(Arrived::Folder(dir.path().to_owned(), before));
+        settle(&mut state, |s| match s.folder(dir.path()) {
+            Folder::Ready(listing) => listing.entries.len() == 1,
+            _ => false,
+        });
     }
 
     #[test]

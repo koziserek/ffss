@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Makes the files the desktop build embeds from the artwork, icon.png (a
-# square PNG, 1024 px or larger, with a transparent background if it is not
-# meant to be a full square). draw.py is the drawing icon.png was rendered
-# from at 1024 px: two folders, one behind the other, on a squircle.
+# Makes the files the desktop build embeds from the artwork that draw.py
+# draws: icon.png, a window split into three panes on a squircle, at
+# 1024 px, and icon-small.png, a plainer drawing of it that 32 px and
+# under are made from, so that a small icon stays sharp.
 #
 #   icon-256.png  the window, taskbar and dock icon, and the one installed
 #                 for Linux desktops
 #   icon.ico      the icon of ffss-app.exe, in the sizes Windows asks for
 #   icon.icns     the icon of ffss.app, in the sizes macOS asks for
 #
-# Run it after replacing icon.png and commit all four. It needs ImageMagick
+# Run it after draw.py and commit what both wrote. It needs ImageMagick
 # and Python 3 (`nix shell nixpkgs#imagemagick nixpkgs#python3` brings them).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -23,17 +23,21 @@ read -r w h <<< "$size"
 [[ "$w" == "$h" ]] || { echo "icon.png is ${w}x${h}; it has to be square." >&2; exit 1; }
 (( w >= 256 )) || { echo "icon.png is only ${w} px; it has to be 256 px or larger." >&2; exit 1; }
 
-"${magick[@]}" icon.png -filter Lanczos -resize 256x256 -depth 8 -strip -define png:color-type=6 icon-256.png
-"${magick[@]}" icon.png -filter Lanczos -depth 8 -define icon:auto-resize=256,64,48,32,24,16 icon.ico
+# Each size as a PNG: the small drawing for 32 px and under.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for px in 16 24 32 48 64 128 256 512 1024; do
+  art=icon.png
+  (( px <= 32 )) && art=icon-small.png
+  "${magick[@]}" "$art" -filter Lanczos -resize "${px}x${px}" -depth 8 -strip -define png:color-type=6 "$work/$px.png"
+done
+
+cp "$work/256.png" icon-256.png
+"${magick[@]}" "$work"/{256,64,48,32,24,16}.png icon.ico
 
 # An .icns file is a list of PNGs, each under a four-letter name for its
 # size: 16 to 512 points, each also at twice the pixels. Written here and
 # not with a Mac's iconutil, so that this runs on Linux too.
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-for px in 16 32 64 128 256 512 1024; do
-  "${magick[@]}" icon.png -filter Lanczos -resize "${px}x${px}" -depth 8 -strip -define png:color-type=6 "$work/$px.png"
-done
 python3 - "$work" icon.icns <<'PY'
 import struct, sys
 work, out = sys.argv[1:]
