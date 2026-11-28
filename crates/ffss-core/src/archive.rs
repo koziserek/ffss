@@ -709,6 +709,7 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
                 // Hard links inside an archive are not files on a disk to
                 // go to.
                 names: 1,
+                complete: true,
             }
         })
         .collect();
@@ -716,6 +717,7 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
         dir: dir.to_owned(),
         entries,
         unreadable: 0,
+        complete: true,
         archive: Some(Within {
             file: archive.outermost().to_owned(),
             read_only: archive.read_only(),

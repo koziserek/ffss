@@ -173,6 +173,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // What the list holds, and what could not be read of it.
     ui.horizontal(|ui| {
         ui.weak(counted(&entries));
+        // The names are listed before the sizes and dates are known.
+        if !listing.complete {
+            ui.spinner();
+            ui.weak("reading sizes and dates…");
+        }
         // The start of a name that is being typed to jump to it.
         let typed = ui.data(|d| d.get_temp::<Typed>(egui::Id::unique(("files-typed", tile))));
         if let Some(typed) = typed.filter(|t| ui.input(|i| i.time) - t.at < TYPING_PAUSE) {

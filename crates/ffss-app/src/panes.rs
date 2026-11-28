@@ -867,6 +867,7 @@ mod tests {
             size: (kind == EntryKind::File).then_some(bytes),
             modified: None,
             names: 1,
+            complete: true,
             hidden: false,
         };
         let all = [

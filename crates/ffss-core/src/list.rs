@@ -34,6 +34,10 @@ pub struct Entry {
     /// How many names a file has: more than 1 when there are hard links
     /// to it in other places. 1 for a folder and anything else.
     pub names: u32,
+    /// Whether the entry was asked for its size, date and the rest yet:
+    /// see [`read_in_steps`]. Until then it has its name, and whether it
+    /// is a folder as far as the system said along with the name.
+    pub complete: bool,
     /// Whether file managers leave it out unless asked: a name that starts
     /// with a dot, or on Windows a file marked hidden.
     pub hidden: bool,
@@ -70,6 +74,8 @@ pub struct Listing {
     pub unreadable: usize,
     /// Set when the folder is in an archive: see [`crate::archive`].
     pub archive: Option<crate::archive::Within>,
+    /// Whether every entry's details are known: see [`read_in_steps`].
+    pub complete: bool,
 }
 
 /// Reads the folder `dir`. An entry that cannot be asked what it is, such
@@ -77,6 +83,21 @@ pub struct Listing {
 ///
 /// An archive reads as a folder, and so does a folder inside one.
 pub fn read(dir: &Path) -> Result<Listing, String> {
+    read_in_steps(dir, |_| {})
+}
+
+/// How long the details of a folder's entries are asked for before what
+/// is known so far is shown.
+const STEP: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// As [`read`], in steps that can be shown as they come: `step` is given
+/// the names first, which the system lists at once, and then the listing
+/// with the details of more and more entries (size, date, what a link
+/// leads to, how many names a file has), each time a little more of it
+/// is known. Asking every entry for its details can take long, as on a
+/// network disk or in a folder of many thousands, and the names are
+/// worth showing in the meantime. What it returns is complete.
+pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listing, String> {
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(e) => {
@@ -95,34 +116,70 @@ pub fn read(dir: &Path) -> Result<Listing, String> {
         };
         let file_name = entry.file_name();
         let name = file_name.to_string_lossy().into_owned();
-        let link = entry.file_type().is_ok_and(|t| t.is_symlink());
-        // Follows a link, so that a link to a folder opens as a folder.
-        let meta = std::fs::metadata(entry.path()).ok();
-        let kind = match &meta {
-            Some(m) if m.is_dir() => Kind::Folder,
-            Some(m) if m.is_file() => Kind::File,
+        // What the system says along with the name, without asking the
+        // entry itself: on most disks, whether it is a folder.
+        let kind = entry.file_type().ok();
+        let link = kind.is_some_and(|t| t.is_symlink());
+        let kind = match kind {
+            Some(t) if t.is_dir() => Kind::Folder,
+            Some(t) if t.is_file() => Kind::File,
             _ => Kind::Other,
         };
-        let hidden = is_hidden(&name, meta.as_ref());
+        // On Windows that comes with the hidden mark too; elsewhere it
+        // would mean asking the entry.
+        let quick = match cfg!(windows) {
+            true => entry.metadata().ok(),
+            false => None,
+        };
         entries.push(Entry {
-            size: (meta.as_ref())
-                .filter(|_| kind == Kind::File)
-                .map(|m| m.len()),
-            modified: meta.as_ref().and_then(|m| m.modified().ok()),
-            names: (meta.as_ref()).map_or(1, |m| crate::hardlinks::count(&entry.path(), m)),
+            hidden: is_hidden(&name, quick.as_ref()),
             name,
             file_name,
             kind,
             link,
-            hidden,
+            size: None,
+            modified: None,
+            names: 1,
+            complete: false,
         });
     }
-    Ok(Listing {
+    let mut listing = Listing {
         dir: dir.to_owned(),
         entries,
         unreadable,
         archive: None,
-    })
+        complete: false,
+    };
+    step(&listing);
+    let mut since = std::time::Instant::now();
+    for i in 0..listing.entries.len() {
+        let path = listing.entries[i].path_in(dir);
+        fill(&mut listing.entries[i], &path);
+        if since.elapsed() >= STEP {
+            step(&listing);
+            since = std::time::Instant::now();
+        }
+    }
+    listing.complete = true;
+    Ok(listing)
+}
+
+/// Asks the entry at `path` for its details.
+fn fill(entry: &mut Entry, path: &Path) {
+    // Follows a link, so that a link to a folder opens as a folder.
+    let meta = std::fs::metadata(path).ok();
+    entry.kind = match &meta {
+        Some(m) if m.is_dir() => Kind::Folder,
+        Some(m) if m.is_file() => Kind::File,
+        _ => Kind::Other,
+    };
+    entry.hidden = is_hidden(&entry.name, meta.as_ref());
+    entry.size = (meta.as_ref())
+        .filter(|_| entry.kind == Kind::File)
+        .map(|m| m.len());
+    entry.modified = meta.as_ref().and_then(|m| m.modified().ok());
+    entry.names = (meta.as_ref()).map_or(1, |m| crate::hardlinks::count(path, m));
+    entry.complete = true;
 }
 
 /// Why a folder could not be read, in words that name it.
@@ -260,6 +317,7 @@ mod tests {
             size: (kind == Kind::File).then_some(size),
             modified: None,
             names: 1,
+            complete: true,
             hidden: name.starts_with('.'),
         }
     }
@@ -353,6 +411,34 @@ mod tests {
         let out = crate::ops::run(&job, &Default::default());
         assert!(out.is_clean(), "{out:?}");
         assert_eq!(std::fs::read_to_string(to.join(raw)).unwrap(), "latin-1");
+    }
+
+    #[test]
+    fn the_names_come_first_and_the_details_after() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("a.txt"), "hello").unwrap();
+        let mut steps = Vec::new();
+        let listing = read_in_steps(dir.path(), |step| steps.push(step.clone())).unwrap();
+        // The first step has every name, and no details yet.
+        let first = &steps[0];
+        assert!(!first.complete);
+        let mut names: Vec<_> = first.entries.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["a.txt", "sub"]);
+        assert!(
+            first
+                .entries
+                .iter()
+                .all(|e| !e.complete && e.size.is_none())
+        );
+        let sub = first.entries.iter().find(|e| e.name == "sub").unwrap();
+        assert_eq!(sub.kind, Kind::Folder);
+        // What is returned has them all.
+        assert!(listing.complete);
+        assert!(listing.entries.iter().all(|e| e.complete));
+        let a = listing.entries.iter().find(|e| e.name == "a.txt").unwrap();
+        assert_eq!(a.size, Some(5));
     }
 
     #[test]
