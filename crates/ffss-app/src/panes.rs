@@ -507,10 +507,23 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
     let here = state.active_dir.clone();
     let mut go = None;
     let mut new_pane = None;
+    let mut forget = None;
+    // The bookmarks are listed as places are: by the name of the folder.
+    let bookmarks: Vec<places::Place> = (state.bookmarks.iter())
+        .map(|dir| places::Place {
+            name: folder_name(dir),
+            path: dir.clone(),
+        })
+        .collect();
+    let bookmarks = std::sync::Arc::new(bookmarks);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let groups = [("Yours", "📁", &own), ("This machine", "🖴", &devices)];
+            let groups = [
+                ("Bookmarks", "★", &bookmarks),
+                ("Yours", "📁", &own),
+                ("This machine", "🖴", &devices),
+            ];
             for (heading, icon, places) in groups {
                 if places.is_empty() {
                     continue;
@@ -535,6 +548,9 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
                         if ui.button("Copy path").clicked() {
                             ui.ctx().copy_text(place.path.display().to_string());
                         }
+                        if heading == "Bookmarks" && ui.button("Take the bookmark away").clicked() {
+                            forget = Some(place.path.clone());
+                        }
                     });
                 }
                 ui.add_space(6.0);
@@ -545,6 +561,9 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
     }
     if let Some(to) = new_pane {
         state.request(Action::GoInNewPane(to));
+    }
+    if let Some(dir) = forget {
+        state.request(Action::RemoveBookmark(dir));
     }
 }
 

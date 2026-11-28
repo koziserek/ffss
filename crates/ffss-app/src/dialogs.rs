@@ -1,6 +1,7 @@
 //! The questions ffss asks before it changes files: a new name, the name
 //! of a new folder, whether to delete for good, and what to do about
-//! names that are already where a copy or a move goes.
+//! names that are already where a copy or a move goes. The box that
+//! takes a path to go to is here as well.
 //!
 //! One is open at a time and has the keys while it is. Enter answers a
 //! question about a name, Esc closes any of them without doing anything.
@@ -30,6 +31,15 @@ pub enum Dialog {
         name: String,
         fresh: bool,
     },
+    /// Which folder to show?
+    GoTo {
+        /// The folder a path that does not start at the root starts in.
+        from: PathBuf,
+        text: String,
+        fresh: bool,
+        /// Why the path that was entered cannot be gone to.
+        wrong: Option<String>,
+    },
     /// Delete these for good?
     Delete(Vec<PathBuf>),
     /// These names of `from` are already in `to`.
@@ -50,6 +60,20 @@ impl Dialog {
             path,
             name,
             fresh: true,
+        }
+    }
+
+    pub fn go_to(from: PathBuf) -> Dialog {
+        // It starts as the folder that shows, ready to be typed on to.
+        let mut text = from.display().to_string();
+        if !text.ends_with(std::path::MAIN_SEPARATOR) {
+            text.push(std::path::MAIN_SEPARATOR);
+        }
+        Dialog::GoTo {
+            from,
+            text,
+            fresh: true,
+            wrong: None,
         }
     }
 
@@ -82,6 +106,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     let title = match &dialog {
         Dialog::Rename { .. } => "Rename",
         Dialog::NewFolder { .. } => "New folder",
+        Dialog::GoTo { .. } => "Go to a folder",
         Dialog::Delete(_) => "Delete for good",
         Dialog::Clash { moving: false, .. } => "Copy: names already there",
         Dialog::Clash { moving: true, .. } => "Move: names already there",
@@ -119,6 +144,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         other => other,
                     }
                 }
+                Dialog::GoTo {
+                    from,
+                    text,
+                    fresh,
+                    wrong,
+                } => go_to(ui, from, text, fresh, wrong),
                 Dialog::Delete(paths) => delete(ui, paths),
                 Dialog::Clash {
                     from,
@@ -171,6 +202,74 @@ fn name_box(ui: &mut Ui, name: &mut String, fresh: &mut bool, go: &str, changed:
     ui.horizontal(|ui| {
         if ui.add_enabled(ok, egui::Button::new(go)).clicked() || (entered && ok) {
             answer = Answer::Do(Action::Reload);
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+/// The path as it was typed, made whole: `~` is the home folder, and a
+/// path that does not start at the root starts in `from`.
+pub fn typed_path(from: &Path, text: &str) -> PathBuf {
+    let text = text.trim();
+    let home = ffss_core::places::home();
+    let path = match (text.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => PathBuf::from(text),
+    };
+    match path.is_absolute() {
+        true => path,
+        false => from.join(path),
+    }
+}
+
+fn go_to(
+    ui: &mut Ui,
+    from: &Path,
+    text: &mut String,
+    fresh: &mut bool,
+    wrong: &mut Option<String>,
+) -> Answer {
+    ui.label("The path of a folder, or of a file to show in its folder:");
+    let id = ui.scope_id().with("path");
+    let r = ui.add(
+        egui::TextEdit::singleline(text)
+            .id(id)
+            .desired_width(f32::INFINITY),
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Path"));
+    if std::mem::take(fresh) {
+        r.request_focus();
+        // The cursor is at the end, to type on from the folder that shows.
+        let end = CCursor::new(text.chars().count());
+        let mut edit = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        edit.cursor.set_char_range(Some(CCursorRange::one(end)));
+        egui::TextEdit::store_state(ui.ctx(), id, edit);
+    }
+    if r.changed() {
+        *wrong = None;
+    }
+    ui.weak("~ is the home folder. A path without a start is taken from the folder that shows.");
+    if let Some(why) = wrong {
+        ui.colored_label(ui.visuals().error_fg_color, why.as_str());
+    }
+    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    let mut answer = Answer::Open;
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui.button("Go").clicked() || entered {
+            let path = typed_path(from, text);
+            match path.exists() {
+                true => answer = Answer::Do(Action::GoToPath(path)),
+                false => {
+                    *wrong = Some(format!("There is nothing at {}", path.display()));
+                    r.request_focus();
+                }
+            }
         }
         if ui.button("Cancel").clicked() {
             answer = Answer::Cancel;

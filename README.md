@@ -19,7 +19,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor as text, or the folder under it as a list. |
-| Places | The home folder, its usual folders, and the disks. |
+| Places | The bookmarks, the home folder, its usual folders, and the disks. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
 
@@ -32,6 +32,10 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Backspace, Alt+Up | Go to the parent folder |
 | Alt+Left, Alt+Right | Back and forward |
 | Alt+Home | Go to the home folder |
+| Letters | Jump to the first name that starts with them |
+| Ctrl+L | Go to a folder by typing its path |
+| Ctrl+E | Go to a folder shown lately |
+| Ctrl+D | Bookmark this folder, or take the bookmark away |
 | Space | Select what is under the cursor, and go to the next |
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
@@ -66,11 +70,15 @@ be pasted in any other, also in another workspace or window.
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.
 
+## Folders stay up to date
+
+A folder on screen is watched: when any program adds, changes or removes
+something in it, the list follows by itself. Where the system cannot
+watch a folder, as on some network disks, F5 reads it again.
+
 ## What is not there yet
 
-A folder is read again after ffss changed something in it, and when
-asked to (F5), but not when another program changes it. Files cannot be
-dragged yet, and many files cannot be renamed at once.
+Files cannot be dragged yet, and many files cannot be renamed at once.
 
 ## Build and run
 

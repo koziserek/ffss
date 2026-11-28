@@ -5,6 +5,9 @@
 //! the list by it. The arrow keys move the cursor, Enter goes into a
 //! folder or opens a file, and Backspace goes up.
 //!
+//! Typing letters moves the cursor to the first name that starts with
+//! them; a pause starts over.
+//!
 //! Space selects the entry under the cursor and goes to the next, Shift
 //! with an arrow or a click selects a range, Ctrl with a click one more,
 //! and Esc none. What is selected is what Copy, Cut, the trash and Delete
@@ -23,6 +26,18 @@ use ffss_ui::widgets;
 use crate::commands::Cmd;
 use crate::panes::{FilesPane, counted, entry_icon, when};
 use crate::state::{Action, AppState, Folder, Select};
+
+/// How long a pause may be between two letters of a name typed to jump
+/// to it, in seconds. After it the next letter starts a new name.
+const TYPING_PAUSE: f64 = 1.0;
+
+/// The start of a name that is being typed to jump to it, and when its
+/// last letter came.
+#[derive(Clone, Default)]
+struct Typed {
+    text: String,
+    at: f64,
+}
 
 /// The entries of a folder in the order a pane lists them, kept while the
 /// folder and the pane's order, filter and hidden files stay the same:
@@ -135,6 +150,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // What the list holds, and what could not be read of it.
     ui.horizontal(|ui| {
         ui.weak(counted(&entries));
+        // The start of a name that is being typed to jump to it.
+        let typed = ui.data(|d| d.get_temp::<Typed>(egui::Id::unique(("files-typed", tile))));
+        if let Some(typed) = typed.filter(|t| ui.input(|i| i.time) - t.at < TYPING_PAUSE) {
+            ui.label(format!("· typed: {}", typed.text));
+        }
         if !pane.selected.is_empty() {
             let n = entries
                 .iter()
@@ -168,6 +188,48 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // The keys are this pane's while it is the one worked with and
     // nothing is being typed, so the arrows work from the start.
     let keys = active && !state.modal && !ui.ctx().egui_wants_keyboard_input();
+    // Letters jump to the first name that starts with them.
+    let typed_id = egui::Id::unique(("files-typed", tile));
+    let now = ui.input(|i| i.time);
+    let mut typed = ui
+        .data(|d| d.get_temp::<Typed>(typed_id))
+        .filter(|t| now - t.at < TYPING_PAUSE)
+        .unwrap_or_default();
+    if keys && !entries.is_empty() {
+        let letters: String = ui.input(|i| {
+            // With Ctrl or Alt held, letters are commands.
+            let plain = !(i.modifiers.command || i.modifiers.ctrl || i.modifiers.alt);
+            (i.events.iter())
+                .filter_map(|e| match e {
+                    egui::Event::Text(text) if plain => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect()
+        });
+        // A space selects, unless it is inside a name being typed.
+        let letters = match typed.text.is_empty() {
+            true => letters.trim_start().to_owned(),
+            false => letters,
+        };
+        if !letters.is_empty() {
+            typed.text.push_str(&letters.to_lowercase());
+            typed.at = now;
+            let found =
+                (entries.iter()).position(|e| e.name.to_lowercase().starts_with(&typed.text));
+            if let Some(to) = found {
+                at = Some(to);
+                pane.cursor = Some(entries[to].name.clone());
+                pane.reveal = true;
+            }
+            ui.data_mut(|d| d.insert_temp(typed_id, typed.clone()));
+        }
+    }
+    let typing = !typed.text.is_empty();
+    if typing {
+        // The letters are shown while they count, and go after the pause.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(TYPING_PAUSE));
+    }
     if keys && !entries.is_empty() {
         let last = entries.len() - 1;
         let page = (ui.available_height() / row_height(ui)).floor().max(1.0) as usize;
@@ -213,7 +275,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         }
         // Space takes the entry into the selection, or out of it, and
         // goes on to the next, so that holding it selects a run.
-        if pressed(ui, Key::Space) || pressed(ui, Key::Insert) {
+        if (!typing && pressed(ui, Key::Space)) || pressed(ui, Key::Insert) {
             let i = at.unwrap_or(0);
             let name = &entries[i].name;
             if !pane.selected.remove(name) {

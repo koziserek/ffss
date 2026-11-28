@@ -78,6 +78,10 @@ before files change).
   in a pane. Check a new layout in dark, in light and in Terminus 16.
 - **Long lists in menus** go through `long_list.rs`, which scrolls them
   and lets them be typed into.
+- **Folders on screen are watched** (`notify`, in `state.rs`) and read
+  again when they change, with a pause between two reads of a folder
+  that keeps changing. So a pane never needs to ask for a reload after
+  it changed something.
 - **Changes to files** are a `Job` in `ffss-core`'s `ops.rs`, started
   with `AppState::start`, so that each is a task that shows its progress
   and can be stopped. Nothing replaces a file without a question first.
