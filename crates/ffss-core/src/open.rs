@@ -27,6 +27,10 @@ pub fn with_system(path: &Path) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
+        .map(|mut child| {
+            // The launcher ends soon, and has to be waited for, or it
+            // stays a dead process of ffss's until ffss ends.
+            std::thread::spawn(move || child.wait());
+        })
         .map_err(|e| format!("Could not open {}: {e}", path.display()))
 }
