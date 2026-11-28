@@ -1041,3 +1041,95 @@ fn a_shell_that_ended_starts_again_and_goes_with_its_pane() {
     h.run_steps(3);
     assert!(h.state().state.terminals.is_empty());
 }
+
+#[test]
+fn many_selected_files_are_renamed_at_once_and_undone() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // budget.csv and notes.txt.
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    for _ in 0..2 {
+        h.key_press(Key::Space);
+        h.run_steps(2);
+    }
+    h.key_press(Key::F2);
+    wait_for(&mut h, "New names for these 2 items.");
+    h.get_by_label("Replace with").click();
+    h.run_steps(2);
+    h.get_by_label("Replace with").type_text("file {n}");
+    h.run_steps(2);
+    assert!(shown(&h, "notes.txt becomes file 2.txt"));
+    h.get_by_label("Rename 2").click();
+    wait_until(&mut h, "the renames", || {
+        at.join("file 1.csv").exists() && at.join("file 2.txt").exists()
+    });
+    wait_for(&mut h, "Renamed 2 items");
+    assert_eq!(text(at.join("file 2.txt")), "buy milk\n");
+    // Ctrl+Z gives them their names back.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    wait_until(&mut h, "the undo", || {
+        at.join("budget.csv").exists() && at.join("notes.txt").exists()
+    });
+    assert!(!at.join("file 1.csv").exists());
+    assert!(h.state().state.undo.is_none());
+}
+
+#[test]
+fn a_new_empty_file_is_made_with_the_name_typed() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::N);
+    wait_for(&mut h, "Name of the new file in");
+    h.get_by_label("Name").type_text("todo");
+    h.run_steps(2);
+    h.get_by_label("Make file").click();
+    wait_until(&mut h, "the file", || at.join("todo.txt").is_file());
+    wait_for(&mut h, "Made the file todo.txt");
+    assert_eq!(text(at.join("todo.txt")), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn properties_show_a_file_and_change_who_may_run_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let notes = at.join("notes.txt");
+    std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::ALT, Key::Enter);
+    wait_for(&mut h, "Who may use it: rw-r--r--");
+    assert!(shown(&h, "9 B (9 bytes)"));
+    h.get_by_label("Owner may run").click();
+    h.run_steps(2);
+    assert!(shown(&h, "Who may use it: rwxr--r--"));
+    h.get_by_label("Apply").click();
+    let mode = || std::fs::metadata(&notes).unwrap().permissions().mode() & 0o777;
+    wait_until(&mut h, "the change", || mode() == 0o744);
+}
+
+#[test]
+fn a_picture_under_the_cursor_is_previewed() {
+    let dir = sample();
+    // A picture of one pixel.
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDAT\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\0\x05\0\x01\xff\x89\x99\x3d\x1d\0\0\0\0IEND\xaeB`\x82";
+    std::fs::write(dir.path().join("dot.png"), png).unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "dot.png");
+    // letters, photos, budget.csv, then dot.png.
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "1 × 1 pixels");
+}

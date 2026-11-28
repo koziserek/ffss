@@ -41,8 +41,17 @@ pub enum Cmd {
     Trash,
     /// Delete what is selected for good, after asking.
     Delete,
+    /// Rename what the cursor is on, or many selected at once.
     Rename,
     NewFolder,
+    /// A new, empty file.
+    NewFile,
+    /// Undo the last change to files that can be undone.
+    Undo,
+    /// Open what the cursor is on with a program the user names.
+    OpenWith,
+    /// What is known about what the cursor is on, and who may use it.
+    Properties,
     /// Show the file under the cursor as a folder: an archive, whatever
     /// its name says it is.
     OpenAsFolder,
@@ -98,8 +107,12 @@ impl Command for Cmd {
             Cmd::Copy,
             Cmd::Cut,
             Cmd::Paste,
+            Cmd::Undo,
             Cmd::Rename,
             Cmd::NewFolder,
+            Cmd::NewFile,
+            Cmd::OpenWith,
+            Cmd::Properties,
             Cmd::Pack,
             Cmd::OpenAsFolder,
             Cmd::Trash,
@@ -149,6 +162,10 @@ impl Command for Cmd {
             Cmd::Delete => "delete".into(),
             Cmd::Rename => "rename".into(),
             Cmd::NewFolder => "new_folder".into(),
+            Cmd::NewFile => "new_file".into(),
+            Cmd::Undo => "undo".into(),
+            Cmd::OpenWith => "open_with".into(),
+            Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
             Cmd::Pack => "pack".into(),
             Cmd::Select(Select::All) => "select.all".into(),
@@ -196,6 +213,10 @@ impl Command for Cmd {
             Cmd::Delete => "Delete the selected files for good…".into(),
             Cmd::Rename => "Rename…".into(),
             Cmd::NewFolder => "New folder…".into(),
+            Cmd::NewFile => "New empty file…".into(),
+            Cmd::Undo => "Undo the last change to files".into(),
+            Cmd::OpenWith => "Open with a program…".into(),
+            Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
             Cmd::Pack => "Pack the selected files into a ZIP archive…".into(),
             Cmd::Select(Select::All) => "Select all".into(),
@@ -256,6 +277,9 @@ impl Command for Cmd {
             Cmd::Delete => vec![ks(Modifiers::SHIFT, Key::Delete)],
             Cmd::Rename => vec![ks(Modifiers::NONE, Key::F2)],
             Cmd::NewFolder => vec![ks(cmd | Modifiers::SHIFT, Key::N)],
+            Cmd::NewFile => vec![ks(cmd | alt, Key::N)],
+            Cmd::Undo => vec![ks(cmd, Key::Z)],
+            Cmd::Properties => vec![ks(alt, Key::Enter)],
             // With Shift, so that it also works from a terminal.
             Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
@@ -297,6 +321,10 @@ impl Cmd {
             Cmd::Delete => Action::AskDelete,
             Cmd::Rename => Action::AskRename,
             Cmd::NewFolder => Action::AskNewFolder,
+            Cmd::NewFile => Action::AskNewFile,
+            Cmd::Undo => Action::Undo,
+            Cmd::OpenWith => Action::AskOpenWith,
+            Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,
             Cmd::Pack => Action::AskPack,
             Cmd::Select(change) => Action::Select(change),

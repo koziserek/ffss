@@ -438,7 +438,7 @@ fn parent(mut head: Head<'_>, state: &mut AppState) {
         if let Some(entry) = name_list(ui, "parent", listing, hidden, here.as_deref())
             && entry.is_folder()
         {
-            go = Some(parent.join(&entry.name));
+            go = Some(entry.path_in(&parent));
         }
     });
     if let Some(to) = go {
@@ -494,7 +494,7 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
                 if let Some(inside) = name_list(ui, "preview", listing, hidden, None)
                     && (inside.is_folder() || crate::files::is_archive(inside))
                 {
-                    go = Some(path.join(&inside.name));
+                    go = Some(inside.path_in(&path));
                 }
             });
             if let Some(to) = go {
@@ -511,9 +511,24 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
             Shown::Ready(Preview::Empty) => {
                 ui.weak("The file is empty.");
             }
-            Shown::Ready(Preview::Binary) => {
-                ui.weak("Not a text file, so nothing of it is shown here.");
+            Shown::Ready(Preview::Binary(bytes)) => {
+                ui.weak(format!(
+                    "Not a text file. Its first {} as numbers:",
+                    size::human(bytes.len() as u64)
+                ));
+                ui.separator();
+                egui::ScrollArea::both()
+                    .id_salt("preview-bytes")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let text = ffss_core::preview::hex(&bytes);
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace())
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    });
             }
+            Shown::Ready(Preview::Image(picture)) => picture_preview(ui, &path, &picture),
             Shown::Ready(Preview::Text { text, more }) => {
                 if more {
                     let shown = size::human(ffss_core::preview::HEAD as u64);
@@ -533,6 +548,30 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
         },
         EntryKind::Folder | EntryKind::Other => {}
     }
+}
+
+/// A picture, as large as the pane lets it be but no larger than it is.
+/// Its texture is kept while the same file is shown.
+fn picture_preview(ui: &mut egui::Ui, path: &Path, picture: &ffss_core::preview::Picture) {
+    let (w, h) = picture.full;
+    ui.weak(format!("{w} × {h} pixels"));
+    ui.separator();
+    let id = egui::Id::unique("preview-picture");
+    let kept = ui.data(|d| d.get_temp::<(PathBuf, egui::TextureHandle)>(id));
+    let texture = match kept {
+        Some((of, texture)) if of == path => texture,
+        _ => {
+            let size = [picture.width as usize, picture.height as usize];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
+            let texture = ui.ctx().load_texture("preview", image, Default::default());
+            ui.data_mut(|d| d.insert_temp(id, (path.to_owned(), texture.clone())));
+            texture
+        }
+    };
+    let room = ui.available_size();
+    let full = egui::vec2(w as f32, h as f32);
+    let scale = (room.x / full.x).min(room.y / full.y).min(1.0);
+    ui.add(egui::Image::new(&texture).fit_to_exact_size(full * scale.max(0.01)));
 }
 
 /// The Places pane: the user's own folders and the disks. A click shows
@@ -820,6 +859,7 @@ mod tests {
     fn a_list_says_how_much_is_in_it() {
         let entry = |name: &str, kind, bytes| Entry {
             name: name.into(),
+            file_name: name.into(),
             kind,
             link: false,
             size: (kind == EntryKind::File).then_some(bytes),

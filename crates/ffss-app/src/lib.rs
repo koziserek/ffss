@@ -14,6 +14,7 @@
 //! `ffss-core`, which knows nothing of windows. This crate puts the two
 //! together.
 
+pub mod clipboard;
 pub mod commands;
 pub mod dialogs;
 pub mod files;
@@ -162,6 +163,9 @@ struct Saved {
     /// Whether letters are vim keys in a Files pane.
     #[serde(default)]
     vim: bool,
+    /// The programs files were opened with lately, the last one first.
+    #[serde(default)]
+    programs: Vec<String>,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -246,6 +250,7 @@ impl FfssApp {
             state.bookmarks = s.bookmarks;
             state.recent = s.recent;
             state.vim = s.vim;
+            state.programs = s.programs;
             Some(Self::with(
                 state,
                 desk,
@@ -266,6 +271,7 @@ impl FfssApp {
         app.state.wake = Wake::new(move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
         app.wayland = ffss_ui::wl_dnd::Dnd::connect(cc, move || ctx.request_repaint());
+        app.state.clipboard = clipboard::Clipboard::new();
         if diagnostics::Diagnostics::asked_for() {
             app.state.diagnostics.set(true);
         }
@@ -486,17 +492,28 @@ impl FfssApp {
                     true => format!("{what} will be moved to where you paste"),
                     false => format!("{what} will be copied to where you paste"),
                 });
-                // The paths go to the clipboard of the system as text, for
-                // other programs. A desktop window also hands Ctrl+V over
-                // only while that clipboard holds text.
-                let lines: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-                self.state.to_clipboard = Some(lines.join("\n"));
+                // The files go to the clipboard of the system, where another
+                // file manager can paste them. Where there is none they go
+                // as text, the paths one to a line.
+                let put = (self.state.clipboard.as_mut()).map(|c| c.put(&paths));
+                if !matches!(put, Some(Ok(()))) {
+                    let lines: Vec<String> =
+                        paths.iter().map(|p| p.display().to_string()).collect();
+                    self.state.to_clipboard = Some(lines.join("\n"));
+                }
                 self.state.clip = Some(Clip { paths, cut });
             }
             Action::Paste => {
                 let Some(to) = self.state.active_dir.clone() else {
                     return self.state.info("No folder is shown to paste into");
                 };
+                // Files that another program put on the clipboard of the
+                // system since are copied here.
+                let outside = (self.state.clipboard.as_mut()).and_then(|c| c.files());
+                let ours = self.state.clip.as_ref().map(|c| &c.paths);
+                if let Some(files) = outside.filter(|files| Some(files) != ours) {
+                    return self.state.transfer(files, to, false);
+                }
                 let Some(clip) = self.state.clip.clone() else {
                     return self.state.info("Nothing was copied or cut to paste");
                 };
@@ -529,8 +546,41 @@ impl FfssApp {
                 paths => self.state.dialog = Some(Dialog::Delete(paths)),
             },
             Action::AskRename => match self.state.picked.clone() {
+                _ if self.state.targets.len() > 1 && self.state.active_archive.is_some() => self
+                    .state
+                    .info("In an archive, rename one at a time: select only one"),
+                _ if self.state.targets.len() > 1 => {
+                    let paths = self.state.targets.clone();
+                    self.state.dialog = Some(Dialog::rename_many(paths));
+                }
                 Some((path, _)) => self.state.dialog = Some(Dialog::rename(path)),
                 None => self.state.info("The cursor is on nothing to rename"),
+            },
+            Action::AskNewFile => match self.state.active_dir.clone() {
+                Some(_) if self.state.active_archive.is_some() => self
+                    .state
+                    .info("A new file can only be made on the disk, not in an archive"),
+                Some(dir) => self.state.dialog = Some(Dialog::new_file(dir)),
+                None => self.state.info("No folder is shown to make a file in"),
+            },
+            Action::Undo => self.state.undo(),
+            Action::AskOpenWith => match self.state.picked.clone() {
+                Some(_) if self.state.active_archive.is_some() => self
+                    .state
+                    .info("Copy the file out of the archive to open it with another program"),
+                Some((path, _)) => {
+                    let last = self.state.programs.first();
+                    self.state.dialog = Some(Dialog::open_with(path, last));
+                }
+                None => self.state.info("The cursor is on nothing to open"),
+            },
+            Action::OpenWith { path, program } => self.state.open_with(&path, program),
+            Action::AskProperties => match self.state.picked.clone() {
+                Some(_) if self.state.active_archive.is_some() => self
+                    .state
+                    .info("Properties are only shown for what is on the disk"),
+                Some((path, _)) => self.state.properties(path),
+                None => self.state.info("The cursor is on nothing to show"),
             },
             Action::AskGoTo => {
                 let from = self.state.active_dir.clone().unwrap_or_else(places::start);
@@ -592,18 +642,27 @@ impl FfssApp {
             ui.menu_button("File", |ui| {
                 menu_item(ui, s, Cmd::Reload, "Read the folder again");
                 menu_item(ui, s, Cmd::TerminalHere, "Open a terminal here");
+                menu_item(ui, s, Cmd::OpenWith, "Open with…");
+                menu_item(ui, s, Cmd::Properties, "Properties…");
                 ui.separator();
                 if ui.button("Quit").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
             ui.menu_button("Edit", |ui| {
+                let undo = match &s.undo {
+                    Some(job) => format!("Undo: {}", job.title().trim_start_matches("Undo: ")),
+                    None => "Undo".to_owned(),
+                };
+                menu_item(ui, s, Cmd::Undo, undo);
+                ui.separator();
                 menu_item(ui, s, Cmd::Copy, "Copy");
                 menu_item(ui, s, Cmd::Cut, "Cut");
                 menu_item(ui, s, Cmd::Paste, "Paste");
                 ui.separator();
                 menu_item(ui, s, Cmd::Rename, "Rename…");
                 menu_item(ui, s, Cmd::NewFolder, "New folder…");
+                menu_item(ui, s, Cmd::NewFile, "New file…");
                 menu_item(ui, s, Cmd::Pack, "Pack into a ZIP archive…");
                 menu_item(ui, s, Cmd::Trash, "Move to the trash");
                 menu_item(ui, s, Cmd::Delete, "Delete for good…");
@@ -1097,6 +1156,7 @@ impl eframe::App for FfssApp {
             bookmarks: self.state.bookmarks.clone(),
             recent: self.state.recent.clone(),
             vim: self.state.vim,
+            programs: self.state.programs.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;
@@ -1210,6 +1270,10 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
                 actions.push(cmd.action());
             }
         }
+        // The paste the key gave is not given again when it is let go.
+        if actions.contains(&Action::Paste) {
+            state.pasted = true;
+        }
         // A desktop window turns the keys for cut, copy and paste into
         // these events before they are keys. In a text box they are for
         // its text.
@@ -1219,7 +1283,22 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
                 let key = match event {
                     egui::Event::Copy => egui::Key::C,
                     egui::Event::Cut => egui::Key::X,
-                    egui::Event::Paste(_) => egui::Key::V,
+                    egui::Event::Paste(_) => {
+                        state.pasted = true;
+                        egui::Key::V
+                    }
+                    // While the clipboard holds files and no text, the
+                    // window hands over neither the paste nor the key
+                    // when Ctrl+V is pressed, only the key let go of.
+                    egui::Event::Key {
+                        key: egui::Key::V,
+                        pressed: false,
+                        modifiers,
+                        ..
+                    } if modifiers.command_only() => match std::mem::take(&mut state.pasted) {
+                        true => continue,
+                        false => egui::Key::V,
+                    },
                     _ => continue,
                 };
                 let action = state.keymap.owner::<Cmd>(&ks(key)).map(Cmd::action);

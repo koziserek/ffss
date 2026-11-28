@@ -700,6 +700,7 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
             let name = name_of(&item.path).to_owned();
             Entry {
                 hidden: name.starts_with('.'),
+                file_name: name.clone().into(),
                 name,
                 kind: item.kind,
                 link: item.link,
@@ -821,9 +822,9 @@ struct ToDisk<'a> {
 impl ToDisk<'_> {
     /// Takes away the file that was being written, which is not whole.
     fn give_up(&mut self) {
-        if let Some((out, to, _)) = self.out.take() {
+        if let Some((out, part, _)) = self.out.take() {
             drop(out);
-            let _ = fs::remove_file(to);
+            let _ = fs::remove_file(part);
         }
     }
 }
@@ -841,7 +842,14 @@ impl read::Sink for ToDisk<'_> {
         if let Some(dir) = to.parent() {
             fs::create_dir_all(dir)?;
         }
-        self.out = Some((fs::File::create(to)?, to.clone(), path.to_owned()));
+        // Written beside under a hidden name, and put in place once whole,
+        // so that a file it replaces is kept when the unpacking fails.
+        let part = crate::ops::part_name(to);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)?;
+        self.out = Some((file, part, path.to_owned()));
         Ok(true)
     }
 
@@ -864,10 +872,19 @@ impl read::Sink for ToDisk<'_> {
     }
 
     fn end(&mut self) -> io::Result<()> {
-        if let Some((out, _, path)) = self.out.take() {
+        if let Some((out, part, path)) = self.out.take() {
             // The file is as old as the archive says it is.
             if let Some(modified) = self.modified.get(&path) {
                 let _ = out.set_modified(*modified);
+            }
+            let whole = out.sync_all();
+            drop(out);
+            if let Some(to) = self.files.get(&path)
+                && let Err(e) = whole.and_then(|()| fs::rename(&part, to))
+            {
+                let _ = fs::remove_file(&part);
+                self.broken = true;
+                return Err(e);
             }
             self.files.remove(&path);
             self.left = self.left.saturating_sub(1);

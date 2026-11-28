@@ -7,6 +7,7 @@
 //! can do can later be done the same from a command line.
 
 pub mod archive;
+pub mod info;
 pub mod list;
 pub mod open;
 pub mod ops;

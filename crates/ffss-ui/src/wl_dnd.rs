@@ -35,7 +35,7 @@ pub enum Event {
 }
 
 /// `file://` and the path, with what a URI cannot hold written as `%XX`.
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
 fn to_uri(path: &std::path::Path) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut uri = String::from("file://");
@@ -52,7 +52,7 @@ fn to_uri(path: &std::path::Path) -> String {
 
 /// The paths in a `text/uri-list`: one URI to a line, `#` starts a
 /// comment, and only files of this machine count.
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
 fn from_uri_list(text: &str) -> Vec<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let path = |line: &str| {
@@ -640,7 +640,7 @@ mod imp {
 
 pub use imp::Dnd;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::path::Path;
