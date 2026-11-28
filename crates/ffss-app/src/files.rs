@@ -308,6 +308,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let mut clicked = None;
     let mut drag_from = None;
     let mut drop_hint = None;
+    let air = state.air.clone();
     let mut menu_on = None;
     let held = ui.input(|i| i.modifiers);
     let marked = ui.visuals().warn_fg_color;
@@ -398,7 +399,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     drag_from = Some(i);
                 }
                 if entry.is_folder() {
-                    asked.extend(drop_on(&r, &path, &mut drop_hint));
+                    asked.extend(drop_on(&r, &path, air.as_ref(), &mut drop_hint));
                 }
                 if r.middle_clicked() && entry.is_folder() {
                     asked.push(Action::GoInNewPane(path.clone()));
@@ -468,16 +469,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if over
         && drop_hint.is_none()
         && asked.is_empty()
-        && let Some(dragged) = egui::DragAndDrop::payload::<Dragged>(ui.ctx())
-        && dragged.fits(&pane.dir)
+        && let Some(air) = &air
+        && air.dragged.fits(&pane.dir)
     {
         drop_hint = Some(pane.dir.clone());
-        if ui.input(|i| i.pointer.any_released()) {
+        if air.released {
             egui::DragAndDrop::clear_payload(ui.ctx());
             asked.push(Action::Transfer {
-                from: dragged.paths.clone(),
+                from: air.dragged.paths.clone(),
                 to: pane.dir.clone(),
-                moving: !ui.input(|i| i.modifiers.command),
+                moving: air.moving,
             });
         }
     }
@@ -625,7 +626,7 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
         if r.clicked() && i != last {
             go = Some(crumb.path.clone());
         }
-        if let Some(action) = drop_on(&r, &crumb.path, &mut state.drop_hint) {
+        if let Some(action) = drop_on(&r, &crumb.path, state.air.as_ref(), &mut state.drop_hint) {
             dropped.push(action);
         }
         r.context_menu(|ui| {

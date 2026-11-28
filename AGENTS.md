@@ -51,7 +51,9 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 (changes to a tree), `windows.rs` (panes in windows of their own),
 `keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `theme.rs`,
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
-`messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`.
+`messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`, `wl_dnd.rs`
+(paths dragged to and from other programs on Wayland, which the window
+library leaves out).
 
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
 `commands.rs` (every command), `state.rs` (what panes share, the folders

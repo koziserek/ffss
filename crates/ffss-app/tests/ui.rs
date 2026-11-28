@@ -508,6 +508,35 @@ fn files_dropped_from_another_program_are_copied_into_the_folder() {
 }
 
 #[test]
+fn files_held_over_a_folder_from_outside_are_named_and_dropped_into_it() {
+    // What Wayland's drag and drop tells the window: there, the files
+    // are in the air with no mouse button held as far as egui knows.
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("photo.jpg"), "pixels").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let over = middle_of(&h, "📁 photos");
+    h.state_mut().state.outside = Some(ffss_app::state::Outside {
+        paths: vec![outside.path().join("photo.jpg")],
+        moving: false,
+        dropped: false,
+    });
+    h.hover_at(over);
+    h.run_steps(3);
+    assert!(shown(&h, "Copy 1 item to photos"));
+    assert!(!at.join("photos/photo.jpg").exists());
+
+    (h.state_mut().state.outside.as_mut().unwrap()).dropped = true;
+    h.run_steps(1);
+    h.state_mut().state.outside = None;
+    wait_until(&mut h, "the copy", || at.join("photos/photo.jpg").exists());
+    assert!(outside.path().join("photo.jpg").exists());
+    assert!(!shown(&h, "Copy 1 item to photos"));
+}
+
+#[test]
 fn the_star_adds_the_folder_to_the_bookmarks_and_takes_it_out() {
     let dir = sample();
     let at = dir.path().to_owned();

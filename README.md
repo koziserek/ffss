@@ -86,14 +86,26 @@ them; with Ctrl held it copies them. The selection goes along when the
 row that is dragged is part of it. A label at the pointer says what a
 drop would do.
 
-Files dragged from another program and dropped on a Files pane are
-copied into its folder. This works on X11, macOS and Windows. On Wayland
-the window library ffss is built on (winit) does not pass drops on yet;
-starting ffss with `WAYLAND_DISPLAY` unset runs it through XWayland,
-where they arrive.
+Files dragged from another program and dropped on ffss are copied: onto
+a folder, a place or a part of the path into that one, anywhere else in
+a Files pane into its folder.
 
-Dragging files out of ffss into another program is not there yet: the
-same library cannot start such a drag on any system.
+On Wayland, rows can also be dragged out of ffss: once the pointer
+leaves the window, the compositor carries them to whatever program they
+are dropped on. A file manager gets the files, an editor or a terminal
+their paths as text. The program that receives them decides between a
+copy and a move. Dragged out and back into ffss, they are moved.
+
+The window library ffss is built on (winit) does neither of the two on
+Wayland, so ffss speaks that part of Wayland itself, in
+`ffss-ui/src/wl_dnd.rs`. What is not there yet:
+
+- On X11, macOS and Windows files can be dropped on ffss but not dragged
+  out of it.
+- On Wayland only the main window takes part. A window that a pane was
+  moved out into neither takes drops from other programs nor starts a
+  drag to them.
+- Ctrl is not looked at once the compositor carries the files.
 
 ## Folders stay up to date
 

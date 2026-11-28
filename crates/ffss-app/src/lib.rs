@@ -160,6 +160,13 @@ pub struct FfssApp {
     pub recent: Palette,
     pub shortcuts_window: ShortcutsWindow<Cmd>,
     pub themes_window: ThemesWindow,
+    /// Wayland's drag and drop, where the window is on Wayland.
+    wayland: Option<ffss_ui::wl_dnd::Dnd>,
+    /// The mouse button that began a drag is to be let go for egui: the
+    /// compositor carries the drag now and will not say when it ends.
+    let_go: bool,
+    /// The pointer egui was told of is to be taken away again.
+    gone: bool,
     /// The zoom steps asked for this frame, taken once it is drawn.
     zoom_steps: Vec<ui_zoom::Step>,
     /// Chosen under View; applied with [`Self::apply_look`].
@@ -191,6 +198,9 @@ impl FfssApp {
             recent: Palette::default(),
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
+            wayland: None,
+            let_go: false,
+            gone: false,
             zoom_steps: Vec::new(),
             themes,
             font,
@@ -232,6 +242,8 @@ impl FfssApp {
         // when they are done.
         let ctx = cc.egui_ctx.clone();
         app.state.wake = Wake::new(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        app.wayland = ffss_ui::wl_dnd::Dnd::connect(cc, move || ctx.request_repaint());
         if diagnostics::Diagnostics::asked_for() {
             app.state.diagnostics.set(true);
         }
@@ -760,9 +772,89 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
     run
 }
 
+impl FfssApp {
+    /// Tells egui what the compositor said about files in the air over
+    /// the main window, as if the mouse had done it.
+    fn wayland_input(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        use ffss_ui::wl_dnd::Event;
+        if self.gone {
+            self.gone = false;
+            raw_input.events.push(egui::Event::PointerGone);
+        }
+        if self.let_go {
+            self.let_go = false;
+            let pos = ctx.input(|i| i.pointer.latest_pos()).unwrap_or_default();
+            raw_input.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            raw_input.events.push(egui::Event::PointerGone);
+        }
+        if self.state.outside.as_ref().is_some_and(|o| o.dropped) {
+            // The frame that took the drop is drawn.
+            self.state.outside = None;
+        }
+        let Some(wayland) = &self.wayland else { return };
+        for event in wayland.events() {
+            match event {
+                Event::Enter { paths, moving } => {
+                    self.gone = false;
+                    self.state.outside = Some(state::Outside {
+                        paths,
+                        moving,
+                        dropped: false,
+                    });
+                }
+                Event::Motion(x, y) => {
+                    // The compositor counts in points before zoom.
+                    let pos = egui::pos2(x, y) / ctx.zoom_factor();
+                    raw_input.events.push(egui::Event::PointerMoved(pos));
+                }
+                Event::Leave => {
+                    self.state.outside = None;
+                    raw_input.events.push(egui::Event::PointerGone);
+                }
+                Event::Drop { moving } => {
+                    if let Some(outside) = &mut self.state.outside {
+                        outside.moving = moving;
+                        outside.dropped = true;
+                        // Once more after this frame, to clear up.
+                        self.gone = true;
+                        ctx.request_repaint();
+                    }
+                }
+                Event::Done => {}
+            }
+        }
+    }
+
+    /// Hands files dragged past the edge of the main window over to the
+    /// compositor, which carries them to other programs.
+    fn hand_over(&mut self, ctx: &egui::Context) {
+        let Some(wayland) = &self.wayland else { return };
+        let Some(dragged) = egui::DragAndDrop::payload::<state::Dragged>(ctx) else {
+            return;
+        };
+        let out = ctx.input(|i| {
+            i.pointer.primary_down()
+                && (i.pointer.latest_pos()).is_some_and(|at| !i.content_rect().contains(at))
+        });
+        if out && wayland.start_drag(dragged.paths.clone()) {
+            egui::DragAndDrop::clear_payload(ctx);
+            self.let_go = true;
+            ctx.request_repaint();
+        }
+    }
+}
+
 impl eframe::App for FfssApp {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crash::limit_textures(raw_input);
+        if raw_input.viewport_id == egui::ViewportId::ROOT {
+            self.wayland_input(ctx, raw_input);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -792,14 +884,17 @@ impl eframe::App for FfssApp {
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         (self.state.diagnostics).stop(bars, || "menu and status bar".into());
 
+        self.state.lift(&ctx);
         self.desk.ui(ui, &mut self.state);
         self.state.note_recent();
         drops(&mut self.state, &ctx);
+        self.hand_over(&ctx);
         if let Some(step) = ui_zoom::wheel(&ctx) {
             self.state.request(Action::Zoom(step));
         }
         self.desk.show_windows(&ctx, &mut self.state, |ctx, state| {
             shortcuts(state, ctx);
+            state.lift(ctx);
             drops(state, ctx);
             if let Some(step) = ui_zoom::wheel(ctx) {
                 state.request(Action::Zoom(step));
@@ -914,10 +1009,13 @@ fn empty_workspace() -> Workspace<Pane> {
 /// What a window does about files in the air: the label that follows
 /// files dragged inside ffss, and files another program drops on it.
 fn drops(state: &mut AppState, ctx: &egui::Context) {
-    let label = |ctx: &egui::Context, at: egui::Pos2, text: String| {
+    // What comes from outside may bring a picture of its own along:
+    // the label stands to the right of it.
+    let right = if state.outside.is_some() { 44.0 } else { 14.0 };
+    let label = move |ctx: &egui::Context, at: egui::Pos2, text: String| {
         egui::Area::new(egui::Id::unique("ffss::drag label"))
             .order(egui::Order::Tooltip)
-            .fixed_pos(at + egui::vec2(14.0, 14.0))
+            .fixed_pos(at + egui::vec2(right, 14.0))
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -930,15 +1028,16 @@ fn drops(state: &mut AppState, ctx: &egui::Context) {
         n => format!("{n} items"),
     };
     let pointer = ctx.input(|i| i.pointer.latest_pos());
-    if let Some(dragged) = egui::DragAndDrop::payload::<state::Dragged>(ctx)
+    if let Some(air) = (state.air.as_ref()).filter(|air| !air.released)
         && let Some(at) = pointer
     {
-        let copy = ctx.input(|i| i.modifiers.command);
+        let copy = !air.moving;
         let verb = if copy { "Copy" } else { "Move" };
-        let what = items(dragged.paths.len());
-        let text = match &state.drop_hint {
-            Some(to) => format!("{verb} {what} to {}", panes::folder_name(to)),
-            None => format!("{what}: drop on a folder to move, with Ctrl to copy"),
+        let what = items(air.dragged.paths.len());
+        let text = match (&state.drop_hint, &state.outside) {
+            (Some(to), _) => format!("{verb} {what} to {}", panes::folder_name(to)),
+            (None, Some(_)) => format!("{what}: drop on a folder"),
+            (None, None) => format!("{what}: drop on a folder to move, with Ctrl to copy"),
         };
         ctx.set_cursor_icon(match (&state.drop_hint, copy) {
             (None, _) => egui::CursorIcon::Grabbing,
