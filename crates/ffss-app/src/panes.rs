@@ -16,6 +16,7 @@ use egui::{RichText, Ui};
 use egui_tiles::TileId;
 use ffss_core::preview::Preview;
 use ffss_core::{Entry, Kind as EntryKind, Listing, Sort, list, places, size};
+use ffss_ui::fonts;
 use ffss_ui::pane::{self, Kind as _};
 use ffss_ui::shell::{Head, Host, Shell, ShellCmd};
 use serde::{Deserialize, Serialize};
@@ -355,7 +356,10 @@ fn name_list<'a>(
         return None;
     }
     let mut clicked = None;
-    let row = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+    let font = fonts::list_font(ui.style());
+    let row = (ui.fonts_mut(|f| f.row_height(&font)))
+        .max(ui.text_style_height(&egui::TextStyle::Button))
+        + 2.0 * ui.spacing().button_padding.y;
     egui::ScrollArea::vertical()
         .id_salt(salt)
         .auto_shrink([false, false])
@@ -363,6 +367,7 @@ fn name_list<'a>(
             for entry in &listed[rows] {
                 let on = lit == Some(entry.name.as_str());
                 let label = format!("{} {}", entry_icon(entry), entry.name);
+                let label = RichText::new(label).font(font.clone());
                 let r = ui.add(egui::Button::selectable(on, label).truncate());
                 // The folder the Files pane shows stays in sight.
                 if on && !ui.is_rect_visible(r.rect) {

@@ -41,6 +41,8 @@ pub enum Action {
     NewPane,
     OpenShortcuts,
     OpenThemes,
+    /// Open the window with the licences.
+    OpenLicences,
     Zoom(Step),
     /// Bring the Messages pane on screen.
     ShowMessages,

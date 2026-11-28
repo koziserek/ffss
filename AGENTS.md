@@ -16,7 +16,10 @@ system or without threads.
 
 `./check-nix.sh` runs it inside the flake's shell, with no rustup needed.
 `./check.sh` is the gate. The build is `--locked`: commit `Cargo.lock`
-with a dependency change.
+with a dependency change, and run `tools/third-party.py` after it, which
+writes the list that Help > Licences shows (`crates/ffss-app/third-party.json`).
+A font added to `crates/ffss-ui/assets/fonts` goes into that tool too, with
+its licence file beside it.
 
 ## The crates
 
@@ -58,7 +61,8 @@ library leaves out).
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
 `commands.rs` (every command), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
-of pane), `files.rs` (the Files pane), `vim.rs` (what the vim keys of the Files
+of pane), `files.rs` (the Files pane), `licences.rs` (the Licences window and the
+list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
 asked before files change).
 
@@ -78,7 +82,8 @@ asked before files change).
   or button.
 - **Theme and font.** A new colour is a new `Slot` in `theme.rs`. Take
   colours from `theme::colors(ctx)` and egui's visuals, never a literal
-  in a pane. Check a new layout in dark, in light and in Terminus 16.
+  in a pane. Names, sizes and dates of files are drawn in
+  `fonts::list_font`, which is a font of its own in the IBM Plex choice. Check a new layout in dark, in light and in Terminus 16.
 - **Long lists in menus** go through `long_list.rs`, which scrolls them
   and lets them be typed into.
 - **Folders on screen are watched** (`notify`, in `state.rs`) and read

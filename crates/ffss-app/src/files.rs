@@ -27,7 +27,7 @@ use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
 use ffss_core::{Entry, Listing, Sort, SortBy, list, places, size};
 use ffss_ui::shell::Head;
-use ffss_ui::widgets;
+use ffss_ui::{fonts, widgets};
 
 use crate::commands::Cmd;
 use crate::panes::{FilesPane, counted, entry_icon, when};
@@ -458,7 +458,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // The size and the date are as wide as their longest text; the name
     // takes the rest, and is cut where it does not fit.
     let wide = |ui: &Ui, text: &str| {
-        let font = egui::TextStyle::Body.resolve(ui.style());
+        let font = fonts::list_font(ui.style());
         let color = ui.visuals().text_color();
         (ui.painter()
             .layout_no_wrap(text.to_owned(), font, color)
@@ -468,6 +468,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             .ceil()
     };
     let (size_width, date_width) = (wide(ui, "1023.9 MB"), wide(ui, "2026-11-28 23:59"));
+    let list_font = fonts::list_font(ui.style());
     let mut table = TableBuilder::new(ui)
         .id_salt(("files", tile))
         .striped(true)
@@ -511,12 +512,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 row.col(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let text = entry.size.map(size::human).unwrap_or_default();
-                        ui.add(egui::Label::new(RichText::new(text).weak()).selectable(false));
+                        let text = RichText::new(text).weak().font(list_font.clone());
+                        ui.add(egui::Label::new(text).selectable(false));
                     });
                 });
                 row.col(|ui| {
                     let text = entry.modified.map(when).unwrap_or_default();
-                    ui.add(egui::Label::new(RichText::new(text).weak()).selectable(false));
+                    let text = RichText::new(text).weak().font(list_font.clone());
+                    ui.add(egui::Label::new(text).selectable(false));
                 });
                 let r = row.response();
                 if r.clicked() {
@@ -726,7 +729,8 @@ fn find_box(ui: &mut Ui, pane: &mut FilesPane, entries: &[&Entry]) {
 }
 
 fn row_height(ui: &Ui) -> f32 {
-    ui.text_style_height(&egui::TextStyle::Body) + 6.0
+    let font = fonts::list_font(ui.style());
+    ui.fonts_mut(|f| f.row_height(&font)) + 6.0
 }
 
 /// A column's heading: a click orders the list by it, a second one turns
@@ -876,7 +880,7 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
 /// the picture of a folder, and the name must not jump when a row is
 /// selected.
 fn icon_and_name(ui: &Ui, icon: &str, name: &str, color: egui::Color32) -> egui::text::LayoutJob {
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    let font = fonts::list_font(ui.style());
     let (wide, space) = ui.fonts_mut(|f| {
         let wide: f32 = icon.chars().map(|c| f.glyph_width(&font, c)).sum();
         (wide, f.glyph_width(&font, ' '))
