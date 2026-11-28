@@ -985,7 +985,9 @@ fn keys_are_the_shell_s_while_a_terminal_has_them_but_for_ctrl_and_shift() {
     h.key_press(Key::ArrowDown);
     h.run_steps(2);
     // A program that writes each key it gets as text: `^[` for Escape.
-    open_terminal(&mut h, "/bin/cat", &["-v"]);
+    // It is started by the shell, which finds it wherever the system
+    // keeps it: only `/bin/sh` is at the same path everywhere.
+    open_terminal(&mut h, "/bin/sh", &["-c", "exec cat -v"]);
     // F2 renames in a Files pane, Delete moves to the trash, Ctrl+L asks
     // for a path and the arrows move the cursor. Here they are keys for
     // the program, which writes out what it was sent.
