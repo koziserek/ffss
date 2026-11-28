@@ -15,6 +15,7 @@
 //! together.
 
 pub mod commands;
+pub mod dialogs;
 pub mod files;
 pub mod panes;
 pub mod state;
@@ -23,6 +24,7 @@ use std::path::PathBuf;
 
 use egui::RichText;
 use egui_tiles::Tree;
+use ffss_core::ops::Job;
 use ffss_core::places;
 use ffss_ui::desk::{self, Desk, Workspace};
 use ffss_ui::fonts::{self, FontChoice, MENU_SIZES};
@@ -37,8 +39,9 @@ use ffss_ui::{crash, diagnostics, long_list, ui_zoom, widgets, windows};
 use serde::{Deserialize, Serialize};
 
 use commands::Cmd;
+use dialogs::Dialog;
 use panes::{Pane, PaneKind};
-use state::{Action, AppState, Wake};
+use state::{Action, AppState, Clip, Select, Wake};
 
 /// The icon of the app's windows, and with them of its taskbar or dock
 /// entry.
@@ -85,7 +88,7 @@ fn browse_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
     Workspace::new("Browse", n, |tiles| {
         let places = desk::panel(tiles, vec![Pane::Places]);
         let files = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
-        let preview = desk::panel(tiles, vec![Pane::Preview, Pane::Messages]);
+        let preview = desk::panel(tiles, vec![Pane::Preview, Pane::Tasks, Pane::Messages]);
         let root = tiles.insert_horizontal_tile(vec![places, files, preview]);
         desk::set_shares(tiles, root, &[(places, 1.0), (files, 4.0), (preview, 2.0)]);
         root
@@ -270,7 +273,7 @@ impl FfssApp {
     }
 
     pub fn run(&mut self, action: Action) {
-        match action {
+        match action.clone() {
             Action::Shell(ask) => self.state.shell.ask(ask),
             // One search at a time: they all want the keys.
             Action::OpenSearch => {
@@ -337,6 +340,74 @@ impl FfssApp {
                     self.state.error(e);
                 }
             }
+            Action::ShowTasks => {
+                let is = |p: &Pane| matches!(p, Pane::Tasks).then_some(0);
+                (self.desk).show_pane(&mut self.state.shell, is, || Pane::Tasks);
+            }
+            Action::StopTask(id) => self.state.stop_task(id),
+            Action::ClearTasks => self.state.clear_tasks(),
+            Action::Start(job) => self.state.start(job),
+            Action::Transfer { from, to, moving } => self.state.transfer(from, to, moving),
+            Action::Select(change) => self.in_files(
+                |f| {
+                    f.select = Some(change);
+                    true
+                },
+                "",
+            ),
+            // A question that is open is answered first: the keys of
+            // these commands mean nothing while it is.
+            _ if self.state.dialog.is_some() => {}
+            Action::Copy | Action::Cut => {
+                let cut = action == Action::Cut;
+                let paths = self.state.targets.clone();
+                if paths.is_empty() {
+                    return self.state.info("Nothing is selected");
+                }
+                let what = match paths.as_slice() {
+                    [one] => panes::folder_name(one),
+                    many => format!("{} items", many.len()),
+                };
+                self.state.info(match cut {
+                    true => format!("{what} will be moved to where you paste"),
+                    false => format!("{what} will be copied to where you paste"),
+                });
+                // The paths go to the clipboard of the system as text, for
+                // other programs. A desktop window also hands Ctrl+V over
+                // only while that clipboard holds text.
+                let lines: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                self.state.to_clipboard = Some(lines.join("\n"));
+                self.state.clip = Some(Clip { paths, cut });
+            }
+            Action::Paste => {
+                let Some(to) = self.state.active_dir.clone() else {
+                    return self.state.info("No folder is shown to paste into");
+                };
+                let Some(clip) = self.state.clip.clone() else {
+                    return self.state.info("Nothing was copied or cut to paste");
+                };
+                if clip.cut {
+                    // What was cut is moved once.
+                    self.state.clip = None;
+                }
+                self.state.transfer(clip.paths, to, clip.cut);
+            }
+            Action::Trash => match self.state.targets.clone() {
+                paths if paths.is_empty() => self.state.info("Nothing is selected"),
+                paths => self.state.start(Job::Trash(paths)),
+            },
+            Action::AskDelete => match self.state.targets.clone() {
+                paths if paths.is_empty() => self.state.info("Nothing is selected"),
+                paths => self.state.dialog = Some(Dialog::Delete(paths)),
+            },
+            Action::AskRename => match self.state.picked.clone() {
+                Some((path, _)) => self.state.dialog = Some(Dialog::rename(path)),
+                None => self.state.info("The cursor is on nothing to rename"),
+            },
+            Action::AskNewFolder => match self.state.active_dir.clone() {
+                Some(dir) => self.state.dialog = Some(Dialog::new_folder(dir)),
+                None => self.state.info("No folder is shown to make one in"),
+            },
         }
     }
 
@@ -384,6 +455,19 @@ impl FfssApp {
                 }
             });
             ui.menu_button("Edit", |ui| {
+                menu_item(ui, s, Cmd::Copy, "Copy");
+                menu_item(ui, s, Cmd::Cut, "Cut");
+                menu_item(ui, s, Cmd::Paste, "Paste");
+                ui.separator();
+                menu_item(ui, s, Cmd::Rename, "Rename…");
+                menu_item(ui, s, Cmd::NewFolder, "New folder…");
+                menu_item(ui, s, Cmd::Trash, "Move to the trash");
+                menu_item(ui, s, Cmd::Delete, "Delete for good…");
+                ui.separator();
+                menu_item(ui, s, Cmd::Select(Select::All), "Select all");
+                menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
+                menu_item(ui, s, Cmd::Select(Select::Invert), "Invert the selection");
+                ui.separator();
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
                 ui.separator();
                 menu_item(ui, s, Cmd::Shortcuts, "Keyboard shortcuts…");
@@ -417,6 +501,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::CloseWorkspace, "Close workspace");
                 menu_item(ui, s, Cmd::ResetLayout, "Reset layout");
                 ui.separator();
+                menu_item(ui, s, Cmd::ShowTasks, "Tasks");
                 menu_item(ui, s, Cmd::ShowMessages, "Messages");
                 let mut on = s.diagnostics.is_on();
                 let hint = "Shows over the window what takes time, frame by frame, and writes \
@@ -526,6 +611,30 @@ impl FfssApp {
                     self.state.request(Action::ShowMessages);
                 }
             }
+            // What is being done to files, and the way to the Tasks pane.
+            let running = self.state.running();
+            if running > 0 {
+                // It moves on without anything else asking for a frame.
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200));
+                let part: f32 = (self.state.tasks.iter())
+                    .filter(|t| t.outcome.is_none())
+                    .map(|t| t.progress.part())
+                    .sum::<f32>()
+                    / running as f32;
+                let label = match running {
+                    1 => format!("⏳ 1 task, {:.0} %", part * 100.0),
+                    n => format!("⏳ {n} tasks, {:.0} %", part * 100.0),
+                };
+                let link = ui.add(egui::Button::new(label).frame(false));
+                tail_now += link.rect.width() + gap;
+                if link
+                    .on_hover_text("Show what is being copied, moved or deleted")
+                    .clicked()
+                {
+                    self.state.request(Action::ShowTasks);
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let k = &self.state.keymap;
                 let mut hints: Vec<String> = [(Cmd::OpenSearch, "search commands")]
@@ -549,7 +658,8 @@ impl FfssApp {
             || self.pane_search.open
             || self.new_pane.open
             || self.shortcuts_window.open
-            || self.themes_window.open;
+            || self.themes_window.open
+            || self.state.dialog.is_some();
         if dialog && !self.raised_for_dialog && !self.desk.windows.is_empty() {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         }
@@ -607,7 +717,8 @@ impl eframe::App for FfssApp {
             || self.pane_search.open
             || self.new_pane.open
             || self.shortcuts_window.open
-            || self.themes_window.open;
+            || self.themes_window.open
+            || self.state.dialog.is_some();
         // A shortcut being recorded takes the key press first.
         self.shortcuts_window.capture(&ctx, &mut self.state.keymap);
         shortcuts(&mut self.state, &ctx);
@@ -659,11 +770,15 @@ impl eframe::App for FfssApp {
                 self.state.shell.ask(ask);
             }
         }
+        dialogs::show(&ctx, &mut self.state);
         self.shortcuts_window.show(&ctx, &mut self.state.keymap);
         if self.themes_window.show(&ctx, &mut self.themes) {
             theme::apply(&ctx, self.themes.current());
         }
         self.run_pending();
+        if let Some(text) = self.state.to_clipboard.take() {
+            ctx.copy_text(text);
+        }
         match ui_zoom::apply(&ctx, std::mem::take(&mut self.zoom_steps)) {
             Some(Ok(info)) => self.state.info(info),
             Some(Err(error)) => self.state.error(error),
@@ -720,6 +835,25 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
             let hidden = matches!(cmd, Cmd::AddPane(k) if !state.shell.modules.shows(k));
             if !skip && !hidden && i.consume_shortcut(&key) {
                 actions.push(cmd.action());
+            }
+        }
+        // A desktop window turns the keys for cut, copy and paste into
+        // these events before they are keys. In a text box they are for
+        // its text.
+        if !typing {
+            let ks = |key| egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key);
+            for event in &i.events {
+                let key = match event {
+                    egui::Event::Copy => egui::Key::C,
+                    egui::Event::Cut => egui::Key::X,
+                    egui::Event::Paste(_) => egui::Key::V,
+                    _ => continue,
+                };
+                let action = state.keymap.owner::<Cmd>(&ks(key)).map(Cmd::action);
+                // Not a second time where the key arrived as well.
+                if let Some(action) = action.filter(|a| !actions.contains(a)) {
+                    actions.push(action);
+                }
             }
         }
     });

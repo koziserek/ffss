@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use egui::Key;
+use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use ffss_app::FfssApp;
@@ -128,4 +128,178 @@ fn every_workspace_draws() {
         h.get_by_label(name).click();
         wait_for(&mut h, "budget.csv");
     }
+}
+
+/// Draws until `done` says so: a task on files runs in the background.
+fn wait_until(h: &mut Harness<'static, FfssApp>, what: &str, done: impl Fn() -> bool) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        if done() {
+            // And once more, for the folder that is read again.
+            h.run_steps(3);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never happened: {what}");
+}
+
+fn text(path: impl AsRef<Path>) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn selected_files_are_copied_to_where_they_are_pasted() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The cursor goes to budget.csv, and Space takes it and notes.txt.
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    for _ in 0..2 {
+        h.key_press(Key::Space);
+        h.run_steps(2);
+    }
+    assert!(shown(&h, "2 selected"));
+    assert_eq!(
+        h.state().state.targets,
+        [at.join("budget.csv"), at.join("notes.txt")]
+    );
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run_steps(2);
+    // Into "letters", the first row, and paste there.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    wait_until(&mut h, "the copy", || {
+        at.join("letters/notes.txt").exists() && at.join("letters/budget.csv").exists()
+    });
+    wait_for(&mut h, "Copied 2 items to letters");
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    // What was copied is still where it was, and the new files are listed.
+    assert!(at.join("notes.txt").exists());
+    wait_for(&mut h, "notes.txt");
+}
+
+#[test]
+fn cut_and_paste_moves_and_asks_about_a_name_that_is_there() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The cursor goes to notes.txt, the last row.
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::X);
+    h.run_steps(2);
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    wait_for(&mut h, "This name is already in letters:");
+    // Nothing moved while the question is open.
+    assert!(at.join("notes.txt").exists());
+    h.get_by_label("Keep both").click();
+    wait_until(&mut h, "the move", || !at.join("notes.txt").exists());
+    assert_eq!(text(at.join("letters/notes.txt")), "old");
+    assert_eq!(text(at.join("letters/notes (2).txt")), "buy milk\n");
+    // What was cut is pasted once.
+    assert!(h.state().state.clip.is_none());
+}
+
+#[test]
+fn f2_renames_what_the_cursor_is_on() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press(Key::F2);
+    wait_for(&mut h, "New name for notes.txt:");
+    // The name without its ending is selected, so typing keeps ".txt".
+    h.get_by_label("Name").type_text("shopping");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the rename", || at.join("shopping.txt").exists());
+    assert!(!at.join("notes.txt").exists());
+    wait_for(&mut h, "Renamed to shopping.txt");
+    // The cursor is on the file under its new name.
+    wait_until(&mut h, "the cursor", || true);
+    assert_eq!(h.state().state.targets, [at.join("shopping.txt")]);
+}
+
+#[test]
+fn a_new_folder_is_made_with_the_name_typed() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
+    wait_for(&mut h, "Name of the new folder in");
+    h.get_by_label("Name").type_text("music");
+    h.run_steps(2);
+    h.get_by_label("Make folder").click();
+    wait_until(&mut h, "the folder", || at.join("music").is_dir());
+    wait_for(&mut h, "Made the folder music");
+}
+
+#[test]
+fn deleting_for_good_asks_first() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The cursor goes to "letters", a folder with a file in it.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Delete);
+    wait_for(&mut h, "Delete this for good?");
+    // Esc closes the question and nothing is gone.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!shown(&h, "Delete this for good?"));
+    assert!(at.join("letters/to-anna.txt").exists());
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Delete);
+    wait_for(&mut h, "Delete this for good?");
+    h.get_by_label("Delete").click();
+    wait_until(&mut h, "the delete", || !at.join("letters").exists());
+    wait_for(&mut h, "Deleted 1 item");
+    // The task is listed in the Tasks pane.
+    h.state_mut().run(Action::ShowTasks);
+    wait_for(&mut h, "Delete letters");
+    h.get_by_label("Clear finished").click();
+    wait_for(&mut h, "Nothing is being copied, moved or deleted.");
+}
+
+#[test]
+fn shift_and_the_arrows_select_a_range_and_esc_none() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    for _ in 0..2 {
+        h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
+        h.run_steps(2);
+    }
+    assert_eq!(
+        h.state().state.targets,
+        [at.join("letters"), at.join("photos"), at.join("budget.csv")]
+    );
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    assert!(shown(&h, "4 selected"));
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    // With nothing selected, a command acts on what the cursor is on.
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
 }

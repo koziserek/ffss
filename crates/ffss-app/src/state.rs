@@ -4,14 +4,18 @@
 //! A pane draws and asks: it queues an [`Action`] instead of doing the
 //! work while it draws. Reading a folder or a file happens on another
 //! thread and arrives over a channel, so the window is never held up.
+//! So does what is done to files: each copy, move or delete is a
+//! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
+use ffss_core::ops::{self, Clash, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
 use ffss_core::{Listing, list, places, preview};
@@ -21,6 +25,7 @@ use ffss_ui::messages::Messages;
 use ffss_ui::shell::{Ask, Shell};
 use ffss_ui::ui_zoom::Step;
 
+use crate::dialogs::Dialog;
 use crate::panes::PaneKind;
 
 /// Something a pane, a menu, a shortcut or the command search asks for.
@@ -54,7 +59,67 @@ pub enum Action {
     ToggleHidden,
     /// Open a file with the program the system has for it.
     Open(PathBuf),
+    /// Note what is selected, to paste a copy of it somewhere.
+    Copy,
+    /// Note what is selected, to move it to where it is pasted.
+    Cut,
+    /// Copy or move what was noted into the folder of the Files pane.
+    Paste,
+    /// Move what is selected to the trash of the system.
+    Trash,
+    /// Ask whether what is selected is to be deleted for good.
+    AskDelete,
+    /// Ask for a new name for what the cursor is on.
+    AskRename,
+    /// Ask for the name of a new folder in the folder of the Files pane.
+    AskNewFolder,
+    /// Change what is selected in the Files pane.
+    Select(Select),
+    /// Carry out a job on files, in the background.
+    Start(Job),
+    /// Copy or move `from` into the folder `to`, after asking what to do
+    /// about the names that are there already.
+    Transfer {
+        from: Vec<PathBuf>,
+        to: PathBuf,
+        moving: bool,
+    },
+    /// Bring the Tasks pane on screen.
+    ShowTasks,
+    /// Ask a running task to stop.
+    StopTask(u64),
+    /// Take the finished tasks off the list.
+    ClearTasks,
 }
+
+/// A change to what is selected in a Files pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Select {
+    All,
+    None,
+    /// What was selected is not any more, and the rest is.
+    Invert,
+}
+
+/// The files noted with Copy or Cut, for Paste.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clip {
+    pub paths: Vec<PathBuf>,
+    /// Whether Paste moves them. Then they are noted for one Paste only.
+    pub cut: bool,
+}
+
+/// A job on files and how far it is.
+pub struct Task {
+    pub id: u64,
+    pub job: Job,
+    pub progress: Arc<Progress>,
+    /// How it ended, once it has.
+    pub outcome: Option<Outcome>,
+}
+
+/// How many finished tasks the list keeps.
+const TASKS_KEPT: usize = 50;
 
 /// A folder as far as it was read.
 #[derive(Debug, Clone)]
@@ -70,6 +135,15 @@ pub enum Folder {
 enum Arrived {
     Folder(PathBuf, Result<Listing, String>),
     Preview(PathBuf, Result<Preview, String>),
+    /// A task ended.
+    Done(u64, Outcome),
+    /// The names that are already in `to`, found before a copy or move.
+    Checked {
+        from: Vec<PathBuf>,
+        to: PathBuf,
+        moving: bool,
+        clashes: Vec<String>,
+    },
 }
 
 /// The folders the panes show, read in the background and kept for as
@@ -191,6 +265,21 @@ pub struct AppState {
     preview: Option<(PathBuf, Shown)>,
     /// The places of this machine, and when they were looked for.
     places: Option<(Instant, Places, Places)>,
+    /// What commands on files act on: the entries selected in that pane,
+    /// or the one its cursor is on when none is.
+    pub targets: Vec<PathBuf>,
+    /// What Copy or Cut noted.
+    pub clip: Option<Clip>,
+    /// Text for the clipboard of the system, put there after the frame.
+    pub to_clipboard: Option<String>,
+    /// The jobs on files, the newest last.
+    pub tasks: Vec<Task>,
+    next_task: u64,
+    /// A question that is open, about a name or about deleting.
+    pub dialog: Option<Dialog>,
+    /// Something a task made: the cursor of the Files pane that shows its
+    /// folder goes there.
+    pub arrived: Option<PathBuf>,
     /// Whether a search or a dialog has the keys, so that a pane leaves
     /// them alone.
     pub modal: bool,
@@ -221,6 +310,13 @@ impl Default for AppState {
             picked: None,
             preview: None,
             places: None,
+            targets: Vec::new(),
+            clip: None,
+            to_clipboard: None,
+            tasks: Vec::new(),
+            next_task: 1,
+            dialog: None,
+            arrived: None,
             modal: false,
             wake: Wake::default(),
             rx,
@@ -264,6 +360,23 @@ impl AppState {
                         };
                     }
                 }
+                Arrived::Done(id, outcome) => self.finished(id, outcome),
+                Arrived::Checked {
+                    from,
+                    to,
+                    moving,
+                    clashes,
+                } => match clashes.is_empty() {
+                    true => self.start(transfer_job(from, to, moving, Clash::Skip)),
+                    false => {
+                        self.dialog = Some(Dialog::Clash {
+                            from,
+                            to,
+                            moving,
+                            names: clashes,
+                        })
+                    }
+                },
                 Arrived::Preview(path, read) => {
                     // Another file may be picked by now.
                     if let Some((of, shown)) = &mut self.preview
@@ -304,6 +417,92 @@ impl AppState {
         Shown::Reading
     }
 
+    /// Starts `job` on a thread of its own, and lists it as a task.
+    pub fn start(&mut self, job: Job) {
+        let id = self.next_task;
+        self.next_task += 1;
+        let progress = Arc::new(Progress::default());
+        self.tasks.push(Task {
+            id,
+            job: job.clone(),
+            progress: progress.clone(),
+            outcome: None,
+        });
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let outcome = ops::run(&job, &progress);
+            let _ = tx.send(Arrived::Done(id, outcome));
+            wake.call();
+        });
+    }
+
+    /// Copies or moves `from` into `to`. The names that are there already
+    /// are looked for first, in the background, and asked about.
+    pub fn transfer(&mut self, from: Vec<PathBuf>, to: PathBuf, moving: bool) {
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let clashes = ops::clashes(&from, &to);
+            let _ = tx.send(Arrived::Checked {
+                from,
+                to,
+                moving,
+                clashes,
+            });
+            wake.call();
+        });
+    }
+
+    /// Takes in how a task ended: says it, and shows the folders as they
+    /// are now.
+    fn finished(&mut self, id: u64, outcome: Outcome) {
+        let Some(at) = self.tasks.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let said = outcome.summary(&self.tasks[at].job);
+        self.say(said, !outcome.errors.is_empty());
+        self.arrived = outcome.made.first().cloned();
+        // A rename or a new folder that went well is over with its line
+        // in the status bar; the rest stays listed until cleared.
+        let quick = matches!(
+            self.tasks[at].job,
+            Job::Rename { .. } | Job::NewFolder { .. }
+        );
+        if quick && outcome.is_clean() {
+            self.tasks.remove(at);
+        } else {
+            self.tasks[at].outcome = Some(outcome);
+        }
+        let over = self.tasks.iter().filter(|t| t.outcome.is_some()).count();
+        if over > TASKS_KEPT {
+            let mut drop = over - TASKS_KEPT;
+            self.tasks.retain(|t| {
+                let go = t.outcome.is_some() && drop > 0;
+                drop -= usize::from(go);
+                !go
+            });
+        }
+        self.reload();
+    }
+
+    /// Asks the task `id` to stop.
+    pub fn stop_task(&mut self, id: u64) {
+        if let Some(task) = self.tasks.iter().find(|t| t.id == id) {
+            task.progress.stop.store(true, Relaxed);
+        }
+    }
+
+    /// Takes the finished tasks off the list.
+    pub fn clear_tasks(&mut self) {
+        self.tasks.retain(|t| t.outcome.is_none());
+    }
+
+    /// The tasks that are not over yet.
+    pub fn running(&self) -> usize {
+        self.tasks.iter().filter(|t| t.outcome.is_none()).count()
+    }
+
     /// Reads the folders on screen, the places and the preview again.
     pub fn reload(&mut self) {
         self.folders.reload(&self.wake);
@@ -328,10 +527,18 @@ impl AppState {
     /// What the app holds, for the diagnostics.
     pub fn held(&self) -> diagnostics::Held {
         diagnostics::Held {
-            waiting: 0,
+            waiting: self.running(),
             reading: self.folders.reading.len(),
             kept: vec![("folders", self.folders.read.len())],
         }
+    }
+}
+
+/// The job that copies or moves `from` into `to`.
+pub fn transfer_job(from: Vec<PathBuf>, to: PathBuf, moving: bool, clash: Clash) -> Job {
+    match moving {
+        true => Job::Move { from, to, clash },
+        false => Job::Copy { from, to, clash },
     }
 }
 
@@ -402,6 +609,63 @@ mod tests {
             more: false,
         };
         assert_eq!(state.preview_of(&path), Shown::Ready(text));
+    }
+
+    #[test]
+    fn a_job_on_files_runs_as_a_task_and_says_how_it_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        std::fs::write(at.join("a.txt"), "hello").unwrap();
+        std::fs::create_dir(at.join("to")).unwrap();
+        let mut state = AppState::default();
+        state.start(Job::Copy {
+            from: vec![at.join("a.txt")],
+            to: at.join("to"),
+            clash: Clash::Skip,
+        });
+        assert_eq!(state.running(), 1);
+        settle(&mut state, |s| s.running() == 0);
+        assert_eq!(state.status, Some(("Copied 1 item to to".into(), false)));
+        assert_eq!(state.arrived, Some(at.join("to/a.txt")));
+        // It stays listed until the list is cleared.
+        assert_eq!(state.tasks.len(), 1);
+        state.clear_tasks();
+        assert!(state.tasks.is_empty());
+        // A rename that went well leaves only its line.
+        state.start(Job::Rename {
+            path: at.join("a.txt"),
+            name: "b.txt".into(),
+        });
+        settle(&mut state, |s| s.running() == 0);
+        assert!(state.tasks.is_empty());
+        assert!(at.join("b.txt").exists());
+        // One that failed stays, with why.
+        state.start(Job::Rename {
+            path: at.join("gone"),
+            name: "c.txt".into(),
+        });
+        settle(&mut state, |s| s.running() == 0);
+        assert_eq!(state.tasks.len(), 1);
+        assert!(matches!(state.status, Some((_, true))));
+    }
+
+    #[test]
+    fn a_name_that_is_there_is_asked_about_before_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        std::fs::write(at.join("a.txt"), "new").unwrap();
+        std::fs::create_dir(at.join("to")).unwrap();
+        std::fs::write(at.join("to/a.txt"), "old").unwrap();
+        let mut state = AppState::default();
+        state.transfer(vec![at.join("a.txt")], at.join("to"), false);
+        settle(&mut state, |s| s.dialog.is_some());
+        let Some(Dialog::Clash { names, .. }) = &state.dialog else {
+            panic!("a question about the name");
+        };
+        assert_eq!(names, &["a.txt"]);
+        // Nothing was copied yet.
+        assert!(state.tasks.is_empty());
+        assert_eq!(std::fs::read_to_string(at.join("to/a.txt")).unwrap(), "old");
     }
 
     #[test]
