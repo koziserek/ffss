@@ -1,0 +1,233 @@
+//! Every command of ffss that can be given keys: the command search (F3)
+//! offers them, Edit > Keyboard shortcuts changes their keys, and a menu
+//! entry shows them.
+
+use egui::{Key, KeyboardShortcut, Modifiers};
+use ffss_ui::keymap::Command;
+use ffss_ui::layout::PaneOp;
+use ffss_ui::pane::Kind as _;
+use ffss_ui::shell::Ask;
+use ffss_ui::ui_zoom::Step;
+use ffss_ui::windows::MoveTo;
+
+use crate::panes::PaneKind;
+use crate::state::Action;
+
+/// A command that can be given keyboard shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    OpenSearch,
+    /// Open the search that goes to a workspace or to a pane of one.
+    SearchPanes,
+    /// Open the list of the kinds of pane, to add one of them.
+    NewPane,
+    /// In the Files pane last used: the folder this one is in.
+    GoUp,
+    /// The folder shown before this one, and back again.
+    GoBack,
+    GoForward,
+    GoHome,
+    /// Read the folder again.
+    Reload,
+    /// List hidden files too, or leave them out.
+    ToggleHidden,
+    ShowMessages,
+    NewWorkspace,
+    /// A workspace without any pane.
+    NewEmptyWorkspace,
+    /// Close the workspace that shows, with all its panes.
+    CloseWorkspace,
+    ResetLayout,
+    Shortcuts,
+    /// Zoom the whole interface in, out, or back to 100 %.
+    Zoom(Step),
+    /// The Themes window.
+    Themes,
+    AddPane(PaneKind),
+    /// A change to the layout around the pane last clicked.
+    Pane(PaneOp),
+    /// Move the pane last clicked into a window of its own.
+    MoveToNewWindow,
+    /// Move the pane last clicked back into the main window.
+    MoveToMainWindow,
+}
+
+impl Command for Cmd {
+    fn all() -> Vec<Cmd> {
+        let mut v = vec![
+            Cmd::OpenSearch,
+            Cmd::GoBack,
+            Cmd::GoForward,
+            Cmd::GoUp,
+            Cmd::GoHome,
+            Cmd::Reload,
+            Cmd::ToggleHidden,
+            Cmd::ShowMessages,
+            Cmd::NewWorkspace,
+            Cmd::NewEmptyWorkspace,
+            Cmd::CloseWorkspace,
+            Cmd::SearchPanes,
+            Cmd::NewPane,
+            Cmd::ResetLayout,
+            Cmd::Zoom(Step::In),
+            Cmd::Zoom(Step::Out),
+            Cmd::Zoom(Step::Reset),
+            Cmd::Shortcuts,
+            Cmd::Themes,
+        ];
+        v.extend(PaneKind::all().iter().copied().map(Cmd::AddPane));
+        v.extend(PaneOp::ALL.into_iter().map(Cmd::Pane));
+        v.extend([Cmd::MoveToNewWindow, Cmd::MoveToMainWindow]);
+        v
+    }
+
+    fn id(self) -> String {
+        match self {
+            Cmd::OpenSearch => "open_search".into(),
+            Cmd::SearchPanes => "search_panes".into(),
+            Cmd::NewPane => "new_pane".into(),
+            Cmd::GoUp => "go.up".into(),
+            Cmd::GoBack => "go.back".into(),
+            Cmd::GoForward => "go.forward".into(),
+            Cmd::GoHome => "go.home".into(),
+            Cmd::Reload => "reload".into(),
+            Cmd::ToggleHidden => "show_hidden".into(),
+            Cmd::ShowMessages => "show_messages".into(),
+            Cmd::NewWorkspace => "new_workspace".into(),
+            Cmd::NewEmptyWorkspace => "new_empty_workspace".into(),
+            Cmd::CloseWorkspace => "close_workspace".into(),
+            Cmd::ResetLayout => "reset_layout".into(),
+            Cmd::Zoom(Step::In) => "zoom.in".into(),
+            Cmd::Zoom(Step::Out) => "zoom.out".into(),
+            Cmd::Zoom(Step::Reset) => "zoom.reset".into(),
+            Cmd::Shortcuts => "keyboard_shortcuts".into(),
+            Cmd::Themes => "themes".into(),
+            Cmd::AddPane(k) => format!("add_pane.{k:?}").to_lowercase(),
+            Cmd::Pane(op) => op.id().into(),
+            Cmd::MoveToNewWindow => "pane.to_new_window".into(),
+            Cmd::MoveToMainWindow => "pane.to_main_window".into(),
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Cmd::OpenSearch => "Search commands".into(),
+            Cmd::SearchPanes => "Search for pane".into(),
+            Cmd::NewPane => "New pane: select from list".into(),
+            Cmd::GoUp => "Go up to the folder this one is in".into(),
+            Cmd::GoBack => "Go back".into(),
+            Cmd::GoForward => "Go forward".into(),
+            Cmd::GoHome => "Go to the home folder".into(),
+            Cmd::Reload => "Read the folder again".into(),
+            Cmd::ToggleHidden => "Show hidden files".into(),
+            Cmd::ShowMessages => "Show what the status line said".into(),
+            Cmd::NewWorkspace => "New workspace".into(),
+            Cmd::NewEmptyWorkspace => "New empty workspace".into(),
+            Cmd::CloseWorkspace => "Close workspace".into(),
+            Cmd::ResetLayout => "Reset layout of this workspace".into(),
+            Cmd::Zoom(Step::In) => "Interface: zoom in".into(),
+            Cmd::Zoom(Step::Out) => "Interface: zoom out".into(),
+            Cmd::Zoom(Step::Reset) => "Interface: reset zoom".into(),
+            Cmd::Shortcuts => "Keyboard shortcuts…".into(),
+            Cmd::Themes => "Themes…".into(),
+            Cmd::AddPane(k) => format!("Add pane: {}", k.label()),
+            Cmd::Pane(op) => op.label().into(),
+            Cmd::MoveToNewWindow => "Pane: move to a new window".into(),
+            Cmd::MoveToMainWindow => "Pane: move to the main window".into(),
+        }
+    }
+
+    fn defaults(self) -> Vec<KeyboardShortcut> {
+        let cmd = Modifiers::COMMAND;
+        let alt = Modifiers::ALT;
+        let ks = KeyboardShortcut::new;
+        match self {
+            Cmd::OpenSearch => vec![
+                ks(Modifiers::NONE, Key::F3),
+                ks(cmd | Modifiers::SHIFT, Key::P),
+            ],
+            // As in a browser and in the file managers of every desktop.
+            // In a text box the arrows move the cursor, and these give
+            // way: see `keymap::text_box_uses`.
+            Cmd::GoBack => vec![ks(alt, Key::ArrowLeft)],
+            Cmd::GoForward => vec![ks(alt, Key::ArrowRight)],
+            Cmd::GoUp => vec![ks(alt, Key::ArrowUp)],
+            Cmd::GoHome => vec![ks(alt, Key::Home)],
+            Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
+            Cmd::ToggleHidden => vec![ks(cmd, Key::H)],
+            Cmd::SearchPanes => vec![ks(cmd, Key::S)],
+            Cmd::Shortcuts => vec![ks(cmd, Key::Comma)],
+            Cmd::Pane(PaneOp::ToggleMaximize) => vec![ks(cmd, Key::M)],
+            Cmd::Pane(PaneOp::SplitDown) => vec![ks(cmd, Key::ArrowDown)],
+            Cmd::Pane(PaneOp::SplitRight) => vec![ks(cmd, Key::ArrowRight)],
+            Cmd::Pane(PaneOp::Close) => vec![ks(cmd, Key::W)],
+            Cmd::CloseWorkspace => vec![ks(cmd | Modifiers::SHIFT, Key::W)],
+            Cmd::NewEmptyWorkspace => vec![ks(cmd, Key::T)],
+            // As in a browser: + is Shift and = on many keyboards.
+            Cmd::Zoom(Step::In) => vec![ks(cmd, Key::Plus), ks(cmd, Key::Equals)],
+            Cmd::Zoom(Step::Out) => vec![ks(cmd, Key::Minus)],
+            Cmd::Zoom(Step::Reset) => vec![ks(cmd, Key::Num0)],
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl Cmd {
+    /// What the command does.
+    pub fn action(self) -> Action {
+        match self {
+            Cmd::OpenSearch => Action::OpenSearch,
+            Cmd::SearchPanes => Action::SearchPanes,
+            Cmd::NewPane => Action::NewPane,
+            Cmd::GoUp => Action::GoUp,
+            Cmd::GoBack => Action::GoBack,
+            Cmd::GoForward => Action::GoForward,
+            Cmd::GoHome => Action::GoHome,
+            Cmd::Reload => Action::Reload,
+            Cmd::ToggleHidden => Action::ToggleHidden,
+            Cmd::ShowMessages => Action::ShowMessages,
+            Cmd::NewWorkspace => Action::Shell(Ask::NewWorkspace),
+            Cmd::NewEmptyWorkspace => Action::Shell(Ask::NewEmptyWorkspace),
+            Cmd::CloseWorkspace => Action::Shell(Ask::CloseWorkspace(None)),
+            Cmd::ResetLayout => Action::Shell(Ask::ResetLayout),
+            Cmd::Zoom(step) => Action::Zoom(step),
+            Cmd::Shortcuts => Action::OpenShortcuts,
+            Cmd::Themes => Action::OpenThemes,
+            Cmd::AddPane(kind) => Action::Shell(Ask::AddPane { kind, into: None }),
+            Cmd::Pane(op) => Action::Shell(Ask::Pane { op, tile: None }),
+            Cmd::MoveToNewWindow => Action::Shell(Ask::MovePane {
+                tile: None,
+                to: MoveTo::NewWindow,
+            }),
+            Cmd::MoveToMainWindow => Action::Shell(Ask::MovePane {
+                tile: None,
+                to: MoveTo::Main,
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ffss_ui::keymap::Keymap;
+
+    #[test]
+    fn ids_are_unique() {
+        let ids: Vec<String> = Cmd::all().into_iter().map(Cmd::id).collect();
+        let set: std::collections::BTreeSet<_> = ids.iter().collect();
+        assert_eq!(ids.len(), set.len());
+        assert_eq!(Cmd::AddPane(PaneKind::Files).id(), "add_pane.files");
+    }
+
+    #[test]
+    fn no_two_commands_start_with_the_same_keys() {
+        let k = Keymap::default();
+        let all: Vec<_> = Cmd::all().into_iter().flat_map(|c| k.bindings(c)).collect();
+        for key in &all {
+            assert_eq!(all.iter().filter(|o| *o == key).count(), 1, "{key:?}");
+        }
+        let up = KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp);
+        assert_eq!(k.owner::<Cmd>(&up), Some(Cmd::GoUp));
+    }
+}

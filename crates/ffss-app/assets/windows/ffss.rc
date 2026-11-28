@@ -1,0 +1,4 @@
+// The icon of ffss-app.exe, as Explorer and the taskbar show it. build.rs
+// compiles this into the program when it is built for Windows. Explorer
+// takes the icon with the lowest number.
+1 ICON "../icon/icon.ico"

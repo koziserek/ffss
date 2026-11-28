@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ffss
+Comment=File manager with rearrangeable panes
+Exec=ffss-app %f
+Icon=ffss
+Terminal=false
+Categories=System;FileManager;
+StartupWMClass=ffss

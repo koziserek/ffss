@@ -1,0 +1,651 @@
+//! The kinds of pane ffss has and what each one shows. Any pane can be
+//! switched to any other kind from its header.
+//!
+//! A Files pane lists one folder, and each has its own, so two of them
+//! side by side are the two panes of a commander. The Parent, Preview and
+//! Places panes follow the Files pane that was used last: put Parent on
+//! its left and Preview on its right, and they are the three columns of
+//! ranger.
+
+use std::path::{Path, PathBuf};
+
+use egui::{RichText, Ui};
+use egui_tiles::TileId;
+use ffss_core::preview::Preview;
+use ffss_core::{Entry, Kind as EntryKind, Listing, Sort, list, places, size};
+use ffss_ui::pane::{self, Kind as _};
+use ffss_ui::shell::{Head, Host, Shell, ShellCmd};
+use serde::{Deserialize, Serialize};
+
+use crate::commands::Cmd;
+use crate::files;
+use crate::state::{Action, AppState, Folder, Shown};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PaneKind {
+    Files,
+    Parent,
+    Preview,
+    Places,
+    Messages,
+}
+
+impl pane::Kind for PaneKind {
+    fn all() -> &'static [PaneKind] {
+        &[
+            PaneKind::Files,
+            PaneKind::Parent,
+            PaneKind::Preview,
+            PaneKind::Places,
+            PaneKind::Messages,
+        ]
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            PaneKind::Files => "Files",
+            PaneKind::Parent => "Parent folder",
+            PaneKind::Preview => "Preview",
+            PaneKind::Places => "Places",
+            PaneKind::Messages => "Messages",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            PaneKind::Files => "📁",
+            PaneKind::Parent => "⬆",
+            PaneKind::Preview => "👁",
+            PaneKind::Places => "📌",
+            PaneKind::Messages => "📜",
+        }
+    }
+}
+
+/// What a Files pane shows and how.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FilesPane {
+    /// The folder listed.
+    pub dir: PathBuf,
+    /// Text a name must contain to be listed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filter: String,
+    #[serde(default)]
+    pub sort: Sort,
+    /// Whether hidden files are listed too.
+    #[serde(default)]
+    pub hidden: bool,
+    /// The folders shown before this one, the last one last, and the ones
+    /// gone back from.
+    #[serde(skip)]
+    pub back: Vec<PathBuf>,
+    #[serde(skip)]
+    pub forward: Vec<PathBuf>,
+    /// The name of the entry the cursor is on.
+    #[serde(skip)]
+    pub cursor: Option<String>,
+    /// The list is to scroll to the cursor: a key moved it.
+    #[serde(skip)]
+    pub reveal: bool,
+}
+
+impl FilesPane {
+    pub fn at(dir: PathBuf) -> Self {
+        FilesPane {
+            dir,
+            filter: String::new(),
+            sort: Sort::default(),
+            hidden: false,
+            back: Vec::new(),
+            forward: Vec::new(),
+            cursor: None,
+            reveal: false,
+        }
+    }
+
+    /// Shows the folder `to`. The one shown now can be gone back to.
+    pub fn go(&mut self, to: PathBuf) {
+        if to == self.dir {
+            return;
+        }
+        // Going up leaves the cursor on the folder that was left, so that
+        // going in again is one key.
+        let came_from = (self.dir.parent() == Some(to.as_path()))
+            .then(|| {
+                self.dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
+            .flatten();
+        let from = std::mem::replace(&mut self.dir, to);
+        self.back.push(from);
+        self.forward.clear();
+        self.arrive(came_from);
+    }
+
+    /// Goes up to the folder this one is in. False at a root.
+    pub fn go_up(&mut self) -> bool {
+        match self.dir.parent().map(Path::to_owned) {
+            Some(parent) => {
+                self.go(parent);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Goes back to the folder shown before. False when there is none.
+    pub fn go_back(&mut self) -> bool {
+        let Some(to) = self.back.pop() else {
+            return false;
+        };
+        let from = std::mem::replace(&mut self.dir, to);
+        self.forward.push(from);
+        self.arrive(None);
+        true
+    }
+
+    /// Goes forward again after going back. False when there is nowhere to.
+    pub fn go_forward(&mut self) -> bool {
+        let Some(to) = self.forward.pop() else {
+            return false;
+        };
+        let from = std::mem::replace(&mut self.dir, to);
+        self.back.push(from);
+        self.arrive(None);
+        true
+    }
+
+    /// What every way into a folder does: the filter was for the folder
+    /// that was left.
+    fn arrive(&mut self, cursor: Option<String>) {
+        self.filter.clear();
+        self.reveal = cursor.is_some();
+        self.cursor = cursor;
+    }
+}
+
+/// A pane and what it shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum Pane {
+    Files(FilesPane),
+    /// The folder that the Files pane last used is in.
+    Parent,
+    /// What the cursor of the Files pane last used is on.
+    Preview,
+    /// The user's own folders and the disks of the machine.
+    Places,
+    /// What the status line said.
+    Messages,
+}
+
+impl Pane {
+    /// A Files pane that shows `dir`.
+    pub fn files(dir: PathBuf) -> Pane {
+        Pane::Files(FilesPane::at(dir))
+    }
+}
+
+impl pane::Pane for Pane {
+    type Kind = PaneKind;
+
+    fn new(kind: PaneKind) -> Self {
+        match kind {
+            PaneKind::Files => Pane::files(places::start()),
+            PaneKind::Parent => Pane::Parent,
+            PaneKind::Preview => Pane::Preview,
+            PaneKind::Places => Pane::Places,
+            PaneKind::Messages => Pane::Messages,
+        }
+    }
+
+    fn kind(&self) -> PaneKind {
+        match self {
+            Pane::Files(_) => PaneKind::Files,
+            Pane::Parent => PaneKind::Parent,
+            Pane::Preview => PaneKind::Preview,
+            Pane::Places => PaneKind::Places,
+            Pane::Messages => PaneKind::Messages,
+        }
+    }
+
+    /// A Files pane is called by its folder.
+    fn default_title(&self) -> String {
+        match self {
+            Pane::Files(files) => folder_name(&files.dir),
+            _ => self.kind().label().to_owned(),
+        }
+    }
+}
+
+/// What a folder is called on a tab: its own name, or the whole path of
+/// a root, which has none.
+pub fn folder_name(dir: &Path) -> String {
+    match dir.file_name() {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => dir.display().to_string(),
+    }
+}
+
+impl Host<Pane> for AppState {
+    fn shell(&mut self) -> &mut Shell<PaneKind> {
+        &mut self.shell
+    }
+
+    fn keys(&self, cmd: ShellCmd<PaneKind>) -> String {
+        self.keymap.text(match cmd {
+            ShellCmd::Pane(op) => Cmd::Pane(op),
+            ShellCmd::AddPane(kind) => Cmd::AddPane(kind),
+            ShellCmd::MoveToNewWindow => Cmd::MoveToNewWindow,
+            ShellCmd::MoveToMainWindow => Cmd::MoveToMainWindow,
+        })
+    }
+
+    fn pane_ui(&mut self, head: Head<'_>, tile: TileId, pane: &mut Pane) {
+        let drawn = self.diagnostics.start();
+        match pane {
+            Pane::Files(files) => files::ui(head, tile, files, self),
+            Pane::Parent => parent(head, self),
+            Pane::Preview => preview(head, self),
+            Pane::Places => places_pane(head, self),
+            Pane::Messages => messages(head, self),
+        }
+        self.diagnostics.stop(drawn, || {
+            use ffss_ui::pane::Pane as _;
+            format!("{} · {}", pane.kind().label(), pane.default_title())
+        });
+    }
+}
+
+/// The glyph that stands for an entry in a list.
+pub fn entry_icon(entry: &Entry) -> &'static str {
+    match (entry.kind, entry.link) {
+        (EntryKind::Folder, _) => "📁",
+        (_, true) => "🔗",
+        (EntryKind::File, _) => "📄",
+        (EntryKind::Other, _) => "❔",
+    }
+}
+
+/// When a file was changed, as the time here: `2026-11-28 13:05`.
+pub fn when(time: std::time::SystemTime) -> String {
+    chrono::DateTime::<chrono::Local>::from(time)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+/// How many folders and files a list of entries holds, in words.
+pub fn counted(entries: &[&Entry]) -> String {
+    let folders = entries.iter().filter(|e| e.is_folder()).count();
+    let files = entries.len() - folders;
+    let bytes: u64 = entries.iter().filter_map(|e| e.size).sum();
+    let plural = |n: usize, one: &str, many: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{} {many}", size::thousands(n as u64)),
+    };
+    match (folders, files) {
+        (0, 0) => "Nothing here".into(),
+        (_, 0) => plural(folders, "folder", "folders"),
+        (0, _) => format!("{}, {}", plural(files, "file", "files"), size::human(bytes)),
+        _ => format!(
+            "{}, {}, {}",
+            plural(folders, "folder", "folders"),
+            plural(files, "file", "files"),
+            size::human(bytes)
+        ),
+    }
+}
+
+/// The names of a folder, one to a line, for the panes that only show a
+/// folder: Parent and Preview. `lit` is the name drawn as picked. Returns
+/// the entry that was clicked.
+fn name_list<'a>(
+    ui: &mut Ui,
+    salt: &str,
+    listing: &'a Listing,
+    hidden: bool,
+    lit: Option<&str>,
+) -> Option<&'a Entry> {
+    let listed = list::sorted(&listing.entries, Sort::default(), hidden, "");
+    if listed.is_empty() {
+        ui.weak("Nothing here");
+        return None;
+    }
+    let mut clicked = None;
+    let row = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .auto_shrink([false, false])
+        .show_rows(ui, row, listed.len(), |ui, rows| {
+            for entry in &listed[rows] {
+                let on = lit == Some(entry.name.as_str());
+                let label = format!("{} {}", entry_icon(entry), entry.name);
+                let r = ui.add(egui::Button::selectable(on, label).truncate());
+                // The folder the Files pane shows stays in sight.
+                if on && !ui.is_rect_visible(r.rect) {
+                    r.scroll_to_me(Some(egui::Align::Center));
+                }
+                if r.clicked() {
+                    clicked = Some(*entry);
+                }
+            }
+        });
+    clicked
+}
+
+/// Says why there is nothing to show yet, or shows the folder.
+fn with_folder(
+    ui: &mut Ui,
+    state: &mut AppState,
+    dir: &Path,
+    show: impl FnOnce(&mut Ui, &Listing),
+) {
+    match state.folder(dir) {
+        Folder::Reading => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak(format!("Reading {}…", dir.display()));
+            });
+        }
+        Folder::Failed(e) => {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        Folder::Ready(listing) => show(ui, &listing),
+    }
+}
+
+/// The Parent pane: the folder that the Files pane last used is in, with
+/// that pane's folder picked. A click on a folder shows it there.
+fn parent(mut head: Head<'_>, state: &mut AppState) {
+    let dir = state.active_dir.clone();
+    let parent = dir.as_deref().and_then(Path::parent).map(Path::to_owned);
+    if let Some(parent) = &parent {
+        head.bar()
+            .label(RichText::new(folder_name(parent)).strong());
+    }
+    let ui = &mut head.body();
+    let (Some(dir), Some(parent)) = (dir, parent) else {
+        ui.weak(match state.active_dir {
+            Some(_) => "This is the top: there is no folder above it.",
+            None => "Shows the folder that the folder of a Files pane is in.",
+        });
+        return;
+    };
+    let here = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+    let hidden = state.active_hidden;
+    let mut go = None;
+    with_folder(ui, state, &parent, |ui, listing| {
+        if let Some(entry) = name_list(ui, "parent", listing, hidden, here.as_deref())
+            && entry.is_folder()
+        {
+            go = Some(parent.join(&entry.name));
+        }
+    });
+    if let Some(to) = go {
+        state.request(Action::Go { tile: None, to });
+    }
+}
+
+/// The Preview pane: what the cursor of the Files pane last used is on.
+/// A folder shows what is in it, a file how it starts.
+fn preview(mut head: Head<'_>, state: &mut AppState) {
+    let picked = state.picked.clone();
+    if let Some((_, entry)) = &picked {
+        head.bar().label(RichText::new(&entry.name).strong());
+    }
+    let ui = &mut head.body();
+    let Some((path, entry)) = picked else {
+        ui.weak("Shows the file or folder the cursor of a Files pane is on.");
+        return;
+    };
+    let mut about = vec![match (entry.kind, entry.link) {
+        (EntryKind::Folder, false) => "Folder".to_owned(),
+        (EntryKind::Folder, true) => "Link to a folder".to_owned(),
+        (EntryKind::File, false) => "File".to_owned(),
+        (EntryKind::File, true) => "Link to a file".to_owned(),
+        (EntryKind::Other, true) => "Link that leads nowhere".to_owned(),
+        (EntryKind::Other, false) => "Neither a file nor a folder".to_owned(),
+    }];
+    if let Some(bytes) = entry.size {
+        about.push(match bytes < 1024 {
+            true => size::human(bytes),
+            false => format!("{} ({} B)", size::human(bytes), size::thousands(bytes)),
+        });
+    }
+    if let Some(time) = entry.modified {
+        about.push(format!("changed {}", when(time)));
+    }
+    ui.weak(about.join(" · "));
+    match entry.kind {
+        EntryKind::Folder => {
+            let hidden = state.active_hidden;
+            let mut go = None;
+            with_folder(ui, state, &path, |ui, listing| {
+                let listed = list::sorted(&listing.entries, Sort::default(), hidden, "");
+                ui.weak(counted(&listed));
+                ui.separator();
+                if let Some(inside) = name_list(ui, "preview", listing, hidden, None)
+                    && inside.is_folder()
+                {
+                    go = Some(path.join(&inside.name));
+                }
+            });
+            if let Some(to) = go {
+                state.request(Action::Go { tile: None, to });
+            }
+        }
+        EntryKind::File => match state.preview_of(&path) {
+            Shown::Reading => {
+                ui.spinner();
+            }
+            Shown::Failed(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            Shown::Ready(Preview::Empty) => {
+                ui.weak("The file is empty.");
+            }
+            Shown::Ready(Preview::Binary) => {
+                ui.weak("Not a text file, so nothing of it is shown here.");
+            }
+            Shown::Ready(Preview::Text { text, more }) => {
+                if more {
+                    let shown = size::human(ffss_core::preview::HEAD as u64);
+                    ui.weak(format!("The first {shown} of the file."));
+                }
+                ui.separator();
+                egui::ScrollArea::both()
+                    .id_salt("preview-text")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace())
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    });
+            }
+        },
+        EntryKind::Other => {}
+    }
+}
+
+/// The Places pane: the user's own folders and the disks. A click shows
+/// one in the Files pane last used.
+fn places_pane(head: Head<'_>, state: &mut AppState) {
+    let ui = &mut head.body();
+    let (own, devices) = state.places();
+    let here = state.active_dir.clone();
+    let mut go = None;
+    let mut new_pane = None;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let groups = [("Yours", "📁", &own), ("This machine", "🖴", &devices)];
+            for (heading, icon, places) in groups {
+                if places.is_empty() {
+                    continue;
+                }
+                ui.weak(heading);
+                for place in places.iter() {
+                    let on = here.as_deref() == Some(place.path.as_path());
+                    let label = format!("{icon} {}", place.name);
+                    let r = ui
+                        .add(egui::Button::selectable(on, label).truncate())
+                        .on_hover_text(place.path.display().to_string());
+                    if r.clicked() {
+                        go = Some(place.path.clone());
+                    }
+                    if r.middle_clicked() {
+                        new_pane = Some(place.path.clone());
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button("Open in a new pane").clicked() {
+                            new_pane = Some(place.path.clone());
+                        }
+                        if ui.button("Copy path").clicked() {
+                            ui.ctx().copy_text(place.path.display().to_string());
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+            }
+        });
+    if let Some(to) = go {
+        state.request(Action::Go { tile: None, to });
+    }
+    if let Some(to) = new_pane {
+        state.request(Action::GoInNewPane(to));
+    }
+}
+
+/// The Messages pane: what the status line said, the newest first.
+fn messages(mut head: Head<'_>, state: &mut AppState) {
+    let bar = head.bar();
+    let any = !state.messages.is_empty();
+    if bar
+        .add_enabled(any, egui::Button::new("Copy all"))
+        .on_hover_text("Copy every message, the oldest first")
+        .clicked()
+    {
+        let mut lines: Vec<String> = state.messages.newest_first().map(|m| m.line()).collect();
+        lines.reverse();
+        bar.ctx().copy_text(lines.join("\n"));
+    }
+    if bar.add_enabled(any, egui::Button::new("Clear")).clicked() {
+        state.messages.clear();
+    }
+    let ui = &mut head.body();
+    if state.messages.is_empty() {
+        ui.weak("What the status line says is kept here while ffss is open.");
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for m in state.messages.newest_first() {
+                ui.horizontal(|ui| {
+                    ui.weak(&m.at);
+                    let text = match m.times {
+                        1 => m.text.clone(),
+                        n => format!("{} (×{n})", m.text),
+                    };
+                    match m.error {
+                        true => ui.colored_label(ui.visuals().error_fg_color, text),
+                        false => ui.label(text),
+                    };
+                });
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ffss_ui::pane::Pane as _;
+
+    #[test]
+    fn a_files_pane_goes_into_folders_back_forward_and_up() {
+        let mut pane = FilesPane::at("/home/anna".into());
+        pane.filter = "x".into();
+        pane.go("/home/anna/docs".into());
+        assert_eq!(pane.filter, "");
+        pane.go("/home/anna/docs/tax".into());
+        assert_eq!(pane.back.len(), 2);
+        assert!(pane.go_back());
+        assert_eq!(pane.dir, Path::new("/home/anna/docs"));
+        assert!(pane.go_forward());
+        assert_eq!(pane.dir, Path::new("/home/anna/docs/tax"));
+        assert!(!pane.go_forward());
+        // Going up leaves the cursor on the folder that was left.
+        assert!(pane.go_up());
+        assert_eq!(pane.dir, Path::new("/home/anna/docs"));
+        assert_eq!(pane.cursor.as_deref(), Some("tax"));
+        assert!(pane.reveal);
+        // Going somewhere new forgets where forward led.
+        pane.go_back();
+        pane.go("/tmp".into());
+        assert!(pane.forward.is_empty());
+        // Going to where it is changes nothing.
+        let before = pane.clone();
+        pane.go("/tmp".into());
+        assert_eq!(pane, before);
+        let mut root = FilesPane::at("/".into());
+        assert!(!root.go_up());
+        assert!(!root.go_back());
+    }
+
+    #[test]
+    fn panes_are_saved_with_what_they_show() {
+        let mut files = FilesPane::at("/home/anna".into());
+        files.hidden = true;
+        files.back.push("/".into());
+        files.cursor = Some("docs".into());
+        let pane = Pane::Files(files);
+        let json = serde_json::to_string(&pane).unwrap();
+        assert_eq!(
+            json,
+            r#"{"kind":"Files","dir":"/home/anna","sort":{"by":"name","descending":false},"hidden":true}"#
+        );
+        // Where it has been and its cursor are for the session only.
+        let back: Pane = serde_json::from_str(&json).unwrap();
+        let Pane::Files(back) = back else {
+            panic!("a Files pane")
+        };
+        assert_eq!(back.dir, Path::new("/home/anna"));
+        assert!(back.hidden && back.back.is_empty() && back.cursor.is_none());
+        // One saved before it had an order or a filter.
+        let old: Pane = serde_json::from_str(r#"{"kind":"Files","dir":"/tmp"}"#).unwrap();
+        assert_eq!(old, Pane::files("/tmp".into()));
+        for kind in PaneKind::all() {
+            let pane = Pane::new(*kind);
+            assert_eq!(pane.kind(), *kind);
+            let json = serde_json::to_string(&pane).unwrap();
+            assert_eq!(serde_json::from_str::<Pane>(&json).unwrap(), pane);
+        }
+        assert_eq!(Pane::files("/home/anna".into()).default_title(), "anna");
+        assert_eq!(Pane::files("/".into()).default_title(), "/");
+        assert_eq!(Pane::Preview.default_title(), "Preview");
+    }
+
+    #[test]
+    fn a_list_says_how_much_is_in_it() {
+        let entry = |name: &str, kind, bytes| Entry {
+            name: name.into(),
+            kind,
+            link: false,
+            size: (kind == EntryKind::File).then_some(bytes),
+            modified: None,
+            hidden: false,
+        };
+        let all = [
+            entry("a", EntryKind::Folder, 0),
+            entry("b", EntryKind::File, 1024),
+            entry("c", EntryKind::File, 512),
+        ];
+        let refs: Vec<&Entry> = all.iter().collect();
+        assert_eq!(counted(&refs), "1 folder, 2 files, 1.5 kB");
+        assert_eq!(counted(&refs[..1]), "1 folder");
+        assert_eq!(counted(&refs[1..2]), "1 file, 1.0 kB");
+        assert_eq!(counted(&[]), "Nothing here");
+    }
+}

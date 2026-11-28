@@ -1,0 +1,734 @@
+//! The ffss desktop app: a file manager as a workspace of rearrangeable
+//! panes.
+//!
+//! - Panes live in a tile tree: drag tabs to split, rearrange or stack
+//!   them, and switch any pane's type from its header. A Files pane shows
+//!   one folder, and there can be as many as are wanted, side by side.
+//! - Several named workspaces, each with its own layout, are kept between
+//!   runs.
+//! - F3 opens a search over every command; Edit > Keyboard shortcuts
+//!   changes the keys of any of them.
+//!
+//! The interface itself (panes, workspaces, commands, themes, fonts) is
+//! `ffss-ui`, which knows nothing of files. What is known about files is
+//! `ffss-core`, which knows nothing of windows. This crate puts the two
+//! together.
+
+pub mod commands;
+pub mod files;
+pub mod panes;
+pub mod state;
+
+use std::path::PathBuf;
+
+use egui::RichText;
+use egui_tiles::Tree;
+use ffss_core::places;
+use ffss_ui::desk::{self, Desk, Workspace};
+use ffss_ui::fonts::{self, FontChoice, MENU_SIZES};
+use ffss_ui::keymap::{self, Command as _, Keymap};
+use ffss_ui::palette::{Entry, Palette, Words};
+use ffss_ui::pane::{self, Modules};
+use ffss_ui::shell::Ask;
+use ffss_ui::shortcuts::ShortcutsWindow;
+use ffss_ui::theme::{self, Theme};
+use ffss_ui::themes::ThemesWindow;
+use ffss_ui::{crash, diagnostics, long_list, ui_zoom, widgets, windows};
+use serde::{Deserialize, Serialize};
+
+use commands::Cmd;
+use panes::{Pane, PaneKind};
+use state::{Action, AppState, Wake};
+
+/// The icon of the app's windows, and with them of its taskbar or dock
+/// entry.
+pub fn app_icon() -> std::sync::Arc<egui::IconData> {
+    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        let png = include_bytes!("../assets/icon/icon-256.png");
+        // A file that does not decode leaves the windows without an icon
+        // rather than keeping the app from starting.
+        std::sync::Arc::new(eframe::icon_data::from_png_bytes(png).unwrap_or_default())
+    })
+    .clone()
+}
+
+/// Tells the interface what this app is called. Call it first.
+pub fn introduce() {
+    ffss_ui::app::set(ffss_ui::app::Info {
+        name: "ffss",
+        version: env!("CARGO_PKG_VERSION"),
+        icon: Some(app_icon()),
+    });
+}
+
+/// The workspaces a new install starts with, all in the folder `dir`.
+pub fn default_workspaces(dir: &std::path::Path) -> Vec<Workspace<Pane>> {
+    vec![
+        browse_layout(0, dir),
+        columns_layout(1, dir),
+        two_panes_layout(2, dir),
+    ]
+}
+
+fn layout_for(name: &str, n: usize) -> Tree<Pane> {
+    let dir = places::start();
+    match name {
+        "Columns" => columns_layout(n, &dir).tree,
+        "Two panes" => two_panes_layout(n, &dir).tree,
+        _ => browse_layout(n, &dir).tree,
+    }
+}
+
+/// Places beside a Files pane, and the Preview on the right.
+fn browse_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
+    Workspace::new("Browse", n, |tiles| {
+        let places = desk::panel(tiles, vec![Pane::Places]);
+        let files = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
+        let preview = desk::panel(tiles, vec![Pane::Preview, Pane::Messages]);
+        let root = tiles.insert_horizontal_tile(vec![places, files, preview]);
+        desk::set_shares(tiles, root, &[(places, 1.0), (files, 4.0), (preview, 2.0)]);
+        root
+    })
+}
+
+/// The three columns of ranger: the folder above, the folder, and what
+/// the cursor is on.
+fn columns_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
+    Workspace::new("Columns", n, |tiles| {
+        let parent = desk::panel(tiles, vec![Pane::Parent]);
+        let files = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
+        let preview = desk::panel(tiles, vec![Pane::Preview]);
+        let root = tiles.insert_horizontal_tile(vec![parent, files, preview]);
+        desk::set_shares(tiles, root, &[(parent, 1.0), (files, 3.0), (preview, 2.0)]);
+        root
+    })
+}
+
+/// Two folders side by side, as in a commander.
+fn two_panes_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
+    Workspace::new("Two panes", n, |tiles| {
+        let places = desk::panel(tiles, vec![Pane::Places]);
+        let left = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
+        let right = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
+        let root = tiles.insert_horizontal_tile(vec![places, left, right]);
+        desk::set_shares(tiles, root, &[(places, 1.0), (left, 3.0), (right, 3.0)]);
+        root
+    })
+}
+
+/// What is kept between runs.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    desk: Desk<Pane>,
+    #[serde(default)]
+    keymap: Keymap,
+    /// The pane kinds the user chose not to be offered, and their order.
+    #[serde(default)]
+    modules: Modules<PaneKind>,
+    /// Dark or light: the nearer of the two, for a version that does not
+    /// know the theme in use.
+    #[serde(default)]
+    theme: Theme,
+    /// The theme in use and the user's own themes.
+    #[serde(default)]
+    themes: theme::Themes,
+    #[serde(default)]
+    font: FontChoice,
+}
+
+const STORAGE_KEY: &str = "ffss";
+
+pub struct FfssApp {
+    pub state: AppState,
+    /// The workspaces and windows, with the panes in them.
+    pub desk: Desk<Pane>,
+    pub palette: Palette,
+    /// The search that goes to a workspace or a pane.
+    pub pane_search: Palette,
+    /// The list of the kinds of pane that can be added.
+    pub new_pane: Palette,
+    pub shortcuts_window: ShortcutsWindow<Cmd>,
+    pub themes_window: ThemesWindow,
+    /// The zoom steps asked for this frame, taken once it is drawn.
+    zoom_steps: Vec<ui_zoom::Step>,
+    /// Chosen under View; applied with [`Self::apply_look`].
+    pub themes: theme::Themes,
+    pub font: FontChoice,
+    /// Whether the main window was already brought to the front for the
+    /// search or dialog that is open in it.
+    raised_for_dialog: bool,
+}
+
+impl FfssApp {
+    /// A fresh app with the default layout, in the folder `dir`.
+    pub fn new(dir: &std::path::Path) -> Self {
+        Self::with(
+            AppState::default(),
+            Desk::new(default_workspaces(dir)),
+            theme::Themes::default().restored(Theme::default()),
+            FontChoice::default(),
+        )
+    }
+
+    fn with(state: AppState, desk: Desk<Pane>, themes: theme::Themes, font: FontChoice) -> Self {
+        FfssApp {
+            state,
+            desk,
+            palette: Palette::default(),
+            pane_search: Palette::default(),
+            new_pane: Palette::default(),
+            shortcuts_window: ShortcutsWindow::default(),
+            themes_window: ThemesWindow::default(),
+            zoom_steps: Vec::new(),
+            themes,
+            font,
+            raised_for_dialog: false,
+        }
+    }
+
+    /// Draws the app with the chosen theme and font.
+    pub fn apply_look(&self, ctx: &egui::Context) {
+        theme::apply(ctx, self.themes.current());
+        fonts::apply(ctx, self.font);
+    }
+
+    /// Restores the last session from eframe's storage, if there is one.
+    pub fn from_creation_context(cc: &eframe::CreationContext<'_>) -> Self {
+        let saved: Option<Saved> = cc.storage.and_then(|s| eframe::get_value(s, STORAGE_KEY));
+        let restored = saved.and_then(|s| {
+            let desk = s.desk.restored()?;
+            let mut state = AppState::default();
+            state.keymap = s.keymap;
+            state.shell.modules = s.modules;
+            Some(Self::with(
+                state,
+                desk,
+                s.themes.restored(s.theme),
+                s.font.sanitized(),
+            ))
+        });
+        let mut app = restored.unwrap_or_else(|| Self::new(&places::start()));
+        app.apply_look(&cc.egui_ctx);
+        // The graphics card's errors are written down and not panics:
+        // see `crash`.
+        if let Some(render) = &cc.wgpu_render_state {
+            crash::watch_graphics(render);
+        }
+        // Folders are read on other threads, which ask for a new frame
+        // when they are done.
+        let ctx = cc.egui_ctx.clone();
+        app.state.wake = Wake::new(move || ctx.request_repaint());
+        if diagnostics::Diagnostics::asked_for() {
+            app.state.diagnostics.set(true);
+        }
+        // What the last run left, when it did not close as asked.
+        if let Some(last) = crash::last() {
+            app.state.error(last.text());
+        }
+        app
+    }
+
+    /// The Files pane a command without a pane of its own acts on: the
+    /// one last used if it is still on screen, else any, else a new one.
+    fn files_pane(&mut self) -> egui_tiles::TileId {
+        let shell = &mut self.state.shell;
+        let used = (self.state.active_files)
+            .filter(|t| matches!(self.desk.pane_mut(*t), Some(Pane::Files(_))));
+        let tile = used.unwrap_or_else(|| {
+            let files = |p: &Pane| matches!(p, Pane::Files(_)).then_some(0);
+            (self.desk).show_pane(shell, files, || Pane::files(places::start()))
+        });
+        self.state.active_files = Some(tile);
+        tile
+    }
+
+    /// Does `change` to the Files pane commands act on. It says whether
+    /// there was something to do; if not, `nothing` goes to the status line.
+    fn in_files(&mut self, change: impl FnOnce(&mut panes::FilesPane) -> bool, nothing: &str) {
+        let tile = self.files_pane();
+        if let Some(Pane::Files(files)) = self.desk.pane_mut(tile)
+            && !change(files)
+        {
+            self.state.info(nothing);
+        }
+    }
+
+    /// Carries out queued actions.
+    pub fn run_pending(&mut self) {
+        let actions = std::mem::take(&mut self.state.pending);
+        for a in actions {
+            self.run(a);
+        }
+        let said = self.desk.run_asks(&mut self.state.shell, &layout_for);
+        for said in said {
+            match said {
+                Ok(info) => self.state.info(info),
+                Err(error) => self.state.error(error),
+            }
+        }
+    }
+
+    pub fn run(&mut self, action: Action) {
+        match action {
+            Action::Shell(ask) => self.state.shell.ask(ask),
+            // One search at a time: they all want the keys.
+            Action::OpenSearch => {
+                self.pane_search.open = false;
+                self.new_pane.open = false;
+                self.palette.toggle();
+            }
+            Action::SearchPanes => {
+                self.palette.open = false;
+                self.new_pane.open = false;
+                self.pane_search.toggle();
+            }
+            Action::NewPane => {
+                self.palette.open = false;
+                self.pane_search.open = false;
+                self.new_pane.toggle();
+            }
+            Action::OpenShortcuts => self.shortcuts_window.toggle(),
+            Action::OpenThemes => self.themes_window.toggle(),
+            Action::Zoom(step) => self.zoom_steps.push(step),
+            Action::ShowMessages => {
+                let is = |p: &Pane| matches!(p, Pane::Messages).then_some(0);
+                (self.desk).show_pane(&mut self.state.shell, is, || Pane::Messages);
+            }
+            Action::Go { tile, to } => {
+                let tile = tile
+                    .filter(|t| matches!(self.desk.pane_mut(*t), Some(Pane::Files(_))))
+                    .unwrap_or_else(|| self.files_pane());
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    files.go(to);
+                }
+            }
+            Action::GoInNewPane(to) => {
+                // Beside the pane it was asked from, as a tab.
+                let beside = self.state.active_files;
+                let into = beside.and_then(|t| {
+                    let tree = self.desk.tree_mut(windows::window_of(t))?;
+                    tree.tiles.parent_of(t)
+                });
+                let tile = self.desk.insert_pane(Pane::files(to), into);
+                self.state.shell.focused_pane = Some(tile);
+                self.state.active_files = Some(tile);
+            }
+            Action::GoUp => self.in_files(|f| f.go_up(), "This is the top: no folder is above it"),
+            Action::GoBack => self.in_files(|f| f.go_back(), "No folder was shown before this one"),
+            Action::GoForward => self.in_files(|f| f.go_forward(), "Nothing to go forward to"),
+            Action::GoHome => match places::home() {
+                Some(home) => self.run(Action::Go {
+                    tile: None,
+                    to: home,
+                }),
+                None => self.state.error("This system names no home folder"),
+            },
+            Action::Reload => self.state.reload(),
+            Action::ToggleHidden => self.in_files(
+                |f| {
+                    f.hidden = !f.hidden;
+                    true
+                },
+                "",
+            ),
+            Action::Open(path) => {
+                if let Err(e) = ffss_core::open::with_system(&path) {
+                    self.state.error(e);
+                }
+            }
+        }
+    }
+
+    /// Every action the command search offers right now.
+    fn search_entries(&mut self) -> Vec<Entry<Action>> {
+        let (own, devices) = self.state.places();
+        let keys = &self.state.keymap;
+        let modules = &self.state.shell.modules;
+        let mut e: Vec<Entry<Action>> = Cmd::all()
+            .into_iter()
+            .filter(|c| *c != Cmd::OpenSearch)
+            // A module hidden under View is not offered here either.
+            .filter(|c| !matches!(c, Cmd::AddPane(k) if !modules.shows(*k)))
+            .map(|c| Entry::new(c.label(), keys.text(c), c.action()))
+            .collect();
+        for w in &self.state.shell.windows {
+            let to = windows::MoveTo::Window(*w);
+            e.push(Entry::new(
+                format!("Pane: move to {}", windows::label(*w)),
+                "",
+                Action::Shell(Ask::MovePane { tile: None, to }),
+            ));
+        }
+        for place in own.iter().chain(devices.iter()) {
+            e.push(Entry::new(
+                format!("Go to: {}", place.name),
+                place.path.display().to_string(),
+                Action::Go {
+                    tile: None,
+                    to: place.path.clone(),
+                },
+            ));
+        }
+        e
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            let s = &mut self.state;
+            ui.menu_button("File", |ui| {
+                menu_item(ui, s, Cmd::Reload, "Read the folder again");
+                ui.separator();
+                if ui.button("Quit").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Edit", |ui| {
+                menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
+                ui.separator();
+                menu_item(ui, s, Cmd::Shortcuts, "Keyboard shortcuts…");
+            });
+            ui.menu_button("Go", |ui| {
+                menu_item(ui, s, Cmd::GoBack, "Back");
+                menu_item(ui, s, Cmd::GoForward, "Forward");
+                menu_item(ui, s, Cmd::GoUp, "Up");
+                menu_item(ui, s, Cmd::GoHome, "Home");
+            });
+            ui.menu_button("View", |ui| {
+                menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
+                ui.separator();
+                ui.menu_button("Add pane", |ui| {
+                    let offered: Vec<PaneKind> = s.shell.modules.offered().collect();
+                    for k in offered {
+                        let label = pane::atoms(k, ui);
+                        menu_item(ui, s, Cmd::AddPane(k), label);
+                    }
+                });
+                // It stays open on a click, so a type can go several places.
+                let stays = egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                egui::containers::menu::SubMenuButton::new("Modules")
+                    .config(stays)
+                    .ui(ui, |ui| s.shell.modules.menu(ui));
+                menu_item(ui, s, Cmd::NewPane, "New pane: select from list");
+                menu_item(ui, s, Cmd::SearchPanes, "Search for pane");
+                menu_item(ui, s, Cmd::NewWorkspace, "New workspace");
+                menu_item(ui, s, Cmd::NewEmptyWorkspace, "New empty workspace");
+                menu_item(ui, s, Cmd::CloseWorkspace, "Close workspace");
+                menu_item(ui, s, Cmd::ResetLayout, "Reset layout");
+                ui.separator();
+                menu_item(ui, s, Cmd::ShowMessages, "Messages");
+                let mut on = s.diagnostics.is_on();
+                let hint = "Shows over the window what takes time, frame by frame, and writes \
+                            the same to a log file once a second. For finding what makes the \
+                            app slow. It is off again when the app is started the next time.";
+                if ui
+                    .checkbox(&mut on, "Diagnostics")
+                    .on_hover_text(hint)
+                    .changed()
+                {
+                    s.diagnostics.set(on);
+                }
+                if let Some(path) = s.diagnostics.log_path().map(|p| p.display().to_string())
+                    && ui
+                        .button("Copy path of diagnostics log")
+                        .on_hover_text(&path)
+                        .clicked()
+                {
+                    ui.ctx().copy_text(path);
+                }
+                ui.separator();
+                let mut changed = false;
+                let themes = &mut self.themes;
+                long_list::submenu(ui, "Theme", |ui| {
+                    menu_item(ui, s, Cmd::Themes, "Edit themes…");
+                    ui.separator();
+                    // The user's own first, then the ones ffss comes with.
+                    let chosen = themes.chosen().to_owned();
+                    let names: Vec<String> = (themes.custom().iter())
+                        .chain(theme::builtins())
+                        .map(|t| t.name.clone())
+                        .collect();
+                    long_list::rows(ui, "themes", &names, |ui, i| {
+                        if ui.radio(names[i] == chosen, &names[i]).clicked() {
+                            changed |= themes.choose(&names[i]);
+                            ui.close();
+                        }
+                    });
+                });
+                ui.menu_button("Zoom", |ui| {
+                    menu_item(ui, s, Cmd::Zoom(ui_zoom::Step::In), "Zoom in");
+                    menu_item(ui, s, Cmd::Zoom(ui_zoom::Step::Out), "Zoom out");
+                    menu_item(ui, s, Cmd::Zoom(ui_zoom::Step::Reset), "Reset zoom");
+                    ui.separator();
+                    ui.weak(match cfg!(target_os = "macos") {
+                        true => "⌘ + wheel zooms as well",
+                        false => "Ctrl + wheel zooms as well",
+                    });
+                });
+                ui.menu_button("Font", |ui| {
+                    let d = FontChoice::Default;
+                    changed |= ui.radio_value(&mut self.font, d, d.label()).clicked();
+                    ui.separator();
+                    ui.weak("Terminus, sharp pixels");
+                    for px in MENU_SIZES {
+                        let t = FontChoice::Terminus(px);
+                        changed |= ui.radio_value(&mut self.font, t, t.label()).clicked();
+                    }
+                });
+                if changed {
+                    theme::apply(ui.ctx(), self.themes.current());
+                    fonts::apply(ui.ctx(), self.font);
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                ui.weak(format!("ffss {}", env!("CARGO_PKG_VERSION")));
+            });
+            ui.separator();
+
+            self.desk.tabs_ui(ui, &mut self.state.shell);
+
+            // The folder of the Files pane last used, at the right edge.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(dir) = &self.state.active_dir {
+                    let room = ui.available_width();
+                    let color = ui.visuals().weak_text_color();
+                    widgets::fading_label(ui, &dir.display().to_string(), color, room);
+                }
+            });
+        });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            // What the line had after its message in the last frame: the
+            // message may take the rest, and fades out where it ends.
+            let tail_id = egui::Id::unique("ffss::status tail");
+            let tail: f32 = ui.data(|d| d.get_temp(tail_id)).unwrap_or(0.0);
+            let mut tail_now = 0.0;
+            let gap = ui.spacing().item_spacing.x;
+            let room = ui.available_width() - tail - 2.0 * gap;
+            match &self.state.status {
+                Some((m, true)) => widgets::fading_label(ui, m, ui.visuals().error_fg_color, room),
+                Some((m, false)) => widgets::fading_label(ui, m, ui.visuals().text_color(), room),
+                None => widgets::fading_label(ui, "Ready", ui.visuals().weak_text_color(), room),
+            };
+            // The messages before this one are in the Messages pane.
+            let said = self.state.messages.len();
+            let earlier = said - usize::from(self.state.status.is_some()).min(said);
+            if earlier > 0 {
+                let label = format!("⏶ {} earlier", ffss_core::size::thousands(earlier as u64));
+                let hint = "Show what the status line said before, in the Messages pane";
+                let link = egui::Button::new(RichText::new(label).weak()).frame(false);
+                let link = ui.add(link);
+                tail_now += link.rect.width() + gap;
+                if link.on_hover_text(hint).clicked() {
+                    self.state.request(Action::ShowMessages);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let k = &self.state.keymap;
+                let mut hints: Vec<String> = [(Cmd::OpenSearch, "search commands")]
+                    .into_iter()
+                    .filter(|(c, _)| !k.text(*c).is_empty())
+                    .map(|(c, what)| format!("{}: {what}", k.text(c)))
+                    .collect();
+                hints.push("drag tabs to split panes".into());
+                ui.weak(hints.join(" · "));
+                tail_now += ui.min_rect().width();
+            });
+            ui.data_mut(|d| d.insert_temp(tail_id, tail_now));
+        });
+    }
+
+    /// Brings the main window to the front when a search or dialog opens
+    /// in it, since the keys that opened it may have been pressed in
+    /// another window.
+    fn raise_for_dialog(&mut self, ctx: &egui::Context) {
+        let dialog = self.palette.open
+            || self.pane_search.open
+            || self.new_pane.open
+            || self.shortcuts_window.open
+            || self.themes_window.open;
+        if dialog && !self.raised_for_dialog && !self.desk.windows.is_empty() {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
+        self.raised_for_dialog = dialog;
+    }
+}
+
+/// Starts the app. With `folder`, its Files pane shows that folder.
+pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::Result {
+    // A panic leaves a note, and the next start says so: with no
+    // terminal the window would only be gone.
+    crash::install();
+    windows::keep_windows_apart();
+    let run = eframe::run_native(
+        "ffss",
+        options,
+        Box::new(|cc| {
+            let mut app = FfssApp::from_creation_context(cc);
+            if let Some(folder) = folder {
+                // As the system writes it, so that going up works from a
+                // path like `.`.
+                match std::fs::canonicalize(&folder) {
+                    Ok(to) => app.run(Action::Go { tile: None, to }),
+                    Err(e) => app
+                        .state
+                        .error(format!("Could not open {}: {e}", folder.display())),
+                }
+            }
+            Ok(Box::new(app))
+        }),
+    );
+    match &run {
+        Ok(()) => crash::closed(),
+        Err(e) => crash::failed(&e.to_string()),
+    }
+    run
+}
+
+impl eframe::App for FfssApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crash::limit_textures(raw_input);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.state.diagnostics.begin_frame();
+        let polled = self.state.diagnostics.start();
+        self.state.poll();
+        (self.state.diagnostics).stop(polled, || "what arrived from the background".into());
+        for said in crash::frame(&ctx) {
+            self.state.error(said);
+        }
+        // A search has the keys while it is open, and a pane leaves them.
+        self.state.modal = self.palette.open
+            || self.pane_search.open
+            || self.new_pane.open
+            || self.shortcuts_window.open
+            || self.themes_window.open;
+        // A shortcut being recorded takes the key press first.
+        self.shortcuts_window.capture(&ctx, &mut self.state.keymap);
+        shortcuts(&mut self.state, &ctx);
+        ui_zoom::frame(&ctx);
+
+        let bars = self.state.diagnostics.start();
+        egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        (self.state.diagnostics).stop(bars, || "menu and status bar".into());
+
+        self.desk.ui(ui, &mut self.state);
+        if let Some(step) = ui_zoom::wheel(&ctx) {
+            self.state.request(Action::Zoom(step));
+        }
+        self.desk.show_windows(&ctx, &mut self.state, |ctx, state| {
+            shortcuts(state, ctx);
+            if let Some(step) = ui_zoom::wheel(ctx) {
+                state.request(Action::Zoom(step));
+            }
+        });
+
+        // The panes are timed one by one; this is all that follows them.
+        let after = self.state.diagnostics.start();
+        if self.palette.open {
+            let entries = self.search_entries();
+            let words = Words {
+                name: "Search commands",
+                hint: "Search commands…",
+                none: "No matching command",
+            };
+            if let Some(a) = self.palette.show_entries(&ctx, &words, entries) {
+                self.state.request(a);
+            }
+        }
+        if self.pane_search.open {
+            let entries = self.desk.search_entries();
+            let picked = (self.pane_search).show_entries(&ctx, &desk::SEARCH_WORDS, entries);
+            if let Some(ask) = picked {
+                self.state.shell.ask(ask);
+            }
+        }
+        if self.new_pane.open {
+            let keys = &self.state.keymap;
+            let entries = desk::new_pane_entries(&self.state.shell.modules, |kind| {
+                keys.text(Cmd::AddPane(kind))
+            });
+            let picked = (self.new_pane).show_entries(&ctx, &desk::NEW_PANE_WORDS, entries);
+            if let Some(ask) = picked {
+                self.state.shell.ask(ask);
+            }
+        }
+        self.shortcuts_window.show(&ctx, &mut self.state.keymap);
+        if self.themes_window.show(&ctx, &mut self.themes) {
+            theme::apply(&ctx, self.themes.current());
+        }
+        self.run_pending();
+        match ui_zoom::apply(&ctx, std::mem::take(&mut self.zoom_steps)) {
+            Some(Ok(info)) => self.state.info(info),
+            Some(Err(error)) => self.state.error(error),
+            None => {}
+        }
+        self.raise_for_dialog(&ctx);
+        (self.state.diagnostics).stop(after, || "searches, windows and what was asked for".into());
+        if self.state.diagnostics.is_on() {
+            let held = self.state.held();
+            let painted = frame.info().cpu_usage;
+            (self.state.diagnostics).end_frame(&ctx, painted, || held);
+            // After the count, so that a second that just ended shows.
+            self.state.diagnostics.show(&ctx);
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        // The desk is lent to what is saved and taken back: its trees
+        // are not copied for it.
+        let desk = std::mem::replace(&mut self.desk, Desk::new(vec![empty_workspace()]));
+        let saved = Saved {
+            desk,
+            keymap: self.state.keymap.clone(),
+            modules: self.state.shell.modules.clone(),
+            theme: self.themes.kind(),
+            themes: self.themes.clone(),
+            font: self.font,
+        };
+        eframe::set_value(storage, STORAGE_KEY, &saved);
+        self.desk = saved.desk;
+    }
+}
+
+/// A workspace without panes, to stand in for a moment.
+fn empty_workspace() -> Workspace<Pane> {
+    Workspace {
+        name: String::new(),
+        tree: Tree::empty(egui::Id::unique("stand-in")),
+        names: Default::default(),
+    }
+}
+
+/// Runs the commands whose keys were pressed in this window.
+fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
+    let typing = ctx.egui_wants_keyboard_input();
+    let keys = state.keymap.global::<Cmd>();
+    let mut actions = Vec::new();
+    ctx.input_mut(|i| {
+        for (cmd, key) in keys {
+            // Plain keys are typing, and the keys that move a text box's
+            // cursor or change its text are its own.
+            let skip = typing && (!keymap::works_while_typing(&key) || keymap::text_box_uses(&key));
+            // A hidden module's shortcut does nothing, and leaves the key.
+            let hidden = matches!(cmd, Cmd::AddPane(k) if !state.shell.modules.shows(k));
+            if !skip && !hidden && i.consume_shortcut(&key) {
+                actions.push(cmd.action());
+            }
+        }
+    });
+    state.pending.extend(actions);
+}
+
+/// A menu entry that runs `cmd` and shows its shortcut.
+fn menu_item<'a>(ui: &mut egui::Ui, s: &mut AppState, cmd: Cmd, label: impl egui::IntoAtoms<'a>) {
+    if widgets::menu_item(ui, label, s.keymap.text(cmd)) {
+        s.request(cmd.action());
+    }
+}
