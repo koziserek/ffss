@@ -126,7 +126,9 @@ key, of pasted text and of the mouse).
 - **Folders on screen are watched** (`notify`, in `state.rs`) and read
   again when they change, with a pause between two reads of a folder
   that keeps changing. So a pane never needs to ask for a reload after
-  it changed something.
+  it changed something. A folder on another machine
+  (`places::is_remote`) is also read again every few seconds, since
+  nothing tells what is changed there from elsewhere.
 - **Never ask the disk what the table of names knows, and never trust
   the table with a file.** `AppState::names` holds an `index::Index` of
   the home folder, read in the background and again after each task.

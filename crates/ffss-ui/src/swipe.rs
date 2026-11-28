@@ -38,6 +38,10 @@ pub struct Slide {
     /// in that frame, and the offset already says where its new content
     /// is: it settles from the side it came in from.
     pub went: Option<Went>,
+    /// How far the swipe is on its way, from 0 to 1: 1 at the point past
+    /// which lifting the fingers goes there, and while the view gone to
+    /// settles. A view can show it, as a mark on what is moving.
+    pub progress: f32,
 }
 
 impl Slide {
@@ -198,6 +202,7 @@ pub fn track(ui: &Ui, id: Id, area: Rect, back: bool, forward: bool) -> Slide {
     Slide {
         offset: s.offset,
         went,
+        progress: (s.offset.abs() / far(width)).min(1.0),
     }
 }
 
@@ -205,7 +210,7 @@ pub fn track(ui: &Ui, id: Id, area: Rect, back: bool, forward: bool) -> Slide {
 /// or forward when they went far enough and it can, and the slide goes
 /// on from where its new content was.
 fn lift(s: &mut State, pulled: f32, back: bool, forward: bool, width: f32) -> Option<Went> {
-    let far = (width * 0.3).clamp(40.0, 150.0);
+    let far = far(width);
     s.offset = shown(pulled, back, forward, width);
     s.phase = Phase::Idle;
     if pulled > far && back {
@@ -217,6 +222,11 @@ fn lift(s: &mut State, pulled: f32, back: bool, forward: bool, width: f32) -> Op
     } else {
         None
     }
+}
+
+/// How far the fingers have to go in a view `width` across.
+fn far(width: f32) -> f32 {
+    (width * 0.3).clamp(40.0, 150.0)
 }
 
 /// Where the view is drawn when the fingers went `pulled`: with them,
@@ -334,6 +344,7 @@ mod tests {
             assert_eq!(slide.went, None);
         }
         assert_eq!(slide.offset, 185.0);
+        assert_eq!(slide.progress, 1.0);
         assert_eq!(slide.beside(), Some(Went::Back));
         let lifted = v.frame(vec![fingers(0.0, TouchPhase::End)]);
         assert_eq!(lifted.went, Some(Went::Back));
@@ -357,7 +368,8 @@ mod tests {
             v.wait(1.0),
             Slide {
                 offset: 0.0,
-                went: None
+                went: None,
+                progress: 0.0
             }
         );
     }

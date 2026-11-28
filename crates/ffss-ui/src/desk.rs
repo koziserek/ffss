@@ -294,6 +294,7 @@ impl<P: Pane> Desk<P> {
             names.set(tile, &name);
         }
         shell.focused_pane = Some(tile);
+        shell.moved.push((pane, tile));
         self.raise = Some(match self.windows.iter().find(|w| w.id == window) {
             Some(w) => w.viewport_id(),
             None => egui::ViewportId::ROOT,
@@ -311,12 +312,13 @@ impl<P: Pane> Desk<P> {
         let mut w = self.windows.remove(i);
         let ws = &mut self.workspaces[self.active];
         let into = layout::biggest_panel(&ws.tree);
-        for (pane, name) in w.take_panes() {
+        for (was, pane, name) in w.take_panes() {
             let tile = layout::insert(&mut ws.tree, pane, into);
             if let Some(name) = name {
                 ws.names.set(tile, &name);
             }
             shell.focused_pane = Some(tile);
+            shell.moved.push((was, tile));
         }
     }
 
@@ -748,6 +750,8 @@ mod tests {
         let there = shell.focused_pane.unwrap();
         assert_eq!(windows::window_of(there), 1);
         assert_eq!(desk.windows[0].names.get(there), Some("Mine"));
+        // The app is told which tile the pane has now.
+        assert_eq!(shell.moved, [(list, there)]);
         // It is already there.
         let again = Ask::MovePane {
             tile: Some(there),
@@ -759,6 +763,7 @@ mod tests {
         assert_eq!(panes(&desk.workspaces[0].tree), 3);
         let back = shell.focused_pane.unwrap();
         assert_eq!(desk.workspaces[0].names.get(back), Some("Mine"));
+        assert_eq!(shell.moved, [(list, there), (there, back)]);
     }
 
     #[test]

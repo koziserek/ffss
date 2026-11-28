@@ -1316,3 +1316,166 @@ fn the_other_names_of_a_file_are_known_from_the_table_of_names() {
     // No folder was looked through for it.
     assert_eq!(search.folders.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
+
+/// The link of the first pane of `kind` in the workspace that shows.
+fn link_of(
+    h: &Harness<'static, FfssApp>,
+    kind: ffss_app::panes::PaneKind,
+) -> ffss_app::panes::Link {
+    use ffss_ui::pane::Pane as _;
+    let desk = &h.state().desk;
+    let tree = &desk.workspaces[desk.active].tree;
+    (tree.tiles.tiles())
+        .find_map(|tile| match tile {
+            egui_tiles::Tile::Pane(pane) if pane.kind() == kind => pane.link(),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {kind:?} pane"))
+}
+
+/// Opens a second Files pane beside the first one, in the same folder.
+/// Returns the tiles of both, the first one first.
+fn two_files_panes(h: &mut Harness<'static, FfssApp>) -> (egui_tiles::TileId, egui_tiles::TileId) {
+    use ffss_ui::layout::PaneOp;
+    use ffss_ui::shell::Ask;
+    let first = h.state().state.active_files.expect("a Files pane");
+    let split = Ask::Pane {
+        op: PaneOp::SplitRight,
+        tile: Some(first),
+    };
+    h.state_mut().run(Action::Shell(split));
+    h.run_steps(3);
+    let order = h.state().state.sources.order.clone();
+    assert_eq!(order.len(), 2, "{order:?}");
+    assert_eq!(order[0], first);
+    (first, order[1])
+}
+
+/// Makes the Files pane of `tile` the one that is used, as a click in it
+/// does.
+fn use_pane(h: &mut Harness<'static, FfssApp>, tile: egui_tiles::TileId) {
+    h.state_mut().state.shell.focused_pane = Some(tile);
+    h.run_steps(3);
+    assert_eq!(h.state().state.active_files, Some(tile));
+}
+
+#[test]
+fn a_preview_locked_to_a_files_pane_stays_with_it_until_it_is_closed() {
+    use ffss_app::panes::PaneKind;
+    use ffss_ui::layout::PaneOp;
+    use ffss_ui::shell::Ask;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let (first, second) = two_files_panes(&mut h);
+    // The cursor of the second one goes to budget.csv, and the Preview
+    // follows it there.
+    use_pane(&mut h, second);
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "january,120");
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, None);
+    // Places and Preview both have the button: the Preview is on the right.
+    let button = (h.query_all_by_label("🔗"))
+        .max_by(|a, b| a.rect().center().x.total_cmp(&b.rect().center().x))
+        .expect("a 🔗 button");
+    button.click();
+    h.run_steps(3);
+    assert!(shown(&h, ffss_app::panes::FOLLOW));
+    // Both list the same folder, so the second is told apart by a number.
+    let name = ffss_app::panes::folder_name(dir.path());
+    h.get_by_label(&format!("{name} (2)")).click();
+    h.run_steps(3);
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, Some(second));
+    assert!(shown(&h, "🔒"), "the button does not say it is locked");
+    // The first pane is used now, with its cursor on the folder letters:
+    // a Preview that follows would list what is in it.
+    use_pane(&mut h, first);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(5);
+    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+    assert_eq!(picked, Some(dir.path().join("letters")));
+    assert!(shown(&h, "january,120"));
+    assert!(!shown(&h, "to-anna.txt"));
+    // The pane it is locked to is closed: it follows again, and says so.
+    let close = Ask::Pane {
+        op: PaneOp::Close,
+        tile: Some(second),
+    };
+    h.state_mut().run(Action::Shell(close));
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, None);
+    let said = h.state().state.status.clone().expect("a line about it").0;
+    assert!(said.contains("Preview was locked to was closed"), "{said}");
+    assert!(!shown(&h, "🔒"));
+}
+
+#[test]
+fn commands_lock_a_pane_to_the_files_pane_it_shows_and_the_lock_is_kept() {
+    use ffss_app::panes::PaneKind;
+    use ffss_ui::pane::Pane as _;
+    use ffss_ui::shell::Ask;
+    use ffss_ui::windows::{self, MoveTo};
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let files = h.state().state.active_files.expect("a Files pane");
+    // Places and Preview could both be meant: which one is asked.
+    h.state_mut().run(Action::ToggleLink);
+    h.run_steps(3);
+    assert!(h.state().link.open);
+    assert!(shown(&h, "Preview: follow the Files pane last used"));
+    let name = ffss_app::panes::folder_name(dir.path());
+    h.get_by_label(&format!("Places: lock to {name}")).click();
+    h.run_steps(3);
+    assert!(!h.state().link.open);
+    assert_eq!(link_of(&h, PaneKind::Places).lock, Some(files));
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, None);
+    // The pane last clicked is the one meant.
+    let preview = {
+        let desk = &h.state().desk;
+        let tree = &desk.workspaces[desk.active].tree;
+        let is_preview = |(_, tile): &(_, &egui_tiles::Tile<ffss_app::panes::Pane>)| matches!(tile, egui_tiles::Tile::Pane(pane) if pane.kind() == PaneKind::Preview);
+        *tree.tiles.iter().find(is_preview).expect("a Preview").0
+    };
+    h.state_mut().state.shell.focused_pane = Some(preview);
+    h.state_mut().run(Action::ToggleLink);
+    h.run_steps(3);
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, Some(files));
+    let said = h.state().state.status.clone().expect("a line about it").0;
+    assert_eq!(said, format!("Preview is locked to the Files pane {name}"));
+    h.state_mut().run(Action::ToggleLink);
+    h.run_steps(3);
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, None);
+    h.state_mut().run(Action::ToggleLink);
+    h.run_steps(3);
+    // The locks are saved with the layout, and a copy of the workspace
+    // has them among its own panes.
+    let json = serde_json::to_string(&h.state().desk).unwrap();
+    let back: ffss_ui::desk::Desk<ffss_app::panes::Pane> = serde_json::from_str(&json).unwrap();
+    let locked = |tree: &egui_tiles::Tree<ffss_app::panes::Pane>| {
+        (tree.tiles.tiles())
+            .filter_map(|tile| match tile {
+                egui_tiles::Tile::Pane(pane) => pane.link()?.lock,
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(locked(&back.workspaces[0].tree), [files, files]);
+    // The Files pane goes to a window of its own, where it has another
+    // tile: the locks go with it.
+    let to_window = Ask::MovePane {
+        tile: Some(files),
+        to: MoveTo::NewWindow,
+    };
+    h.state_mut().run(Action::Shell(to_window));
+    h.state_mut().run_pending();
+    h.state_mut().follow_panes();
+    let there = link_of(&h, PaneKind::Preview).lock.expect("still locked");
+    assert_ne!(there, files);
+    assert_eq!(windows::window_of(there), 1);
+    assert_eq!(link_of(&h, PaneKind::Places).lock, Some(there));
+    assert_eq!(h.state().state.sources.order, [there]);
+}

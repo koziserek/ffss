@@ -95,6 +95,11 @@ pub enum Cmd {
     MoveToNewWindow,
     /// Move the pane last clicked back into the main window.
     MoveToMainWindow,
+    /// Lock the Parent, Preview or Places pane last clicked to the Files
+    /// pane it goes by now, or let it follow the one last used again.
+    ToggleLink,
+    /// Open the list of the Files panes such a pane can go by.
+    ChooseLink,
 }
 
 impl Command for Cmd {
@@ -149,6 +154,7 @@ impl Command for Cmd {
         v.extend(PaneKind::all().iter().copied().map(Cmd::AddPane));
         v.extend(PaneOp::ALL.into_iter().map(Cmd::Pane));
         v.extend([Cmd::MoveToNewWindow, Cmd::MoveToMainWindow]);
+        v.extend([Cmd::ToggleLink, Cmd::ChooseLink]);
         v
     }
 
@@ -203,6 +209,8 @@ impl Command for Cmd {
             Cmd::Pane(op) => op.id().into(),
             Cmd::MoveToNewWindow => "pane.to_new_window".into(),
             Cmd::MoveToMainWindow => "pane.to_main_window".into(),
+            Cmd::ToggleLink => "pane.link.toggle".into(),
+            Cmd::ChooseLink => "pane.link.choose".into(),
         }
     }
 
@@ -257,6 +265,10 @@ impl Command for Cmd {
             Cmd::Pane(op) => op.label().into(),
             Cmd::MoveToNewWindow => "Pane: move to a new window".into(),
             Cmd::MoveToMainWindow => "Pane: move to the main window".into(),
+            Cmd::ToggleLink => {
+                "Pane: lock to the Files pane it shows now, or follow the one last used".into()
+            }
+            Cmd::ChooseLink => "Pane: choose the Files pane it follows or is locked to…".into(),
         }
     }
 
@@ -371,6 +383,8 @@ impl Cmd {
                 tile: None,
                 to: MoveTo::Main,
             }),
+            Cmd::ToggleLink => Action::ToggleLink,
+            Cmd::ChooseLink => Action::ChooseLink,
         }
     }
 }

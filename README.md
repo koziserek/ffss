@@ -25,6 +25,15 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 | Search | The files and folders whose name contains what you type, in every folder under your home folder. |
 
+With several Files panes open, the Parent, Preview and Places panes go
+by the one that was used last. The 🔗 button in the header of each locks
+it to one Files pane instead, so that each of two Files panes can have a
+Preview of its own; the button then shows 🔒 and the name of that pane.
+The lock is kept with the layout. When the Files pane is closed, the pane
+follows the one last used again. The command search (F3) has both ways
+too: "Pane: lock to the Files pane it shows now, or follow the one last
+used" and "Pane: choose the Files pane it follows or is locked to…".
+
 ## Keys
 
 | Key | What it does |
@@ -290,6 +299,20 @@ holds the names of your files and nothing of what is in them.
 A folder on screen is watched: when any program adds, changes or removes
 something in it, the list follows by itself. Where the system cannot
 watch a folder, as on some network disks, F5 reads it again.
+
+## Folders on other machines
+
+On Linux, what is mounted from another machine is listed in Places
+wherever it is mounted: shares of Windows and NFS, and what `sshfs`,
+`rclone mount` and the like mount. So are the servers that GNOME's Files
+is connected to (SFTP, WebDAV, SMB, FTP, Google Drive), under names such
+as `nas.local (SFTP)`: connect there, or with `gio mount sftp://nas.local`.
+On macOS and Windows such shares are volumes and drives, and listed as
+those.
+
+The system does not tell what another machine changes in such a folder,
+so one on screen is read again every 15 seconds on Linux. F5 reads it at
+once.
 
 ## What is not there yet
 

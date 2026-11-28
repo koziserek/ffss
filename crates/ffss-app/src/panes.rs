@@ -8,6 +8,12 @@
 //! ranger. The Tasks pane lists what is being copied, moved or deleted,
 //! and how each of those ended. The Terminal pane is a shell: see
 //! `terminal.rs`.
+//!
+//! Each Parent, Preview or Places pane can be locked to one Files pane
+//! instead ([`Link`]), from the 🔗 button of its header: beside two Files
+//! panes, each can then have a Preview of its own. The lock is saved with
+//! the layout. When the Files pane it names is closed, the pane follows
+//! the one last used again, and the status line says so.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -116,6 +122,20 @@ struct SearchHit {
 
 /// How many of the names that were found are listed.
 const SEARCH_SHOWN: usize = 2000;
+
+/// Which Files pane a Parent, Preview or Places pane goes by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    /// The tile of the Files pane it is locked to. None while it follows
+    /// the Files pane last used.
+    ///
+    /// A tile is told from the others of its workspace or window, so a
+    /// copy of a workspace has the locks of the first one among its own
+    /// panes. A pane in a window of its own that is locked to a pane of
+    /// a workspace goes by it while that workspace shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<TileId>,
+}
 
 /// What a Files pane shows and how.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -254,12 +274,14 @@ impl FilesPane {
 #[serde(tag = "kind")]
 pub enum Pane {
     Files(FilesPane),
-    /// The folder that the Files pane last used is in.
-    Parent,
-    /// What the cursor of the Files pane last used is on.
-    Preview,
-    /// The user's own folders and the disks of the machine.
-    Places,
+    /// The folder that the folder of a Files pane is in: of the one last
+    /// used, or of the one it is locked to.
+    Parent(Link),
+    /// What the cursor of that Files pane is on.
+    Preview(Link),
+    /// The user's own folders and the disks of the machine. A click
+    /// shows one in that Files pane.
+    Places(Link),
     /// What is being copied, moved or deleted, and how each ended.
     Tasks,
     /// What the status line said.
@@ -275,6 +297,21 @@ impl Pane {
     pub fn files(dir: PathBuf) -> Pane {
         Pane::Files(FilesPane::at(dir))
     }
+
+    /// Which Files pane it goes by, when it is of a kind that goes by one.
+    pub fn link(&self) -> Option<Link> {
+        match self {
+            Pane::Parent(link) | Pane::Preview(link) | Pane::Places(link) => Some(*link),
+            _ => None,
+        }
+    }
+
+    pub fn link_mut(&mut self) -> Option<&mut Link> {
+        match self {
+            Pane::Parent(link) | Pane::Preview(link) | Pane::Places(link) => Some(link),
+            _ => None,
+        }
+    }
 }
 
 impl pane::Pane for Pane {
@@ -283,9 +320,9 @@ impl pane::Pane for Pane {
     fn new(kind: PaneKind) -> Self {
         match kind {
             PaneKind::Files => Pane::files(places::start()),
-            PaneKind::Parent => Pane::Parent,
-            PaneKind::Preview => Pane::Preview,
-            PaneKind::Places => Pane::Places,
+            PaneKind::Parent => Pane::Parent(Link::default()),
+            PaneKind::Preview => Pane::Preview(Link::default()),
+            PaneKind::Places => Pane::Places(Link::default()),
             PaneKind::Tasks => Pane::Tasks,
             PaneKind::Messages => Pane::Messages,
             PaneKind::Terminal => Pane::Terminal(TerminalPane::default()),
@@ -296,9 +333,9 @@ impl pane::Pane for Pane {
     fn kind(&self) -> PaneKind {
         match self {
             Pane::Files(_) => PaneKind::Files,
-            Pane::Parent => PaneKind::Parent,
-            Pane::Preview => PaneKind::Preview,
-            Pane::Places => PaneKind::Places,
+            Pane::Parent(_) => PaneKind::Parent,
+            Pane::Preview(_) => PaneKind::Preview,
+            Pane::Places(_) => PaneKind::Places,
             Pane::Tasks => PaneKind::Tasks,
             Pane::Messages => PaneKind::Messages,
             Pane::Terminal(_) => PaneKind::Terminal,
@@ -342,9 +379,9 @@ impl Host<Pane> for AppState {
         let drawn = self.diagnostics.start();
         match pane {
             Pane::Files(files) => files::ui(head, tile, files, self),
-            Pane::Parent => parent(head, self),
-            Pane::Preview => preview(head, self),
-            Pane::Places => places_pane(head, self),
+            Pane::Parent(link) => parent(head, link, self),
+            Pane::Preview(link) => preview(head, tile, link, self),
+            Pane::Places(link) => places_pane(head, link, self),
             Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
             Pane::Terminal(terminal) => crate::terminal::ui(head, terminal, self),
@@ -461,10 +498,90 @@ fn with_folder(
     }
 }
 
-/// The Parent pane: the folder that the Files pane last used is in, with
-/// that pane's folder picked. A click on a folder shows it there.
-fn parent(mut head: Head<'_>, state: &mut AppState) {
-    let dir = state.active_dir.clone();
+/// What the menu of the 🔗 button calls following.
+pub const FOLLOW: &str = "Follow the Files pane last used";
+
+/// How many characters of a Files pane's name the 🔗 button shows.
+const LOCK_NAME: usize = 18;
+
+/// The button in the header of a pane that goes by a Files pane. It says
+/// whether the pane follows the one last used or is locked to one, and
+/// its menu changes that. A Files pane pointed at in the menu is framed
+/// where it is.
+fn link_button(ui: &mut Ui, link: &mut Link, state: &AppState) {
+    let labels = state.sources.labels();
+    let locked = link.lock.map(|tile| {
+        let name = labels.iter().find(|(t, _)| *t == tile);
+        (tile, name.map(|(_, name)| name.as_str()))
+    });
+    let (text, hint) = match locked {
+        None => (
+            "🔗".to_owned(),
+            "Follows the Files pane last used. Click to lock it to one Files pane.".to_owned(),
+        ),
+        Some((_, Some(name))) => {
+            let short: String = name.chars().take(LOCK_NAME).collect();
+            let more = if short.len() < name.len() { "…" } else { "" };
+            (
+                format!("🔒 {short}{more}"),
+                format!("Locked to the Files pane {name}. Click to change that."),
+            )
+        }
+        // In a workspace that does not show now.
+        Some((_, None)) => (
+            "🔒".to_owned(),
+            "Locked to a Files pane that is not on screen now: until it is, this follows \
+             the Files pane last used. Click to change that."
+                .to_owned(),
+        ),
+    };
+    let frame = |ui: &Ui, tile: TileId| {
+        let drawn = state.sources.get(tile).and_then(|s| s.drawn);
+        if let Some((window, rect)) = drawn
+            && window == ui.ctx().viewport_id()
+        {
+            // Over the panes and under the menu.
+            let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("link frame"));
+            let stroke = ui.visuals().selection.stroke;
+            (ui.ctx().layer_painter(layer)).rect_stroke(
+                rect,
+                2.0,
+                egui::Stroke::new(2.0, stroke.color),
+                egui::StrokeKind::Inside,
+            );
+        }
+    };
+    let button = ui.menu_button(text, |ui| {
+        if ui.radio(link.lock.is_none(), FOLLOW).clicked() {
+            link.lock = None;
+            ui.close();
+        }
+        ui.separator();
+        if labels.is_empty() {
+            ui.weak("No Files pane is open to lock to");
+            return;
+        }
+        ui.weak("Lock to");
+        for (tile, name) in &labels {
+            let r = ui.radio(link.lock == Some(*tile), name);
+            if r.hovered() || r.has_focus() {
+                frame(ui, *tile);
+            }
+            if r.clicked() {
+                link.lock = Some(*tile);
+                ui.close();
+            }
+        }
+    });
+    button.response.on_hover_text(hint);
+}
+
+/// The Parent pane: the folder that the folder of a Files pane is in,
+/// with that pane's folder picked. A click on a folder shows it there.
+fn parent(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
+    link_button(head.bar(), link, state);
+    let shows = state.shown_to(*link);
+    let dir = shows.dir.clone();
     let parent = dir.as_deref().and_then(Path::parent).map(Path::to_owned);
     if let Some(parent) = &parent {
         head.bar()
@@ -472,14 +589,15 @@ fn parent(mut head: Head<'_>, state: &mut AppState) {
     }
     let ui = &mut head.body();
     let (Some(dir), Some(parent)) = (dir, parent) else {
-        ui.weak(match state.active_dir {
+        ui.weak(match shows.dir {
             Some(_) => "This is the top: there is no folder above it.",
             None => "Shows the folder that the folder of a Files pane is in.",
         });
         return;
     };
     let here = dir.file_name().map(|n| n.to_string_lossy().into_owned());
-    let hidden = state.active_hidden;
+    let hidden = shows.hidden;
+    let tile = shows.tile;
     let mut go = None;
     with_folder(ui, state, &parent, |ui, listing| {
         if let Some(entry) = name_list(ui, "parent", listing, hidden, here.as_deref())
@@ -489,14 +607,16 @@ fn parent(mut head: Head<'_>, state: &mut AppState) {
         }
     });
     if let Some(to) = go {
-        state.request(Action::Go { tile: None, to });
+        state.request(Action::Go { tile, to });
     }
 }
 
-/// The Preview pane: what the cursor of the Files pane last used is on.
-/// A folder shows what is in it, a file how it starts.
-fn preview(mut head: Head<'_>, state: &mut AppState) {
-    let picked = state.picked.clone();
+/// The Preview pane: what the cursor of a Files pane is on. A folder
+/// shows what is in it, a file how it starts.
+fn preview(mut head: Head<'_>, own: TileId, link: &mut Link, state: &mut AppState) {
+    link_button(head.bar(), link, state);
+    let shows = state.shown_to(*link);
+    let picked = shows.picked;
     if let Some((_, entry)) = &picked {
         head.bar().label(RichText::new(&entry.name).strong());
     }
@@ -532,7 +652,7 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
     ui.weak(about.join(" · "));
     match entry.kind {
         EntryKind::Folder | EntryKind::File if entry.is_folder() || archive.is_some() => {
-            let hidden = state.active_hidden;
+            let hidden = shows.hidden;
             let mut go = None;
             with_folder(ui, state, &path, |ui, listing| {
                 let listed = list::sorted(&listing.entries, Sort::default(), hidden, "");
@@ -545,7 +665,8 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
                 }
             });
             if let Some(to) = go {
-                state.request(Action::Go { tile: None, to });
+                let tile = shows.tile;
+                state.request(Action::Go { tile, to });
             }
         }
         EntryKind::File => match state.preview_of(&path) {
@@ -575,7 +696,7 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
                         );
                     });
             }
-            Shown::Ready(Preview::Image(picture)) => picture_preview(ui, &path, &picture),
+            Shown::Ready(Preview::Image(picture)) => picture_preview(ui, own, &path, &picture),
             Shown::Ready(Preview::Text { text, more }) => {
                 if more {
                     let shown = size::human(ffss_core::preview::HEAD as u64);
@@ -598,12 +719,18 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
 }
 
 /// A picture, as large as the pane lets it be but no larger than it is.
-/// Its texture is kept while the same file is shown.
-fn picture_preview(ui: &mut egui::Ui, path: &Path, picture: &ffss_core::preview::Picture) {
+/// Its texture is kept while the pane of `own` shows the same file.
+fn picture_preview(
+    ui: &mut egui::Ui,
+    own: TileId,
+    path: &Path,
+    picture: &ffss_core::preview::Picture,
+) {
     let (w, h) = picture.full;
     ui.weak(format!("{w} × {h} pixels"));
     ui.separator();
-    let id = egui::Id::unique("preview-picture");
+    // Two Preview panes may show two pictures.
+    let id = egui::Id::unique(("preview-picture", own));
     let kept = ui.data(|d| d.get_temp::<(PathBuf, egui::TextureHandle)>(id));
     let texture = match kept {
         Some((of, texture)) if of == path => texture,
@@ -622,11 +749,13 @@ fn picture_preview(ui: &mut egui::Ui, path: &Path, picture: &ffss_core::preview:
 }
 
 /// The Places pane: the user's own folders and the disks. A click shows
-/// one in the Files pane last used.
-fn places_pane(head: Head<'_>, state: &mut AppState) {
+/// one in the Files pane last used, or in the one the pane is locked to.
+fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
+    link_button(head.bar(), link, state);
+    let shows = state.shown_to(*link);
     let ui = &mut head.body();
     let (own, devices) = state.places();
-    let here = state.active_dir.clone();
+    let here = shows.dir;
     let mut go = None;
     let mut new_pane = None;
     let mut toggle = None;
@@ -693,7 +822,8 @@ fn places_pane(head: Head<'_>, state: &mut AppState) {
             }
         });
     if let Some(to) = go {
-        state.request(Action::Go { tile: None, to });
+        let tile = shows.tile;
+        state.request(Action::Go { tile, to });
     }
     if let Some(to) = new_pane {
         state.request(Action::GoInNewPane(to));
@@ -1016,7 +1146,30 @@ mod tests {
         }
         assert_eq!(Pane::files("/home/anna".into()).default_title(), "anna");
         assert_eq!(Pane::files("/".into()).default_title(), "/");
-        assert_eq!(Pane::Preview.default_title(), "Preview");
+        assert_eq!(Pane::new(PaneKind::Preview).default_title(), "Preview");
+    }
+
+    #[test]
+    fn a_lock_to_a_files_pane_is_saved_with_the_pane() {
+        // One that follows is saved as before there were locks, and one
+        // saved then follows.
+        let follows = Pane::Preview(Link::default());
+        let json = serde_json::to_string(&follows).unwrap();
+        assert_eq!(json, r#"{"kind":"Preview"}"#);
+        assert_eq!(serde_json::from_str::<Pane>(&json).unwrap(), follows);
+        let lock = Some(TileId::from_u64(7));
+        for locked in [
+            Pane::Parent(Link { lock }),
+            Pane::Preview(Link { lock }),
+            Pane::Places(Link { lock }),
+        ] {
+            let json = serde_json::to_string(&locked).unwrap();
+            assert!(json.ends_with(r#","lock":7}"#), "{json}");
+            assert_eq!(serde_json::from_str::<Pane>(&json).unwrap(), locked);
+            assert_eq!(locked.link(), Some(Link { lock }));
+        }
+        assert_eq!(Pane::Tasks.link(), None);
+        assert_eq!(Pane::files("/tmp".into()).link_mut(), None);
     }
 
     #[test]
