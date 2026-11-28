@@ -363,15 +363,13 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 row.set_selected(at == Some(i));
                 row.col(|ui| {
                     let selected = pane.selected.contains(&entry.name);
-                    let name = match selected {
-                        true => format!("✔ {}", entry.name),
-                        false => format!("{} {}", entry_icon(entry), entry.name),
+                    let icon = if selected { "✔" } else { entry_icon(entry) };
+                    let color = match (selected, entry.hidden) {
+                        (true, _) => marked,
+                        (false, true) => ui.visuals().weak_text_color(),
+                        (false, false) => ui.visuals().text_color(),
                     };
-                    let name = match (selected, entry.hidden) {
-                        (true, _) => RichText::new(name).color(marked),
-                        (false, true) => RichText::new(name).weak(),
-                        (false, false) => RichText::new(name),
-                    };
+                    let name = icon_and_name(ui, icon, &entry.name, color);
                     ui.add(egui::Label::new(name).selectable(false).truncate());
                 });
                 row.col(|ui| {
@@ -684,5 +682,47 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
     );
     if shown.open {
         widgets::filter_box(ui, &mut pane.filter, 110.0, shown.focus);
+    }
+}
+
+/// An icon and a name as one text, with the name at the same place
+/// whatever the icon is: the mark of a selected row is narrower than
+/// the picture of a folder, and the name must not jump when a row is
+/// selected.
+fn icon_and_name(ui: &Ui, icon: &str, name: &str, color: egui::Color32) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let (wide, space) = ui.fonts_mut(|f| {
+        let wide: f32 = icon.chars().map(|c| f.glyph_width(&font, c)).sum();
+        (wide, f.glyph_width(&font, ' '))
+    });
+    // Room for the widest of the icons, and a space.
+    let room = (font.size * 1.25).max(wide) + space;
+    let format = egui::TextFormat::simple(font, color);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(icon, 0.0, format.clone());
+    // The space is part of the text, as it is read aloud and searched.
+    job.append(&format!(" {name}"), room - wide - space, format);
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_stays_where_it_is_when_its_row_is_selected() {
+        egui::__run_test_ui(|ui| {
+            // Where the first letter of the name starts.
+            let start = |icon: &str| {
+                let job = icon_and_name(ui, icon, "notes.txt", egui::Color32::WHITE);
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                let glyphs = &galley.rows[0].glyphs;
+                glyphs.iter().find(|g| g.chr == 'n').unwrap().pos.x
+            };
+            let marked = start("✔");
+            for icon in ["📁", "📄", "🔗"] {
+                assert_eq!(start(icon), marked, "after {icon}");
+            }
+        });
     }
 }
