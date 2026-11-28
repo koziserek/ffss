@@ -24,6 +24,7 @@
 #      With --publish also:
 #        ffss-<version>-windows-x86_64.zip
 #        ffss-<version>-macos-arm64.tar.xz
+#        ffss-<version>-linux-x86_64.flatpak
 #      The Linux program is linked against glibc 2.31 and the usual
 #      loader, so it runs on other distributions, also older ones. (On
 #      NixOS itself use the flake instead: nix run .) Its archive holds
@@ -59,8 +60,11 @@
 # its `release` shell for this script, its `windows` and `macos` shells
 # for those builds, and the shell of ./check-nix.sh for the checks.
 #
-# The Flatpak is made with ./release-flatpak.sh --upload, which adds its
-# file to the release this makes.
+# With --publish, ./release-flatpak.sh also adds the version to ffss's
+# own Flatpak repository on the gh-pages branch, which GitHub Pages
+# serves: whoever installed ffss from there gets it with `flatpak update`.
+# That needs Flatpak installed with the system (on NixOS:
+# services.flatpak.enable = true).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -127,6 +131,8 @@ main() {
       git status --short >&2; exit 1; }
   gh auth status >/dev/null 2>&1 ||
     { echo "gh is not logged in to GitHub. Run: gh auth login" >&2; exit 1; }
+  (( ! publish )) || command -v flatpak >/dev/null ||
+    { echo "Flatpak is not installed, which --publish needs for the Flatpak. Install it with your system (on NixOS: services.flatpak.enable = true)." >&2; exit 1; }
   git fetch --quiet --prune --tags origin
   local last
   last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -v -- - | sort -V | tail -n 1 || true)
@@ -260,7 +266,7 @@ $text
   if (( dry )); then
     echo "Would release $next (crates are at $current, newest tag is ${last:-none})."
     if (( publish )); then
-      echo "Would build the archives for Linux, Windows and macOS, tag v$next and make the release on GitHub."
+      echo "Would build the archives for Linux, Windows and macOS and the Flatpak, tag v$next, make the release on GitHub and update the Flatpak repository."
     else
       echo "Would build only the Linux archive; --publish builds the ones for Windows and macOS and publishes them all."
     fi
@@ -344,6 +350,9 @@ $text
     cp README.md LICENSE LICENSE-MIT LICENSE-APACHE "$out/$name/"
     tar -C "$out" -cf - "$name" | xz -9e > "$out/$name.tar.xz"
     rm -r "${out:?}/$name"
+
+    say "Flatpak x86_64"
+    ./release-flatpak.sh --release "$out"
   fi
 
   (cd "$out" && local f=(*) && sha256sum -- "${f[@]}" > SHA256SUMS)
@@ -366,6 +375,8 @@ $text
       # shellcheck disable=SC2086
       gh release create "v$next" "$out"/* --title "v$next" --generate-notes $prerelease
     fi
+    # After the release, so that what the page links to is there.
+    ./release-flatpak.sh --push-pages
   else
     cat <<EOT
 
