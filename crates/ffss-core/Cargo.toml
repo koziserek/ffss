@@ -5,6 +5,13 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
 
+# Pictures in HEIC files are coded with HEVC, which has patents on it in
+# some countries: who must not ship a decoder for it builds without this
+# (`cargo build -p ffss-app --no-default-features`).
+[features]
+default = ["heic"]
+heic = ["dep:heic-rs"]
+
 [dependencies]
 ar = "0.9.0"
 bzip2 = "0.6.1"
@@ -13,10 +20,17 @@ chrono = "0.4"
 cpio = "0.4.2"
 delharc = "0.8.0"
 flate2 = "1.1.11"
-image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+# HEIC pictures, with a decoder of its own for HEVC.
+heic-rs = { version = "0.1.5", optional = true }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
+# JPEG XL pictures.
+jxl-oxide = { version = "0.12.6", features = ["image"] }
 lz4_flex = "0.14.2"
 lzma-rust2 = "0.26.0"
 rar-rs = "0.17.0"
+# The AV1 decoder dav1d as Rust, for AVIF pictures. Without `asm` it
+# builds no assembly and no C.
+rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 roxmltree = "0.21.2"
 ruzstd = "0.9.1"
 serde = { version = "1.0.229", features = ["derive"] }

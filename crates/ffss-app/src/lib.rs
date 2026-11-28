@@ -24,6 +24,7 @@ pub mod dialogs;
 pub mod files;
 pub mod licences;
 pub mod panes;
+pub mod picture;
 pub mod state;
 pub mod terminal;
 pub mod vim;
@@ -66,6 +67,7 @@ f  filter, .  hidden files, :  search the commands";
 
 /// What a command about locks says when no pane is there to lock.
 const NO_LINK_PANE: &str = "No Parent, Preview or Places pane is on screen to lock to a Files pane";
+const NO_PREVIEW_PANE: &str = "No Preview pane is on screen";
 
 /// The icon of the app's windows, and with them of its taskbar or dock
 /// entry.
@@ -112,7 +114,11 @@ fn browse_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
     Workspace::new("Browse", n, |tiles| {
         let places = desk::panel(tiles, vec![Pane::Places(Link::default())]);
         let files = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
-        let side = vec![Pane::Preview(Link::default()), Pane::Tasks, Pane::Messages];
+        let side = vec![
+            Pane::Preview(panes::PreviewPane::default()),
+            Pane::Tasks,
+            Pane::Messages,
+        ];
         let preview = desk::panel(tiles, side);
         let root = tiles.insert_horizontal_tile(vec![places, files, preview]);
         desk::set_shares(tiles, root, &[(places, 1.0), (files, 4.0), (preview, 2.0)]);
@@ -126,7 +132,7 @@ fn columns_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
     Workspace::new("Columns", n, |tiles| {
         let parent = desk::panel(tiles, vec![Pane::Parent(Link::default())]);
         let files = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
-        let preview = desk::panel(tiles, vec![Pane::Preview(Link::default())]);
+        let preview = desk::panel(tiles, vec![Pane::Preview(panes::PreviewPane::default())]);
         let root = tiles.insert_horizontal_tile(vec![parent, files, preview]);
         desk::set_shares(tiles, root, &[(parent, 1.0), (files, 3.0), (preview, 2.0)]);
         root
@@ -396,6 +402,67 @@ impl FfssApp {
         found
     }
 
+    /// The Preview panes a command about pictures acts on, each with its
+    /// tile and what it is anchored to: the one last clicked, else every
+    /// one on screen.
+    fn preview_panes(&mut self) -> Vec<(egui_tiles::TileId, Option<egui_tiles::TileId>)> {
+        let focused = self.state.shell.focused_pane;
+        if let Some(tile) = focused
+            && let Some(Pane::Preview(preview)) = self.desk.pane_mut(tile)
+        {
+            return vec![(tile, preview.anchor)];
+        }
+        let mut found = Vec::new();
+        for tree in self.shown_trees() {
+            for tile in layout::panes_in_order(tree) {
+                if let Some(egui_tiles::Tile::Pane(Pane::Preview(preview))) = tree.tiles.get(tile) {
+                    found.push((tile, preview.anchor));
+                }
+            }
+        }
+        found
+    }
+
+    /// Anchors the Preview pane of `tile` to the one of `to`, so that
+    /// both show their pictures at the same zoom and place, or lets it
+    /// show its picture on its own again, and says so.
+    fn set_anchor(&mut self, tile: egui_tiles::TileId, to: Option<egui_tiles::TileId>) {
+        let labels = self.state.views.labels(tile);
+        let name = to.and_then(|to| labels.iter().find(|(t, _)| *t == to));
+        if to.is_some() && name.is_none() {
+            return self.state.info("That Preview pane was closed");
+        }
+        // A pane that was anchored to this one, straight or by way of
+        // others, would lead round in a circle: it is let go, and still
+        // shares the view, since this one is anchored to it now.
+        let mut at = to;
+        for _ in 0..labels.len() {
+            let Some(Pane::Preview(preview)) = at.and_then(|at| self.desk.pane_mut(at)) else {
+                break;
+            };
+            if preview.anchor == Some(tile) {
+                preview.anchor = None;
+                break;
+            }
+            at = preview.anchor;
+        }
+        // Let go, it stays where it was.
+        let shared = self.state.views.kept(self.state.views.root_of(tile));
+        let Some(Pane::Preview(preview)) = self.desk.pane_mut(tile) else {
+            return self.state.info("That pane is not a Preview pane any more");
+        };
+        preview.anchor = to;
+        match name {
+            Some((_, name)) => (self.state).info(format!(
+                "Preview shows its picture at the same zoom and place as {name}"
+            )),
+            None => {
+                self.state.views.keep(tile, shared);
+                (self.state).info("Preview zooms and moves its picture on its own");
+            }
+        }
+    }
+
     /// The trees on screen: the workspace that shows, then the windows.
     fn shown_trees(&self) -> impl Iterator<Item = &Tree<Pane>> {
         let shows = &self.desk.workspaces[self.desk.active].tree;
@@ -462,6 +529,9 @@ impl FfssApp {
     /// the panes locked to it are locked to that. One that was closed, or
     /// became another kind, leaves the panes locked to it to follow the
     /// Files pane last used again, and the status line says so.
+    ///
+    /// The same goes for the Preview panes and the ones anchored to them
+    /// (`picture::Views`).
     pub fn follow_panes(&mut self) {
         use pane::{Kind as _, Pane as _};
         let main = |tile: egui_tiles::TileId| windows::window_of(tile) == windows::MAIN;
@@ -492,9 +562,33 @@ impl FfssApp {
             }
             kinds
         };
+        // An anchor is to a tile as a lock is: of the same trees.
+        let reanchor = |desk: &mut Desk<Pane>, from: egui_tiles::TileId, to: Option<_>| {
+            let mut trees: Vec<&mut Tree<Pane>> = Vec::new();
+            for (i, ws) in desk.workspaces.iter_mut().enumerate() {
+                if i == active || !main(from) {
+                    trees.push(&mut ws.tree);
+                }
+            }
+            trees.extend(desk.windows.iter_mut().map(|w| &mut w.tree));
+            let mut let_go = 0;
+            for tree in trees {
+                for tile in tree.tiles.tiles_mut() {
+                    if let egui_tiles::Tile::Pane(Pane::Preview(preview)) = tile
+                        && preview.anchor == Some(from)
+                    {
+                        preview.anchor = to;
+                        let_go += 1;
+                    }
+                }
+            }
+            let_go
+        };
         for (from, to) in std::mem::take(&mut self.state.shell.moved) {
             self.state.sources.moved(from, to);
             relock(&mut self.desk, from, Some(to));
+            self.state.views.moved(from, to);
+            reanchor(&mut self.desk, from, Some(to));
         }
         // Another workspace shows: its Files panes are other ones, and
         // the ones that showed before were not closed.
@@ -506,8 +600,10 @@ impl FfssApp {
                     self.state.sources.forget(tile);
                 }
             }
+            self.state.views.forget(main);
         }
         let mut order = Vec::new();
+        let mut previews = Vec::new();
         let shows = &self.desk.workspaces[active];
         let trees = std::iter::once((&shows.tree, &shows.names))
             .chain(self.desk.windows.iter().map(|w| (&w.tree, &w.names)));
@@ -520,6 +616,15 @@ impl FfssApp {
                     (self.state.sources).note(tile, title, &files.dir, files.hidden);
                     order.push(tile);
                 }
+                if let Some(egui_tiles::Tile::Pane(pane)) = tree.tiles.get(tile)
+                    && let Pane::Preview(preview) = pane
+                {
+                    previews.push(picture::Lens {
+                        tile,
+                        title: pane::title(pane, names.get(tile)),
+                        anchor: preview.anchor,
+                    });
+                }
             }
         }
         let mut unlocked = Vec::new();
@@ -530,6 +635,32 @@ impl FfssApp {
             }
         }
         self.state.sources.order = order;
+        // A Preview pane that was closed, or became another kind, leaves
+        // the ones anchored to it on their own, where they were.
+        let mut let_go = 0;
+        let gone: Vec<_> = (self.state.views.panes().iter())
+            .filter(|was| !previews.iter().any(|p| p.tile == was.tile))
+            .map(|was| {
+                (
+                    was.tile,
+                    self.state.views.kept(self.state.views.root_of(was.tile)),
+                )
+            })
+            .collect();
+        for (tile, view) in gone {
+            for pane in previews.iter_mut().filter(|p| p.anchor == Some(tile)) {
+                pane.anchor = None;
+                self.state.views.keep(pane.tile, view);
+            }
+            let_go += reanchor(&mut self.desk, tile, None);
+        }
+        self.state.views.set_panes(previews);
+        if let_go > 0 {
+            self.state.info(
+                "The Preview pane that another was anchored to was closed: that one zooms and \
+                 moves its picture on its own again",
+            );
+        }
         match unlocked.as_slice() {
             [] => {}
             [kind] => self.state.info(format!(
@@ -634,6 +765,50 @@ impl FfssApp {
                 // Which of them is meant is asked.
                 _ => self.run(Action::ChooseLink),
             },
+            Action::Anchor { tile, to } => self.set_anchor(tile, to),
+            Action::ToggleAnchor => {
+                let panes = self.preview_panes();
+                match panes.as_slice() {
+                    [] => self.state.info(NO_PREVIEW_PANE),
+                    [(tile, Some(_))] => self.set_anchor(*tile, None),
+                    [(tile, None)] => {
+                        let others = self.state.views.labels(*tile);
+                        match others.as_slice() {
+                            [] => {
+                                (self.state).info("No other Preview pane is open to anchor it to")
+                            }
+                            [(other, _)] => self.set_anchor(*tile, Some(*other)),
+                            _ => self.state.info(
+                                "Several Preview panes are open: choose one from the ⚓ button \
+                                 of the pane",
+                            ),
+                        }
+                    }
+                    // Which of them is meant is not known: all are let
+                    // go, or, with two of them, the second follows the
+                    // first.
+                    many if many.iter().any(|(_, anchor)| anchor.is_some()) => {
+                        for (tile, anchor) in many {
+                            if anchor.is_some() {
+                                self.set_anchor(*tile, None);
+                            }
+                        }
+                    }
+                    [(first, _), (second, _)] => self.set_anchor(*second, Some(*first)),
+                    _ => self.state.info(
+                        "Several Preview panes are open: choose one from the ⚓ button of a pane",
+                    ),
+                }
+            }
+            Action::PictureZoom(zoom) => {
+                let panes = self.preview_panes();
+                if panes.is_empty() {
+                    return self.state.info(NO_PREVIEW_PANE);
+                }
+                for (tile, _) in panes {
+                    self.state.views.ask(tile, zoom);
+                }
+            }
             Action::ToggleBookmarkAt(dir) => self.state.toggle_bookmark(&dir),
             Action::ToggleBookmark => match self.state.active_dir.clone() {
                 Some(dir) => self.state.toggle_bookmark(&dir),

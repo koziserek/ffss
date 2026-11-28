@@ -1548,3 +1548,234 @@ fn vim_keys_filter_the_list_in_focus_mode() {
     assert!(shown(&h, "notes.txt"));
     assert!(!shown(&h, "budget.csv"), "the list is not filtered");
 }
+
+/// A folder with pictures in it: `wide.ppm`, 2048 pixels wide and 1024
+/// high, and three small ones of the newer kinds.
+fn pictures() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ffss-core/tests/pictures");
+    for name in ["quad.avif", "quad.heic", "quad.jxl"] {
+        std::fs::copy(samples.join(name), dir.path().join(name)).unwrap();
+    }
+    let mut wide = b"P6\n2048 1024\n255\n".to_vec();
+    for y in 0..1024u32 {
+        for x in 0..2048u32 {
+            wide.extend([(x / 8) as u8, (y / 4) as u8, 90]);
+        }
+    }
+    std::fs::write(dir.path().join("wide.ppm"), wide).unwrap();
+    dir
+}
+
+/// The tiles of the Preview panes of the workspace that shows, as they
+/// lie there.
+fn preview_tiles(h: &Harness<'static, FfssApp>) -> Vec<egui_tiles::TileId> {
+    (h.state().state.views.panes().iter())
+        .map(|pane| pane.tile)
+        .collect()
+}
+
+/// What the first Preview pane of the workspace that shows is anchored
+/// to, and the second.
+fn anchors(h: &Harness<'static, FfssApp>) -> Vec<Option<egui_tiles::TileId>> {
+    (h.state().state.views.panes().iter())
+        .map(|pane| pane.anchor)
+        .collect()
+}
+
+/// The view the Preview pane of `tile` shows its picture in.
+fn view_of(h: &Harness<'static, FfssApp>, tile: egui_tiles::TileId) -> ffss_app::picture::View {
+    let views = &h.state().state.views;
+    views.kept(views.root_of(tile))
+}
+
+/// The middle of the picture in the Preview pane of `tile`.
+fn picture_at(h: &Harness<'static, FfssApp>, tile: egui_tiles::TileId) -> egui::Pos2 {
+    let drawn = h.state().state.views.drawn(tile).expect("it was drawn");
+    drawn.rect.center() + egui::vec2(0.0, 20.0)
+}
+
+/// One notch of the wheel, away from the hand.
+fn wheel(h: &mut Harness<'static, FfssApp>, notches: f32) {
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, notches),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(3);
+}
+
+#[test]
+fn pictures_of_the_newer_kinds_are_previewed() {
+    let dir = pictures();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "wide.ppm");
+    // The cursor starts on quad.avif; quad.heic and quad.jxl follow.
+    for kind in ["AVIF", "HEIC", "JPEG XL"] {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+        // A build without the HEIC decoder shows such a file as bytes.
+        if kind != "HEIC" || cfg!(feature = "heic") {
+            wait_for(&mut h, &format!("96 × 64 pixels · {kind}"));
+        }
+    }
+}
+
+#[test]
+fn a_picture_is_zoomed_with_the_wheel_and_moved_with_the_mouse() {
+    use ffss_app::picture::View;
+    let dir = pictures();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "wide.ppm");
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "2048 × 1024 pixels · PNM");
+    let preview = preview_tiles(&h)[0];
+    assert_eq!(view_of(&h, preview), View::default());
+    // The wheel zooms in at the pointer, a step for each notch.
+    let at = picture_at(&h, preview);
+    h.hover_at(at);
+    h.run_steps(2);
+    wheel(&mut h, 2.0);
+    let zoomed = view_of(&h, preview);
+    assert!((zoomed.zoom - 1.5625).abs() < 1e-3, "{zoomed:?}");
+    // The mouse drags the picture: to the right shows what is left.
+    drag(&mut h, at, at + egui::vec2(40.0, 0.0), Modifiers::NONE);
+    let moved = view_of(&h, preview);
+    assert!(moved.centre.x < zoomed.centre.x, "{moved:?}");
+    assert_eq!(moved.zoom, zoomed.zoom);
+    // The buttons over the picture: each pixel as one of the screen,
+    // which is larger than this pane shows the small picture read for
+    // the preview, so all its pixels are read.
+    h.get_by_label(ffss_app::panes::ACTUAL).click();
+    h.run_steps(3);
+    let path = dir.path().join("wide.ppm");
+    assert!(view_of(&h, preview).zoom > 2.0);
+    wait_until(&mut h, "all the pixels are read", || true);
+    assert!(h.state().state.looks_closer(&path));
+    wait_for(&mut h, "100%");
+    h.get_by_label(ffss_app::panes::FIT).click();
+    h.run_steps(3);
+    assert_eq!(view_of(&h, preview), View::default());
+    // They are let go once the picture is whole again.
+    h.run_steps(3);
+    assert!(!h.state().state.looks_closer(&path));
+    // The keys do the same, and another picture starts whole.
+    h.key_press_modifiers(Modifiers::ALT, Key::Num1);
+    h.run_steps(3);
+    assert!(view_of(&h, preview).zoom > 2.0);
+    h.key_press_modifiers(Modifiers::ALT, Key::Minus);
+    h.run_steps(3);
+    h.key_press(Key::ArrowUp);
+    wait_for(&mut h, "96 × 64 pixels · JPEG XL");
+    assert_eq!(view_of(&h, preview), View::default());
+}
+
+#[test]
+fn two_previews_anchored_to_one_another_zoom_and_move_together() {
+    use ffss_app::panes::PaneKind;
+    use ffss_app::picture::View;
+    use ffss_ui::layout::PaneOp;
+    use ffss_ui::shell::Ask;
+    let dir = pictures();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "wide.ppm");
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "2048 × 1024 pixels · PNM");
+    // The Preview pane goes under the panel it is a tab of, and the
+    // Tasks pane that shows there now becomes a second Preview pane.
+    let second = preview_tiles(&h)[0];
+    let split = Ask::Pane {
+        op: PaneOp::SplitDown,
+        tile: Some(second),
+    };
+    h.state_mut().run(Action::Shell(split));
+    h.run_steps(3);
+    let first = {
+        use ffss_ui::pane::Pane as _;
+        let desk = &h.state().desk;
+        let tree = &desk.workspaces[desk.active].tree;
+        let is_tasks = |(_, tile): &(_, &egui_tiles::Tile<ffss_app::panes::Pane>)| matches!(tile, egui_tiles::Tile::Pane(pane) if pane.kind() == PaneKind::Tasks);
+        *tree.tiles.iter().find(is_tasks).expect("a Tasks pane").0
+    };
+    let pane = h.state_mut().desk.pane_mut(first).expect("the Tasks pane");
+    *pane = ffss_app::panes::Pane::Preview(Default::default());
+    h.run_steps(3);
+    wait_for(&mut h, "2048 × 1024 pixels · PNM");
+    assert_eq!(preview_tiles(&h), [first, second]);
+    assert!(picture_at(&h, first).y < picture_at(&h, second).y);
+    assert_eq!(anchors(&h), [None, None]);
+    // Each zooms on its own.
+    h.hover_at(picture_at(&h, first));
+    h.run_steps(2);
+    wheel(&mut h, 3.0);
+    let zoomed = view_of(&h, first);
+    assert!(zoomed.zoom > 1.9);
+    assert_eq!(view_of(&h, second), View::default());
+    // The ⚓ button of the second one anchors it to the first.
+    let button = (h.query_all_by_label("⚓"))
+        .max_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y))
+        .expect("a ⚓ button");
+    button.click();
+    h.run_steps(3);
+    assert!(shown(&h, ffss_app::panes::ALONE));
+    h.get_by_label("Preview · wide.ppm").click();
+    h.run_steps(3);
+    let anchored_to = |h: &Harness<'static, FfssApp>, tile| {
+        let panes = h.state().state.views.panes();
+        panes.iter().find(|p| p.tile == tile).expect("there").anchor
+    };
+    assert_eq!(anchored_to(&h, second), Some(first));
+    let said = h.state().state.status.clone().expect("a line about it").0;
+    assert!(
+        said.contains("same zoom and place as Preview · wide.ppm"),
+        "{said}"
+    );
+    // It shows its picture as the first does, and what moves the one
+    // moves the other.
+    assert_eq!(view_of(&h, second), zoomed);
+    let at = picture_at(&h, second);
+    drag(&mut h, at, at + egui::vec2(-30.0, 0.0), Modifiers::NONE);
+    let moved = view_of(&h, first);
+    assert!(moved.centre.x > zoomed.centre.x, "{moved:?}");
+    assert_eq!(view_of(&h, second), moved);
+    // Shared, the view stays when another picture comes.
+    h.key_press(Key::ArrowUp);
+    wait_for(&mut h, "96 × 64 pixels · JPEG XL");
+    assert_eq!(view_of(&h, second).zoom, moved.zoom);
+    // The command lets the pane last clicked go, where it is, and
+    // anchors it again.
+    h.state_mut().state.shell.focused_pane = Some(second);
+    h.state_mut().run(Action::ToggleAnchor);
+    h.run_steps(3);
+    assert_eq!(anchored_to(&h, second), None);
+    h.hover_at(picture_at(&h, first));
+    h.run_steps(2);
+    wheel(&mut h, -1.0);
+    assert!(view_of(&h, first).zoom < view_of(&h, second).zoom);
+    h.state_mut().run(Action::ToggleAnchor);
+    h.run_steps(3);
+    assert_eq!(anchored_to(&h, second), Some(first));
+    // The anchor is saved with the layout.
+    let json = serde_json::to_string(&h.state().desk).unwrap();
+    assert!(json.contains(r#""anchor":"#), "{json}");
+    // When the first one is closed, the second is on its own again.
+    let close = Ask::Pane {
+        op: PaneOp::Close,
+        tile: Some(first),
+    };
+    h.state_mut().run(Action::Shell(close));
+    h.run_steps(3);
+    assert_eq!(preview_tiles(&h), [second]);
+    assert_eq!(anchored_to(&h, second), None);
+    let said = h.state().state.status.clone().expect("a line about it").0;
+    assert!(said.contains("was anchored to was closed"), "{said}");
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, None);
+}

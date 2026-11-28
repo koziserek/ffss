@@ -14,6 +14,11 @@
 //! panes, each can then have a Preview of its own. The lock is saved with
 //! the layout. When the Files pane it names is closed, the pane follows
 //! the one last used again, and the status line says so.
+//!
+//! A picture in a Preview pane is zoomed and moved with the wheel, the
+//! fingers and the mouse, and a Preview pane can be anchored to another
+//! one, from the ⚓ button of its header, so that both show their
+//! pictures at the same zoom and place: see `picture.rs`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -30,6 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::Cmd;
 use crate::files;
+use crate::picture::{Drawn, Room, View, Zoom};
 use crate::state::{Action, AppState, Folder, Select, Shown, Task};
 use crate::terminal::TerminalPane;
 use crate::vim;
@@ -95,6 +101,22 @@ pub struct Link {
     /// a workspace goes by it while that workspace shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<TileId>,
+}
+
+/// What a Preview pane goes by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewPane {
+    /// Which Files pane it shows the cursor of.
+    #[serde(flatten)]
+    pub link: Link,
+    /// The tile of the Preview pane it is anchored to: it shows its
+    /// picture at the zoom and place that one shows its own at, and what
+    /// zooms or moves either does so to both. None for a pane on its own.
+    ///
+    /// As with a lock, the tile is one of the same workspace or of a
+    /// window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<TileId>,
 }
 
 /// What a Files pane shows and how.
@@ -238,7 +260,7 @@ pub enum Pane {
     /// used, or of the one it is locked to.
     Parent(Link),
     /// What the cursor of that Files pane is on.
-    Preview(Link),
+    Preview(PreviewPane),
     /// The user's own folders and the disks of the machine. A click
     /// shows one in that Files pane.
     Places(Link),
@@ -259,14 +281,16 @@ impl Pane {
     /// Which Files pane it goes by, when it is of a kind that goes by one.
     pub fn link(&self) -> Option<Link> {
         match self {
-            Pane::Parent(link) | Pane::Preview(link) | Pane::Places(link) => Some(*link),
+            Pane::Parent(link) | Pane::Places(link) => Some(*link),
+            Pane::Preview(preview) => Some(preview.link),
             _ => None,
         }
     }
 
     pub fn link_mut(&mut self) -> Option<&mut Link> {
         match self {
-            Pane::Parent(link) | Pane::Preview(link) | Pane::Places(link) => Some(link),
+            Pane::Parent(link) | Pane::Places(link) => Some(link),
+            Pane::Preview(preview) => Some(&mut preview.link),
             _ => None,
         }
     }
@@ -279,7 +303,7 @@ impl pane::Pane for Pane {
         match kind {
             PaneKind::Files => Pane::files(places::start()),
             PaneKind::Parent => Pane::Parent(Link::default()),
-            PaneKind::Preview => Pane::Preview(Link::default()),
+            PaneKind::Preview => Pane::Preview(PreviewPane::default()),
             PaneKind::Places => Pane::Places(Link::default()),
             PaneKind::Tasks => Pane::Tasks,
             PaneKind::Messages => Pane::Messages,
@@ -336,7 +360,7 @@ impl Host<Pane> for AppState {
         match pane {
             Pane::Files(files) => files::ui(head, tile, files, self),
             Pane::Parent(link) => parent(head, link, self),
-            Pane::Preview(link) => preview(head, tile, link, self),
+            Pane::Preview(pane) => preview(head, tile, pane, self),
             Pane::Places(link) => places_pane(head, link, self),
             Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
@@ -566,16 +590,92 @@ fn parent(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
     }
 }
 
+/// What the menu of the ⚓ button calls a pane that is not anchored.
+pub const ALONE: &str = "Zoom and move its picture on its own";
+
+/// The button in the header of a Preview pane that says whether it is
+/// anchored to another one, with a menu that changes that. A Preview
+/// pane pointed at in the menu is framed where it is.
+fn anchor_button(ui: &mut Ui, own: TileId, pane: &PreviewPane, state: &mut AppState) {
+    let labels = state.views.labels(own);
+    let to = (pane.anchor).and_then(|to| labels.iter().find(|(tile, _)| *tile == to));
+    let (text, hint) = match to {
+        Some((_, name)) => {
+            let short: String = name.chars().take(LOCK_NAME).collect();
+            let more = if short.len() < name.len() { "…" } else { "" };
+            (
+                format!("⚓ {short}{more}"),
+                format!(
+                    "Shows its picture at the same zoom and place as the pane {name}. Click \
+                     to change that."
+                ),
+            )
+        }
+        None => (
+            "⚓".to_owned(),
+            "Zooms and moves its picture on its own. Click to anchor it to another Preview \
+             pane: both then show their pictures at the same zoom and place, to compare them."
+                .to_owned(),
+        ),
+    };
+    let mut ask = None;
+    let button = ui.menu_button(text, |ui| {
+        if ui.radio(to.is_none(), ALONE).clicked() {
+            ask = Some(None);
+            ui.close();
+        }
+        ui.separator();
+        if labels.is_empty() {
+            ui.weak("No other Preview pane is open to anchor it to");
+            return;
+        }
+        ui.weak("Same zoom and place as");
+        for (tile, name) in &labels {
+            let r = ui.radio(pane.anchor == Some(*tile), name);
+            if (r.hovered() || r.has_focus())
+                && let Some(drawn) = state.views.drawn(*tile)
+                && drawn.window == ui.ctx().viewport_id()
+            {
+                // Over the panes and under the menu.
+                let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("link frame"));
+                let stroke = ui.visuals().selection.stroke;
+                (ui.ctx().layer_painter(layer)).rect_stroke(
+                    drawn.rect,
+                    2.0,
+                    egui::Stroke::new(2.0, stroke.color),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if r.clicked() {
+                ask = Some(Some(*tile));
+                ui.close();
+            }
+        }
+    });
+    button.response.on_hover_text(hint);
+    if let Some(to) = ask {
+        state.request(Action::Anchor { tile: own, to });
+    }
+}
+
 /// The Preview pane: what the cursor of a Files pane is on. A folder
-/// shows what is in it, a file how it starts.
-fn preview(mut head: Head<'_>, own: TileId, link: &mut Link, state: &mut AppState) {
-    link_button(head.bar(), link, state);
-    let shows = state.shown_to(*link);
+/// shows what is in it, a file how it starts, a picture itself.
+fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut AppState) {
+    link_button(head.bar(), &mut pane.link, state);
+    anchor_button(head.bar(), own, pane, state);
+    let shows = state.shown_to(pane.link);
     let picked = shows.picked;
     if let Some((_, entry)) = &picked {
         head.bar().label(RichText::new(&entry.name).strong());
     }
     let ui = &mut head.body();
+    // Where it is and what it shows, for the menus that name it.
+    let drawn = Drawn {
+        window: ui.ctx().viewport_id(),
+        rect: ui.max_rect(),
+        name: picked.as_ref().map(|(_, entry)| entry.name.clone()),
+    };
+    state.views.note(own, drawn);
     let Some((path, entry)) = picked else {
         ui.weak("Shows the file or folder the cursor of a Files pane is on.");
         return;
@@ -651,7 +751,9 @@ fn preview(mut head: Head<'_>, own: TileId, link: &mut Link, state: &mut AppStat
                         );
                     });
             }
-            Shown::Ready(Preview::Image(picture)) => picture_preview(ui, own, &path, &picture),
+            Shown::Ready(Preview::Image(picture)) => {
+                picture_preview(ui, own, pane.anchor, &path, &picture, state)
+            }
             Shown::Ready(Preview::Text { text, more }) => {
                 if more {
                     let shown = size::human(ffss_core::preview::HEAD as u64);
@@ -673,34 +775,175 @@ fn preview(mut head: Head<'_>, own: TileId, link: &mut Link, state: &mut AppStat
     }
 }
 
-/// A picture, as large as the pane lets it be but no larger than it is.
-/// Its texture is kept while the pane of `own` shows the same file.
+/// What the buttons over a picture are called.
+pub const FIT: &str = "Fit";
+pub const ACTUAL: &str = "100%";
+
+/// A picture, whole in the pane to start with: as large as the pane
+/// lets it be but no larger than it is. The wheel zooms it at the
+/// pointer, two fingers on a touchpad move it and pinched zoom it, the
+/// mouse drags it, and a double click shows it at 100 % or whole again.
+/// `anchor` is the Preview pane whose zoom and place it shares.
 fn picture_preview(
     ui: &mut egui::Ui,
     own: TileId,
+    anchor: Option<TileId>,
     path: &Path,
     picture: &ffss_core::preview::Picture,
+    state: &mut AppState,
 ) {
     let (w, h) = picture.full;
-    ui.weak(format!("{w} × {h} pixels"));
+    let mut view = state.views.view(own, anchor, path);
+    let shared = state.views.shared(own, anchor);
+    let mut asked = state.views.take_asked(own, anchor);
+    // The line over the picture: what it is, how large it is shown, and
+    // the buttons that zoom it.
+    let keys = |zoom: Zoom, does: &str| match state.keymap.text(Cmd::PictureZoom(zoom)) {
+        keys if keys.is_empty() => does.to_owned(),
+        keys => format!("{does} ({keys})"),
+    };
+    // How large it was shown in the frame before: how large it is shown
+    // in this one is known once the picture has its room, below.
+    let percent_id = egui::Id::unique(("preview-percent", own));
+    let percent = ui.data(|d| d.get_temp::<f32>(percent_id));
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(format!("{w} × {h} pixels · {}", picture.kind));
+        let buttons = [
+            (Zoom::Fit, FIT, "Show the whole picture"),
+            (Zoom::Actual, ACTUAL, "Show each pixel as one of the screen"),
+            (Zoom::Out, "−", "Zoom out"),
+            (Zoom::In, "+", "Zoom in"),
+        ];
+        for (zoom, label, does) in buttons {
+            if ui
+                .small_button(label)
+                .on_hover_text(keys(zoom, does))
+                .clicked()
+            {
+                asked = Some(zoom);
+            }
+        }
+        if let Some(percent) = percent {
+            ui.weak(format!("{percent:.0}%"));
+        }
+    });
     ui.separator();
-    // Two Preview panes may show two pictures.
+    let (rect, response) = ui.allocate_exact_size(
+        ui.available_size().max(egui::Vec2::splat(1.0)),
+        egui::Sense::click_and_drag(),
+    );
+    let room = Room::new(rect, picture.full, ui.ctx().pixels_per_point(), shared);
+    let before = view;
+    if let Some(zoom) = asked {
+        view = room.stepped(view, zoom);
+    }
+    if response.dragged() {
+        view = room.moved(view, response.drag_delta());
+    }
+    if response.double_clicked()
+        && let Some(at) = response.interact_pointer_pos()
+    {
+        // To 100 %, or where that is no closer, to twice as large; and
+        // back to the whole picture.
+        let closer = match room.actual_zoom() > room.within(view).zoom * 1.01 {
+            true => room.actual_zoom() / room.within(view).zoom,
+            false => 2.0,
+        };
+        view = match room.within(view).zoom > 1.01 {
+            true => View::default(),
+            false => room.zoomed(view, closer, at),
+        };
+    }
+    if let Some(at) = response.hover_pos() {
+        let (pinched, wheel) = ui.input(|i| {
+            let wheel: Vec<(egui::MouseWheelUnit, egui::Vec2)> = (i.events.iter())
+                .filter_map(|event| match event {
+                    // With Ctrl held the wheel is a pinch, counted below.
+                    egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } if !modifiers.command && !modifiers.ctrl => Some((*unit, *delta)),
+                    _ => None,
+                })
+                .collect();
+            (i.zoom_delta(), wheel)
+        });
+        if pinched != 1.0 {
+            view = room.zoomed(view, pinched, at);
+        }
+        for (unit, delta) in wheel {
+            view = match unit {
+                // A touchpad: the fingers move the picture.
+                egui::MouseWheelUnit::Point => room.moved(view, delta),
+                // A wheel: each notch is a step in or out.
+                _ => room.zoomed(view, 1.25f32.powf(delta.y), at),
+            };
+        }
+    }
+    let view = room.within(view);
+    if room.within(before) != view {
+        state.views.set(own, anchor, view);
+        ui.ctx().request_repaint();
+    }
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+    if percent != Some(room.percent(view)) {
+        ui.data_mut(|d| d.insert_temp(percent_id, room.percent(view)));
+        ui.ctx().request_repaint();
+    }
+    let lies = room.lies(view);
+    let painter = ui.painter_at(rect);
+    let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    // The small picture shows fewer pixels than the screen has room for
+    // once it is zoomed in: then all its pixels are asked for, and the
+    // small one is shown until they are there. They are kept while the
+    // picture stays zoomed in, so that zooming a little out and in again
+    // does not read them twice.
+    let dense = lies.width() * ui.ctx().pixels_per_point() > picture.width as f32 + 0.5;
+    let more = picture.full.0 > picture.width || picture.full.1 > picture.height;
+    let zoomed = view.zoom > 1.01 && state.looks_closer(path);
+    let side = ffss_ui::crash::texture_side().min(ui.input(|i| i.max_texture_side));
+    let sharp = match more && (dense || zoomed) {
+        true => state.closer_look(ui.ctx(), path, side),
+        false => None,
+    };
+    if let Some(sharp) = sharp {
+        for (part, texture) in sharp.parts.iter() {
+            let at = egui::Rect::from_min_max(
+                lies.min + part.min.to_vec2() * lies.size(),
+                lies.min + part.max.to_vec2() * lies.size(),
+            );
+            if at.intersects(rect) {
+                painter.image(texture.id(), at, whole, egui::Color32::WHITE);
+            }
+        }
+        return;
+    }
+    // Two Preview panes may show two pictures. The texture is kept while
+    // the pane shows the same pixels.
     let id = egui::Id::unique(("preview-picture", own));
-    let kept = ui.data(|d| d.get_temp::<(PathBuf, egui::TextureHandle)>(id));
+    let pixels = picture.rgba.as_ptr() as usize;
+    let kept = ui.data(|d| d.get_temp::<(usize, egui::TextureHandle)>(id));
     let texture = match kept {
-        Some((of, texture)) if of == path => texture,
+        Some((of, texture)) if of == pixels => texture,
         _ => {
             let size = [picture.width as usize, picture.height as usize];
             let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
             let texture = ui.ctx().load_texture("preview", image, Default::default());
-            ui.data_mut(|d| d.insert_temp(id, (path.to_owned(), texture.clone())));
+            ui.data_mut(|d| d.insert_temp(id, (pixels, texture.clone())));
             texture
         }
     };
-    let room = ui.available_size();
-    let full = egui::vec2(w as f32, h as f32);
-    let scale = (room.x / full.x).min(room.y / full.y).min(1.0);
-    ui.add(egui::Image::new(&texture).fit_to_exact_size(full * scale.max(0.01)));
+    painter.image(texture.id(), lies, whole, egui::Color32::WHITE);
+    if more && dense {
+        // The pixels are on their way.
+        let at =
+            egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::Vec2::splat(16.0));
+        egui::Spinner::new().paint_at(ui, at);
+    }
 }
 
 /// The Places pane: the user's own folders and the disks. A click shows
@@ -991,14 +1234,17 @@ mod tests {
     fn a_lock_to_a_files_pane_is_saved_with_the_pane() {
         // One that follows is saved as before there were locks, and one
         // saved then follows.
-        let follows = Pane::Preview(Link::default());
+        let follows = Pane::Preview(PreviewPane::default());
         let json = serde_json::to_string(&follows).unwrap();
         assert_eq!(json, r#"{"kind":"Preview"}"#);
         assert_eq!(serde_json::from_str::<Pane>(&json).unwrap(), follows);
         let lock = Some(TileId::from_u64(7));
         for locked in [
             Pane::Parent(Link { lock }),
-            Pane::Preview(Link { lock }),
+            Pane::Preview(PreviewPane {
+                link: Link { lock },
+                anchor: None,
+            }),
             Pane::Places(Link { lock }),
         ] {
             let json = serde_json::to_string(&locked).unwrap();
@@ -1008,6 +1254,14 @@ mod tests {
         }
         assert_eq!(Pane::Tasks.link(), None);
         assert_eq!(Pane::files("/tmp".into()).link_mut(), None);
+        // An anchor to another Preview pane is saved beside the lock.
+        let anchored = Pane::Preview(PreviewPane {
+            link: Link { lock },
+            anchor: Some(TileId::from_u64(9)),
+        });
+        let json = serde_json::to_string(&anchored).unwrap();
+        assert_eq!(json, r#"{"kind":"Preview","lock":7,"anchor":9}"#);
+        assert_eq!(serde_json::from_str::<Pane>(&json).unwrap(), anchored);
     }
 
     #[test]

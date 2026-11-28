@@ -1,5 +1,14 @@
 //! The start of a file, to show what is in it without opening it: its
 //! text, a picture made small enough to show, or its first bytes.
+//!
+//! A picture is read twice at most: small, for the preview ([`read`]),
+//! and with many more of its pixels when the user looks closer
+//! ([`picture`]). `preview/decode.rs` tells which kinds of picture are
+//! read, and reads them.
+
+mod avif;
+mod decode;
+mod raw;
 
 use std::io::Read as _;
 use std::path::Path;
@@ -41,10 +50,20 @@ pub struct Picture {
     pub rgba: Arc<[u8]>,
     /// How large the file's picture is, before it was made small.
     pub full: (u32, u32),
+    /// What its kind is called: `JPEG`, `HEIC`.
+    pub kind: &'static str,
 }
 
-/// Reads the first [`HEAD`] bytes of the file at `path`.
+/// Reads the first [`HEAD`] bytes of the file at `path`, or the picture
+/// it is.
 pub fn read(path: &Path) -> Result<Preview, String> {
+    read_if(path, &mut || true).map(|read| read.expect("nothing said no"))
+}
+
+/// As [`read`], but `go` is asked before a picture is decoded: that is
+/// the long part, and by then another file may be the one to show. None
+/// when it said no.
+pub fn read_if(path: &Path, go: &mut dyn FnMut() -> bool) -> Result<Option<Preview>, String> {
     let failed = |e: std::io::Error| format!("Could not read {}: {e}", path.display());
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
@@ -54,7 +73,7 @@ pub fn read(path: &Path) -> Result<Preview, String> {
                 Some(mut head) => {
                     let more = head.len() > HEAD;
                     head.truncate(HEAD);
-                    Ok(of_bytes(&head, more))
+                    Ok(Some(of_bytes(&head, more)))
                 }
                 None => Err(failed(e)),
             };
@@ -66,37 +85,75 @@ pub fn read(path: &Path) -> Result<Preview, String> {
         .take(HEAD as u64 + 1)
         .read_to_end(&mut head)
         .map_err(failed)?;
-    if let Some(picture) = picture(path, &head, &file) {
-        return Ok(Preview::Image(picture));
+    if let Some(kind) = kind_of(path, &head, &file) {
+        if !go() {
+            return Ok(None);
+        }
+        // One that cannot be read is shown as the bytes it is.
+        if let Ok(picture) = decoded(path, kind, u64::from(SIDE) * u64::from(SIDE), SIDE) {
+            return Ok(Some(Preview::Image(picture)));
+        }
     }
     let more = head.len() > HEAD;
     head.truncate(HEAD);
-    Ok(of_bytes(&head, more))
+    Ok(Some(of_bytes(&head, more)))
 }
 
-/// The picture in a file that starts with `head`, when it is one of the
-/// kinds that can be read and not too large. One that cannot be read is
-/// shown as the bytes it is.
-fn picture(path: &Path, head: &[u8], file: &std::fs::File) -> Option<Picture> {
-    let format = image::guess_format(head).ok()?;
-    let len = file.metadata().ok()?.len();
-    if len > IMAGE_MAX {
-        return None;
+/// The picture in the file at `path` with up to `most` pixels, for a
+/// closer look than [`read`] gives: all of them, where it has no more.
+pub fn picture(path: &Path, most: u64) -> Result<Picture, String> {
+    let failed = |why: String| format!("Could not read the picture in {}: {why}", path.display());
+    let file = std::fs::File::open(path).map_err(|e| failed(e.to_string()))?;
+    let mut head = Vec::with_capacity(HEAD);
+    (&file)
+        .take(HEAD as u64)
+        .read_to_end(&mut head)
+        .map_err(|e| failed(e.to_string()))?;
+    let kind = kind_of(path, &head, &file).ok_or_else(|| failed("it is not one".into()))?;
+    decoded(path, kind, most, u32::MAX).map_err(failed)
+}
+
+/// The kind of picture in a file that starts with `head`, when it is
+/// one of the kinds that can be read and not too large.
+fn kind_of(path: &Path, head: &[u8], file: &std::fs::File) -> Option<decode::Kind> {
+    let kind = decode::kind(head, path)?;
+    (file.metadata().ok()?.len() <= IMAGE_MAX).then_some(kind)
+}
+
+/// The picture in a file, made small enough to have at most `most`
+/// pixels and no side longer than `side`.
+fn decoded(path: &Path, kind: decode::Kind, most: u64, side: u32) -> Result<Picture, String> {
+    let (pixels, kind) = decode::decode(path, kind)?;
+    let full = pixels.dimensions();
+    if full.0 == 0 || full.1 == 0 {
+        return Err("it has no pixels".into());
     }
-    let reader = std::io::BufReader::new(std::fs::File::open(path).ok()?);
-    let decoded = image::load(reader, format).ok()?;
-    let full = (decoded.width(), decoded.height());
-    let small = match full.0.max(full.1) > SIDE {
-        true => decoded.thumbnail(SIDE, SIDE),
-        false => decoded,
+    let (wide, high) = small(full, most, side);
+    let pixels = match (wide, high) == full {
+        true => pixels,
+        false => image::imageops::thumbnail(&pixels, wide, high),
     };
-    let rgba = small.into_rgba8();
-    Some(Picture {
-        width: rgba.width(),
-        height: rgba.height(),
-        rgba: rgba.into_raw().into(),
+    Ok(Picture {
+        width: wide,
+        height: high,
+        rgba: pixels.into_raw().into(),
         full,
+        kind,
     })
+}
+
+/// The size a picture of the size `full` is made, to have at most `most`
+/// pixels and no side longer than `side`. Its shape stays.
+fn small(full: (u32, u32), most: u64, side: u32) -> (u32, u32) {
+    let (wide, high) = (f64::from(full.0), f64::from(full.1));
+    let by_pixels = (most as f64 / (wide * high)).sqrt();
+    let by_side = f64::from(side) / wide.max(high);
+    let scale = by_pixels.min(by_side);
+    if scale >= 1.0 {
+        return full;
+    }
+    let scaled = |n: f64| ((n * scale).floor() as u32).max(1);
+    (scaled(wide), scaled(high))
 }
 
 /// The bytes of a file that is not text, as far as a preview keeps them.
@@ -211,6 +268,179 @@ mod tests {
         // One whose bytes are not a picture after all is shown as bytes.
         std::fs::write(&path, b"\x89PNG\r\n\x1a\n\0\0broken").unwrap();
         assert!(matches!(read(&path).unwrap(), Preview::Binary(_)));
+    }
+
+    /// A picture of the tests: red and green above, blue and white
+    /// below, 96 wide and 64 high.
+    fn sample(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/pictures")
+            .join(name)
+    }
+
+    /// The colour at a place of a picture.
+    fn at(picture: &Picture, x: u32, y: u32) -> [u8; 4] {
+        let start = ((y * picture.width + x) * 4) as usize;
+        picture.rgba[start..start + 4].try_into().unwrap()
+    }
+
+    /// Whether the four quarters of a picture are the four colours of
+    /// the tests' pictures, as close as a lossy kind keeps them.
+    fn four_colours(picture: &Picture) -> bool {
+        let (w, h) = (picture.width, picture.height);
+        let near = |x, y, colour: [u8; 3]| {
+            let has = at(picture, x, y);
+            (0..3).all(|i| has[i].abs_diff(colour[i]) <= 12)
+        };
+        near(w / 4, h / 4, [220, 30, 30])
+            && near(3 * w / 4, h / 4, [30, 200, 30])
+            && near(w / 4, 3 * h / 4, [30, 30, 220])
+            && near(3 * w / 4, 3 * h / 4, [240, 240, 240])
+    }
+
+    #[test]
+    fn pictures_of_the_newer_kinds_are_read() {
+        for (name, kind) in [
+            ("quad.png", "PNG"),
+            ("quad.jxl", "JPEG XL"),
+            ("quad.avif", "AVIF"),
+            ("quad444.avif", "AVIF"),
+            #[cfg(feature = "heic")]
+            ("quad.heic", "HEIC"),
+        ] {
+            let Preview::Image(picture) = read(&sample(name)).unwrap() else {
+                panic!("{name} is a picture")
+            };
+            assert_eq!((picture.width, picture.height), (96, 64), "{name}");
+            assert_eq!(picture.full, (96, 64), "{name}");
+            assert_eq!(picture.kind, kind);
+            assert!(four_colours(&picture), "{name}");
+            assert_eq!(at(&picture, 10, 10)[3], 255, "{name}");
+            // The closer look is the same picture, of so few pixels.
+            assert_eq!(picture, super::picture(&sample(name), 1 << 20).unwrap());
+        }
+        // The left quarter of these two cannot be seen.
+        let mut see_through = vec!["alpha.avif"];
+        if cfg!(feature = "heic") {
+            see_through.push("alpha.heic");
+        }
+        for name in see_through {
+            let picture = super::picture(&sample(name), 1 << 20).unwrap();
+            assert_eq!(at(&picture, 5, 30)[3], 0, "{name}");
+            assert_eq!(at(&picture, 80, 30)[3], 255, "{name}");
+        }
+        // A closer look with fewer pixels than the picture has.
+        let picture = super::picture(&sample("quad.jxl"), 96 * 64 / 4).unwrap();
+        assert_eq!((picture.width, picture.height), (48, 32));
+        assert_eq!(picture.full, (96, 64));
+        let said = super::picture(&sample("gone.jxl"), 1).unwrap_err();
+        assert!(said.starts_with("Could not read the picture in"), "{said}");
+    }
+
+    #[test]
+    fn a_picture_is_not_decoded_when_it_is_not_wanted_any_more() {
+        let mut asked = 0;
+        let read = read_if(&sample("quad.jxl"), &mut || {
+            asked += 1;
+            false
+        });
+        assert_eq!((read, asked), (Ok(None), 1));
+        // Text is short: nothing is asked.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "hello").unwrap();
+        let read = read_if(&path, &mut || panic!("asked")).unwrap();
+        assert!(matches!(read, Some(Preview::Text { .. })));
+    }
+
+    #[test]
+    fn a_photo_taken_on_its_side_is_turned_upright() {
+        // A JPEG, 96 wide, that says its right side is its top.
+        let dir = tempfile::tempdir().unwrap();
+        let upright = image::open(sample("quad.png")).unwrap();
+        let mut jpeg = Vec::new();
+        upright
+            .rotate270()
+            .to_rgb8()
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        assert_eq!(&jpeg[..2], [0xff, 0xd8]);
+        // Exif with the one field that says how it is turned: 6.
+        let mut exif =
+            b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0".to_vec();
+        let mut turned = vec![0xff, 0xd8, 0xff, 0xe1];
+        turned.extend(((exif.len() + 2) as u16).to_be_bytes());
+        turned.append(&mut exif);
+        turned.extend(&jpeg[2..]);
+        let path = dir.path().join("side.jpg");
+        std::fs::write(&path, &turned).unwrap();
+        let Preview::Image(picture) = read(&path).unwrap() else {
+            panic!("a picture")
+        };
+        assert_eq!(picture.full, (96, 64));
+        assert!(four_colours(&picture));
+
+        // A raw file, made as a TIFF file is: its first list says how
+        // the picture is turned and where a small JPEG is, and a second
+        // list where a larger one is, which is the one shown.
+        let small = {
+            let mut small = Vec::new();
+            image::DynamicImage::new_rgb8(8, 8)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut small),
+                    image::ImageFormat::Jpeg,
+                )
+                .unwrap();
+            small
+        };
+        let field = |tag: u16, kind: u16, value: u32| {
+            let mut field = Vec::new();
+            field.extend(tag.to_le_bytes());
+            field.extend(kind.to_le_bytes());
+            field.extend(1u32.to_le_bytes());
+            field.extend(value.to_le_bytes());
+            field
+        };
+        let first = 8u32;
+        let second = first + 2 + 3 * 12 + 4;
+        let small_at = second + 2 + 2 * 12 + 4;
+        let large_at = small_at + small.len() as u32;
+        let mut raw = b"II*\0".to_vec();
+        raw.extend(first.to_le_bytes());
+        raw.extend(3u16.to_le_bytes());
+        raw.extend(field(0x0112, 3, 6));
+        raw.extend(field(0x0201, 4, small_at));
+        raw.extend(field(0x0202, 4, small.len() as u32));
+        raw.extend(second.to_le_bytes());
+        raw.extend(2u16.to_le_bytes());
+        raw.extend(field(0x0201, 4, large_at));
+        raw.extend(field(0x0202, 4, jpeg.len() as u32));
+        raw.extend(0u32.to_le_bytes());
+        raw.extend(&small);
+        raw.extend(&jpeg);
+        let path = dir.path().join("photo.nef");
+        std::fs::write(&path, &raw).unwrap();
+        let Preview::Image(picture) = read(&path).unwrap() else {
+            panic!("a picture")
+        };
+        assert_eq!(picture.full, (96, 64));
+        assert!(four_colours(&picture));
+        assert!(picture.kind.contains("camera"));
+        // A raw file without a picture of the camera's is shown as bytes.
+        std::fs::write(&path, &raw[..second as usize]).unwrap();
+        assert!(matches!(read(&path).unwrap(), Preview::Binary(_)));
+    }
+
+    #[test]
+    fn a_picture_is_made_small_by_its_sides_and_by_its_pixels() {
+        assert_eq!(small((2048, 512), u64::MAX, 1024), (1024, 256));
+        assert_eq!(small((800, 600), u64::MAX, 1024), (800, 600));
+        assert_eq!(small((8000, 6000), 12_000_000, u32::MAX), (4000, 3000));
+        assert_eq!(small((6000, 4000), 32_000_000, u32::MAX), (6000, 4000));
+        assert_eq!(small((5000, 1), 100, u32::MAX), (707, 1));
     }
 
     #[test]
