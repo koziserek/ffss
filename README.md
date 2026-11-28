@@ -64,6 +64,7 @@ used" and "Pane: choose the Files pane it follows or is locked to…".
 | Ctrl+H | Show or hide hidden files |
 | F3 | Search the commands and places |
 | Ctrl+S | Go to a workspace or a pane |
+| Ctrl+Shift+F | Focus mode: the window full screen with only the panes. The same keys, or Esc, bring the bars back |
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
@@ -305,12 +306,21 @@ Each release on GitHub has:
 - `ffss-<version>-linux-x86_64.tar.xz`: the program, for any
   distribution with glibc 2.31 or newer. Its `install-desktop.sh` adds
   the menu entry and the icon.
-- `ffss-<version>-x86_64.flatpak`: `flatpak install` it on a machine
-  that has Flathub, then `flatpak run io.github.koziserek.ffss`.
+- `ffss-<version>-linux-x86_64.flatpak`: `flatpak install` it on a
+  machine that has Flathub, then `flatpak run io.github.koziserek.ffss`.
+  Later versions then come from ffss's Flatpak repository.
 - `ffss-<version>-windows-x86_64.zip`: `ffss-app.exe`, which needs no
   installing.
 - `ffss-<version>-macos-arm64.tar.xz`: `ffss.app`, for Apple silicon
   (see Making a release for what macOS asks the first time).
+
+The Flatpak also comes from a signed repository of ffss's own (not
+Flathub), and then updates with your other Flatpaks, with `flatpak
+update` or in your software centre:
+
+```sh
+flatpak install --user https://koziserek.github.io/ffss/ffss.flatpakref
+```
 
 On NixOS, use the flake instead (see Build and run).
 
@@ -348,7 +358,7 @@ one, sets the next version, and builds `dist/release`:
 ```sh
 ./release-nix.sh --dry-run           # only says what it would merge and release
 ./release-nix.sh                     # merges, sets the version, builds the Linux archive
-./release-nix.sh --publish           # also Windows and macOS, the tag and the release on GitHub
+./release-nix.sh --publish           # also Windows, macOS and the Flatpak, the tag and the release
 ./release-nix.sh --help              # everything it does, and the other options
 ```
 
@@ -356,13 +366,22 @@ The Linux archive runs on other distributions too (glibc 2.31 or
 newer); its `install-desktop.sh` adds the menu entry and the icon. It
 needs `gh auth login` done once.
 
-The Flatpak is made on its own and added to the same release:
+With `--publish`, the Flatpak goes into ffss's own Flatpak repository,
+on the `gh-pages` branch, which GitHub Pages serves at
+https://koziserek.github.io/ffss. The repository is signed with a key
+that the first release makes in `~/.local/share/ffss-release/gnupg`: keep
+a copy of that folder, since an installed ffss takes updates only when
+they are signed with that same key. The first release also turns GitHub
+Pages on for the branch. `--publish` needs Flatpak installed with the
+system (on NixOS: `services.flatpak.enable = true`).
 
 ```sh
-./release-flatpak.sh --upload        # with Flatpak installed: a .flatpak file
 ./release-flatpak.sh --install       # builds the Flatpak and installs it for you, to try it
 ./release-flatpak.sh --flathub DIR   # what Flathub takes for this release
 ```
+
+[packaging/flatpak/FLATHUB.md](packaging/flatpak/FLATHUB.md) says how to
+put ffss on Flathub as well, and why it asks for what it asks.
 
 **macOS.** `ffss-<version>-macos-arm64.tar.xz` holds `ffss.app`, for
 Apple silicon only; there is no build for Intel Macs. It is built on

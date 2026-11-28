@@ -133,7 +133,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         state.active_seen = frame;
     }
 
-    header(head.bar(), tile, pane, state);
+    // In focus mode the line of controls is not drawn.
+    let bare = head.hidden();
+    if !bare {
+        header(head.bar(), tile, pane, state);
+    }
     let mut body = head.body();
     let area = body.max_rect();
     // Where a pane that is locked to this one finds it.
@@ -291,6 +295,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             ui.label(format!("· typed: {}", typed.text));
         }
         find_box(ui, pane, &entries);
+        if bare {
+            bare_filter(ui, tile, pane);
+        }
         if pane.keys.visual {
             ui.label("· selecting with the cursor");
         }
@@ -1330,6 +1337,22 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
     if shown.open {
         widgets::filter_box(ui, &mut pane.filter, 110.0, shown.focus || asked);
     }
+}
+
+/// The filter's box in focus mode, where the header that has it is not
+/// drawn: in the line of the count, while a key asked for it, it is typed
+/// into or it holds text.
+fn bare_filter(ui: &mut Ui, tile: TileId, pane: &mut FilesPane) {
+    let id = egui::Id::unique(("files-filter-bare", tile));
+    let asked = std::mem::take(&mut pane.ask_filter);
+    let typing = ui.data(|d| d.get_temp(id).unwrap_or(false));
+    if !asked && !typing && pane.filter.is_empty() {
+        return;
+    }
+    ui.label("· filter:");
+    let r = widgets::filter_box(ui, &mut pane.filter, 110.0, asked);
+    let typing = asked || r.has_focus();
+    ui.data_mut(|d| d.insert_temp(id, typing));
 }
 
 /// An icon and a name as one text, with the name at the same place
