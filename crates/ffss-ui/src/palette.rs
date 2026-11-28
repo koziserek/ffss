@@ -3,7 +3,8 @@
 //! The box it draws is also the pane search's and the list of new panes'
 //! (see `desk.rs`), with another list in it.
 //! While it is open the pointer is its own: nothing under it lights up,
-//! and a click beside it closes it.
+//! and a click beside it closes it. The list with numbers
+//! ([`crate::numbered`]) is laid over the window in the same way.
 
 use egui::{Key, RichText};
 
@@ -64,6 +65,25 @@ pub struct Words {
     pub none: &'static str,
 }
 
+/// Makes the pointer the open search's: nothing under the box lights up
+/// or answers. This lies over the panes and windows, under the box.
+/// Returns whether a click beside the box asked to close it.
+pub(crate) fn backdrop(ctx: &egui::Context) -> bool {
+    let all = ctx.content_rect();
+    let beside = egui::Area::new(egui::Id::unique("search-backdrop"))
+        .order(egui::Order::Middle)
+        .fixed_pos(all.min)
+        .show(ctx, |ui| {
+            let r = ui.allocate_rect(all, egui::Sense::click());
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the search")
+            });
+            r
+        });
+    ctx.move_to_top(beside.response.layer_id);
+    beside.inner.clicked() || beside.inner.secondary_clicked()
+}
+
 #[derive(Default)]
 pub struct Palette {
     pub open: bool,
@@ -116,22 +136,7 @@ impl Palette {
             picked = Some(e.action.clone());
         }
 
-        // While the search is open the pointer is the search's: nothing
-        // under it lights up or answers, and a click beside the box
-        // closes it. This lies over the panes and windows, under the box.
-        let all = ctx.content_rect();
-        let beside = egui::Area::new(egui::Id::unique("search-backdrop"))
-            .order(egui::Order::Middle)
-            .fixed_pos(all.min)
-            .show(ctx, |ui| {
-                let r = ui.allocate_rect(all, egui::Sense::click());
-                r.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the search")
-                });
-                r
-            });
-        ctx.move_to_top(beside.response.layer_id);
-        let away = beside.inner.clicked() || beside.inner.secondary_clicked();
+        let away = backdrop(ctx);
 
         egui::Window::new(words.name)
             .order(egui::Order::Foreground)
