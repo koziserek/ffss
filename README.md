@@ -311,7 +311,7 @@ one, sets the next version, and builds `dist/release`:
 ```sh
 ./release-nix.sh --dry-run           # only says what it would merge and release
 ./release-nix.sh                     # merges, sets the version, builds the Linux archive
-./release-nix.sh --publish           # also Windows, the tag and the release on GitHub
+./release-nix.sh --publish           # also Windows and macOS, the tag and the release on GitHub
 ./release-nix.sh --help              # everything it does, and the other options
 ```
 
@@ -319,22 +319,21 @@ The Linux archive runs on other distributions too (glibc 2.31 or
 newer); its `install-desktop.sh` adds the menu entry and the icon. It
 needs `gh auth login` done once.
 
-Two more files are made on their own and added to the same release:
+The Flatpak is made on its own and added to the same release:
 
 ```sh
-./release-macos.sh --upload          # on a Mac: ffss.app in a disk image, for Apple silicon
 ./release-flatpak.sh --upload        # with Flatpak installed: a .flatpak file
 ./release-flatpak.sh --install       # builds the Flatpak and installs it for you, to try it
 ./release-flatpak.sh --flathub DIR   # what Flathub takes for this release
 ```
 
-**macOS.** It is made for Apple silicon only; there is no build for Intel
-Macs. The app is signed ad hoc unless `FFSS_SIGN_IDENTITY` names a
-Developer ID, and notarized when `FFSS_NOTARY_PROFILE` names the
-credentials kept with `xcrun notarytool store-credentials`; both need a
-paid Apple Developer account. An app that is not notarized opens on
-another Mac only after Control-click > Open, or on macOS 15 and later
-after allowing it under System Settings > Privacy & Security. macOS asks
+**macOS.** `ffss-<version>-macos-arm64.tar.xz` holds `ffss.app`, for
+Apple silicon only; there is no build for Intel Macs. It is built on
+Linux, no Mac needed: zig links it against Apple's SDK, which the flake
+fetches, and rcodesign signs it ad hoc. It is not signed with a Developer
+ID nor notarized, so a Mac that downloads it asks once to allow it, under
+System Settings > Privacy & Security (Control-click > Open before macOS
+15). macOS asks
 once before ffss may list Desktop, Documents, Downloads, and disks that
 are connected or on the network; Full Disk Access (System Settings >
 Privacy & Security) is needed for folders such as `~/Library/Mail`. An app

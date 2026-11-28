@@ -3,9 +3,15 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Rust as the Rust project builds it, with the standard library for
+    # Apple silicon Macs, which nixpkgs' Rust on Linux does not have.
+    rust-overlay = {
+      url = "git+https://github.com/oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, rust-overlay }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs {
@@ -104,6 +110,21 @@
             packages = with pkgs; [
               flatpak-builder flatpak-builder-tools appstream desktop-file-utils git gh
             ];
+          };
+          # For the macOS part of release-nix.sh, on Linux: Rust with the
+          # standard library for Apple silicon, zig to link the program,
+          # Apple's macOS SDK for the frameworks it links against (the
+          # package nixpkgs builds its own apple-sdk from, which unpacks on
+          # any system), and rcodesign to sign ffss.app without a Mac.
+          macos = let
+            rust = (rust-overlay.lib.mkRustBin { } pkgs).stable.latest.minimal.override {
+              targets = [ "aarch64-apple-darwin" ];
+            };
+          in pkgs.mkShell {
+            packages = [ rust cargo-zigbuild ] ++ (with pkgs; [ zig rcodesign ]);
+            SDKROOT = "${pkgs.apple-sdk_27.src}";
+            # The oldest macOS ffss runs on; Info.plist says the same.
+            MACOSX_DEPLOYMENT_TARGET = "11.0";
           };
           # For the Windows part of release-nix.sh: nixpkgs' Rust that also
           # has the standard library for 64-bit Windows, and the MinGW C
