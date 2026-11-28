@@ -18,7 +18,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | --- | --- |
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. |
 | Parent | The folder above the one the Files pane is in. |
-| Preview | The file under the cursor as text, or the folder under it as a list. |
+| Preview | The file under the cursor as text, or the folder or archive under it as a list. |
 | Places | The bookmarks, the home folder, its usual folders, and the disks. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
@@ -28,7 +28,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Key | What it does |
 | --- | --- |
 | Arrows, Page Up, Page Down, Home, End | Move the cursor |
-| Enter | Go into the folder, or open the file with its usual program |
+| Enter | Go into the folder or the archive, or open the file with its usual program |
 | Backspace, Alt+Up | Go to the parent folder |
 | Alt+Left, Alt+Right | Back and forward |
 | Alt+Home | Go to the home folder |
@@ -105,6 +105,46 @@ be pasted in any other, also in another workspace or window.
 - Delete moves to the trash of the system. Only Shift+Delete deletes for
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.
+
+## Archives
+
+An archive is a folder. Enter goes into one, the path at the top goes on
+through it, and Backspace comes back out. What is in it is listed,
+previewed, copied out and dragged as on the disk. An archive inside an
+archive opens the same way, as deep as they go.
+
+| Kind | What ffss does with it |
+| --- | --- |
+| ZIP, and what is one inside: `.jar`, `.apk`, `.cbz`, `.whl`, … | Reads and changes |
+| 7z, RAR, TAR (alone or packed with gzip, bzip2, xz, zstd, lz4, lzip, lzma) | Reads |
+| ISO disc images, CAB, LZH, XAR and `.pkg`, cpio, `ar` with `.deb` and `.a` | Reads |
+| One packed file, such as `notes.txt.gz` | Reads, as a folder of one file |
+
+- **In a ZIP archive** files are pasted and dropped in, renamed, moved,
+  deleted, and folders made, as in a folder. Edit > Pack into a ZIP
+  archive… makes a new one of what is selected. A change writes the
+  archive anew beside the old one and then takes its place, so one that
+  fails or is stopped leaves the archive as it was. That also holds for
+  a ZIP archive inside ZIP archives: the change is put back into each
+  one around it.
+- **An archive has no trash.** Delete asks there, and then deletes for
+  good.
+- **A file opened from an archive** is unpacked for its program. When
+  the program saves it, ffss asks whether the changed file goes back
+  into the archive.
+- **The other kinds are read only**, which the line above the list
+  says. Copy the files out to change them.
+- A document that is a ZIP archive inside, such as `.docx`, opens in its
+  program as before. Right-click > Open as a folder looks into it.
+- The Preview pane lists what is in the archive under the cursor.
+
+All of it is read by libraries written in Rust: nothing has to be
+installed for any kind. What is not there yet:
+
+- An archive locked with a password is listed, where its names are not
+  locked too, but its files cannot be read.
+- Links inside an archive are listed and left where they are.
+- 7z archives packed with zstd, which only a variant of 7-Zip writes.
 
 ## Bookmarks
 

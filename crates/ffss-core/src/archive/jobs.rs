@@ -1,0 +1,555 @@
+//! The jobs on files when an archive is part of them: copying out of
+//! one, and into, renaming and deleting inside, and packing files into a
+//! new ZIP archive.
+//!
+//! [`run`] looks at the paths of a job and leaves the job to `ops` when
+//! none of them leads into an archive. Files that go from one archive
+//! into another are unpacked into a folder for temporary files on the
+//! way.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
+
+use super::zip::Edit;
+use super::{Archive, Unpack, change, folder, folder_of, inside, join, name_of, temp_dir, unpack};
+use crate::list::Kind;
+use crate::ops::{self, Clash, Job, Outcome, Progress};
+
+/// Carries out `job` if an archive is part of it. `None` when it is all
+/// on the disk.
+pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
+    let mut out = Outcome::default();
+    match job {
+        Job::Copy { from, to, clash } => transfer(from, to, *clash, false, progress, &mut out)?,
+        Job::Move { from, to, clash } => transfer(from, to, *clash, true, progress, &mut out)?,
+        Job::Pack { from, to } => pack(from, to, progress, &mut out),
+        Job::Trash(paths) => {
+            let found = found(paths, &mut out)?;
+            for (path, spot) in paths.iter().zip(found) {
+                match spot {
+                    Some(_) => out.errors.push(format!(
+                        "{} is in an archive, where there is no trash. Delete it instead",
+                        ops::name_of(path)
+                    )),
+                    None => ops::run_into(&Job::Trash(vec![path.clone()]), progress, &mut out),
+                }
+            }
+        }
+        Job::Delete(paths) => delete(paths, progress, &mut out)?,
+        Job::Rename { path, name } => match inside(path) {
+            Ok(None) => return None,
+            Ok(Some((archive, inner))) => match rename(&archive, &inner, name, progress) {
+                Ok(()) => {
+                    out.made.push(path.with_file_name(name));
+                    out.done = 1;
+                }
+                Err(e) => out.errors.push(e),
+            },
+            Err(e) => out.errors.push(e),
+        },
+        Job::NewFolder { dir, name } => match folder(dir) {
+            Ok(None) => return None,
+            Ok(Some((archive, inner))) => match new_folder(&archive, &inner, name, progress) {
+                Ok(()) => {
+                    out.made.push(dir.join(name));
+                    out.done = 1;
+                }
+                Err(e) => out.errors.push(e),
+            },
+            Err(e) => out.errors.push(e),
+        },
+    }
+    Some(out)
+}
+
+/// Where each of `paths` leads. `None` when all are on the disk.
+fn found(paths: &[PathBuf], out: &mut Outcome) -> Option<Vec<Option<(Archive, String)>>> {
+    let mut all = Vec::new();
+    let mut any = false;
+    for path in paths {
+        match inside(path) {
+            Ok(spot) => {
+                any |= spot.is_some();
+                all.push(spot);
+            }
+            Err(e) => {
+                any = true;
+                out.errors.push(e);
+                all.push(None);
+            }
+        }
+    }
+    any.then_some(all)
+}
+
+/// The things to do in one archive, kept together so that the archive is
+/// gone through once.
+struct PerArchive<T> {
+    archive: Archive,
+    things: Vec<T>,
+}
+
+fn group<T>(groups: &mut Vec<PerArchive<T>>, archive: &Archive, thing: T) {
+    match groups.iter_mut().find(|g| g.archive.file == archive.file) {
+        Some(group) => group.things.push(thing),
+        None => groups.push(PerArchive {
+            archive: archive.clone(),
+            things: vec![thing],
+        }),
+    }
+}
+
+fn rename(archive: &Archive, inner: &str, name: &str, progress: &Progress) -> Result<(), String> {
+    ops::check_name(name)?;
+    let old = name_of(inner);
+    let to = join(folder_of(inner), name);
+    if to == inner {
+        return Ok(());
+    }
+    if archive.index()?.get(&to).is_some() {
+        return Err(format!(
+            "Could not rename {old}: {name} is already there. Choose another name"
+        ));
+    }
+    let edit = Edit {
+        rename: vec![(inner.to_owned(), to)],
+        ..Default::default()
+    };
+    change(archive, &edit, progress).map(|_| ())
+}
+
+fn new_folder(
+    archive: &Archive,
+    inner: &str,
+    name: &str,
+    progress: &Progress,
+) -> Result<(), String> {
+    ops::check_name(name)?;
+    let made = join(inner, name);
+    if archive.index()?.get(&made).is_some() {
+        return Err(format!(
+            "Could not make the folder: {name} is already there. Choose another name"
+        ));
+    }
+    let edit = Edit {
+        folders: vec![made],
+        ..Default::default()
+    };
+    change(archive, &edit, progress).map(|_| ())
+}
+
+fn delete(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) -> Option<()> {
+    let found = found(paths, out)?;
+    let mut groups: Vec<PerArchive<String>> = Vec::new();
+    for (path, spot) in paths.iter().zip(found) {
+        match spot {
+            Some((archive, inner)) => group(&mut groups, &archive, inner),
+            None => ops::run_into(&Job::Delete(vec![path.clone()]), progress, out),
+        }
+    }
+    for PerArchive { archive, things } in groups {
+        if progress.stopped() {
+            out.stopped = true;
+            return Some(());
+        }
+        let count = things.len();
+        let edit = Edit {
+            remove: things,
+            ..Default::default()
+        };
+        match change(&archive, &edit, progress) {
+            Ok(true) => {
+                out.done += count;
+                progress.items.fetch_add(count as u64, Relaxed);
+            }
+            Ok(false) => out.stopped = true,
+            Err(e) => out.errors.push(e),
+        }
+    }
+    Some(())
+}
+
+/// Makes the ZIP archive `to` and puts `from` into it.
+fn pack(from: &[PathBuf], to: &Path, progress: &Progress, out: &mut Outcome) {
+    let name = ops::name_of(to);
+    if super::exists(to) {
+        out.errors.push(format!(
+            "Could not make {name}: it is already there. Choose another name"
+        ));
+        return;
+    }
+    if let Err(e) = super::create_zip(to) {
+        out.errors.push(format!("Could not make {name}: {e}"));
+        return;
+    }
+    if transfer(from, to, Clash::Skip, false, progress, out).is_none() {
+        out.errors.push(format!("Could not make {name}"));
+    }
+    // One that was stopped, or got nothing, is not left behind empty.
+    if out.done == 0 {
+        let _ = fs::remove_file(to);
+    } else {
+        out.made = vec![to.to_owned()];
+    }
+}
+
+/// Said when a move copied only part of what it was asked to.
+const NOT_TAKEN_OUT: &str =
+    "Not everything could be unpacked, so nothing was taken out of the archive it came from";
+
+/// What is taken away once a move has arrived.
+enum Leaves {
+    Disk(PathBuf),
+    Archive(Archive, String),
+}
+
+/// Copies or moves `from` into `to`, when `to` or one of `from` is in an
+/// archive.
+fn transfer(
+    from: &[PathBuf],
+    to: &Path,
+    clash: Clash,
+    moving: bool,
+    progress: &Progress,
+    out: &mut Outcome,
+) -> Option<()> {
+    let dest = match folder(to) {
+        Ok(dest) => dest,
+        Err(e) => {
+            out.errors.push(e);
+            return Some(());
+        }
+    };
+    let found = match (found(from, out), &dest) {
+        (Some(found), _) => found,
+        (None, Some(_)) => from.iter().map(|_| None).collect(),
+        (None, None) => return None,
+    };
+    match dest {
+        None => out_of(from, found, to, clash, moving, progress, out),
+        Some((archive, inner)) => {
+            into(
+                from, found, to, &archive, &inner, clash, moving, progress, out,
+            );
+        }
+    }
+    Some(())
+}
+
+/// Copies or moves `from`, some of it in archives, into the folder `to`
+/// of the disk.
+fn out_of(
+    from: &[PathBuf],
+    found: Vec<Option<(Archive, String)>>,
+    to: &Path,
+    clash: Clash,
+    moving: bool,
+    progress: &Progress,
+    out: &mut Outcome,
+) {
+    let verb = if moving { "move" } else { "copy" };
+    let mut groups: Vec<PerArchive<Unpack>> = Vec::new();
+    for (path, spot) in from.iter().zip(found) {
+        let Some((archive, inner)) = spot else {
+            ops::transfer(std::slice::from_ref(path), to, clash, moving, progress, out);
+            continue;
+        };
+        let name = name_of(&inner).to_owned();
+        let failed = |e: &str| format!("Could not {verb} {name}: {e}");
+        let item = match archive.index() {
+            Ok(index) => index.get(&inner).cloned(),
+            Err(e) => {
+                out.errors.push(e);
+                continue;
+            }
+        };
+        let Some(item) = item else {
+            out.errors.push(failed("it is not there any more"));
+            continue;
+        };
+        if moving && let Some(why) = archive.read_only() {
+            out.errors.push(failed(&format!("{why}, or copy it")));
+            continue;
+        }
+        let mut dest = to.join(&name);
+        if let Ok(there) = fs::symlink_metadata(&dest) {
+            match clash {
+                Clash::Skip => {
+                    out.skipped += 1;
+                    continue;
+                }
+                Clash::KeepBoth => dest = to.join(ops::free_name(to, &name)),
+                Clash::Replace => match (item.kind == Kind::Folder, there.is_dir()) {
+                    (true, false) => {
+                        out.errors.push(failed(
+                            "it is a file there and a folder here, so it was left alone",
+                        ));
+                        continue;
+                    }
+                    (false, true) => {
+                        out.errors.push(failed(
+                            "it is a folder there and a file here, so it was left alone",
+                        ));
+                        continue;
+                    }
+                    _ => {}
+                },
+            }
+        }
+        group(&mut groups, &archive, Unpack { inner, to: dest });
+    }
+    for PerArchive { archive, things } in groups {
+        if progress.stopped() {
+            out.stopped = true;
+            return;
+        }
+        let before = out.errors.len();
+        match unpack(&archive, &things, progress, &mut out.errors) {
+            Ok(true) => {}
+            Ok(false) => {
+                out.stopped = true;
+                return;
+            }
+            Err(e) => {
+                out.errors.push(e);
+                continue;
+            }
+        }
+        out.done += things.len();
+        progress.items.fetch_add(things.len() as u64, Relaxed);
+        out.made.extend(things.iter().map(|t| t.to.clone()));
+        if moving && out.errors.len() > before {
+            // What could not be unpacked must not be lost.
+            out.errors.push(NOT_TAKEN_OUT.to_owned());
+        } else if moving {
+            let edit = Edit {
+                remove: things.into_iter().map(|t| t.inner).collect(),
+                ..Default::default()
+            };
+            if let Err(e) = change(&archive, &edit, &Progress::default()) {
+                out.errors.push(format!(
+                    "It was copied, but not taken out of the archive: {e}"
+                ));
+            }
+        }
+    }
+}
+
+/// Copies or moves `from` into the folder `inner` of the archive `dest`,
+/// which the path `to` leads to.
+#[allow(clippy::too_many_arguments)]
+fn into(
+    from: &[PathBuf],
+    found: Vec<Option<(Archive, String)>>,
+    to: &Path,
+    dest: &Archive,
+    inner: &str,
+    clash: Clash,
+    moving: bool,
+    progress: &Progress,
+    out: &mut Outcome,
+) {
+    let verb = if moving { "move" } else { "copy" };
+    if let Some(why) = dest.read_only() {
+        out.errors.push(why);
+        return;
+    }
+    let index = match dest.index() {
+        Ok(index) => index,
+        Err(e) => return out.errors.push(e),
+    };
+    if !index.is_folder(inner) {
+        out.errors.push(format!(
+            "{} is not there any more. Choose another folder.",
+            to.display()
+        ));
+        return;
+    }
+    let stage = match temp_dir() {
+        Ok(stage) => stage,
+        Err(e) => return out.errors.push(e),
+    };
+    let mut edit = Edit::default();
+    let mut leaves = Vec::new();
+    let mut staged: Vec<PerArchive<Unpack>> = Vec::new();
+    // The names this job puts there, which the next one must not take.
+    let mut arriving: Vec<String> = Vec::new();
+    let mut made = Vec::new();
+    for (n, (path, spot)) in from.iter().zip(found).enumerate() {
+        let name = ops::name_of(path);
+        let failed = |e: &str| format!("Could not {verb} {name}: {e}");
+        let here = path.parent() == Some(to);
+        if here && moving {
+            // It is where it is asked to be.
+            out.skipped += 1;
+            continue;
+        }
+        let is_folder = match &spot {
+            None => match fs::metadata(path) {
+                Ok(meta) => meta.is_dir(),
+                Err(e) => {
+                    out.errors.push(failed(&e.to_string()));
+                    continue;
+                }
+            },
+            Some((archive, at)) => match archive.index().map(|i| i.get(at).cloned()) {
+                Ok(Some(item)) => item.kind == Kind::Folder,
+                Ok(None) => {
+                    out.errors.push(failed("it is not there any more"));
+                    continue;
+                }
+                Err(e) => {
+                    out.errors.push(e);
+                    continue;
+                }
+            },
+        };
+        if is_folder && to.starts_with(path) {
+            out.errors.push(failed("a folder cannot go into itself"));
+            continue;
+        }
+        if !is_folder && dest.outermost() == path {
+            out.errors.push(failed("an archive cannot go into itself"));
+            continue;
+        }
+        if moving
+            && let Some((archive, _)) = &spot
+            && let Some(why) = archive.read_only()
+        {
+            out.errors.push(failed(&format!("{why}, or copy it")));
+            continue;
+        }
+        let taken = |name: &str| {
+            let at = join(inner, name);
+            index.get(&at).is_some() || arriving.contains(&at)
+        };
+        let mut target = join(inner, &name);
+        let mut merge = false;
+        if taken(&name) {
+            // A copy into its own folder is a second one by another name.
+            match if here { Clash::KeepBoth } else { clash } {
+                Clash::Skip => {
+                    out.skipped += 1;
+                    continue;
+                }
+                Clash::KeepBoth => target = join(inner, &ops::free_name_by(&name, taken)),
+                Clash::Replace => match (is_folder, index.is_folder(&target)) {
+                    (true, false) => {
+                        out.errors.push(failed(
+                            "it is a file there and a folder here, so it was left alone",
+                        ));
+                        continue;
+                    }
+                    (false, true) => {
+                        out.errors.push(failed(
+                            "it is a folder there and a file here, so it was left alone",
+                        ));
+                        continue;
+                    }
+                    (folders, _) => merge = folders,
+                },
+            }
+        }
+        match spot {
+            None => {
+                edit.add.push((path.clone(), target.clone()));
+                if moving {
+                    leaves.push((target.clone(), Leaves::Disk(path.clone())));
+                }
+            }
+            // Within one archive a move is another path for what is
+            // there, unless it is put into a folder that stays.
+            Some((archive, at)) if moving && archive.file == dest.file && !merge => {
+                if index.get(&target).is_some() {
+                    edit.remove.push(target.clone());
+                }
+                edit.rename.push((at, target.clone()));
+            }
+            Some((archive, at)) => {
+                // Unpacked on the way, each under a number of its own so
+                // that two of the same name stay apart.
+                let on_the_way = stage.join(n.to_string()).join(name_of(&target));
+                let want = Unpack {
+                    inner: at.clone(),
+                    to: on_the_way.clone(),
+                };
+                group(&mut staged, &archive, want);
+                edit.add.push((on_the_way, target.clone()));
+                if moving {
+                    leaves.push((target.clone(), Leaves::Archive(archive, at)));
+                }
+            }
+        }
+        made.push((target.clone(), to.join(name_of(&target))));
+        arriving.push(target);
+    }
+    let before = out.errors.len();
+    let result = (|| -> Result<bool, String> {
+        for PerArchive { archive, things } in &staged {
+            if !unpack(archive, things, progress, &mut out.errors)? {
+                return Ok(false);
+            }
+        }
+        // What could not be unpacked does not come in.
+        edit.add.retain(|(from, _)| fs::metadata(from).is_ok());
+        if edit.add.is_empty() && edit.rename.is_empty() {
+            return Ok(true);
+        }
+        change(dest, &edit, progress)
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    match result {
+        Ok(true) => {}
+        Ok(false) => {
+            out.stopped = true;
+            return;
+        }
+        Err(e) => {
+            out.errors.push(e);
+            return;
+        }
+    }
+    let arrived: Vec<&String> = (edit.add.iter().map(|(_, to)| to))
+        .chain(edit.rename.iter().map(|(_, to)| to))
+        .collect();
+    out.done += arrived.len();
+    progress.items.fetch_add(arrived.len() as u64, Relaxed);
+    let came = |target: &String| arrived.contains(&target);
+    (out.made).extend(made.into_iter().filter(|m| came(&m.0)).map(|m| m.1));
+    // What was moved is taken away where it came from, unless part of it
+    // could not be read: that must not be lost.
+    let whole = out.errors.len() == before;
+    let mut groups: Vec<PerArchive<String>> = Vec::new();
+    for (target, leave) in leaves {
+        if !came(&target) {
+            continue;
+        }
+        match leave {
+            Leaves::Disk(path) => {
+                if let Err(e) = ops::remove(&path) {
+                    out.errors.push(format!(
+                        "{} was copied, but not taken away here: {e}",
+                        ops::name_of(&path)
+                    ));
+                }
+            }
+            Leaves::Archive(archive, at) if whole => group(&mut groups, &archive, at),
+            Leaves::Archive(..) => {}
+        }
+    }
+    if !whole && moving {
+        out.errors.push(NOT_TAKEN_OUT.to_owned());
+    }
+    for PerArchive { archive, things } in groups {
+        let edit = Edit {
+            remove: things,
+            ..Default::default()
+        };
+        if let Err(e) = change(&archive, &edit, &Progress::default()) {
+            out.errors.push(format!(
+                "It was copied, but not taken out of the archive: {e}"
+            ));
+        }
+    }
+}

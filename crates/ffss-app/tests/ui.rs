@@ -696,3 +696,152 @@ fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
     h.run_steps(3);
     assert_eq!(h.state().state.bookmarks, std::slice::from_ref(&at));
 }
+
+/// Packs `letters` and `notes.txt` of [`sample`] into `box.zip` beside
+/// them.
+fn with_archive(at: &Path) -> std::path::PathBuf {
+    use ffss_core::ops::{Job, Progress, run};
+    let zip = at.join("box.zip");
+    let job = Job::Pack {
+        from: vec![at.join("letters"), at.join("notes.txt")],
+        to: zip.clone(),
+    };
+    let out = run(&job, &Progress::default());
+    assert!(out.is_clean(), "{out:?}");
+    zip
+}
+
+/// The names in a folder, on the disk or in an archive.
+fn names(dir: &Path) -> Vec<String> {
+    let listing = ffss_core::list::read(dir).unwrap();
+    let mut names: Vec<_> = listing.entries.into_iter().map(|e| e.name).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn enter_goes_into_an_archive_as_into_a_folder() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let zip = with_archive(&at);
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.zip");
+    // letters, photos, then box.zip. The Preview pane lists what is in
+    // it before it is gone into.
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "Archive ·");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(zip.as_path()));
+    // Into "letters" in it, where the file is previewed as on the disk.
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(zip.join("letters").as_path())
+    );
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    wait_for(&mut h, "Dear Anna,");
+    // Backspace goes up, out of the archive in the end.
+    h.key_press(Key::Backspace);
+    wait_until(&mut h, "going up", || true);
+    h.key_press(Key::Backspace);
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+}
+
+#[test]
+fn a_file_is_pasted_into_a_zip_archive_and_deleted_from_it() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let zip = with_archive(&at);
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.zip");
+    // The cursor goes to budget.csv, the row after box.zip.
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run_steps(2);
+    h.key_press(Key::ArrowUp);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    wait_for(&mut h, "Copied 1 item to box.zip");
+    assert_eq!(names(&zip), ["budget.csv", "letters", "notes.txt"]);
+    // The cursor is on what arrived. The key for the trash asks first
+    // here, since an archive has none.
+    for _ in 0..200 {
+        h.run_steps(3);
+        if h.state().state.targets == [zip.join("budget.csv")] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.state().state.targets, [zip.join("budget.csv")]);
+    h.key_press(Key::Delete);
+    wait_for(&mut h, "An archive has no trash");
+    assert_eq!(names(&zip), ["budget.csv", "letters", "notes.txt"]);
+    h.get_by_label("Delete").click();
+    wait_for(&mut h, "Deleted 1 item");
+    assert_eq!(names(&zip), ["letters", "notes.txt"]);
+    // The file on the disk was only copied.
+    assert!(at.join("budget.csv").exists());
+}
+
+#[test]
+fn what_is_selected_is_packed_into_a_new_zip_archive() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The cursor goes to "letters".
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.state_mut().run(Action::AskPack);
+    wait_for(&mut h, "Name of the archive for letters:");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "Packed 1 item into letters.zip");
+    assert_eq!(names(&at.join("letters.zip/letters")), ["to-anna.txt"]);
+    assert!(at.join("letters/to-anna.txt").exists());
+}
+
+#[test]
+fn an_archive_that_can_only_be_read_says_so() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let made = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../ffss-core/tests/archives/sample.7z"
+    );
+    std::fs::copy(made, at.join("box.7z")).unwrap();
+    let before = std::fs::read(at.join("box.7z")).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.7z");
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive, read only");
+    assert!(shown(&h, "hello.txt"));
+    // A rename is asked for, and answered with why it cannot be.
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press(Key::F2);
+    wait_for(&mut h, "New name for hello.txt:");
+    h.get_by_label("Name").type_text("bye");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "box.7z can only be read");
+    assert_eq!(std::fs::read(at.join("box.7z")).unwrap(), before);
+}
