@@ -227,7 +227,7 @@ impl Spot {
     /// Makes a link here that leads to `target`.
     fn link(&self, target: &str) -> io::Result<()> {
         match self {
-            Spot::Disk(path) => ops::link(Path::new(target), path),
+            Spot::Disk(path) => crate::copy::link(Path::new(target), path),
             Spot::Far { backend, inner, .. } => backend.link(target, inner),
         }
     }
@@ -566,6 +566,25 @@ fn set_mode(path: &Path, mode: u32) -> Result<Option<u32>, String> {
     Ok(old.map(|mode| mode & 0o7777))
 }
 
+/// The bytes of the files at and under `path` of this machine, as far
+/// as they can be read.
+fn bytes_on_disk(path: &Path, progress: &Progress) -> u64 {
+    if progress.stopped() {
+        return 0;
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => meta.len(),
+        Ok(meta) if meta.is_dir() => match std::fs::read_dir(path) {
+            Ok(inside) => inside
+                .flatten()
+                .map(|e| bytes_on_disk(&e.path(), progress))
+                .sum(),
+            Err(_) => 0,
+        },
+        _ => 0,
+    }
+}
+
 /// The bytes of the files at and under `spot`, as far as they can be
 /// read.
 fn bytes_under(spot: &Spot, progress: &Progress) -> u64 {
@@ -573,7 +592,7 @@ fn bytes_under(spot: &Spot, progress: &Progress) -> u64 {
         return 0;
     }
     match spot {
-        Spot::Disk(path) => ops::bytes_under(path, progress),
+        Spot::Disk(path) => bytes_on_disk(path, progress),
         Spot::Far { backend, inner, .. } => match backend.meta(inner) {
             Ok(meta) if meta.kind == Kind::Folder => {
                 let Ok(listed) = backend.list(inner) else {
@@ -856,7 +875,7 @@ fn copy_file(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::
     // The copy is as old as the file, and may be used as it may.
     part.keep(meta);
     let placed = match (&part, dest) {
-        (Spot::Disk(part), Spot::Disk(dest)) => ops::put_in_place(part, dest),
+        (Spot::Disk(part), Spot::Disk(dest)) => std::fs::rename(part, dest),
         (
             Spot::Far { backend, inner, .. },
             Spot::Far {

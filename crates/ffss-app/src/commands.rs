@@ -71,6 +71,8 @@ pub enum Cmd {
     /// Name a server to show the files of.
     Connect,
     ShowTasks,
+    /// Search the names of all files for a text.
+    SearchNames,
     /// Open a Terminal pane in the folder of the Files pane.
     TerminalHere,
     NewWorkspace,
@@ -82,6 +84,7 @@ pub enum Cmd {
     Shortcuts,
     /// Turn the vim keys of the Files pane on, or off again.
     VimKeys,
+    SearchAll,
     /// Swap what a swipe with two fingers does with and without Ctrl.
     SwipeHistory,
     /// Zoom the whole interface in, out, or back to 100 %.
@@ -140,6 +143,7 @@ impl Command for Cmd {
             Cmd::Select(Select::Invert),
             Cmd::TerminalHere,
             Cmd::ShowTasks,
+            Cmd::SearchNames,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
             Cmd::NewEmptyWorkspace,
@@ -153,6 +157,7 @@ impl Command for Cmd {
             Cmd::Zoom(Step::Reset),
             Cmd::Shortcuts,
             Cmd::VimKeys,
+            Cmd::SearchAll,
             Cmd::SwipeHistory,
             Cmd::Themes,
             Cmd::Licences,
@@ -195,6 +200,7 @@ impl Command for Cmd {
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
             Cmd::ShowTasks => "show_tasks".into(),
+            Cmd::SearchNames => "search.names".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::Bookmark => "bookmark".into(),
             Cmd::Recent => "go.recent".into(),
@@ -210,6 +216,7 @@ impl Command for Cmd {
             Cmd::FocusMode => "focus_mode".into(),
             Cmd::Shortcuts => "keyboard_shortcuts".into(),
             Cmd::VimKeys => "vim_keys".into(),
+            Cmd::SearchAll => "search.all".into(),
             Cmd::SwipeHistory => "swipe_history".into(),
             Cmd::Themes => "themes".into(),
             Cmd::Licences => "licences".into(),
@@ -253,6 +260,7 @@ impl Command for Cmd {
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
+            Cmd::SearchNames => "Search the names of all your files…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Recent => "Go to a recent folder…".into(),
@@ -268,6 +276,9 @@ impl Command for Cmd {
             Cmd::FocusMode => "Focus mode: full screen with only the panes, or back".into(),
             Cmd::Shortcuts => "Keyboard shortcuts…".into(),
             Cmd::VimKeys => "Vim keys: h, j, k, l and the like, on or off".into(),
+            Cmd::SearchAll => {
+                "Search names: start in all disks, or in your home folder only".into()
+            }
             Cmd::SwipeHistory => {
                 "Swipe: two fingers go back and forward, or up and down the folders".into()
             }
@@ -301,6 +312,7 @@ impl Command for Cmd {
             Cmd::GoUp => vec![ks(alt, Key::ArrowUp)],
             Cmd::GoHome => vec![ks(alt, Key::Home)],
             Cmd::GoTo => vec![ks(cmd, Key::L)],
+            Cmd::SearchNames => vec![ks(cmd, Key::F)],
             Cmd::Recent => vec![ks(cmd, Key::E)],
             Cmd::Bookmark => vec![ks(cmd, Key::D)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
@@ -372,6 +384,7 @@ impl Cmd {
             Cmd::Pack => Action::AskPack,
             Cmd::Select(change) => Action::Select(change),
             Cmd::ShowTasks => Action::ShowTasks,
+            Cmd::SearchNames => Action::ShowSearch,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::Bookmark => Action::ToggleBookmark,
             Cmd::Recent => Action::OpenRecent,
@@ -385,6 +398,7 @@ impl Cmd {
             Cmd::FocusMode => Action::ToggleFocus,
             Cmd::Shortcuts => Action::OpenShortcuts,
             Cmd::VimKeys => Action::ToggleVim,
+            Cmd::SearchAll => Action::ToggleSearchAll,
             Cmd::SwipeHistory => Action::ToggleSwipe,
             Cmd::Themes => Action::OpenThemes,
             Cmd::Licences => Action::OpenLicences,

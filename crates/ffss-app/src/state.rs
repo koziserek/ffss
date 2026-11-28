@@ -26,6 +26,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
+use ffss_core::index::Index;
 use ffss_core::ops::{self, Clash, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
@@ -143,8 +144,16 @@ pub enum Action {
     /// Show the folder at this path, or the folder a file is in with the
     /// cursor on the file.
     GoToPath(PathBuf),
+    /// As `GoToPath`, and the Files pane is brought on screen when it
+    /// is a tab behind another: asked from a pane that may cover it.
+    ShowInFiles(PathBuf),
     /// Bring the Tasks pane on screen.
     ShowTasks,
+    /// Bring the Search pane on screen, with the keys in its text box.
+    ShowSearch,
+    /// Whether a search looks through all disks or the home folder,
+    /// unless its pane says otherwise: the other of the two.
+    ToggleSearchAll,
     /// Ask a running task to stop.
     StopTask(u64),
     /// Take the finished tasks off the list.
@@ -297,8 +306,19 @@ enum Arrived {
     Step(PathBuf, Listing),
     Folder(PathBuf, Result<Listing, String>),
     Preview(PathBuf, Result<Preview, String>),
+    /// The table of the names under a folder: one that was kept from the
+    /// run before, or, when `fresh`, as the disk was read just now.
+    Names {
+        root: PathBuf,
+        table: Result<Arc<Index>, String>,
+        fresh: bool,
+    },
     /// Something changed in or at this path, says the system.
     Changed(PathBuf),
+    /// The entry of this name changed in this folder, came or went.
+    ChangedIn(PathBuf, std::ffi::OsString),
+    /// The roots of the disks of this machine, for the names on them.
+    Disks(Vec<PathBuf>),
     /// This folder, just read, is on another machine: see
     /// [`Folders::look_later`].
     Remote(PathBuf),
@@ -331,6 +351,95 @@ enum Arrived {
     },
 }
 
+/// The tables of the names of the user's files (`ffss_core::index`):
+/// what the search for a part of a name looks through, and what says
+/// how large a folder is and which other names a file has, without
+/// reading the disk for the answer. Each is read in the background, and
+/// read again after ffss changed files or when the user asks.
+#[derive(Default)]
+pub struct Names {
+    /// Whether tables are read at all: not in a test of something else.
+    on: bool,
+    /// Whether a table is kept in a file between runs.
+    kept: bool,
+    tables: Vec<Arc<Index>>,
+    /// The roots whose disk is being read now, and how far each is.
+    reading: HashMap<PathBuf, Arc<ffss_core::index::Building>>,
+    /// The roots to read once more when their reading ends: something
+    /// changed since it began.
+    again: HashSet<PathBuf>,
+    /// When each root was last read to its end.
+    last: HashMap<PathBuf, Instant>,
+    /// Counts up each time a table arrives: what was worked out from
+    /// the tables before is worked out again.
+    stamp: u64,
+    /// The root that is always read: the home folder.
+    home: Option<PathBuf>,
+    /// Whether a search looks through all disks unless its pane says
+    /// otherwise. The user's choice, kept between runs.
+    pub all: bool,
+    /// Whether the other disks were asked for, and so are read.
+    wide: bool,
+    /// Whether the disks there are are being listed now.
+    listing: bool,
+    /// The roots read as the disks of this machine, where a test names
+    /// them: its own folders, not the disks of whoever runs it.
+    pub disks: Option<Vec<PathBuf>>,
+}
+
+/// The shortest time between two readings of the names under a root.
+/// Several tasks one after the other are followed by one reading.
+const NAMES_PAUSE: Duration = Duration::from_secs(10);
+
+impl Names {
+    /// The tables there are, one for each root.
+    pub fn tables(&self) -> &[Arc<Index>] {
+        &self.tables
+    }
+
+    /// The table that `path` is in: of the nearest root above it.
+    pub fn of(&self, path: &Path) -> Option<&Arc<Index>> {
+        (self.tables.iter())
+            .filter(|table| table.covers(path))
+            .max_by_key(|table| table.root().as_os_str().len())
+    }
+
+    /// The tables a search looks through: of the home folder, or with
+    /// `all` of every disk. A table whose names another one has too is
+    /// left out, so that no name is found twice.
+    pub fn searched(&self, all: bool) -> Vec<&Arc<Index>> {
+        let home = |table: &&Arc<Index>| match &self.home {
+            Some(home) => table.root() == home,
+            None => true,
+        };
+        match all {
+            false => self.tables.iter().filter(home).collect(),
+            true => (self.tables.iter())
+                .filter(|table| !self.tables.iter().any(|other| other.holds(table)))
+                .collect(),
+        }
+    }
+
+    /// Whether the disks beside the home folder are still to be read
+    /// for the first time.
+    pub fn disks_coming(&self) -> bool {
+        self.listing
+            || (self.reading.keys()).any(|root| !self.tables.iter().any(|t| t.root() == root))
+    }
+
+    /// How many names were read so far of the disks being read now, or
+    /// none when no disk is being read.
+    pub fn reading(&self) -> Option<u64> {
+        let read = |b: &Arc<ffss_core::index::Building>| b.entries.load(Relaxed);
+        (!self.reading.is_empty()).then(|| self.reading.values().map(read).sum())
+    }
+
+    /// Changes each time a table does.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
+}
+
 /// The folders the panes show, read in the background and kept for as
 /// long as a pane shows them.
 pub struct Folders {
@@ -340,9 +449,9 @@ pub struct Folders {
     reading: HashSet<PathBuf>,
     /// The folders a pane asked for since the frame began.
     shown: HashSet<PathBuf>,
-    /// The folders that changed while they were being read, and so are
-    /// read once more.
-    again: HashSet<PathBuf>,
+    /// The folders that changed and were not read since, and what of
+    /// them: one that changes while it is being read is read once more.
+    changed: HashMap<PathBuf, Change>,
     /// When each folder was last read, so that one that keeps changing
     /// is not read without a pause.
     last_read: HashMap<PathBuf, Instant>,
@@ -370,6 +479,18 @@ pub struct Folders {
     remote_pause: Duration,
     tx: Sender<Arrived>,
 }
+
+/// What changed in a folder since it was read.
+enum Change {
+    /// The entries of these names: only they are asked again.
+    Names(HashSet<std::ffi::OsString>),
+    /// Anything: the folder is read again.
+    Whole,
+}
+
+/// More names than this that changed in a folder at once, and the folder
+/// is read again as a whole.
+const PATCHED_AT_MOST: usize = 256;
 
 /// What the thread that watches folders is asked to do.
 enum Watch {
@@ -441,11 +562,19 @@ impl Folders {
                 if event.kind.is_access() {
                     return;
                 }
+                // The system lost track of what changed: read it all.
+                let lost = event.need_rescan();
                 for path in event.paths {
                     // The folder it is in lists it; and it may be a
                     // folder on screen itself.
-                    if let Some(dir) = path.parent() {
-                        let _ = tx.send(Arrived::Changed(dir.to_owned()));
+                    match (path.parent(), path.file_name()) {
+                        (Some(dir), Some(name)) if !lost => {
+                            let _ = tx.send(Arrived::ChangedIn(dir.to_owned(), name.to_owned()));
+                        }
+                        (Some(dir), _) => {
+                            let _ = tx.send(Arrived::Changed(dir.to_owned()));
+                        }
+                        _ => {}
                     }
                     let _ = tx.send(Arrived::Changed(path));
                 }
@@ -501,11 +630,32 @@ impl Folders {
             // Asked for, so without the pause of a folder that keeps
             // changing.
             self.last_read.remove(&dir);
-            match self.is_reading(&dir) {
-                // What is being read may be from before it was asked for.
-                true => drop(self.again.insert(dir)),
-                false => self.start(&dir, wake),
+            self.changed.insert(dir.clone(), Change::Whole);
+            // What is being read may be from before it was asked for:
+            // then it is read once more when that ends.
+            if !self.is_reading(&dir) {
+                self.start(&dir, wake);
             }
+        }
+    }
+
+    /// Notes that `dir` changed: the entry `name`, or anything when no
+    /// name is given. It is read again, now or when its reading ends.
+    fn note(&mut self, dir: &Path, name: Option<std::ffi::OsString>, wake: &Wake) {
+        if !self.read.contains_key(dir) {
+            return;
+        }
+        let change =
+            (self.changed.entry(dir.to_owned())).or_insert_with(|| Change::Names(HashSet::new()));
+        match (&mut *change, name) {
+            (Change::Names(names), Some(name)) if names.len() < PATCHED_AT_MOST => {
+                names.insert(name);
+            }
+            _ => *change = Change::Whole,
+        }
+        // What is being read may be from before the change.
+        if !self.is_reading(dir) {
+            self.start(dir, wake);
         }
     }
 
@@ -513,6 +663,16 @@ impl Folders {
         if !self.reading.insert(dir.to_owned()) {
             return;
         }
+        // When only some names changed in a folder that was read to its
+        // end, only they are asked again.
+        let patch = match (self.changed.remove(dir), self.read.get(dir)) {
+            (Some(Change::Names(names)), Some(Folder::Ready(shown)))
+                if shown.complete && shown.archive.is_none() =>
+            {
+                Some((shown.clone(), names))
+            }
+            _ => None,
+        };
         let (tx, wake, dir) = (self.tx.clone(), wake.clone(), dir.to_owned());
         // A folder that was read a moment ago waits a little: one that
         // is being copied into changes many times a second.
@@ -540,10 +700,16 @@ impl Folders {
             }
             // The names show as soon as they are there, and the details
             // as they come in.
-            let listing = list::read_in_steps(&dir, |step| {
-                let _ = tx.send(Arrived::Step(dir.clone(), step.clone()));
-                wake.call();
-            });
+            let listing = match patch {
+                Some((shown, names)) => Ok(list::patch(
+                    &shown,
+                    names.iter().map(|name| name.as_os_str()),
+                )),
+                None => list::read_in_steps(&dir, |step| {
+                    let _ = tx.send(Arrived::Step(dir.clone(), step.clone()));
+                    wake.call();
+                }),
+            };
             diagnostics::count_read();
             // The window may be gone by now: then nobody waits for it.
             // Nothing tells what changes in a folder on a server either.
@@ -598,7 +764,7 @@ impl Folders {
         for dir in gone {
             self.read.remove(&dir);
             self.last_read.remove(&dir);
-            self.again.remove(&dir);
+            self.changed.remove(&dir);
             self.unwatch(&dir);
             // The folder its archive is in was watched for it.
             let archive = self.within.remove(&dir);
@@ -887,6 +1053,10 @@ pub struct AppState {
     /// The search for the other names of a file, while a menu that lists
     /// them is open.
     pub other_names: Option<OtherNames>,
+    /// The tables of names: see [`Names`].
+    pub names: Names,
+    /// Set to put the keys into the text box of the Search pane.
+    pub search_asked: bool,
     /// The shells of the Terminal panes.
     pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
@@ -919,7 +1089,7 @@ impl Default for AppState {
                 read: HashMap::new(),
                 reading: HashSet::new(),
                 shown: HashSet::new(),
-                again: HashSet::new(),
+                changed: HashMap::new(),
                 last_read: HashMap::new(),
                 within: HashMap::new(),
                 watched: HashMap::new(),
@@ -963,6 +1133,8 @@ impl Default for AppState {
             arrived: None,
             modal: false,
             other_names: None,
+            names: Names::default(),
+            search_asked: false,
             terminals: Default::default(),
             wake: Wake::default(),
             rx,
@@ -1041,18 +1213,45 @@ impl AppState {
                         .collect();
                     changed.push(path.clone());
                     for dir in changed {
-                        if !self.folders.read.contains_key(&dir) {
-                            continue;
-                        }
-                        match self.folders.is_reading(&dir) {
-                            // What is being read may be from before the change.
-                            true => drop(self.folders.again.insert(dir)),
-                            false => self.folders.start(&dir, &self.wake),
-                        }
+                        self.folders.note(&dir, None, &self.wake);
                     }
                     self.note_unpacked(&path);
                     // A file that is previewed may read differently now.
                     self.previews.remove(&path);
+                }
+                Arrived::Names { root, table, fresh } => {
+                    if fresh {
+                        self.names.reading.remove(&root);
+                        self.names.last.insert(root.clone(), Instant::now());
+                    }
+                    match table {
+                        Ok(table) => {
+                            self.names.tables.retain(|old| old.root() != root);
+                            self.names.tables.push(table);
+                            self.names.stamp += 1;
+                        }
+                        // The table from before stays.
+                        Err(e) if fresh => self.info(format!(
+                            "Could not read the names under {} for the search: {e}",
+                            root.display()
+                        )),
+                        Err(_) => {}
+                    }
+                    if fresh && self.names.again.remove(&root) {
+                        self.read_names(&root);
+                    }
+                }
+                Arrived::Disks(roots) => {
+                    self.names.listing = false;
+                    for root in roots {
+                        let known = self.names.tables.iter().any(|t| t.root() == root);
+                        if !known {
+                            self.read_names(&root);
+                        }
+                    }
+                }
+                Arrived::ChangedIn(dir, name) => {
+                    self.folders.note(&dir, Some(name), &self.wake);
                 }
                 // A step of a folder being read is shown while nothing
                 // better is: the folder read before stays until the new
@@ -1071,9 +1270,6 @@ impl AppState {
                 Arrived::Folder(dir, listing) => {
                     self.folders.reading.remove(&dir);
                     self.folders.last_read.insert(dir.clone(), Instant::now());
-                    if self.folders.again.remove(&dir) && self.folders.read.contains_key(&dir) {
-                        self.folders.start(&dir, &self.wake);
-                    }
                     // The file an archive is in is replaced by a new one
                     // when the archive changes, so the folder it is in
                     // is what is watched.
@@ -1093,6 +1289,13 @@ impl AppState {
                             Ok(listing) => Folder::Ready(Arc::new(listing)),
                             Err(e) => Folder::Failed(e),
                         };
+                    }
+                    // What changed while it was read is asked now, of
+                    // the folder as it was just read.
+                    if self.folders.changed.contains_key(&dir)
+                        && self.folders.read.contains_key(&dir)
+                    {
+                        self.folders.start(&dir, &self.wake);
                     }
                 }
                 Arrived::Remote(dir) => {
@@ -1423,6 +1626,110 @@ impl AppState {
     /// The search for the other names of the file at `path`, started in
     /// the background when it is not running yet. A menu asks for it in
     /// every frame it is open, in frame `frame`.
+    /// Keeps a table of the names under `root` from now on, read in the
+    /// background, and in a file between runs: the next start has the
+    /// names before the disk was read.
+    pub fn keep_names(&mut self, root: &Path) {
+        self.names.kept = true;
+        self.read_names_of(root);
+    }
+
+    /// As [`AppState::keep_names`], without the file.
+    pub fn read_names_of(&mut self, root: &Path) {
+        self.names.on = true;
+        self.names.home.get_or_insert_with(|| root.to_owned());
+        self.read_names(root);
+        if self.names.all {
+            self.read_names_of_all_disks();
+        }
+    }
+
+    /// Reads the names of every disk of this machine, for a search that
+    /// looks through all of them. Once asked for, they are read again
+    /// with the home folder when files change. What is on another
+    /// machine is left out: reading all of it can take hours.
+    pub fn read_names_of_all_disks(&mut self) {
+        if !self.names.on || self.names.wide {
+            return;
+        }
+        self.names.wide = true;
+        self.names.listing = true;
+        // A disk that does not answer must not stop the window.
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        let named = self.names.disks.clone();
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let disks = named.unwrap_or_else(places::local_disks);
+            let _ = tx.send(Arrived::Disks(disks));
+            wake.call();
+        });
+    }
+
+    /// Reads the names under every root again: files changed.
+    pub fn read_names_again(&mut self) {
+        let roots: HashSet<PathBuf> = (self.names.tables.iter())
+            .map(|table| table.root().to_owned())
+            .chain(self.names.reading.keys().cloned())
+            .collect();
+        for root in roots {
+            self.read_names(&root);
+        }
+    }
+
+    fn read_names(&mut self, root: &Path) {
+        if !self.names.on {
+            return;
+        }
+        // What is being read may be from before the change.
+        if self.names.reading.contains_key(root) {
+            self.names.again.insert(root.to_owned());
+            return;
+        }
+        let building = Arc::new(ffss_core::index::Building::default());
+        (self.names.reading).insert(root.to_owned(), building.clone());
+        let first = !self.names.tables.iter().any(|table| table.root() == root);
+        let file = match self.names.kept {
+            true => ffss_core::index::kept_at(root),
+            false => None,
+        };
+        let wait = (self.names.last.get(root))
+            .map(|at| NAMES_PAUSE.saturating_sub(at.elapsed()))
+            .unwrap_or_default();
+        let (tx, wake, root) = (self.folders.tx.clone(), self.wake.clone(), root.to_owned());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            // The table of the run before is there at once.
+            if first
+                && let Some(file) = &file
+                && let Ok(table) = Index::load(file)
+                && table.root() == root
+            {
+                let _ = tx.send(Arrived::Names {
+                    root: root.clone(),
+                    table: Ok(Arc::new(table)),
+                    fresh: false,
+                });
+                wake.call();
+            }
+            std::thread::sleep(wait);
+            let table = Index::build(&root, &building)
+                .map(Arc::new)
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Arrived::Names {
+                root,
+                table: table.clone(),
+                fresh: true,
+            });
+            wake.call();
+            if let (Ok(table), Some(file)) = (table, file) {
+                if let Some(dir) = file.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = table.save(&file);
+            }
+        });
+    }
+
     pub fn other_names(&mut self, path: &Path, frame: u64) -> Arc<hardlinks::Search> {
         if let Some(names) = &mut self.other_names
             && names.path == path
@@ -1437,10 +1744,17 @@ impl AppState {
             search: search.clone(),
             seen: frame,
         });
+        // The names the table has are there at once: each is asked
+        // whether it still is one, and the disk is looked through only
+        // for those the table does not have.
+        let known = (self.names.of(path))
+            .and_then(|table| table.other_names(path))
+            .map(|(names, _)| names)
+            .unwrap_or_default();
         let (path, found, wake) = (path.to_owned(), search.clone(), self.wake.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
-            hardlinks::find(&path, &found);
+            hardlinks::find_knowing(&path, &found, &known);
             wake.call();
         });
         search
@@ -1487,6 +1801,8 @@ impl AppState {
         let Some(at) = self.tasks.iter().position(|t| t.id == id) else {
             return;
         };
+        // The names are not what they were.
+        self.read_names_again();
         let said = outcome.summary(&self.tasks[at].job);
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();
@@ -1543,6 +1859,7 @@ impl AppState {
     /// Reads the folders on screen, the places and the preview again.
     pub fn reload(&mut self) {
         self.folders.reload(&self.wake);
+        self.read_names_again();
         // Looked for again, and the old list shown until then.
         if let Some((at, ..)) = &mut self.places {
             *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
