@@ -8,6 +8,7 @@
 //! can do can later be done the same from a command line.
 
 pub mod archive;
+mod copy;
 pub mod hardlinks;
 pub mod host;
 pub mod info;

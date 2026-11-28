@@ -1421,6 +1421,7 @@ dependencies = [
  "delharc",
  "flate2",
  "image",
+ "libc",
  "lz4_flex",
  "lzma-rust2 0.26.0",
  "rar-rs",
