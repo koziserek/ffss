@@ -58,7 +58,7 @@ pub(super) fn kind(head: &[u8], path: &Path) -> Option<Kind> {
         let names = head.get(8..size.clamp(12, head.len()))?;
         // The second four bytes are a version, not a name.
         let named = |name: &[u8; 4]| {
-            let mut names = names.chunks_exact(4).enumerate();
+            let mut names = names.as_chunks::<4>().0.iter().enumerate();
             names.any(|(n, has)| n != 1 && has == name)
         };
         let any = |of: &[&[u8; 4]]| of.iter().any(|name| named(name));

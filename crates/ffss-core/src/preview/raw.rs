@@ -109,7 +109,7 @@ fn in_tiff(file: &mut (impl Read + Seek)) -> Option<Found> {
         // that is packed as JPEG.
         let (mut jpeg, mut strip) = ((None, None), (None, None));
         let mut packed = 0;
-        for field in fields.chunks_exact(12) {
+        for field in fields.as_chunks::<12>().0 {
             let (tag, kind) = (number(&field[..2]), number(&field[2..4]));
             let many = number(&field[4..8]);
             // A short number is in the first two of the four bytes.
@@ -135,7 +135,7 @@ fn in_tiff(file: &mut (impl Read + Seek)) -> Option<Found> {
                     if file.seek(SeekFrom::Start(value)).is_ok()
                         && file.read_exact(&mut more).is_ok()
                     {
-                        lists.extend(more.chunks_exact(4).map(number));
+                        lists.extend(more.as_chunks::<4>().0.iter().map(|four| number(four)));
                     }
                 }
                 _ => {}

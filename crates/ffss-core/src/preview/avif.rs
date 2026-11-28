@@ -611,8 +611,10 @@ fn planes(obus: &[u8]) -> Result<Planes, String> {
                 1 => samples.extend(bytes.iter().map(|b| u16::from(*b))),
                 _ => samples.extend(
                     bytes
-                        .chunks_exact(2)
-                        .map(|two| u16::from_ne_bytes([two[0], two[1]])),
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|two| u16::from_ne_bytes(*two)),
                 ),
             }
         }
