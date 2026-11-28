@@ -77,7 +77,8 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`, `wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
-library leaves out).
+library leaves out), `swipe.rs` (two fingers moved sideways on a
+touchpad, as a way back and forward).
 
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
 `commands.rs` (every command), `clipboard.rs` (lists of files on the

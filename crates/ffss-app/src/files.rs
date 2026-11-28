@@ -5,6 +5,12 @@
 //! the list by it. The arrow keys move the cursor, Enter goes into a
 //! folder or opens a file, and Backspace goes up.
 //!
+//! A mouse's back and forward buttons go back and forward in the pane
+//! under the pointer. So does a swipe with two fingers on a touchpad:
+//! the list follows the fingers and the folder before or after it slides
+//! in beside it, as far as the system says where the fingers are (see
+//! `ffss_ui::swipe`).
+//!
 //! Typing letters moves the cursor to the first name that starts with
 //! them; a pause starts over. With the vim keys turned on, letters are
 //! keys instead, and `/` finds a name: see `vim`.
@@ -32,11 +38,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-use egui::{Key, Modifiers, RichText, Ui};
+use egui::{Key, Modifiers, PointerButton, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
 use ffss_core::{Entry, Listing, Sort, SortBy, archive, hardlinks, list, places, size};
 use ffss_ui::shell::Head;
+use ffss_ui::swipe::{self, Went};
 use ffss_ui::{fonts, long_list, widgets};
 
 use crate::commands::Cmd;
@@ -70,19 +77,28 @@ struct Listed {
 
 fn listed(ui: &Ui, tile: TileId, listing: &Arc<Listing>, pane: &FilesPane) -> Arc<Vec<usize>> {
     let id = egui::Id::unique(("files-listed", tile));
-    let of = (pane.sort, pane.hidden, pane.filter.clone());
+    ordered(
+        ui,
+        id,
+        listing,
+        (pane.sort, pane.hidden, pane.filter.clone()),
+    )
+}
+
+/// The entries of `listing` in the order `of` says, kept under `id`.
+fn ordered(
+    ui: &Ui,
+    id: egui::Id,
+    listing: &Arc<Listing>,
+    of: (Sort, bool, String),
+) -> Arc<Vec<usize>> {
     if let Some(kept) = ui.data(|d| d.get_temp::<Listed>(id))
         && Arc::ptr_eq(&kept.listing, listing)
         && kept.of == of
     {
         return kept.order;
     }
-    let order = Arc::new(list::order(
-        &listing.entries,
-        pane.sort,
-        pane.hidden,
-        &pane.filter,
-    ));
+    let order = Arc::new(list::order(&listing.entries, of.0, of.1, &of.2));
     let kept = Listed {
         listing: listing.clone(),
         of,
@@ -109,12 +125,48 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     }
 
     header(head.bar(), tile, pane, state);
-    let ui = &mut head.body();
-    let area = ui.max_rect();
-    let over = (ui.input(|i| i.pointer.latest_pos())).is_some_and(|p| area.contains(p));
+    let mut body = head.body();
+    let area = body.max_rect();
+    let over = (body.input(|i| i.pointer.latest_pos())).is_some_and(|p| area.contains(p));
+    // A mouse's own back and forward buttons, over this pane.
     if over {
+        let (back, forward) = body.input(|i| {
+            let pressed = |b| i.pointer.button_pressed(b);
+            (
+                pressed(PointerButton::Extra1),
+                pressed(PointerButton::Extra2),
+            )
+        });
+        if back {
+            pane.go_back();
+        }
+        if forward {
+            pane.go_forward();
+        }
         state.drop_dir = Some(pane.dir.clone());
     }
+    // Two fingers slide the list aside, and the folder before or after it in.
+    let (can_back, can_forward) = (!pane.back.is_empty(), !pane.forward.is_empty());
+    let id = egui::Id::unique(("files-swipe", tile));
+    let slide = swipe::track(&body, id, area, can_back, can_forward);
+    match slide.went {
+        Some(Went::Back) => drop(pane.go_back()),
+        Some(Went::Forward) => drop(pane.go_forward()),
+        None => {}
+    }
+    let clip = area.intersect(body.clip_rect());
+    if let Some(way) = slide.beside() {
+        let by = match way {
+            Went::Back => slide.offset - area.width(),
+            Went::Forward => slide.offset + area.width(),
+        };
+        let beside = area.translate(egui::vec2(by, 0.0));
+        peek(&body, tile, pane, state, way, beside, clip);
+    }
+    let moved = area.translate(egui::vec2(slide.offset, 0.0));
+    let mut slid = body.new_child(egui::UiBuilder::new().id_salt("slid").max_rect(moved));
+    slid.set_clip_rect(clip);
+    let ui = &mut slid;
 
     let listing = match state.folder(&pane.dir) {
         Folder::Reading => {
@@ -756,6 +808,68 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         pane.go(path);
     } else if go_up {
         pane.go_up();
+    }
+}
+
+/// The folder beside the list while two fingers slide it aside: the one
+/// gone back or forward to, and as many of its names as fit. Painted, not
+/// made of widgets: it is only a picture until the fingers lift.
+fn peek(
+    ui: &Ui,
+    tile: TileId,
+    pane: &FilesPane,
+    state: &mut AppState,
+    way: Went,
+    rect: egui::Rect,
+    clip: egui::Rect,
+) {
+    let (dir, arrow, edge) = match way {
+        Went::Back => (pane.back.last(), "⏴", rect.right()),
+        Went::Forward => (pane.forward.last(), "⏵", rect.left()),
+    };
+    let Some(dir) = dir else { return };
+    let painter = ui.painter().with_clip_rect(clip);
+    let v = ui.visuals();
+    painter.rect_filled(rect, 0.0, v.panel_fill);
+    painter.vline(edge, rect.y_range(), v.widgets.noninteractive.bg_stroke);
+    let row = row_height(ui);
+    let left = rect.left() + 4.0;
+    let name =
+        (places::crumbs(dir).pop().map(|c| c.name)).unwrap_or_else(|| dir.display().to_string());
+    painter.text(
+        egui::pos2(left, rect.top() + row / 2.0),
+        egui::Align2::LEFT_CENTER,
+        format!("{arrow} {name}"),
+        egui::TextStyle::Body.resolve(ui.style()),
+        v.strong_text_color(),
+    );
+    let Folder::Ready(listing) = state.folder(dir) else {
+        return;
+    };
+    let order = ordered(
+        ui,
+        egui::Id::unique(("files-peek", tile)),
+        &listing,
+        (pane.sort, pane.hidden, String::new()),
+    );
+    let font = fonts::list_font(ui.style());
+    let mut y = rect.top() + row * 1.5;
+    for entry in order.iter().map(|i| &listing.entries[*i]) {
+        if y > rect.bottom() {
+            break;
+        }
+        let color = match entry.hidden {
+            true => v.weak_text_color(),
+            false => v.text_color(),
+        };
+        painter.text(
+            egui::pos2(left, y + row / 2.0),
+            egui::Align2::LEFT_CENTER,
+            format!("{} {}", entry_icon(entry), entry.name),
+            font.clone(),
+            color,
+        );
+        y += row;
     }
 }
 

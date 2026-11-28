@@ -97,6 +97,72 @@ fn back_and_forward_follow_where_it_went() {
 }
 
 #[test]
+fn the_mouse_s_back_and_forward_buttons_go_back_and_forward() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    let over = middle_of(&h, "to-anna.txt");
+    h.hover_at(over);
+    h.run_steps(2);
+    let press = |h: &mut Harness<'static, FfssApp>, button| {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: over,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+    };
+    press(&mut h, egui::PointerButton::Extra1);
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(dir.path()));
+    press(&mut h, egui::PointerButton::Extra2);
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(dir.path().join("letters").as_path())
+    );
+}
+
+#[test]
+fn two_fingers_swiped_sideways_go_back() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    h.hover_at(middle_of(&h, "to-anna.txt"));
+    h.run_steps(2);
+    let fingers = |x, phase| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(x, 0.0),
+        phase,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(fingers(20.0, egui::TouchPhase::Start));
+    for _ in 0..10 {
+        h.event(fingers(30.0, egui::TouchPhase::Move));
+        h.run_steps(1);
+    }
+    // Still where it was while the fingers are down.
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(dir.path().join("letters").as_path())
+    );
+    h.event(fingers(0.0, egui::TouchPhase::End));
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(dir.path()));
+}
+
+#[test]
 fn a_file_under_the_cursor_is_previewed() {
     let dir = sample();
     let mut h = harness(dir.path());
