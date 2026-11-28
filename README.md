@@ -299,13 +299,14 @@ needs `gh auth login` done once.
 Two more files are made on their own and added to the same release:
 
 ```sh
-./release-macos.sh --upload          # on a Mac: ffss.app in a disk image, for Apple silicon and Intel
+./release-macos.sh --upload          # on a Mac: ffss.app in a disk image, for Apple silicon
 ./release-flatpak.sh --upload        # with Flatpak installed: a .flatpak file
 ./release-flatpak.sh --install       # builds the Flatpak and installs it for you, to try it
 ./release-flatpak.sh --flathub DIR   # what Flathub takes for this release
 ```
 
-**macOS.** The app is signed ad hoc unless `FFSS_SIGN_IDENTITY` names a
+**macOS.** It is made for Apple silicon only; there is no build for Intel
+Macs. The app is signed ad hoc unless `FFSS_SIGN_IDENTITY` names a
 Developer ID, and notarized when `FFSS_NOTARY_PROFILE` names the
 credentials kept with `xcrun notarytool store-credentials`; both need a
 paid Apple Developer account. An app that is not notarized opens on

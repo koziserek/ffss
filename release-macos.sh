@@ -4,15 +4,14 @@
 # and notarize. Run it after ./release-nix.sh, on the commit that is
 # released, and it adds the disk image to that release on GitHub.
 #
-#   1. Builds ffss-app for Apple silicon and for Intel Macs, and joins the
-#      two into one program that runs on both.
+#   1. Builds ffss-app for Apple silicon. There is no build for Intel Macs.
 #   2. Makes dist/macos/ffss.app around it: the program, its icon, and
 #      Info.plist with the version of the crates.
 #   3. Signs the app. With FFSS_SIGN_IDENTITY it is signed with that
 #      Developer ID, with the hardened runtime that notarizing asks for.
 #      Without it, it is signed ad hoc: it runs on this Mac, but a Mac
 #      that downloads it says it cannot check who made it (see below).
-#   4. Makes dist/macos/ffss-<version>-macos-universal.dmg: the app and a
+#   4. Makes dist/macos/ffss-<version>-macos-arm64.dmg: the app and a
 #      link to Applications, to drag it onto. Signed too, with the identity.
 #   5. With FFSS_NOTARY_PROFILE as well, sends the disk image to Apple to be
 #      notarized, waits for the answer and staples it to the image, so that
@@ -20,7 +19,6 @@
 #
 #   ./release-macos.sh             build, bundle, sign, the disk image
 #   ./release-macos.sh --upload    and add it to the release of this version
-#   ./release-macos.sh --arch arm64  only for Apple silicon (or x86_64)
 #
 #   FFSS_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)"
 #                       what `security find-identity -v -p codesigning`
@@ -43,16 +41,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-upload=0 archs=(arm64 x86_64)
+upload=0
 while (( $# )); do
   case "$1" in
     --upload) upload=1 ;;
-    --arch)
-      case "${2:-}" in
-        arm64 | x86_64) archs=("$2") ;;
-        *) echo "--arch takes arm64 or x86_64" >&2; exit 2 ;;
-      esac
-      shift ;;
     -h | --help) sed -n '2,/^set -euo/{/^set -euo/!s/^# \{0,1\}//p}' "$0"; exit ;;
     *) echo "unknown option $1; see $0 --help" >&2; exit 2 ;;
   esac
@@ -61,7 +53,7 @@ done
 
 [[ "$(uname -s)" == Darwin ]] ||
   { echo "This builds for macOS and has to run on a Mac." >&2; exit 1; }
-for tool in cargo rustup lipo codesign hdiutil; do
+for tool in cargo rustup codesign hdiutil; do
   command -v "$tool" >/dev/null ||
     { echo "$tool is missing. Install rustup (https://rustup.rs) and Xcode's command line tools (xcode-select --install)." >&2; exit 1; }
 done
@@ -75,23 +67,19 @@ if [[ -n "$profile" && -z "$identity" ]]; then
 fi
 say() { printf '\n== %s\n' "$*"; }
 
-# ---- 1. The program, for each kind of Mac, then one of both
+# ---- 1. The program, for Apple silicon
 # The oldest macOS it is built for; Info.plist says the same.
 export MACOSX_DEPLOYMENT_TARGET=11.0
-programs=()
-for arch in "${archs[@]}"; do
-  target=${arch/arm64/aarch64}-apple-darwin
-  say "ffss $version for $target"
-  rustup target add "$target" >/dev/null
-  cargo build --profile dist --locked --target "$target" -p ffss-app
-  programs+=("target/$target/dist/ffss-app")
-done
+target=aarch64-apple-darwin
+say "ffss $version for $target"
+rustup target add "$target" >/dev/null
+cargo build --profile dist --locked --target "$target" -p ffss-app
 
 out=dist/macos
 app=$out/ffss.app
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-lipo -create -output "$app/Contents/MacOS/ffss-app" "${programs[@]}"
+cp "target/$target/dist/ffss-app" "$app/Contents/MacOS/ffss-app"
 
 # ---- 2. The bundle
 say "ffss.app"
@@ -111,8 +99,7 @@ fi
 codesign --verify --strict "$app"
 
 # ---- 4. The disk image
-if (( ${#archs[@]} == 2 )); then kind=universal; else kind=${archs[0]}; fi
-dmg=$out/ffss-$version-macos-$kind.dmg
+dmg=$out/ffss-$version-macos-arm64.dmg
 say "$(basename "$dmg")"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
