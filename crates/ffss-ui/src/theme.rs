@@ -2,7 +2,7 @@
 //!
 //! A theme ([`ThemeSpec`]) is a name and one colour for each [`Slot`]: a
 //! thing on screen that has a colour of its own, such as a pane's
-//! background, a pressed button or a warning. From a theme come egui's [`Visuals`] and the app's own
+//! background, a pressed button or a colour of the terminal. From a theme come egui's [`Visuals`] and the app's own
 //! [`Colors`], and nothing else decides a colour.
 //!
 //! The app comes with the themes of [`builtins`]. The first two are
@@ -120,6 +120,24 @@ slots! {
         Ok "ok" "A check that passed",
         Warn "warn" "Warning",
         Error "error" "Error",
+    }
+    "Terminal" {
+        TermBlack "term_black" "Black",
+        TermRed "term_red" "Red",
+        TermGreen "term_green" "Green",
+        TermYellow "term_yellow" "Yellow",
+        TermBlue "term_blue" "Blue",
+        TermMagenta "term_magenta" "Magenta",
+        TermCyan "term_cyan" "Cyan",
+        TermWhite "term_white" "White",
+        TermBrightBlack "term_bright_black" "Bright black",
+        TermBrightRed "term_bright_red" "Bright red",
+        TermBrightGreen "term_bright_green" "Bright green",
+        TermBrightYellow "term_bright_yellow" "Bright yellow",
+        TermBrightBlue "term_bright_blue" "Bright blue",
+        TermBrightMagenta "term_bright_magenta" "Bright magenta",
+        TermBrightCyan "term_bright_cyan" "Bright cyan",
+        TermBrightWhite "term_bright_white" "Bright white",
     }
 }
 
@@ -318,6 +336,7 @@ impl ThemeSpec {
         Colors {
             accent: c(Slot::Accent),
             ok: c(Slot::Ok),
+            terminal: TERMINAL.map(c),
         }
     }
 }
@@ -330,7 +349,32 @@ pub struct Colors {
     pub accent: Color32,
     /// A check that passed.
     pub ok: Color32,
+    /// The sixteen colours a program in a terminal names: black, red,
+    /// green, yellow, blue, magenta, cyan and white, then the bright
+    /// ones. Text that names none has the colour of text, on the
+    /// background of a text box.
+    pub terminal: [Color32; 16],
 }
+
+/// The slots of [`Colors::terminal`], in its order.
+const TERMINAL: [Slot; 16] = [
+    Slot::TermBlack,
+    Slot::TermRed,
+    Slot::TermGreen,
+    Slot::TermYellow,
+    Slot::TermBlue,
+    Slot::TermMagenta,
+    Slot::TermCyan,
+    Slot::TermWhite,
+    Slot::TermBrightBlack,
+    Slot::TermBrightRed,
+    Slot::TermBrightGreen,
+    Slot::TermBrightYellow,
+    Slot::TermBrightBlue,
+    Slot::TermBrightMagenta,
+    Slot::TermBrightCyan,
+    Slot::TermBrightWhite,
+];
 
 /// Where a window keeps the [`Colors`] of the theme it is drawn with.
 fn colors_id() -> egui::Id {
@@ -623,6 +667,24 @@ fn own_dark() -> ThemeSpec {
             (Ok, rgb(0x6cc06c)),
             (Warn, rgb(0xe0a040)),
             (Error, rgb(0xe05a50)),
+            // In a terminal: black can be told from the ground, as
+            // programs draw with it.
+            (TermBlack, rgb(0x3a3a3a)),
+            (TermRed, rgb(0xe05a50)),
+            (TermGreen, rgb(0x6cc06c)),
+            (TermYellow, rgb(0xe0a040)),
+            (TermBlue, rgb(0x719ce0)),
+            (TermMagenta, rgb(0xb090e8)),
+            (TermCyan, rgb(0x5cc0c0)),
+            (TermWhite, rgb(0xcccccc)),
+            (TermBrightBlack, rgb(0x767676)),
+            (TermBrightRed, rgb(0xf0776c)),
+            (TermBrightGreen, rgb(0x8cd88c)),
+            (TermBrightYellow, rgb(0xf0c060)),
+            (TermBrightBlue, rgb(0x8fb4f0)),
+            (TermBrightMagenta, rgb(0xc8aef5)),
+            (TermBrightCyan, rgb(0x7fd8d8)),
+            (TermBrightWhite, Color32::WHITE),
         ],
     )
 }
@@ -666,6 +728,22 @@ fn own_light() -> ThemeSpec {
         (Ok, rgb(0x2a802a)),
         (Warn, rgb(0x9a5c00)),
         (Error, rgb(0xb82c22)),
+        (TermBlack, rgb(0x2a2a2a)),
+        (TermRed, rgb(0xb82c22)),
+        (TermGreen, rgb(0x2a802a)),
+        (TermYellow, rgb(0x9a5c00)),
+        (TermBlue, rgb(0x2a5aa8)),
+        (TermMagenta, rgb(0x6a40b8)),
+        (TermCyan, rgb(0x177e89)),
+        (TermWhite, rgb(0xa8a8a8)),
+        (TermBrightBlack, rgb(0x666666)),
+        (TermBrightRed, rgb(0xd0453a)),
+        (TermBrightGreen, rgb(0x3a9a3a)),
+        (TermBrightYellow, rgb(0xb87400)),
+        (TermBrightBlue, rgb(0x3f74c8)),
+        (TermBrightMagenta, rgb(0x8458d0)),
+        (TermBrightCyan, rgb(0x2298a4)),
+        (TermBrightWhite, rgb(0xd8d8d8)),
     ] {
         spec.set(slot, color);
     }
@@ -694,7 +772,9 @@ struct Palette {
     red: u32,
     yellow: u32,
     green: u32,
+    cyan: u32,
     blue: u32,
+    purple: u32,
     /// Text where the scheme is known for another choice than
     /// [`Palette::theme`] makes, such as Gruvbox's aqua links. These are
     /// kept readable in the same way.
@@ -764,6 +844,14 @@ impl Palette {
             true => (accent, Color32::WHITE),
             false => (pressed, strong),
         };
+        // The colours of a terminal. Black and white are the two ends
+        // between the ground and the text, the dark one first, and the
+        // bright colours are a step nearer to strong text.
+        let bright = |c: u32| mix(fg(c), strong, 0.25);
+        let (dark_end, light_end, bright_end) = match self.dark {
+            true => (mix(field, text, 0.2), text, strong),
+            false => (text, mix(field, text, 0.3), mix(field, text, 0.12)),
+        };
         let mut spec = theme(
             self.name,
             self.dark,
@@ -802,6 +890,25 @@ impl Palette {
                 (Ok, fg(self.green)),
                 (Warn, fg(self.yellow)),
                 (Error, fg(self.red)),
+                (TermBlack, dark_end),
+                (TermRed, fg(self.red)),
+                (TermGreen, fg(self.green)),
+                (TermYellow, fg(self.yellow)),
+                (TermBlue, fg(self.blue)),
+                (TermMagenta, fg(self.purple)),
+                (TermCyan, fg(self.cyan)),
+                (TermWhite, light_end),
+                (
+                    TermBrightBlack,
+                    shown_on(rgb(self.muted), &[field], 2.6, text),
+                ),
+                (TermBrightRed, bright(self.red)),
+                (TermBrightGreen, bright(self.green)),
+                (TermBrightYellow, bright(self.yellow)),
+                (TermBrightBlue, bright(self.blue)),
+                (TermBrightMagenta, bright(self.purple)),
+                (TermBrightCyan, bright(self.cyan)),
+                (TermBrightWhite, bright_end),
             ],
         );
         for (slot, color) in self.with {
@@ -829,7 +936,9 @@ const PALETTES: &[Palette] = &[
         red: 0xbf616a,
         yellow: 0xebcb8b,
         green: 0xa3be8c,
+        cyan: 0x8fbcbb,
         blue: 0x81a1c1,
+        purple: 0xb48ead,
         with: &[],
     },
     Palette {
@@ -847,7 +956,9 @@ const PALETTES: &[Palette] = &[
         red: 0xff5555,
         yellow: 0xf1fa8c,
         green: 0x50fa7b,
+        cyan: 0x8be9fd,
         blue: 0x8be9fd,
+        purple: 0xbd93f9,
         with: &[],
     },
     Palette {
@@ -865,7 +976,9 @@ const PALETTES: &[Palette] = &[
         red: 0xf38ba8,
         yellow: 0xf9e2af,
         green: 0xa6e3a1,
+        cyan: 0x94e2d5,
         blue: 0x89b4fa,
+        purple: 0xcba6f7,
         with: &[],
     },
     Palette {
@@ -883,7 +996,9 @@ const PALETTES: &[Palette] = &[
         red: 0xd20f39,
         yellow: 0xdf8e1d,
         green: 0x40a02b,
+        cyan: 0x179299,
         blue: 0x1e66f5,
+        purple: 0x8839ef,
         with: &[],
     },
     Palette {
@@ -901,7 +1016,9 @@ const PALETTES: &[Palette] = &[
         red: 0xdc322f,
         yellow: 0xb58900,
         green: 0x859900,
+        cyan: 0x2aa198,
         blue: 0x268bd2,
+        purple: 0x6c71c4,
         with: &[],
     },
     Palette {
@@ -919,7 +1036,9 @@ const PALETTES: &[Palette] = &[
         red: 0xdc322f,
         yellow: 0xb58900,
         green: 0x859900,
+        cyan: 0x2aa198,
         blue: 0x268bd2,
+        purple: 0x6c71c4,
         with: &[],
     },
     Palette {
@@ -937,7 +1056,9 @@ const PALETTES: &[Palette] = &[
         red: 0xff453a,
         yellow: 0xffd60a,
         green: 0x32d74b,
+        cyan: 0x64d2ff,
         blue: 0x0a84ff,
+        purple: 0xbf5af2,
         with: &[],
     },
     Palette {
@@ -955,7 +1076,9 @@ const PALETTES: &[Palette] = &[
         red: 0xff3b30,
         yellow: 0xffcc00,
         green: 0x28cd41,
+        cyan: 0x32ade6,
         blue: 0x007aff,
+        purple: 0xaf52de,
         with: &[],
     },
     Palette {
@@ -973,7 +1096,9 @@ const PALETTES: &[Palette] = &[
         red: 0xfb4934,
         yellow: 0xfabd2f,
         green: 0xb8bb26,
+        cyan: 0x8ec07c,
         blue: 0x83a598,
+        purple: 0xd3869b,
         with: &[(Slot::Link, 0x83a598)],
     },
     Palette {
@@ -991,7 +1116,9 @@ const PALETTES: &[Palette] = &[
         red: 0x9d0006,
         yellow: 0xb57614,
         green: 0x79740e,
+        cyan: 0x427b58,
         blue: 0x076678,
+        purple: 0x8f3f71,
         with: &[],
     },
     Palette {
@@ -1009,7 +1136,9 @@ const PALETTES: &[Palette] = &[
         red: 0xf7768e,
         yellow: 0xe0af68,
         green: 0x9ece6a,
+        cyan: 0x7dcfff,
         blue: 0x7aa2f7,
+        purple: 0xbb9af7,
         with: &[],
     },
     Palette {
@@ -1027,7 +1156,9 @@ const PALETTES: &[Palette] = &[
         red: 0xe06c75,
         yellow: 0xe5c07b,
         green: 0x98c379,
+        cyan: 0x56b6c2,
         blue: 0x61afef,
+        purple: 0xc678dd,
         with: &[],
     },
     Palette {
@@ -1045,7 +1176,9 @@ const PALETTES: &[Palette] = &[
         red: 0xf92672,
         yellow: 0xe6db74,
         green: 0xa6e22e,
+        cyan: 0x66d9ef,
         blue: 0x66d9ef,
+        purple: 0xae81ff,
         with: &[],
     },
     Palette {
@@ -1063,7 +1196,9 @@ const PALETTES: &[Palette] = &[
         red: 0xf85149,
         yellow: 0xd29922,
         green: 0x3fb950,
+        cyan: 0x39c5cf,
         blue: 0x58a6ff,
+        purple: 0xbc8cff,
         with: &[],
     },
     Palette {
@@ -1081,7 +1216,9 @@ const PALETTES: &[Palette] = &[
         red: 0xcf222e,
         yellow: 0x9a6700,
         green: 0x1a7f37,
+        cyan: 0x1b7c83,
         blue: 0x0969da,
+        purple: 0x8250df,
         with: &[],
     },
     Palette {
@@ -1099,7 +1236,9 @@ const PALETTES: &[Palette] = &[
         red: 0xe67e80,
         yellow: 0xdbbc7f,
         green: 0xa7c080,
+        cyan: 0x83c092,
         blue: 0x7fbbb3,
+        purple: 0xd699b6,
         with: &[],
     },
 ];
@@ -1142,8 +1281,8 @@ mod tests {
     }
 
     /// Text can be read in every theme the app comes with: on a pane, in
-    /// a text box, on a button in each of its states and on a selected
-    /// row.
+    /// a text box, on a button in each of its states, on a selected row
+    /// and in a terminal.
     #[test]
     fn built_in_themes_are_readable() {
         use Slot::*;
@@ -1169,6 +1308,30 @@ mod tests {
             check(PressedText, Pressed, 3.0);
             check(SelectionText, Selection, 3.0);
             check(ButtonText, Open, 4.0);
+            // The colours of a terminal are text in a text box. Black
+            // and white are the ends there, and one of them is near the
+            // ground in any theme.
+            for text in [
+                TermRed,
+                TermGreen,
+                TermYellow,
+                TermBlue,
+                TermMagenta,
+                TermCyan,
+            ] {
+                check(text, Field, 3.0);
+            }
+            for text in [
+                TermBrightRed,
+                TermBrightGreen,
+                TermBrightYellow,
+                TermBrightBlue,
+                TermBrightMagenta,
+                TermBrightCyan,
+            ] {
+                check(text, Field, 3.0);
+            }
+            check(TermBrightBlack, Field, 2.5);
             check(Accent, Field, 2.0);
             check(Accent, Panel, 1.8);
             // A dark theme is dark.

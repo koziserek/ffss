@@ -27,7 +27,8 @@ its licence file beside it.
 | --- | --- | --- |
 | `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file, archives as folders | no other crate here |
 | `ffss-ui` | The interface without files: panes, workspaces, windows, commands and shortcuts, the search, themes, fonts, zoom | no other crate here |
-| `ffss-app` | `ffss`: the file manager, made of the two | core, ui |
+| `ffss-term` | A terminal without a window: a shell in a folder, the screen its programs draw, and what a key is sent to them as | no other crate here |
+| `ffss-app` | `ffss`: the file manager, made of the three | core, ui, term |
 
 Two rules are behind the split:
 
@@ -38,6 +39,10 @@ Two rules are behind the split:
   kinds of pane, the commands and the app's name by the app (the traits
   `pane::Kind`, `pane::Pane`, `keymap::Command` and `shell::Host`, and
   `app::set`). A text in it says "the app", never a name.
+- **Only `ffss-term/src/engine.rs` names the terminal library**
+  (`alacritty_terminal`). The app sees the crate's own `Session`,
+  `Screen` and `Said`, so another library can take its place without a
+  change outside the crate.
 
 Each module starts with a `//!` comment that says what it does and why.
 Read it before changing the module, and keep it true.
@@ -73,7 +78,12 @@ read in the background, and the tasks on files), `panes.rs` (the kinds
 of pane), `files.rs` (the Files pane), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
-asked before files change).
+asked before files change), `terminal.rs` (the Terminal pane: the grid,
+its keys and its mouse, and the shells that run).
+
+In `ffss-term/src`: `lib.rs` (what a screen and a cell are), `engine.rs`
+(the session, made of the terminal library), `keys.rs` (the bytes of a
+key, of pasted text and of the mouse).
 
 ## The app
 

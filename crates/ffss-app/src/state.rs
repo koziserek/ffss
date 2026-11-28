@@ -115,6 +115,9 @@ pub enum Action {
     ClearTasks,
     /// Turn the vim keys of the Files pane on, or off again.
     ToggleVim,
+    /// Open a Terminal pane whose shell starts in the folder of the
+    /// Files pane.
+    TerminalHere,
 }
 
 /// The files that are being dragged with the mouse.
@@ -433,7 +436,7 @@ impl Wake {
         Wake(Some(Arc::new(wake)))
     }
 
-    fn call(&self) {
+    pub(crate) fn call(&self) {
         if let Some(wake) = &self.0 {
             wake();
         }
@@ -513,6 +516,8 @@ pub struct AppState {
     /// Whether a search or a dialog has the keys, so that a pane leaves
     /// them alone.
     pub modal: bool,
+    /// The shells of the Terminal panes.
+    pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
     rx: Receiver<Arrived>,
 }
@@ -563,6 +568,7 @@ impl Default for AppState {
             dialog: None,
             arrived: None,
             modal: false,
+            terminals: Default::default(),
             wake: Wake::default(),
             rx,
         }
@@ -955,7 +961,10 @@ impl AppState {
         diagnostics::Held {
             waiting: self.running(),
             reading: self.folders.reading.len(),
-            kept: vec![("folders", self.folders.read.len())],
+            kept: vec![
+                ("folders", self.folders.read.len()),
+                ("shells", self.terminals.len()),
+            ],
         }
     }
 }
