@@ -59,6 +59,23 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
             },
             Err(e) => out.errors.push(e),
         },
+        Job::NewFile { dir, name } => match folder(dir) {
+            Ok(None) => return None,
+            Ok(Some(_)) => out.errors.push(format!(
+                "Could not make the file {name}: a new file can only be made on the disk, not in an archive"
+            )),
+            Err(e) => out.errors.push(e),
+        },
+        Job::RenameMany(names) => {
+            let paths: Vec<_> = names.iter().map(|(path, _)| path.clone()).collect();
+            found(&paths, &mut out)?;
+            out.errors.push(
+                "Many files can only be renamed at once on the disk: in an archive, rename one at a time"
+                    .into(),
+            );
+        }
+        // These are only ever asked for on the disk.
+        Job::Restore(_) | Job::Untrash(_) | Job::Permissions { .. } => return None,
     }
     Some(out)
 }

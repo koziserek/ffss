@@ -15,6 +15,9 @@ system or without threads.
 ```
 
 `./check-nix.sh` runs it inside the flake's shell, with no rustup needed.
+The same gate runs on Linux, macOS and Windows for each pull request
+(`.github/workflows/check.yml`); code behind `cfg(windows)` or
+`cfg(target_os = "macos")` is only tested there.
 `./check.sh` is the gate. The build is `--locked`: commit `Cargo.lock`
 with a dependency change, and run `tools/third-party.py` after it, which
 writes the list that Help > Licences shows (`crates/ffss-app/third-party.json`).
@@ -49,10 +52,13 @@ Read it before changing the module, and keep it true.
 
 In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `places.rs` (home, its folders, the disks, the parts of a path),
-`preview.rs` (the start of a file as text), `open.rs` (the system's
-usual program), `size.rs` (sizes as text), `ops.rs` (copy, move, trash,
-delete, rename and new folder, each a `Job` that says how far it is and
-can be stopped).
+`preview.rs` (the start of a file as text, a picture, or bytes),
+`open.rs` (the system's usual program, or one the user names),
+`info.rs` (what the Properties show), `size.rs` (sizes as text),
+`ops.rs` (copy, move, trash, delete, rename one or many, new folder or
+file, permissions, and putting things back, each a `Job` that says how
+far it is and can be stopped, and whose `Outcome` says which job undoes
+it).
 
 Also there, `archive.rs` and `archive/`: archives as folders. A path
 may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
@@ -73,7 +79,8 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 library leaves out).
 
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
-`commands.rs` (every command), `state.rs` (what panes share, the folders
+`commands.rs` (every command), `clipboard.rs` (lists of files on the
+system's clipboard), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
 of pane), `files.rs` (the Files pane), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
@@ -111,7 +118,13 @@ key, of pasted text and of the mouse).
   it changed something.
 - **Changes to files** are a `Job` in `ffss-core`'s `ops.rs`, started
   with `AppState::start`, so that each is a task that shows its progress
-  and can be stopped. Nothing replaces a file without a question first.
+  and can be stopped. Nothing replaces a file without a question first,
+  and a file is only ever replaced by a rename of a whole copy over it
+  (`part_name` and `put_in_place` in `ops.rs`), never by writing into
+  it. A new job that can be undone sets `Outcome::undo`.
+- **Names are bytes.** A name on Linux need not be UTF-8. Make a path to
+  an entry with `Entry::path_in`, which keeps the name as the disk has
+  it; `Entry::name` is only for showing.
   The tests do not move anything to the trash, since that would land in
   the trash of whoever runs them: try that by hand after a change to it.
 - **A path can lead into an archive.** Ask `ffss_core::archive` whether

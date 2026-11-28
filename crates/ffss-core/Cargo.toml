@@ -13,6 +13,7 @@ chrono = "0.4"
 cpio = "0.4.2"
 delharc = "0.8.0"
 flate2 = "1.1.11"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 lz4_flex = "0.14.2"
 lzma-rust2 = "0.26.0"
 rar-rs = "0.17.0"

@@ -1,5 +1,6 @@
 //! What is done to files: copy, move, to the trash, delete for good,
-//! rename, and a new folder.
+//! rename, a new folder or file, permissions, and the undoing of each
+//! of these that can be undone.
 //!
 //! Each is a [`Job`], and [`run`] carries one out. It is made to run on a
 //! thread of its own: it says how far it is through a [`Progress`], which
@@ -57,6 +58,26 @@ pub enum Job {
         dir: PathBuf,
         name: String,
     },
+    /// An empty file.
+    NewFile {
+        dir: PathBuf,
+        name: String,
+    },
+    /// Each path gets the name beside it. Names may change places: `a`
+    /// may become `b` while `b` becomes `a`.
+    RenameMany(Vec<(PathBuf, String)>),
+    /// Each first path goes back to be the second: what undoes a rename
+    /// or a move. Nothing that is at the second path is replaced.
+    Restore(Vec<(PathBuf, PathBuf)>),
+    /// Out of the trash, back to where each was.
+    Untrash(Vec<PathBuf>),
+    /// Who may read, write and run it, as the bits of Unix (`0o644`). On
+    /// Windows only whether the owner may write counts: a file that may
+    /// not be written to is read-only.
+    Permissions {
+        path: PathBuf,
+        mode: u32,
+    },
     /// Into a new ZIP archive at `to`.
     Pack {
         from: Vec<PathBuf>,
@@ -89,6 +110,14 @@ impl Job {
             Job::Delete(paths) => format!("Delete {}", items(paths)),
             Job::Rename { path, name } => format!("Rename {} to {name}", name_of(path)),
             Job::NewFolder { name, .. } => format!("New folder {name}"),
+            Job::NewFile { name, .. } => format!("New file {name}"),
+            Job::RenameMany(names) => format!("Rename {} items", names.len()),
+            Job::Restore(paths) => match paths.as_slice() {
+                [(_, back)] => format!("Undo: put {} back", name_of(back)),
+                many => format!("Undo: put {} items back", many.len()),
+            },
+            Job::Untrash(paths) => format!("Undo: take {} out of the trash", items(paths)),
+            Job::Permissions { path, .. } => format!("Change who may use {}", name_of(path)),
             Job::Pack { from, to } => format!("Pack {} into {}", items(from), name_of(to)),
         }
     }
@@ -97,8 +126,13 @@ impl Job {
     fn count(&self) -> usize {
         match self {
             Job::Copy { from, .. } | Job::Move { from, .. } | Job::Pack { from, .. } => from.len(),
-            Job::Trash(paths) | Job::Delete(paths) => paths.len(),
-            Job::Rename { .. } | Job::NewFolder { .. } => 1,
+            Job::Trash(paths) | Job::Delete(paths) | Job::Untrash(paths) => paths.len(),
+            Job::RenameMany(names) => names.len(),
+            Job::Restore(paths) => paths.len(),
+            Job::Rename { .. }
+            | Job::NewFolder { .. }
+            | Job::NewFile { .. }
+            | Job::Permissions { .. } => 1,
         }
     }
 }
@@ -161,6 +195,8 @@ pub struct Outcome {
     pub errors: Vec<String>,
     /// Whether it was stopped before the end.
     pub stopped: bool,
+    /// The job that undoes what this one did, when it can be undone.
+    pub undo: Option<Job>,
 }
 
 impl Outcome {
@@ -170,13 +206,26 @@ impl Outcome {
         let mut said = match (job, self.done == asked) {
             (Job::Rename { name, .. }, true) => format!("Renamed to {name}"),
             (Job::NewFolder { name, .. }, true) => format!("Made the folder {name}"),
-            (Job::Rename { .. } | Job::NewFolder { .. }, false) => String::new(),
+            (Job::NewFile { name, .. }, true) => format!("Made the file {name}"),
+            (Job::Permissions { path, .. }, true) => {
+                format!("Changed who may use {}", name_of(path))
+            }
+            (
+                Job::Rename { .. }
+                | Job::NewFolder { .. }
+                | Job::NewFile { .. }
+                | Job::Permissions { .. },
+                false,
+            ) => String::new(),
             (job, all) => {
                 let (verb, to) = match job {
                     Job::Copy { to, .. } => ("Copied", format!(" to {}", name_of(to))),
                     Job::Move { to, .. } => ("Moved", format!(" to {}", name_of(to))),
                     Job::Pack { to, .. } => ("Packed", format!(" into {}", name_of(to))),
                     Job::Trash(_) => ("Moved", " to the trash".to_owned()),
+                    Job::RenameMany(_) => ("Renamed", String::new()),
+                    Job::Restore(_) => ("Put back", String::new()),
+                    Job::Untrash(_) => ("Took", " out of the trash".to_owned()),
                     _ => ("Deleted", String::new()),
                 };
                 let what = match (all, asked) {
@@ -277,18 +326,63 @@ pub fn run(job: &Job, progress: &Progress) -> Outcome {
 /// Carries out a job that is all on the disk, adding to `out`.
 pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
     match job {
-        Job::Copy { from, to, clash } => transfer(from, to, *clash, false, progress, out),
-        Job::Move { from, to, clash } => transfer(from, to, *clash, true, progress, out),
+        Job::Copy { from, to, clash } => {
+            transfer(from, to, *clash, false, progress, out);
+            // What was replaced is gone, so only a copy that replaced
+            // nothing is undone, by moving the copies to the trash.
+            if *clash != Clash::Replace && !out.made.is_empty() {
+                out.undo = Some(Job::Trash(out.made.clone()));
+            }
+        }
+        Job::Move { from, to, clash } => {
+            let moved = transfer(from, to, *clash, true, progress, out);
+            if *clash != Clash::Replace && !moved.is_empty() {
+                let back = moved.into_iter().map(|(from, to)| (to, from)).collect();
+                out.undo = Some(Job::Restore(back));
+            }
+        }
         // Always done among the archives: see `archive::run`.
         Job::Pack { .. } => {}
-        Job::Trash(paths) => each(paths, progress, out, "move to the trash", |path| {
-            trash::delete(path).map_err(|e| e.to_string())
-        }),
+        Job::Trash(paths) => {
+            each(paths, progress, out, "move to the trash", |path| {
+                trash::delete(path).map_err(|e| e.to_string())
+            });
+            if UNTRASH && out.done > 0 {
+                out.undo = Some(Job::Untrash(paths.clone()));
+            }
+        }
+        Job::Untrash(paths) => untrash(paths, out),
+        Job::RenameMany(names) => rename_many(names, progress, out),
+        Job::Restore(paths) => restore(paths, progress, out),
+        Job::NewFile { dir, name } => match new_file(dir, name) {
+            Ok(made) => {
+                out.undo = Some(Job::Trash(vec![made.clone()]));
+                out.made.push(made);
+                out.done = 1;
+            }
+            Err(e) => out.errors.push(e),
+        },
+        Job::Permissions { path, mode } => match set_mode(path, *mode) {
+            Ok(old) => {
+                out.undo = Some(Job::Permissions {
+                    path: path.clone(),
+                    mode: old,
+                });
+                out.done = 1;
+            }
+            Err(e) => out.errors.push(format!(
+                "Could not change who may use {}: {e}",
+                name_of(path)
+            )),
+        },
         Job::Delete(paths) => each(paths, progress, out, "delete", |path| {
             remove(path).map_err(|e| e.to_string())
         }),
         Job::Rename { path, name } => match rename(path, name) {
             Ok(to) => {
+                if to != *path {
+                    out.undo = Some(Job::Restore(vec![(to.clone(), path.clone())]));
+                }
                 out.made.push(to);
                 out.done = 1;
             }
@@ -296,6 +390,7 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
         },
         Job::NewFolder { dir, name } => match new_folder(dir, name) {
             Ok(made) => {
+                out.undo = Some(Job::Trash(vec![made.clone()]));
                 out.made.push(made);
                 out.done = 1;
             }
@@ -373,6 +468,222 @@ fn new_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(made)
 }
 
+fn new_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    check_name(name)?;
+    let made = dir.join(name);
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&made)
+    {
+        Ok(_) => Ok(made),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(format!(
+            "Could not make the file: {name} is already there. Choose another name"
+        )),
+        Err(e) => Err(format!("Could not make the file {name}: {e}")),
+    }
+}
+
+/// The names that `names` would give, in the folders they are in, or
+/// why they cannot be given: a name that is not one, two that are the
+/// same, or one that is taken by a file that is not being renamed.
+pub fn check_names(names: &[(PathBuf, String)]) -> Result<(), String> {
+    let mut given = std::collections::HashSet::new();
+    let leaving: std::collections::HashSet<&Path> =
+        names.iter().map(|(path, _)| path.as_path()).collect();
+    for (path, name) in names {
+        check_name(name).map_err(|e| format!("{e}: {}", name_of(path)))?;
+        let to = path.with_file_name(name);
+        if !given.insert(to.clone()) {
+            return Err(format!("Two would be named {name}"));
+        }
+        if !leaving.contains(to.as_path()) && fs::symlink_metadata(&to).is_ok() {
+            return Err(format!("{name} is already there"));
+        }
+    }
+    Ok(())
+}
+
+/// The new names for renaming `paths` at once: in each name, `find` is
+/// replaced with `with`. When `find` is empty, `with` is the whole name
+/// but its ending. In `with`, `{n}` is the number of the file in
+/// `paths`, from 1, with as many digits as the last number has: `01` to
+/// `12`.
+pub fn new_names(paths: &[PathBuf], find: &str, with: &str) -> Vec<(PathBuf, String)> {
+    let digits = paths.len().to_string().len();
+    (paths.iter().enumerate())
+        .map(|(i, path)| {
+            let old = name_of(path);
+            let with = with.replace("{n}", &format!("{:0digits$}", i + 1));
+            let name = match find {
+                "" => match old.rfind('.') {
+                    Some(at) if at > 0 => format!("{with}{}", &old[at..]),
+                    _ => with,
+                },
+                find => old.replace(find, &with),
+            };
+            (path.clone(), name)
+        })
+        .collect()
+}
+
+/// Renames each of `names`. Each first gets a hidden name of its own, and
+/// then the one it was asked for, so that names can change places.
+fn rename_many(names: &[(PathBuf, String)], progress: &Progress, out: &mut Outcome) {
+    let names: Vec<_> = (names.iter())
+        .filter(|(path, name)| path.file_name() != Some(std::ffi::OsStr::new(name)))
+        .cloned()
+        .collect();
+    if let Err(e) = check_names(&names) {
+        out.errors.push(format!("Could not rename: {e}"));
+        return;
+    }
+    let mut aside = Vec::new();
+    for (path, name) in &names {
+        let part = part_name(path);
+        match fs::rename(path, &part) {
+            Ok(()) => aside.push((path.clone(), part, name.clone())),
+            Err(e) => out
+                .errors
+                .push(format!("Could not rename {}: {e}", name_of(path))),
+        }
+    }
+    let mut back = Vec::new();
+    for (path, part, name) in aside {
+        progress.set_now(&path);
+        let to = path.with_file_name(&name);
+        match fs::rename(&part, &to) {
+            Ok(()) => {
+                back.push((to.clone(), path));
+                out.made.push(to);
+                out.done += 1;
+            }
+            Err(e) => {
+                // It gets its old name back, which is free again.
+                let _ = fs::rename(&part, &path);
+                out.errors
+                    .push(format!("Could not rename {}: {e}", name_of(&path)));
+            }
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+    if !back.is_empty() {
+        out.undo = Some(Job::RenameMany(
+            back.into_iter()
+                .map(|(now, was)| (now, name_of(&was)))
+                .collect(),
+        ));
+    }
+}
+
+/// Puts each first path back at the second, without replacing anything
+/// that is there now.
+fn restore(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome) {
+    for (now, back) in paths {
+        if progress.stopped() {
+            out.stopped = true;
+            return;
+        }
+        progress.set_now(back);
+        let went = match fs::symlink_metadata(back) {
+            Ok(_) => Err(format!("{} is there again", name_of(back))),
+            Err(_) => match fs::rename(now, back) {
+                Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+                    match copy_tree(now, back, progress) {
+                        Ok(true) => remove(now).map_err(|e| e.to_string()),
+                        Ok(false) => {
+                            out.stopped = true;
+                            return;
+                        }
+                        Err(e) => Err(e.to_string()),
+                    }
+                }
+                went => went.map_err(|e| e.to_string()),
+            },
+        };
+        match went {
+            Ok(()) => {
+                out.made.push(back.clone());
+                out.done += 1;
+            }
+            Err(e) => out
+                .errors
+                .push(format!("Could not put {} back: {e}", name_of(back))),
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+}
+
+/// Whether this system's trash can give back what was put in it. The
+/// trash of macOS cannot be asked from outside the Finder.
+const UNTRASH: bool = cfg!(any(windows, all(unix, not(target_os = "macos"))));
+
+/// Takes `paths` out of the trash, each the one put there last.
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+fn untrash(paths: &[PathBuf], out: &mut Outcome) {
+    let items = match trash::os_limited::list() {
+        Ok(items) => items,
+        Err(e) => return out.errors.push(format!("Could not read the trash: {e}")),
+    };
+    let mut found = Vec::new();
+    for path in paths {
+        let last = (items.iter())
+            .filter(|item| item.original_path() == *path)
+            .max_by_key(|item| item.time_deleted);
+        match last {
+            Some(item) if fs::symlink_metadata(path).is_ok() => out.errors.push(format!(
+                "{} is there again, so it was left in the trash",
+                item.name.to_string_lossy()
+            )),
+            Some(item) => found.push(item.clone()),
+            None => out
+                .errors
+                .push(format!("{} is not in the trash any more", name_of(path))),
+        }
+    }
+    let n = found.len();
+    if n == 0 {
+        return;
+    }
+    let made: Vec<_> = found.iter().map(|item| item.original_path()).collect();
+    match trash::os_limited::restore_all(found) {
+        Ok(()) => {
+            out.done += n;
+            out.made.extend(made);
+        }
+        Err(e) => out
+            .errors
+            .push(format!("Could not take them out of the trash: {e}")),
+    }
+}
+
+#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+fn untrash(_paths: &[PathBuf], out: &mut Outcome) {
+    out.errors
+        .push("The trash of this system can only be emptied from the Finder".into());
+}
+
+/// Gives `path` the permissions `mode`, and says what they were.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> io::Result<u32> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let old = fs::symlink_metadata(path)?.permissions().mode() & 0o7777;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7777))?;
+    Ok(old)
+}
+
+#[cfg(not(unix))]
+fn set_mode(path: &Path, mode: u32) -> io::Result<u32> {
+    let mut perms = fs::metadata(path)?.permissions();
+    let old = match perms.readonly() {
+        true => 0o444,
+        false => 0o644,
+    };
+    perms.set_readonly(mode & 0o200 == 0);
+    fs::set_permissions(path, perms)?;
+    Ok(old)
+}
+
 /// The bytes of the files under `path`, as far as they can be read.
 fn bytes_under(path: &Path, progress: &Progress) -> u64 {
     if progress.stopped() {
@@ -396,7 +707,8 @@ fn bytes_under(path: &Path, progress: &Progress) -> u64 {
     }
 }
 
-/// Copies or moves each of `from` into the folder `to`.
+/// Copies or moves each of `from` into the folder `to`. Returns where
+/// each that went came from and where it is now.
 pub(crate) fn transfer(
     from: &[PathBuf],
     to: &Path,
@@ -404,7 +716,8 @@ pub(crate) fn transfer(
     moving: bool,
     progress: &Progress,
     out: &mut Outcome,
-) {
+) -> Vec<(PathBuf, PathBuf)> {
+    let mut went = Vec::new();
     let verb = if moving { "move" } else { "copy" };
     if !moving {
         let total = from.iter().map(|p| bytes_under(p, progress)).sum();
@@ -413,18 +726,19 @@ pub(crate) fn transfer(
     for source in from {
         if progress.stopped() {
             out.stopped = true;
-            return;
+            return went;
         }
         progress.set_now(source);
         match transfer_one(source, to, clash, moving, progress) {
             Ok(Moved::Done(made)) => {
+                went.push((source.clone(), made.clone()));
                 out.made.push(made);
                 out.done += 1;
             }
             Ok(Moved::Skipped) => out.skipped += 1,
             Ok(Moved::Stopped) => {
                 out.stopped = true;
-                return;
+                return went;
             }
             Err(e) => out
                 .errors
@@ -432,6 +746,7 @@ pub(crate) fn transfer(
         }
         progress.items.fetch_add(1, Relaxed);
     }
+    went
 }
 
 enum Moved {
@@ -984,6 +1299,152 @@ mod tests {
                 .unwrap(),
             then
         );
+    }
+
+    #[test]
+    fn many_files_are_renamed_at_once_and_may_swap_names() {
+        let dir = sample();
+        let at = dir.path();
+        let out = done(Job::RenameMany(vec![
+            (at.join("a.txt"), "b.txt".into()),
+            (at.join("b.txt"), "a.txt".into()),
+            (at.join("docs"), "papers".into()),
+        ]));
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(out.done, 3);
+        assert_eq!(text(at.join("a.txt")), "beta");
+        assert_eq!(text(at.join("b.txt")), "alpha");
+        assert_eq!(text(at.join("papers/letter.txt")), "Dear Anna");
+        // And undone.
+        let out = done(out.undo.expect("an undo"));
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("a.txt")), "alpha");
+        assert!(at.join("docs").is_dir() && !at.join("papers").exists());
+    }
+
+    #[test]
+    fn many_new_names_replace_a_text_or_number_the_names() {
+        let paths: Vec<PathBuf> = ["IMG_1.JPG", "IMG_2.JPG", "notes"]
+            .iter()
+            .map(|n| PathBuf::from("/photos").join(n))
+            .collect();
+        let names = |find, with| -> Vec<String> {
+            new_names(&paths, find, with)
+                .into_iter()
+                .map(|(_, n)| n)
+                .collect()
+        };
+        assert_eq!(
+            names("IMG_", "Rome "),
+            ["Rome 1.JPG", "Rome 2.JPG", "notes"]
+        );
+        assert_eq!(
+            names("", "Rome {n}"),
+            ["Rome 1.JPG", "Rome 2.JPG", "Rome 3"]
+        );
+        let many: Vec<PathBuf> = (0..12).map(|i| PathBuf::from(format!("{i}.txt"))).collect();
+        assert_eq!(new_names(&many, "", "{n}")[0].1, "01.txt");
+    }
+
+    #[test]
+    fn many_names_that_clash_change_nothing() {
+        let dir = sample();
+        let at = dir.path();
+        let both = done(Job::RenameMany(vec![
+            (at.join("a.txt"), "c.txt".into()),
+            (at.join("b.txt"), "c.txt".into()),
+        ]));
+        assert_eq!(both.errors, ["Could not rename: Two would be named c.txt"]);
+        let taken = done(Job::RenameMany(vec![(at.join("a.txt"), "b.txt".into())]));
+        assert_eq!(taken.errors, ["Could not rename: b.txt is already there"]);
+        assert_eq!(text(at.join("a.txt")), "alpha");
+    }
+
+    #[test]
+    fn a_rename_and_a_move_are_undone_by_putting_them_back() {
+        let dir = sample();
+        let at = dir.path();
+        let out = done(Job::Rename {
+            path: at.join("a.txt"),
+            name: "first.txt".into(),
+        });
+        let out = done(out.undo.expect("an undo"));
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("a.txt")), "alpha");
+        let out = done(Job::Move {
+            from: vec![at.join("b.txt"), at.join("docs")],
+            to: at.join("to"),
+            clash: Clash::Skip,
+        });
+        assert!(at.join("to/docs/letter.txt").exists());
+        let undo = out.undo.expect("an undo");
+        // What is in the way again is not replaced.
+        fs::write(at.join("b.txt"), "new").unwrap();
+        let out = done(undo);
+        assert_eq!(out.done, 1);
+        assert_eq!(
+            out.errors,
+            ["Could not put b.txt back: b.txt is there again"]
+        );
+        assert_eq!(text(at.join("docs/letter.txt")), "Dear Anna");
+        assert_eq!(text(at.join("b.txt")), "new");
+    }
+
+    #[test]
+    fn a_copy_that_replaced_files_cannot_be_undone() {
+        let dir = sample();
+        let at = dir.path();
+        let copy = |clash| {
+            done(Job::Copy {
+                from: vec![at.join("a.txt")],
+                to: at.join("to"),
+                clash,
+            })
+        };
+        assert_eq!(
+            copy(Clash::Skip).undo,
+            Some(Job::Trash(vec![at.join("to/a.txt")]))
+        );
+        assert_eq!(copy(Clash::Replace).undo, None);
+    }
+
+    #[test]
+    fn a_new_file_is_empty_and_its_name_has_to_be_free() {
+        let dir = sample();
+        let at = dir.path();
+        let new = |name: &str| {
+            done(Job::NewFile {
+                dir: at.to_owned(),
+                name: name.into(),
+            })
+        };
+        let out = new("notes.md");
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("notes.md")), "");
+        assert_eq!(out.undo, Some(Job::Trash(vec![at.join("notes.md")])));
+        assert_eq!(
+            new("a.txt").errors,
+            ["Could not make the file: a.txt is already there. Choose another name"]
+        );
+        assert_eq!(text(at.join("a.txt")), "alpha");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissions_are_changed_and_changed_back() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = sample();
+        let path = dir.path().join("a.txt");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let out = done(Job::Permissions {
+            path: path.clone(),
+            mode: 0o755,
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(mode(&path), 0o755);
+        done(out.undo.expect("an undo"));
+        assert_eq!(mode(&path), 0o644);
     }
 
     #[test]

@@ -84,6 +84,20 @@ pub enum Action {
     AskRename,
     /// Ask for the name of a new folder in the folder of the Files pane.
     AskNewFolder,
+    /// Ask for the name of a new, empty file there.
+    AskNewFile,
+    /// Undo the last change to files that can be undone.
+    Undo,
+    /// Ask which program to open what the cursor is on with.
+    AskOpenWith,
+    /// Open `path` with the program `program` names, and keep the name
+    /// among those offered next time.
+    OpenWith {
+        path: PathBuf,
+        program: String,
+    },
+    /// Show what is known about what the cursor is on, and who may use it.
+    AskProperties,
     /// Change what is selected in the Files pane.
     Select(Select),
     /// Carry out a job on files, in the background.
@@ -215,6 +229,9 @@ pub const RECENT_KEPT: usize = 30;
 /// How many finished tasks the list keeps.
 const TASKS_KEPT: usize = 50;
 
+/// How many programs Open with offers that files were opened with.
+const PROGRAMS_KEPT: usize = 10;
+
 /// A folder as far as it was read.
 #[derive(Debug, Clone)]
 pub enum Folder {
@@ -248,6 +265,8 @@ enum Arrived {
     /// A file was handed to its program: one that was unpacked out of
     /// an archive for it, or why it could not be opened.
     Opened(Result<Option<Unpacked>, String>),
+    /// What is known about a path, for its Properties.
+    Info(PathBuf, Result<ffss_core::info::Info, String>),
     /// The names that are already in `to`, found before a copy or move.
     Checked {
         from: Vec<PathBuf>,
@@ -497,6 +516,18 @@ pub struct AppState {
     pub to_clipboard: Option<String>,
     /// The jobs on files, the newest last.
     pub tasks: Vec<Task>,
+    /// What undoes the last change to files that can be undone.
+    pub undo: Option<Job>,
+    /// The tasks that undo something, which cannot be undone in turn.
+    undoing: HashSet<u64>,
+    /// The programs files were opened with lately, the last one first.
+    pub programs: Vec<String>,
+    /// The clipboard of the system, for lists of files. It is kept for
+    /// as long as ffss runs: on X11 what was copied goes when it goes.
+    /// None where there is none, as in the tests.
+    pub clipboard: Option<crate::clipboard::Clipboard>,
+    /// Whether the window handed over a paste since Ctrl+V was last let go.
+    pub pasted: bool,
     next_task: u64,
     /// The folder dragged files hover over in this frame, for the label
     /// that follows the pointer.
@@ -560,6 +591,11 @@ impl Default for AppState {
             clip: None,
             to_clipboard: None,
             tasks: Vec::new(),
+            undo: None,
+            undoing: HashSet::new(),
+            programs: Vec::new(),
+            clipboard: None,
+            pasted: false,
             next_task: 1,
             drop_hint: None,
             drop_dir: None,
@@ -685,6 +721,19 @@ impl AppState {
                     }
                 }
                 Arrived::Done(id, outcome) => self.finished(id, outcome),
+                Arrived::Info(path, info) => match &mut self.dialog {
+                    Some(Dialog::Properties {
+                        path: of,
+                        info: shown,
+                        mode,
+                    }) if *of == path => {
+                        if let Ok(info) = &info {
+                            *mode = info.mode;
+                        }
+                        *shown = Some(info);
+                    }
+                    _ => {}
+                },
                 Arrived::Opened(Ok(None)) => {}
                 Arrived::Opened(Err(e)) => self.error(e),
                 Arrived::Opened(Ok(Some(unpacked))) => self.watch_unpacked(unpacked),
@@ -849,6 +898,45 @@ impl AppState {
         }
     }
 
+    /// Undoes the last change to files that can be undone.
+    pub fn undo(&mut self) {
+        match self.undo.take() {
+            Some(job) => {
+                self.undoing.insert(self.next_task);
+                self.start(job);
+            }
+            None => self.info("Nothing to undo"),
+        }
+    }
+
+    /// Reads what is known about `path` in the background, for the
+    /// Properties that are open.
+    pub fn properties(&mut self, path: PathBuf) {
+        self.dialog = Some(Dialog::Properties {
+            path: path.clone(),
+            info: None,
+            mode: 0,
+        });
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let info = ffss_core::info::of(&path);
+            let _ = tx.send(Arrived::Info(path, info));
+            wake.call();
+        });
+    }
+
+    /// Opens `path` with `program`, which is then offered first.
+    pub fn open_with(&mut self, path: &Path, program: String) {
+        if let Err(e) = ffss_core::open::with_program(&program, path) {
+            return self.error(e);
+        }
+        let program = program.trim().to_owned();
+        self.programs.retain(|p| *p != program);
+        self.programs.insert(0, program);
+        self.programs.truncate(PROGRAMS_KEPT);
+    }
+
     /// Starts `job` on a thread of its own, and lists it as a task.
     pub fn start(&mut self, job: Job) {
         let id = self.next_task;
@@ -895,11 +983,21 @@ impl AppState {
         let said = outcome.summary(&self.tasks[at].job);
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();
+        // What undoes something is not undone in turn: Undo goes back
+        // one step, not back and forth.
+        if !self.undoing.remove(&id)
+            && let Some(undo) = &outcome.undo
+        {
+            self.undo = Some(undo.clone());
+        }
         // A rename or a new folder that went well is over with its line
         // in the status bar; the rest stays listed until cleared.
         let quick = matches!(
             self.tasks[at].job,
-            Job::Rename { .. } | Job::NewFolder { .. }
+            Job::Rename { .. }
+                | Job::NewFolder { .. }
+                | Job::NewFile { .. }
+                | Job::Permissions { .. }
         );
         if quick && outcome.is_clean() {
             self.tasks.remove(at);

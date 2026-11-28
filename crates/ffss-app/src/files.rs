@@ -607,7 +607,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     item(ui, "Move to the trash", Cmd::Trash);
                     item(ui, "Delete for good…", Cmd::Delete);
                     ui.separator();
+                    item(ui, "Open with…", Cmd::OpenWith);
+                    item(ui, "Properties…", Cmd::Properties);
+                    ui.separator();
                     item(ui, "New folder…", Cmd::NewFolder);
+                    item(ui, "New file…", Cmd::NewFile);
                     item(ui, "Pack into a ZIP archive…", Cmd::Pack);
                     ui.separator();
                     if ui.button("Copy path").clicked() {

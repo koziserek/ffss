@@ -18,7 +18,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | --- | --- |
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. |
 | Parent | The folder above the one the Files pane is in. |
-| Preview | The file under the cursor as text, or the folder or archive under it as a list. |
+| Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
 | Places | The bookmarks, the home folder, its usual folders, and the disks. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
@@ -43,8 +43,11 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Ctrl+A, Esc | Select all, select nothing |
 | Ctrl+C, Ctrl+X | Note the selected files, to copy or to move them |
 | Ctrl+V | Copy or move them into this folder |
-| F2 | Rename |
+| F2 | Rename; with many selected, rename them all at once |
 | Ctrl+Shift+N | New folder |
+| Ctrl+Alt+N | New empty file |
+| Ctrl+Z | Undo the last change to files |
+| Alt+Enter | Properties: size, dates, owner, and who may read, write and run it |
 | Delete | Move to the trash |
 | Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
@@ -129,6 +132,24 @@ be pasted in any other, also in another workspace or window.
 - Delete moves to the trash of the system. Only Shift+Delete deletes for
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.
+- A file that is replaced stays as it was until its copy is whole: the
+  copy is written beside it under a hidden name and then takes its
+  place. A copy that fails or is stopped leaves it alone.
+- Copied and cut files go to the clipboard of the system as files, so
+  another file manager can paste them. Files copied in another program
+  are pasted in ffss as a copy. Where the clipboard holds files and no
+  text, Ctrl+V is seen only when V is let go of before Ctrl; Ctrl+Shift+V
+  always works.
+- Ctrl+Z undoes the last rename, move, new folder or file, change of
+  permissions, or move to the trash (on Linux and Windows; the trash of
+  macOS cannot be asked from outside the Finder). A copy is undone by
+  moving the copies to the trash. What replaced files cannot be undone,
+  and neither can deleting for good.
+- With many files selected, F2 renames them at once: a text in each name
+  is replaced, or the whole name but its ending, and `{n}` numbers them.
+  Names may change places.
+- Open with (File menu, or the menu of a row) opens a file with a
+  program you name; the last ones are offered again.
 
 ## Archives
 
@@ -215,8 +236,8 @@ watch a folder, as on some network disks, F5 reads it again.
 
 ## What is not there yet
 
-Files cannot be dragged out into other programs, and many files cannot
-be renamed at once.
+Files can be dragged out into other programs only on Wayland (see
+Dragging).
 
 ## Build and run
 

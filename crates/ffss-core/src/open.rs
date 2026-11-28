@@ -34,3 +34,39 @@ pub fn with_system(path: &Path) -> Result<(), String> {
         })
         .map_err(|e| format!("Could not open {}: {e}", path.display()))
 }
+
+/// Opens `path` with the program `program` names. On Linux and Windows it
+/// is a command, which may be followed by words it is to be given before
+/// the path: `gimp`, `code --new-window`. On macOS it is the name of an
+/// application, as `open -a` takes it: `TextEdit`.
+pub fn with_program(program: &str, path: &Path) -> Result<(), String> {
+    let mut words = program.split_whitespace();
+    let Some(first) = words.next() else {
+        return Err("Name a program to open it with".into());
+    };
+    let mut command = if cfg!(target_os = "macos") {
+        let mut c = Command::new("open");
+        c.arg("-a").arg(program.trim());
+        c
+    } else {
+        let mut c = Command::new(first);
+        c.args(words);
+        c
+    };
+    command
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|mut child| {
+            std::thread::spawn(move || child.wait());
+        })
+        .map_err(|e| {
+            format!(
+                "Could not open {} with {}: {e}",
+                path.display(),
+                program.trim()
+            )
+        })
+}
