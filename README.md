@@ -24,6 +24,15 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 
+With several Files panes open, the Parent, Preview and Places panes go
+by the one that was used last. The 🔗 button in the header of each locks
+it to one Files pane instead, so that each of two Files panes can have a
+Preview of its own; the button then shows 🔒 and the name of that pane.
+The lock is kept with the layout. When the Files pane is closed, the pane
+follows the one last used again. The command search (F3) has both ways
+too: "Pane: lock to the Files pane it shows now, or follow the one last
+used" and "Pane: choose the Files pane it follows or is locked to…".
+
 ## Keys
 
 | Key | What it does |

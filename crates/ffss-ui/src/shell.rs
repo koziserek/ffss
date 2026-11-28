@@ -67,6 +67,10 @@ pub struct Shell<K> {
     pub windows: Vec<u64>,
     /// What was asked for and not yet done.
     pub asks: Vec<Ask<K>>,
+    /// The panes that got another tile as they went to another window,
+    /// each as the tile before and the tile after. They wait here for the
+    /// app to take: what it keeps by tile goes with the pane.
+    pub moved: Vec<(TileId, TileId)>,
 }
 
 impl<K> Default for Shell<K> {
@@ -76,6 +80,7 @@ impl<K> Default for Shell<K> {
             modules: Modules::default(),
             windows: Vec::new(),
             asks: Vec::new(),
+            moved: Vec::new(),
         }
     }
 }
