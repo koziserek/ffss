@@ -1,0 +1,459 @@
+//! Servers as folders, tried on a folder of this machine that stands in
+//! for one.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
+
+use super::*;
+use crate::ops::{self, Clash, Job, Outcome, Progress};
+
+/// A folder that is served as the server `name`, with a few things in
+/// it, and a folder of the disk beside it.
+struct Fixture {
+    _kept: tempfile::TempDir,
+    name: &'static str,
+    /// The folder on the disk that the server shows.
+    served: PathBuf,
+    /// A folder on the disk, as any other.
+    disk: PathBuf,
+    /// The path that names the server.
+    far: PathBuf,
+}
+
+fn fixture(name: &'static str) -> Fixture {
+    let kept = tempfile::tempdir().unwrap();
+    let served = kept.path().join("served");
+    let disk = kept.path().join("disk");
+    fs::create_dir_all(served.join("docs/deep")).unwrap();
+    fs::create_dir_all(served.join("home")).unwrap();
+    fs::create_dir_all(&disk).unwrap();
+    fs::write(served.join("a.txt"), "alpha").unwrap();
+    fs::write(served.join("docs/b.txt"), "beta").unwrap();
+    fs::write(served.join("docs/deep/c.txt"), "gamma").unwrap();
+    fs::write(disk.join("local.txt"), "from here").unwrap();
+    let server = serve_folder(name, &served, None);
+    Fixture {
+        _kept: kept,
+        name,
+        served,
+        disk,
+        far: server.path("/"),
+    }
+}
+
+fn done(job: Job) -> Outcome {
+    ops::run(&job, &Progress::default())
+}
+
+fn text(path: impl AsRef<Path>) -> String {
+    fs::read_to_string(path).unwrap()
+}
+
+fn copy(from: &[PathBuf], to: &Path, clash: Clash) -> Job {
+    Job::Copy {
+        from: from.to_vec(),
+        to: to.to_owned(),
+        clash,
+    }
+}
+
+#[test]
+fn a_path_names_a_server_and_a_place_on_it() {
+    let (server, inner) = at(Path::new("sftp://anna@nas.local:2222/srv/photos")).unwrap();
+    assert_eq!(server.scheme, Scheme::Sftp);
+    assert_eq!(server.user.as_deref(), Some("anna"));
+    assert_eq!(
+        (server.host.as_str(), server.port),
+        ("nas.local", Some(2222))
+    );
+    assert_eq!(inner, "/srv/photos");
+    assert_eq!(server.name(), "anna@nas.local:2222");
+    // The path is written back as it was read.
+    assert_eq!(
+        server.path(&inner),
+        Path::new("sftp://anna@nas.local:2222/srv/photos")
+    );
+    // The server alone is its root, and a path goes up like any other.
+    let root = Path::new("sftp://nas");
+    assert_eq!(at(root).unwrap().1, "/");
+    assert_eq!(at(&root.join("a").join("b")).unwrap().1, "/a/b");
+    assert_eq!(root.join("a").join("b").parent(), Some(&*root.join("a")));
+    assert_eq!(at(Path::new("sftp://nas/a/../b/./c")).unwrap().1, "/b/c");
+    let v6 = at(Path::new("sftp://[::1]:22/x")).unwrap().0;
+    assert_eq!((v6.host.as_str(), v6.port), ("::1", Some(22)));
+    assert_eq!(v6.name(), "[::1]:22");
+    // Paths of this machine, and what only looks like a server.
+    for not in [
+        "/home/anna",
+        "sftp:",
+        "sftp://",
+        "docs/sftp:/x",
+        "http://x/y",
+    ] {
+        assert_eq!(at(Path::new(not)), None, "{not}");
+    }
+    assert!(!is_inside(Path::new("test://nobody-serves-this/x")));
+}
+
+#[test]
+fn a_typed_text_names_a_server() {
+    let typed = |text: &str| typed(text).map(|p| p.to_string_lossy().into_owned());
+    // The server alone is where the user starts on it.
+    assert_eq!(typed("sftp://nas").as_deref(), Some("sftp://nas/~"));
+    assert_eq!(
+        typed(" ssh://anna@nas/ ").as_deref(),
+        Some("sftp://anna@nas")
+    );
+    assert_eq!(
+        typed("sftp://nas/srv/photos/").as_deref(),
+        Some("sftp://nas/srv/photos")
+    );
+    assert_eq!(typed("/home/anna"), None);
+    assert_eq!(typed("sftp://"), None);
+}
+
+#[test]
+fn a_folder_on_a_server_is_listed_like_one_on_the_disk() {
+    let f = fixture("listed");
+    let listing = crate::list::read(&f.far).unwrap();
+    assert!(listing.complete);
+    let mut names: Vec<_> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["a.txt", "docs", "home"]);
+    let a = listing.entries.iter().find(|e| e.name == "a.txt").unwrap();
+    assert_eq!((a.kind, a.size), (Kind::File, Some(5)));
+    assert!(a.modified.is_some());
+    assert_eq!(a.path_in(&f.far), f.far.join("a.txt"));
+    let docs = listing.entries.iter().find(|e| e.name == "docs").unwrap();
+    assert_eq!((docs.kind, docs.size), (Kind::Folder, None));
+    // A folder in it, by the path that an entry gives.
+    let deeper = crate::list::read(&docs.path_in(&f.far).join("deep")).unwrap();
+    assert_eq!(deeper.entries[0].name, "c.txt");
+    // `~` is where the user starts there.
+    fs::write(f.served.join("home/mine.txt"), "").unwrap();
+    let home = crate::list::read(&f.far.join("~")).unwrap();
+    assert_eq!(home.entries[0].name, "mine.txt");
+    assert_eq!(home.dir, f.far.join("~"));
+    // What is not there says so, and a file is not a folder.
+    let said = crate::list::read(&f.far.join("gone")).unwrap_err();
+    assert!(said.contains("is not there any more"), "{said}");
+    assert!(crate::list::read(&f.far.join("a.txt")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_on_a_server_is_listed_as_what_it_leads_to() {
+    let f = fixture("links");
+    std::os::unix::fs::symlink("docs", f.served.join("to-docs")).unwrap();
+    std::os::unix::fs::symlink("gone", f.served.join("broken")).unwrap();
+    let listing = crate::list::read(&f.far).unwrap();
+    let find = |name: &str| listing.entries.iter().find(|e| e.name == name).unwrap();
+    assert_eq!(
+        (find("to-docs").kind, find("to-docs").link),
+        (Kind::Folder, true)
+    );
+    assert_eq!(
+        (find("broken").kind, find("broken").link),
+        (Kind::Other, true)
+    );
+    // Copied to the disk, a link stays a link to the same place.
+    let out = done(copy(&[f.far.join("to-docs")], &f.disk, Clash::Skip));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(
+        fs::read_link(f.disk.join("to-docs")).unwrap(),
+        Path::new("docs")
+    );
+}
+
+#[test]
+fn files_are_copied_to_a_server_from_one_and_between_two() {
+    let f = fixture("copied");
+    let g = fixture("copied-too");
+    // To the server.
+    let out = done(copy(
+        &[f.disk.join("local.txt")],
+        &f.far.join("docs"),
+        Clash::Skip,
+    ));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(out.made, [f.far.join("docs").join("local.txt")]);
+    assert_eq!(text(f.served.join("docs/local.txt")), "from here");
+    // From it: a folder with all that is in it.
+    let progress = Progress::default();
+    let job = copy(
+        &[f.far.join("docs"), f.far.join("a.txt")],
+        &f.disk,
+        Clash::Skip,
+    );
+    let out = ops::run(&job, &progress);
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(out.done, 2);
+    assert_eq!(text(f.disk.join("docs/deep/c.txt")), "gamma");
+    assert_eq!(text(f.disk.join("a.txt")), "alpha");
+    // Every byte was counted, and said to be there to count.
+    assert_eq!(progress.bytes.load(Relaxed), 4 + 5 + 9 + 5);
+    assert_eq!(progress.part(), 1.0);
+    // From one server to another.
+    let out = done(copy(
+        &[f.far.join("docs")],
+        &g.far.join("home"),
+        Clash::Skip,
+    ));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(g.served.join("home/docs/deep/c.txt")), "gamma");
+    // A copy is as old as the file it was made from.
+    let old = fs::metadata(f.served.join("a.txt"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(jobs::modified(&f.disk.join("a.txt")), Some(old));
+    // No copy that is not whole is left anywhere.
+    for dir in [&f.served, &f.disk, &g.served] {
+        let left = walk(dir);
+        assert!(!left.iter().any(|n| n.contains(".ffss-part")), "{left:?}");
+    }
+}
+
+/// Every name under `dir`.
+fn walk(dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        names.push(entry.file_name().to_string_lossy().into_owned());
+        if entry.path().is_dir() {
+            names.extend(walk(&entry.path()));
+        }
+    }
+    names
+}
+
+#[test]
+fn a_name_that_is_there_is_skipped_kept_beside_or_replaced() {
+    let f = fixture("clashing");
+    fs::write(f.disk.join("a.txt"), "new").unwrap();
+    let from = [f.disk.join("a.txt")];
+    assert_eq!(ops::clashes(&from, &f.far), ["a.txt"]);
+    assert!(ops::clashes(&from, &f.far.join("docs")).is_empty());
+    let out = done(copy(&from, &f.far, Clash::Skip));
+    assert_eq!((out.done, out.skipped), (0, 1));
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    let out = done(copy(&from, &f.far, Clash::KeepBoth));
+    assert_eq!(out.made, [f.far.join("a (2).txt")]);
+    assert_eq!(text(f.served.join("a (2).txt")), "new");
+    let out = done(copy(&from, &f.far, Clash::Replace));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.served.join("a.txt")), "new");
+    // A folder is put into the folder there.
+    fs::create_dir(f.disk.join("docs")).unwrap();
+    fs::write(f.disk.join("docs/b.txt"), "newer").unwrap();
+    let out = done(copy(&[f.disk.join("docs")], &f.far, Clash::Replace));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.served.join("docs/b.txt")), "newer");
+    assert_eq!(text(f.served.join("docs/deep/c.txt")), "gamma");
+    // A file does not take the place of a folder.
+    fs::write(f.disk.join("home"), "a file").unwrap();
+    let out = done(copy(&[f.disk.join("home")], &f.far, Clash::Replace));
+    assert!(out.errors[0].contains("is a folder there"), "{out:?}");
+}
+
+#[test]
+fn a_copy_that_fails_halfway_leaves_the_file_that_was_there() {
+    let f = fixture("failing");
+    let big = vec![b'x'; 600 << 10];
+    fs::write(f.disk.join("a.txt"), &big).unwrap();
+    // The line drops after the first piece.
+    test_server::room(f.name, 300 << 10);
+    let out = done(copy(&[f.disk.join("a.txt")], &f.far, Clash::Replace));
+    assert_eq!(out.done, 0);
+    assert!(out.errors[0].contains("Could not copy a.txt"), "{out:?}");
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    assert_eq!(walk(&f.served).len(), 6, "{:?}", walk(&f.served));
+    // And so does one that is stopped.
+    test_server::room(f.name, u64::MAX);
+    let progress = Progress::default();
+    progress.stop.store(true, Relaxed);
+    let out = ops::run(
+        &copy(&[f.disk.join("a.txt")], &f.far, Clash::Replace),
+        &progress,
+    );
+    assert!(out.stopped);
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    // Once the line holds, the whole file arrives.
+    let out = done(copy(&[f.disk.join("a.txt")], &f.far, Clash::Replace));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(fs::read(f.served.join("a.txt")).unwrap(), big);
+}
+
+#[test]
+fn a_move_is_a_rename_on_one_server_and_a_copy_between_machines() {
+    let f = fixture("moved");
+    let mv = |from: PathBuf, to: PathBuf| Job::Move {
+        from: vec![from],
+        to,
+        clash: Clash::Skip,
+    };
+    let out = done(mv(f.far.join("a.txt"), f.far.join("docs")));
+    assert!(out.is_clean(), "{out:?}");
+    assert!(!f.served.join("a.txt").exists());
+    assert_eq!(text(f.served.join("docs/a.txt")), "alpha");
+    // Undone, it is back.
+    let out = done(out.undo.unwrap());
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    // A folder cannot go into itself.
+    let out = done(mv(f.far.join("docs"), f.far.join("docs").join("deep")));
+    assert!(out.errors[0].contains("cannot go into itself"), "{out:?}");
+    // To the disk: copied there and taken away here.
+    let out = done(mv(f.far.join("docs"), f.disk.clone()));
+    assert!(out.is_clean(), "{out:?}");
+    assert!(!f.served.join("docs").exists());
+    assert_eq!(text(f.disk.join("docs/deep/c.txt")), "gamma");
+    // And back, by the undoing of it.
+    let out = done(out.undo.unwrap());
+    assert!(out.is_clean(), "{out:?}");
+    assert!(!f.disk.join("docs").exists());
+    assert_eq!(text(f.served.join("docs/deep/c.txt")), "gamma");
+    // Where it is already, it stays.
+    let out = done(mv(f.far.join("a.txt"), f.far.clone()));
+    assert_eq!((out.done, out.skipped), (0, 1));
+}
+
+#[test]
+fn things_on_a_server_are_renamed_made_and_deleted() {
+    let f = fixture("changed");
+    let out = done(Job::Rename {
+        path: f.far.join("a.txt"),
+        name: "z.txt".into(),
+    });
+    assert_eq!(out.made, [f.far.join("z.txt")]);
+    assert_eq!(text(f.served.join("z.txt")), "alpha");
+    let out = done(Job::Rename {
+        path: f.far.join("z.txt"),
+        name: "docs".into(),
+    });
+    assert!(out.errors[0].contains("docs is already there"), "{out:?}");
+    let out = done(Job::RenameMany(vec![
+        (f.far.join("z.txt"), "one.txt".into()),
+        (f.far.join("docs"), "papers".into()),
+    ]));
+    assert!(out.is_clean(), "{out:?}");
+    assert!(f.served.join("one.txt").exists() && f.served.join("papers").is_dir());
+    let out = done(out.undo.unwrap());
+    assert!(out.is_clean(), "{out:?}");
+    assert!(f.served.join("z.txt").exists() && f.served.join("docs").is_dir());
+    let out = done(Job::NewFolder {
+        dir: f.far.clone(),
+        name: "new".into(),
+    });
+    assert_eq!(out.made, [f.far.join("new")]);
+    assert!(f.served.join("new").is_dir());
+    let out = done(Job::NewFile {
+        dir: f.far.join("new"),
+        name: "empty.txt".into(),
+    });
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.served.join("new/empty.txt")), "");
+    let again = done(Job::NewFolder {
+        dir: f.far.clone(),
+        name: "new".into(),
+    });
+    assert!(
+        again.errors[0].contains("new is already there"),
+        "{again:?}"
+    );
+    // There is no trash there, and that is said.
+    let out = done(Job::Trash(vec![f.far.join("z.txt")]));
+    assert!(out.errors[0].contains("there is no trash"), "{out:?}");
+    assert!(f.served.join("z.txt").exists());
+    // A folder goes with all that is in it.
+    let out = done(Job::Delete(vec![f.far.join("docs"), f.far.join("z.txt")]));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(out.done, 2);
+    assert!(!f.served.join("docs").exists() && !f.served.join("z.txt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn who_may_use_a_file_on_a_server_is_changed_and_changed_back() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = fixture("modes");
+    let mode = || {
+        fs::metadata(f.served.join("a.txt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    fs::set_permissions(f.served.join("a.txt"), fs::Permissions::from_mode(0o644)).unwrap();
+    let out = done(Job::Permissions {
+        path: f.far.join("a.txt"),
+        mode: 0o600,
+    });
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(mode(), 0o600);
+    assert_eq!(crate::info::of(&f.far.join("a.txt")).unwrap().mode, 0o600);
+    done(out.undo.unwrap());
+    assert_eq!(mode(), 0o644);
+}
+
+#[test]
+fn a_file_on_a_server_is_previewed_described_and_fetched() {
+    let f = fixture("read");
+    let preview = crate::preview::read(&f.far.join("docs").join("b.txt")).unwrap();
+    let text_of = crate::preview::Preview::Text {
+        text: "beta".into(),
+        more: false,
+    };
+    assert_eq!(preview, text_of);
+    let info = crate::info::of(&f.far.join("docs")).unwrap();
+    assert_eq!(
+        (info.kind, info.size, info.inside),
+        ("Folder", None, Some(2))
+    );
+    let info = crate::info::of(&f.far.join("a.txt")).unwrap();
+    assert_eq!((info.kind, info.size), ("File", Some(5)));
+    assert!(crate::info::of(&f.far.join("gone")).is_err());
+    assert_eq!(exists(&f.far.join("a.txt")), Some(true));
+    assert_eq!(exists(&f.far.join("gone")), Some(false));
+    assert_eq!(is_folder(&f.far.join("docs")), Some(true));
+    assert_eq!(is_folder(&f.far.join("a.txt")), Some(false));
+    assert_eq!(exists(&f.disk), None);
+    let temp = fetch(&f.far.join("a.txt")).unwrap();
+    assert_eq!(text(&temp), "alpha");
+    assert_eq!(temp.file_name().unwrap(), "a.txt");
+    let _ = fs::remove_dir_all(temp.parent().unwrap());
+}
+
+#[test]
+fn a_server_asks_for_a_password_once_and_is_reached_again_when_the_line_drops() {
+    let kept = tempfile::tempdir().unwrap();
+    fs::write(kept.path().join("a.txt"), "alpha").unwrap();
+    let server = serve_folder("locked", kept.path(), Some("sesame"));
+    let far = server.path("/");
+    // Nothing is read before the password is given.
+    let said = crate::list::read(&far).unwrap_err();
+    assert!(said.contains("Not signed in to locked"), "{said}");
+    let ask = |wrong| {
+        Need::Ask(Ask::Password {
+            user: "tester".into(),
+            wrong,
+        })
+    };
+    assert_eq!(connect(&server, &Answers::default()), Err(ask(false)));
+    let with = |password: &str| Answers {
+        password: Some(password.into()),
+        ..Default::default()
+    };
+    assert_eq!(connect(&server, &with("wrong")), Err(ask(true)));
+    assert_eq!(connect(&server, &with("sesame")), Ok(()));
+    assert_eq!(crate::list::read(&far).unwrap().entries.len(), 1);
+    // The line drops: what is asked next signs in again by itself, with
+    // the password that was given.
+    test_server::cut("locked");
+    assert_eq!(crate::list::read(&far).unwrap().entries.len(), 1);
+    // Signed out, it asks again.
+    disconnect(&server);
+    assert!(crate::list::read(&far).is_err());
+    // What is secret is not written where a log may show it.
+    assert!(!format!("{:?}", with("sesame")).contains("sesame"));
+}

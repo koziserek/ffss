@@ -14,10 +14,23 @@ use std::path::{Path, PathBuf};
 use egui::text::{CCursor, CCursorRange};
 use egui::{Key, RichText, Ui};
 use ffss_core::ops::{self, Clash, Job};
+use ffss_core::remote::{self, Answers, Ask, Server};
 use ffss_ui::widgets;
 
 use crate::panes::folder_name;
 use crate::state::{Action, AppState, transfer_job};
+
+/// A text that is secret while it is typed: a password. It is not
+/// written out where the rest of a question is, as in a note about a
+/// crash.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("…")
+    }
+}
 
 /// A question that is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +80,16 @@ pub enum Dialog {
         /// Why the path that was entered cannot be gone to.
         wrong: Option<String>,
     },
+    /// What a server has to be told before it is signed in to.
+    SignIn {
+        server: Server,
+        ask: Ask,
+        /// What was said so far, to which the answer to this is added.
+        answers: Answers,
+        /// The password or passphrase as it is typed.
+        text: Secret,
+        fresh: bool,
+    },
     /// Delete these for good?
     Delete(Vec<PathBuf>),
     /// The name of a new ZIP archive in `dir` that `from` is packed
@@ -102,11 +125,40 @@ impl Dialog {
         }
     }
 
+    /// Asks for a server: the box for a path, with the start of one
+    /// that names a server in it.
+    pub fn connect(from: PathBuf) -> Dialog {
+        Dialog::GoTo {
+            from,
+            text: "sftp://".to_owned(),
+            fresh: true,
+            wrong: None,
+        }
+    }
+
+    pub fn sign_in(server: Server, ask: Ask, answers: Answers) -> Dialog {
+        Dialog::SignIn {
+            server,
+            ask,
+            answers,
+            text: Secret::default(),
+            fresh: true,
+        }
+    }
+
     pub fn go_to(from: PathBuf) -> Dialog {
         // It starts as the folder that shows, ready to be typed on to.
         let mut text = from.display().to_string();
-        if !text.ends_with(std::path::MAIN_SEPARATOR) {
-            text.push(std::path::MAIN_SEPARATOR);
+        // A path on a server is written with `/` on every system.
+        let end = match remote::is_inside(&from) {
+            true => '/',
+            false => std::path::MAIN_SEPARATOR,
+        };
+        if remote::is_inside(&from) && cfg!(windows) {
+            text = text.replace('\\', "/");
+        }
+        if !text.ends_with(end) {
+            text.push(end);
         }
         Dialog::GoTo {
             from,
@@ -195,8 +247,10 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::OpenWith { .. } => "Open with",
         Dialog::Properties { .. } => "Properties",
         Dialog::GoTo { .. } => "Go to a folder",
+        Dialog::SignIn { .. } => "Sign in",
         Dialog::Delete(_) => "Delete for good",
         Dialog::Pack { .. } => "Pack into a ZIP archive",
+        Dialog::PutBack { to, .. } if remote::is_inside(to) => "Changed on this computer",
         Dialog::PutBack { .. } => "Changed outside the archive",
         Dialog::Clash { moving: false, .. } => "Copy: names already there",
         Dialog::Clash { moving: true, .. } => "Move: names already there",
@@ -289,6 +343,13 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     }
                 }
                 Dialog::PutBack { temp, to } => put_back(ui, temp, to),
+                Dialog::SignIn {
+                    server,
+                    ask,
+                    answers,
+                    text,
+                    fresh,
+                } => sign_in(ui, server, ask, answers, &mut text.0, fresh),
                 Dialog::Clash {
                     from,
                     to,
@@ -352,6 +413,10 @@ fn name_box(ui: &mut Ui, name: &mut String, fresh: &mut bool, go: &str, changed:
 /// path that does not start at the root starts in `from`.
 pub fn typed_path(from: &Path, text: &str) -> PathBuf {
     let text = text.trim();
+    // A server, named as `sftp://anna@nas.local/srv`.
+    if let Some(far) = remote::typed(text) {
+        return far;
+    }
     let home = ffss_core::places::home();
     let path = match (text.strip_prefix('~'), home) {
         (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
@@ -392,6 +457,7 @@ fn go_to(
         *wrong = None;
     }
     ui.weak("~ is the home folder. A path without a start is taken from the folder that shows.");
+    ui.weak("sftp://name@machine is the home folder of name on another machine, over SSH.");
     if let Some(why) = wrong {
         ui.colored_label(ui.visuals().error_fg_color, why.as_str());
     }
@@ -401,7 +467,9 @@ fn go_to(
     ui.horizontal(|ui| {
         if ui.button("Go").clicked() || entered {
             let path = typed_path(from, text);
-            match ffss_core::archive::exists(&path) {
+            // What is on a server is seen once the folder shows: asking
+            // here would hold up the window.
+            match remote::is_inside(&path) || ffss_core::archive::exists(&path) {
                 true => answer = Answer::Do(Action::GoToPath(path)),
                 false => {
                     *wrong = Some(format!("There is nothing at {}", path.display()));
@@ -684,6 +752,127 @@ fn names(ui: &mut Ui, all: impl ExactSizeIterator<Item = String>) {
 
 /// Whether the changed file `temp` is to take the place of `to` in its
 /// archive.
+/// What a server has to be told to be signed in to: whether to trust
+/// it, a password, or the passphrase of a key.
+fn sign_in(
+    ui: &mut Ui,
+    server: &Server,
+    ask: &Ask,
+    answers: &mut Answers,
+    text: &mut String,
+    fresh: &mut bool,
+) -> Answer {
+    let host = &server.host;
+    let mut answer = Answer::Open;
+    let go = |answers: Answers| Answer::Do(Action::SignIn(server.clone(), answers));
+    // The box for what is secret, shown as dots. True when Enter was
+    // pressed in it.
+    let mut secret = |ui: &mut Ui, text: &mut String, label: &str| {
+        let r = ui.add(
+            egui::TextEdit::singleline(text)
+                .password(true)
+                .desired_width(f32::INFINITY),
+        );
+        let named = label.to_owned();
+        r.widget_info(move || egui::WidgetInfo::labeled(egui::Role::TextInput, true, &named));
+        if std::mem::take(fresh) {
+            r.request_focus();
+        }
+        r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+    };
+    let wrong = |ui: &mut Ui, what: &str| {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            format!("That {what} was not taken."),
+        );
+    };
+    match ask {
+        Ask::Trust { fingerprint, kind } => {
+            ui.label(format!(
+                "ffss has not signed in to {host} before. It shows this key:"
+            ));
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("{kind} {fingerprint}")).monospace());
+            ui.add_space(4.0);
+            ui.weak(
+                "If the owner of the machine gave you its fingerprint, compare the two. \
+                 Trusting it writes the key into ~/.ssh/known_hosts, and a machine that \
+                 shows another key later is refused.",
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Trust and sign in").clicked() {
+                    let mut answers = answers.clone();
+                    answers.trust = Some(fingerprint.clone());
+                    answer = go(answers);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Answer::Cancel;
+                }
+            });
+        }
+        Ask::Password {
+            user,
+            wrong: was_wrong,
+        } => {
+            ui.label(format!("The password of {user} on {host}:"));
+            let entered = secret(ui, text, "Password");
+            if *was_wrong {
+                wrong(ui, "password");
+            }
+            ui.weak("It is kept until ffss is closed, and written nowhere.");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let ok = !text.is_empty();
+                if ui.add_enabled(ok, egui::Button::new("Sign in")).clicked() || (entered && ok) {
+                    let mut answers = answers.clone();
+                    answers.password = Some(std::mem::take(text));
+                    answer = go(answers);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Answer::Cancel;
+                }
+            });
+        }
+        Ask::Passphrase {
+            key,
+            wrong: was_wrong,
+        } => {
+            ui.label(format!(
+                "The passphrase of the key {}, to sign in to {host}:",
+                key.display()
+            ));
+            let entered = secret(ui, text, "Passphrase");
+            if *was_wrong {
+                wrong(ui, "passphrase");
+            }
+            ui.weak("It is kept until ffss is closed, and written nowhere.");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let ok = !text.is_empty();
+                if ui.add_enabled(ok, egui::Button::new("Sign in")).clicked() || (entered && ok) {
+                    let mut answers = answers.clone();
+                    answers.passphrases.retain(|(of, _)| of != key);
+                    answers
+                        .passphrases
+                        .push((key.clone(), std::mem::take(text)));
+                    answer = go(answers);
+                }
+                if ui.button("Use a password instead").clicked() {
+                    let mut answers = answers.clone();
+                    answers.passphrases.retain(|(of, _)| of != key);
+                    answers.no_locked_keys = true;
+                    answer = go(answers);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Answer::Cancel;
+                }
+            });
+        }
+    }
+    answer
+}
+
 fn put_back(ui: &mut Ui, temp: &Path, to: &Path) -> Answer {
     let name = folder_name(to);
     let archive = to.parent().map(folder_name).unwrap_or_default();

@@ -173,7 +173,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             forward: !pane.forward.is_empty(),
         },
         false => Ways {
-            back: pane.dir.parent().is_some(),
+            back: places::parent(&pane.dir).is_some(),
             forward: below.is_some(),
         },
     };
@@ -236,8 +236,13 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         }
         Folder::Failed(e) => {
             ui.colored_label(ui.visuals().error_fg_color, e);
-            if pane.dir.parent().is_some() && ui.button("Go up").clicked() {
+            if places::parent(&pane.dir).is_some() && ui.button("Go up").clicked() {
                 pane.go_up();
+            }
+            // A server is asked again, and with it for what it needs
+            // to be signed in to.
+            if ffss_core::remote::is_inside(&pane.dir) && ui.button("Try again").clicked() {
+                state.request(Action::Reload);
             }
             None
         }
@@ -694,7 +699,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 r.context_menu(|ui| {
                     // An archive opens as the folder it is, and still
                     // has a program of its own.
-                    let archive = is_archive(entry);
+                    let archive = opens_as_folder(entry, &pane.dir) && !entry.is_folder();
                     if (entry.is_folder() || archive) && ui.button("Open").clicked() {
                         enter = Some(i);
                     }
@@ -866,7 +871,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         let entry = entries[i];
         let path = entry.path_in(&pane.dir);
         // Enter goes into an archive as into a folder.
-        match entry.is_folder() || is_archive(entry) {
+        match opens_as_folder(entry, &pane.dir) {
             true => pane.go(path),
             false => state.request(Action::Open(path)),
         }
@@ -894,7 +899,7 @@ impl Lead {
         let (dir, arrow, says) = match (history, way) {
             (true, Went::Back) => (pane.back.last().cloned(), "⏴", "Back to"),
             (true, Went::Forward) => (pane.forward.last().cloned(), "⏵", "Forward to"),
-            (false, Went::Back) => (pane.dir.parent().map(PathBuf::from), "⏶", "Up to"),
+            (false, Went::Back) => (places::parent(&pane.dir), "⏶", "Up to"),
             (false, Went::Forward) => (below.cloned(), "⏷", "Into"),
         };
         Some(Lead {
@@ -1088,6 +1093,13 @@ pub fn is_archive(entry: &Entry) -> bool {
     entry.kind == ffss_core::Kind::File && archive::Format::of_name(&entry.name).is_some()
 }
 
+/// Whether going into `entry` of the folder `dir` shows a folder: it is
+/// one, or an archive. An archive on a server is a file like any other,
+/// to be opened or copied here first.
+pub fn opens_as_folder(entry: &Entry, dir: &std::path::Path) -> bool {
+    entry.is_folder() || (is_archive(entry) && !ffss_core::remote::is_inside(dir))
+}
+
 /// The box a name to find is typed into, after `/` with the vim keys on.
 /// The cursor goes to the first name that contains the text, as it is
 /// typed. Enter leaves it there, and Esc puts it back where it was.
@@ -1252,7 +1264,7 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
         pane.go_forward();
     }
     let up = hint("Up to the folder this one is in", Cmd::GoUp);
-    if button(ui, pane.dir.parent().is_some(), "⏶", "Up", up) {
+    if button(ui, places::parent(&pane.dir).is_some(), "⏶", "Up", up) {
         pane.go_up();
     }
 

@@ -184,7 +184,7 @@ impl FilesPane {
 
     /// Goes up to the folder this one is in. False at a root.
     pub fn go_up(&mut self) -> bool {
-        match self.dir.parent().map(Path::to_owned) {
+        match places::parent(&self.dir) {
             Some(parent) => {
                 self.go(parent);
                 true
@@ -202,7 +202,7 @@ impl FilesPane {
         let folder = |name: &str| {
             (listing.entries.iter())
                 .find(|e| e.name == name)
-                .filter(|e| e.is_folder() || crate::files::is_archive(e))
+                .filter(|e| crate::files::opens_as_folder(e, &self.dir))
                 .map(|e| e.path_in(&self.dir))
         };
         if let Some(under) = self.cursor.as_deref().and_then(folder) {
@@ -604,7 +604,7 @@ fn preview(mut head: Head<'_>, own: TileId, link: &mut Link, state: &mut AppStat
     // shows what is in it. A long one of the other kinds would be read
     // from start to end for a look.
     let archive = (ffss_core::archive::Format::of_name(&entry.name))
-        .filter(|_| entry.kind == EntryKind::File)
+        .filter(|_| entry.kind == EntryKind::File && !ffss_core::remote::is_inside(&path))
         .filter(|f| f.lists_fast() || entry.size.is_some_and(|s| s < 64 << 20));
     let mut about = vec![match (entry.kind, entry.link) {
         _ if archive.is_some() => "Archive".to_owned(),
@@ -634,7 +634,7 @@ fn preview(mut head: Head<'_>, own: TileId, link: &mut Link, state: &mut AppStat
                 ui.weak(counted(&listed));
                 ui.separator();
                 if let Some(inside) = name_list(ui, "preview", listing, hidden, None)
-                    && (inside.is_folder() || crate::files::is_archive(inside))
+                    && crate::files::opens_as_folder(inside, &path)
                 {
                     go = Some(inside.path_in(&path));
                 }

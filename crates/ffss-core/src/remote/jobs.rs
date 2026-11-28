@@ -1,0 +1,901 @@
+//! The jobs on files when a server is part of them: copying and moving
+//! to one, from one and between two, and renaming, deleting and making
+//! folders on one.
+//!
+//! [`run`] looks at the paths of a job and leaves the job to `ops` when
+//! none of them names a server. What it does itself is written against a
+//! [`Spot`], which is a place on the disk or on a server, so that a copy
+//! is the same code whichever way it goes.
+//!
+//! As on the disk, a file is never written into: a copy arrives under a
+//! hidden name beside, and takes the place of a file that is there only
+//! once it is whole. A copy that fails halfway, which a network makes
+//! likely, leaves what was there as it was.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+
+use super::{Backend, Meta, Server, at, backend, join, real, said};
+use crate::list::Kind;
+use crate::ops::{self, Clash, Job, Outcome, Progress};
+
+/// A place for a file or a folder: on the disk, or on a server.
+#[derive(Clone)]
+enum Spot {
+    Disk(PathBuf),
+    Far {
+        backend: Arc<dyn Backend>,
+        server: Server,
+        /// The path that names it, as the user sees it.
+        shown: PathBuf,
+        /// The path on the server.
+        inner: String,
+    },
+}
+
+impl Spot {
+    /// The place `path` names. Signs in to its server where that needs
+    /// no question.
+    fn of(path: &Path) -> Result<Spot, String> {
+        let Some((server, inner)) = at(path) else {
+            return Ok(Spot::Disk(path.to_owned()));
+        };
+        let backend = backend(&server)?;
+        let inner = real(&*backend, &inner);
+        Ok(Spot::Far {
+            backend,
+            server,
+            shown: path.to_owned(),
+            inner,
+        })
+    }
+
+    /// The path that names it.
+    fn path(&self) -> &Path {
+        match self {
+            Spot::Disk(path) => path,
+            Spot::Far { shown, .. } => shown,
+        }
+    }
+
+    fn name(&self) -> String {
+        ops::name_of(self.path())
+    }
+
+    /// The place of `name` in this folder.
+    fn join(&self, name: &str) -> Spot {
+        match self {
+            Spot::Disk(path) => Spot::Disk(path.join(name)),
+            Spot::Far {
+                backend,
+                server,
+                shown,
+                inner,
+            } => Spot::Far {
+                backend: backend.clone(),
+                server: server.clone(),
+                shown: shown.join(name),
+                inner: join(inner, name),
+            },
+        }
+    }
+
+    /// Another name in the folder this is in.
+    fn beside(&self, name: &str) -> Spot {
+        match self {
+            Spot::Disk(path) => Spot::Disk(path.with_file_name(name)),
+            Spot::Far {
+                backend,
+                server,
+                shown,
+                inner,
+            } => {
+                let folder = inner.rsplit_once('/').map_or("", |(folder, _)| folder);
+                Spot::Far {
+                    backend: backend.clone(),
+                    server: server.clone(),
+                    shown: shown.with_file_name(name),
+                    inner: format!("{folder}/{name}"),
+                }
+            }
+        }
+    }
+
+    /// Whether both are on the disk, or on one server: then a rename
+    /// moves between them.
+    fn same_store(&self, other: &Spot) -> bool {
+        match (self, other) {
+            (Spot::Disk(_), Spot::Disk(_)) => true,
+            (Spot::Far { server: a, .. }, Spot::Far { server: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Whether this is `folder`, or somewhere in it.
+    fn is_under(&self, folder: &Spot) -> bool {
+        match (self, folder) {
+            (Spot::Disk(a), Spot::Disk(b)) => a.starts_with(b),
+            (Spot::Far { inner: a, .. }, Spot::Far { inner: b, .. }) => {
+                self.same_store(folder) && Path::new(a).starts_with(b)
+            }
+            _ => false,
+        }
+    }
+
+    /// What is there, as itself: a link is not followed. `None` when
+    /// nothing is.
+    fn meta(&self) -> io::Result<Option<Meta>> {
+        let found = match self {
+            Spot::Disk(path) => fs::symlink_metadata(path).map(|m| disk_meta(&m)),
+            Spot::Far { backend, inner, .. } => backend.meta(inner),
+        };
+        match found {
+            Ok(meta) => Ok(Some(meta)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn exists(&self) -> bool {
+        !matches!(self.meta(), Ok(None))
+    }
+
+    /// The names in this folder.
+    fn names(&self) -> io::Result<Vec<String>> {
+        match self {
+            Spot::Disk(path) => fs::read_dir(path)?
+                .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+                .collect(),
+            Spot::Far { backend, inner, .. } => Ok((backend.list(inner)?.into_iter())
+                .map(|(name, _)| name)
+                .filter(|name| name != "." && name != "..")
+                .collect()),
+        }
+    }
+
+    fn open(&self) -> io::Result<Box<dyn Read + Send>> {
+        match self {
+            Spot::Disk(path) => Ok(Box::new(fs::File::open(path)?)),
+            Spot::Far { backend, inner, .. } => backend.open(inner),
+        }
+    }
+
+    fn make_folder(&self) -> io::Result<()> {
+        match self {
+            Spot::Disk(path) => fs::create_dir(path),
+            Spot::Far { backend, inner, .. } => backend.make_folder(inner),
+        }
+    }
+
+    /// Takes away a file or a link.
+    fn remove_file(&self) -> io::Result<()> {
+        match self {
+            Spot::Disk(path) => fs::remove_file(path),
+            Spot::Far { backend, inner, .. } => backend.remove_file(inner),
+        }
+    }
+
+    /// Takes away a file, a link, or a folder with all that is in it. A
+    /// link to a folder is taken away as the link it is. False when it
+    /// was asked to stop.
+    fn remove(&self, progress: &Progress) -> io::Result<bool> {
+        if progress.stopped() {
+            return Ok(false);
+        }
+        let Spot::Far { backend, inner, .. } = self else {
+            return ops::remove(self.path()).map(|()| true);
+        };
+        let folder = backend.meta(inner)?.kind == Kind::Folder;
+        if !folder {
+            return backend.remove_file(inner).map(|()| true);
+        }
+        for name in self.names()? {
+            let child = self.join(&name);
+            progress.set_now(child.path());
+            if !child.remove(progress)? {
+                return Ok(false);
+            }
+        }
+        backend.remove_folder(inner).map(|()| true)
+    }
+
+    /// Gives it the name and place of `to`, where nothing is. Both are
+    /// on the disk, or on one server.
+    fn rename(&self, to: &Spot) -> io::Result<()> {
+        match (self, to) {
+            (Spot::Disk(from), Spot::Disk(to)) => fs::rename(from, to),
+            (
+                Spot::Far { backend, inner, .. },
+                Spot::Far {
+                    inner: to_inner, ..
+                },
+            ) => backend.rename(inner, to_inner),
+            _ => Err(io::Error::other("it is on another machine")),
+        }
+    }
+
+    fn read_link(&self) -> io::Result<String> {
+        match self {
+            Spot::Disk(path) => fs::read_link(path).map(|t| t.to_string_lossy().into_owned()),
+            Spot::Far { backend, inner, .. } => backend.read_link(inner),
+        }
+    }
+
+    /// Makes a link here that leads to `target`.
+    fn link(&self, target: &str) -> io::Result<()> {
+        match self {
+            Spot::Disk(path) => ops::link(Path::new(target), path),
+            Spot::Far { backend, inner, .. } => backend.link(target, inner),
+        }
+    }
+
+    /// As old as `meta` says, and to be used as it says, as far as that
+    /// can be set here. What cannot be set is left.
+    fn keep(&self, meta: &Meta) {
+        match self {
+            Spot::Disk(path) => {
+                if let Some(modified) = meta.modified {
+                    let opened = match meta.kind {
+                        Kind::Folder => fs::File::open(path),
+                        _ => fs::File::options().write(true).open(path),
+                    };
+                    let _ = opened.and_then(|f| f.set_modified(modified));
+                }
+                #[cfg(unix)]
+                if let Some(mode) = meta.mode {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7777));
+                }
+            }
+            Spot::Far { backend, inner, .. } => {
+                if let Some(mode) = meta.mode {
+                    let _ = backend.set_mode(inner, mode & 0o7777);
+                }
+                if let Some(modified) = meta.modified {
+                    let _ = backend.set_modified(inner, modified);
+                }
+            }
+        }
+    }
+}
+
+fn disk_meta(meta: &fs::Metadata) -> Meta {
+    Meta {
+        kind: match () {
+            _ if meta.is_dir() => Kind::Folder,
+            _ if meta.is_file() => Kind::File,
+            _ => Kind::Other,
+        },
+        link: meta.is_symlink(),
+        size: meta.len(),
+        modified: meta.modified().ok(),
+        accessed: meta.accessed().ok(),
+        mode: disk_mode(meta),
+        owner: None,
+        group: None,
+    }
+}
+
+#[cfg(unix)]
+fn disk_mode(meta: &fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt as _;
+    Some(meta.permissions().mode() & 0o7777)
+}
+
+/// Windows has no such bits to carry to a server.
+#[cfg(not(unix))]
+fn disk_mode(_meta: &fs::Metadata) -> Option<u32> {
+    None
+}
+
+/// Whether any of `paths` names a server.
+fn any_far<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> bool {
+    paths.into_iter().any(|path| at(path).is_some())
+}
+
+/// Carries out `job` if a server is part of it. `None` when it is all
+/// on this machine.
+pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
+    let mut out = Outcome::default();
+    match job {
+        Job::Copy { from, to, clash } => {
+            if !any_far(from.iter().chain([to])) {
+                return None;
+            }
+            transfer(from, to, *clash, false, progress, &mut out);
+        }
+        Job::Move { from, to, clash } => {
+            if !any_far(from.iter().chain([to])) {
+                return None;
+            }
+            let moved = transfer(from, to, *clash, true, progress, &mut out);
+            if *clash != Clash::Replace && !moved.is_empty() {
+                let back = moved.into_iter().map(|(from, to)| (to, from)).collect();
+                out.undo = Some(Job::Restore(back));
+            }
+        }
+        Job::Pack { from, to } => {
+            if !any_far(from.iter().chain([to])) {
+                return None;
+            }
+            out.errors.push(
+                "Files on a server cannot be packed there. Copy them to this computer first".into(),
+            );
+        }
+        Job::Trash(paths) => {
+            if !any_far(paths) {
+                return None;
+            }
+            for path in paths {
+                match at(path) {
+                    Some(_) => out.errors.push(format!(
+                        "{} is on a server, where there is no trash. Delete it instead",
+                        ops::name_of(path)
+                    )),
+                    None => ops::run_into(&Job::Trash(vec![path.clone()]), progress, &mut out),
+                }
+            }
+        }
+        Job::Delete(paths) => {
+            if !any_far(paths) {
+                return None;
+            }
+            delete(paths, progress, &mut out);
+        }
+        Job::Rename { path, name } => {
+            at(path)?;
+            match rename(path, name) {
+                Ok(to) => {
+                    if to != *path {
+                        out.undo = Some(Job::Restore(vec![(to.clone(), path.clone())]));
+                    }
+                    out.made.push(to);
+                    out.done = 1;
+                }
+                Err(e) => out.errors.push(e),
+            }
+        }
+        Job::RenameMany(names) => {
+            if !any_far(names.iter().map(|(path, _)| path)) {
+                return None;
+            }
+            rename_many(names, progress, &mut out);
+        }
+        Job::Restore(paths) => {
+            if !any_far(paths.iter().flat_map(|(from, to)| [from, to])) {
+                return None;
+            }
+            restore(paths, progress, &mut out);
+        }
+        Job::NewFolder { dir, name } => {
+            at(dir)?;
+            match new(dir, name, "folder", |spot| spot.make_folder()) {
+                Ok(made) => {
+                    out.made.push(made);
+                    out.done = 1;
+                }
+                Err(e) => out.errors.push(e),
+            }
+        }
+        Job::NewFile { dir, name } => {
+            at(dir)?;
+            let empty = |spot: &Spot| match spot {
+                Spot::Far { backend, inner, .. } => backend.create(inner)?.done(),
+                Spot::Disk(path) => fs::File::create(path).map(|_| ()),
+            };
+            match new(dir, name, "file", empty) {
+                Ok(made) => {
+                    out.made.push(made);
+                    out.done = 1;
+                }
+                Err(e) => out.errors.push(e),
+            }
+        }
+        Job::Permissions { path, mode } => {
+            at(path)?;
+            match set_mode(path, *mode) {
+                Ok(old) => {
+                    out.undo = old.map(|mode| Job::Permissions {
+                        path: path.clone(),
+                        mode,
+                    });
+                    out.done = 1;
+                }
+                Err(e) => out.errors.push(format!(
+                    "Could not change who may use {}: {e}",
+                    ops::name_of(path)
+                )),
+            }
+        }
+        // The trash is of this machine only.
+        Job::Untrash(_) => return None,
+    }
+    Some(out)
+}
+
+fn delete(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) {
+    for path in paths {
+        if progress.stopped() {
+            out.stopped = true;
+            return;
+        }
+        progress.set_now(path);
+        let failed = |e: String| format!("Could not delete {}: {e}", ops::name_of(path));
+        match Spot::of(path).and_then(|spot| spot.remove(progress).map_err(|e| said(&e))) {
+            Ok(true) => out.done += 1,
+            Ok(false) => {
+                out.stopped = true;
+                return;
+            }
+            Err(e) => out.errors.push(failed(e)),
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+}
+
+fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
+    ops::check_name(name)?;
+    let old = ops::name_of(path);
+    let failed = |e: String| format!("Could not rename {old}: {e}");
+    let from = Spot::of(path).map_err(failed)?;
+    let to = from.beside(name);
+    if to.path() == path {
+        return Ok(path.to_owned());
+    }
+    if to.exists() {
+        return Err(failed(format!(
+            "{name} is already there. Choose another name"
+        )));
+    }
+    from.rename(&to).map_err(|e| failed(said(&e)))?;
+    Ok(to.path().to_owned())
+}
+
+/// Gives each path the name beside it, one after the other. Names that
+/// change places are not taken: that needs a name in between, and what
+/// is in between on a server stays if the connection fails.
+fn rename_many(names: &[(PathBuf, String)], progress: &Progress, out: &mut Outcome) {
+    if let Err(e) = ops::check_names(names) {
+        out.errors.push(e);
+        return;
+    }
+    let taken = |name: &str, of: &Path| {
+        (names.iter()).any(|(path, _)| path.parent() == of.parent() && ops::name_of(path) == name)
+    };
+    if names.iter().any(|(path, name)| taken(name, path)) {
+        out.errors.push(
+            "On a server, names cannot change places in one go. Rename them one after the other"
+                .into(),
+        );
+        return;
+    }
+    let mut back = Vec::new();
+    for (path, name) in names {
+        if progress.stopped() {
+            out.stopped = true;
+            break;
+        }
+        progress.set_now(path);
+        match rename(path, name) {
+            Ok(to) => {
+                if to != *path {
+                    back.push((to.clone(), path.clone()));
+                }
+                out.made.push(to);
+                out.done += 1;
+            }
+            Err(e) => out.errors.push(e),
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+    if !back.is_empty() {
+        back.reverse();
+        out.undo = Some(Job::Restore(back));
+    }
+}
+
+/// Makes each first path the second again, where nothing is.
+fn restore(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome) {
+    for (from, back) in paths {
+        if progress.stopped() {
+            out.stopped = true;
+            return;
+        }
+        progress.set_now(back);
+        let failed = |e: String| format!("Could not put {} back: {e}", ops::name_of(back));
+        let put = || -> Result<bool, String> {
+            let (from, back) = (Spot::of(from)?, Spot::of(back)?);
+            if back.exists() {
+                return Err("something else is there now".into());
+            }
+            let meta = (from.meta().map_err(|e| said(&e))?)
+                .ok_or("it is not where it was put any more")?;
+            if from.same_store(&back) {
+                return from.rename(&back).map(|()| true).map_err(|e| said(&e));
+            }
+            if !copy_tree(&from, &meta, &back, progress).map_err(|e| said(&e))? {
+                return Ok(false);
+            }
+            from.remove(progress).map_err(|e| said(&e))
+        };
+        match put() {
+            Ok(true) => {
+                out.made.push(back.clone());
+                out.done += 1;
+            }
+            Ok(false) => {
+                out.stopped = true;
+                return;
+            }
+            Err(e) => out.errors.push(failed(e)),
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+}
+
+/// Makes something new by the name `name` in the folder `dir`.
+fn new(
+    dir: &Path,
+    name: &str,
+    what: &str,
+    make: impl Fn(&Spot) -> io::Result<()>,
+) -> Result<PathBuf, String> {
+    ops::check_name(name)?;
+    let failed = |e: String| format!("Could not make the {what} {name}: {e}");
+    let spot = Spot::of(dir).map_err(failed)?.join(name);
+    if spot.exists() {
+        return Err(format!(
+            "Could not make the {what}: {name} is already there. Choose another name"
+        ));
+    }
+    make(&spot).map_err(|e| failed(said(&e)))?;
+    Ok(spot.path().to_owned())
+}
+
+/// Sets who may use what is at `path`, and says what it was before,
+/// where the server said.
+fn set_mode(path: &Path, mode: u32) -> Result<Option<u32>, String> {
+    let Spot::Far { backend, inner, .. } = Spot::of(path)? else {
+        return Err("it is not on a server".into());
+    };
+    let old = backend.target(&inner).map_err(|e| said(&e))?.mode;
+    backend.set_mode(&inner, mode).map_err(|e| said(&e))?;
+    Ok(old.map(|mode| mode & 0o7777))
+}
+
+/// The bytes of the files at and under `spot`, as far as they can be
+/// read.
+fn bytes_under(spot: &Spot, progress: &Progress) -> u64 {
+    if progress.stopped() {
+        return 0;
+    }
+    match spot {
+        Spot::Disk(path) => ops::bytes_under(path, progress),
+        Spot::Far { backend, inner, .. } => match backend.meta(inner) {
+            Ok(meta) if meta.kind == Kind::Folder => {
+                let Ok(listed) = backend.list(inner) else {
+                    return 0;
+                };
+                listed
+                    .into_iter()
+                    .filter(|(name, _)| name != "." && name != "..")
+                    .map(|(name, meta)| match meta.kind {
+                        Kind::Folder => bytes_under(&spot.join(&name), progress),
+                        Kind::File => meta.size,
+                        Kind::Other => 0,
+                    })
+                    .sum()
+            }
+            Ok(meta) if meta.kind == Kind::File => meta.size,
+            _ => 0,
+        },
+    }
+}
+
+/// Copies or moves each of `from` into the folder `to`, and says where
+/// each one that was moved went.
+fn transfer(
+    from: &[PathBuf],
+    to: &Path,
+    clash: Clash,
+    moving: bool,
+    progress: &Progress,
+    out: &mut Outcome,
+) -> Vec<(PathBuf, PathBuf)> {
+    let verb = if moving { "move" } else { "copy" };
+    let mut moved = Vec::new();
+    let to = match Spot::of(to) {
+        Ok(to) => to,
+        Err(e) => {
+            out.errors.push(e);
+            return moved;
+        }
+    };
+    for source in from {
+        if progress.stopped() {
+            out.stopped = true;
+            return moved;
+        }
+        progress.set_now(source);
+        // Disk to disk, in a job that also has a server in it, is done
+        // as any other on the disk.
+        if let (Spot::Disk(to), None) = (&to, at(source)) {
+            let one = std::slice::from_ref(source);
+            moved.extend(ops::transfer(one, to, clash, moving, progress, out));
+            continue;
+        }
+        match transfer_one(source, &to, clash, moving, progress) {
+            Ok(Moved::Done(made)) => {
+                if moving {
+                    moved.push((source.clone(), made.clone()));
+                }
+                out.made.push(made);
+                out.done += 1;
+            }
+            Ok(Moved::Skipped) => out.skipped += 1,
+            Ok(Moved::Stopped) => {
+                out.stopped = true;
+                return moved;
+            }
+            Err(e) => out
+                .errors
+                .push(format!("Could not {verb} {}: {e}", ops::name_of(source))),
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+    moved
+}
+
+enum Moved {
+    Done(PathBuf),
+    Skipped,
+    Stopped,
+}
+
+fn transfer_one(
+    source: &Path,
+    to: &Spot,
+    clash: Clash,
+    moving: bool,
+    progress: &Progress,
+) -> Result<Moved, String> {
+    // What is in an archive is unpacked by other code, which knows
+    // nothing of servers.
+    if crate::archive::is_inside(source) || crate::archive::is_inside(to.path()) {
+        return Err(
+            "an archive and a server cannot be copied between. Copy it to this computer first"
+                .into(),
+        );
+    }
+    let name = source
+        .file_name()
+        .ok_or("it has no name to arrive under")?
+        .to_string_lossy()
+        .into_owned();
+    let from = Spot::of(source)?;
+    let meta = (from.meta().map_err(|e| said(&e))?).ok_or("it is not there any more")?;
+    let folder = meta.kind == Kind::Folder;
+    if folder && to.is_under(&from) {
+        return Err("a folder cannot go into itself".into());
+    }
+    let here = source.parent() == Some(to.path());
+    if here && moving {
+        // It is where it is asked to be.
+        return Ok(Moved::Skipped);
+    }
+    let mut dest = to.join(&name);
+    let mut merge = false;
+    if let Some(there) = dest.meta().map_err(|e| said(&e))? {
+        // A copy into its own folder is a second one by another name.
+        match if here { Clash::KeepBoth } else { clash } {
+            Clash::Skip => return Ok(Moved::Skipped),
+            Clash::KeepBoth => {
+                let free = ops::free_name_by(&name, |n| to.join(n).exists());
+                dest = to.join(&free);
+            }
+            Clash::Replace => match (folder, there.kind == Kind::Folder) {
+                (true, true) => merge = true,
+                (false, false) => {}
+                (true, false) => {
+                    return Err(format!(
+                        "{name} is a file there and a folder here, so it was left alone"
+                    ));
+                }
+                (false, true) => {
+                    return Err(format!(
+                        "{name} is a folder there and a file here, so it was left alone"
+                    ));
+                }
+            },
+        }
+    }
+    // On one server a move is a rename, as on one disk. A file that is
+    // in the way is taken out of it first, which the user said to do.
+    if moving && !merge && from.same_store(&dest) {
+        if let (true, Spot::Far { backend, inner, .. }, Spot::Far { inner: over, .. }) =
+            (dest.exists(), &from, &dest)
+        {
+            backend.replace(inner, over).map_err(|e| said(&e))?;
+        } else {
+            from.rename(&dest).map_err(|e| said(&e))?;
+        }
+        return Ok(Moved::Done(dest.path().to_owned()));
+    }
+    progress
+        .bytes_total
+        .fetch_add(bytes_under(&from, progress), Relaxed);
+    if !copy_tree(&from, &meta, &dest, progress).map_err(|e| said(&e))? {
+        return Ok(Moved::Stopped);
+    }
+    if moving {
+        let gone = from.remove(progress);
+        match gone {
+            Ok(true) => {}
+            Ok(false) => return Ok(Moved::Stopped),
+            Err(e) => {
+                return Err(format!(
+                    "it was copied, but not taken away here: {}",
+                    said(&e)
+                ));
+            }
+        }
+    }
+    Ok(Moved::Done(dest.path().to_owned()))
+}
+
+/// Copies a file, a link, or a folder with all that is in it, from one
+/// place to another. A folder that is there already is filled; a file
+/// that is there is replaced. False when it was asked to stop.
+fn copy_tree(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::Result<bool> {
+    if progress.stopped() {
+        return Ok(false);
+    }
+    if meta.link {
+        // A link stays a link to the same place.
+        let target = from.read_link()?;
+        if dest.exists() {
+            dest.remove_file()?;
+        }
+        dest.link(&target)?;
+    } else if meta.kind == Kind::Folder {
+        match dest.make_folder() {
+            Ok(()) => {}
+            Err(e) => match dest.meta() {
+                Ok(Some(there)) if there.kind == Kind::Folder => {}
+                _ => return Err(e),
+            },
+        }
+        for name in from.names()? {
+            let child = from.join(&name);
+            progress.set_now(child.path());
+            let Some(meta) = child.meta()? else {
+                continue;
+            };
+            if !copy_tree(&child, &meta, &dest.join(&name), progress)? {
+                return Ok(false);
+            }
+        }
+        // Last, so that a folder that may not be written to can be
+        // filled, and is as old as the one it was copied from.
+        dest.keep(meta);
+    } else if meta.kind == Kind::File {
+        return copy_file(from, meta, dest, progress);
+    } else {
+        return Err(io::Error::other(
+            "it is not a file, a folder or a link, so it cannot be copied",
+        ));
+    }
+    Ok(true)
+}
+
+/// How much of a file is copied before the job says how far it is and
+/// looks whether it was asked to stop. A server takes less than this in
+/// one go, so a larger piece would not be faster.
+const PIECE: usize = 256 << 10;
+
+/// A hidden name beside `dest` that is free, for a copy that is not
+/// whole yet: `.notes.txt.ffss-part`.
+fn part_of(dest: &Spot) -> Spot {
+    if let Spot::Disk(path) = dest {
+        return Spot::Disk(ops::part_name(path));
+    }
+    let base = format!(".{}.ffss-part", dest.name());
+    let mut part = dest.beside(&base);
+    let mut n = 2;
+    while part.exists() {
+        part = dest.beside(&format!("{base}-{n}"));
+        n += 1;
+    }
+    part
+}
+
+/// Copies one file a piece at a time, so that it can say how far it is
+/// and be stopped. The copy is written under a hidden name beside, and
+/// only when it is whole does it take the place of a file that is
+/// there: a copy that fails or is stopped leaves that file as it was.
+fn copy_file(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::Result<bool> {
+    let mut read = from.open()?;
+    let part = part_of(dest);
+    let give_up = |e: Option<io::Error>| {
+        let _ = part.remove_file();
+        e.map_or(Ok(false), Err)
+    };
+    // Written and closed, or not: what is left of one that failed is
+    // taken away by `give_up`.
+    let written = (|| -> io::Result<bool> {
+        let mut piece = vec![0u8; PIECE];
+        match &part {
+            Spot::Disk(path) => {
+                let mut write = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)?;
+                if !pieces(&mut read, &mut write, &mut piece, progress)? {
+                    return Ok(false);
+                }
+                write.sync_all()?;
+            }
+            Spot::Far { backend, inner, .. } => {
+                let mut write = backend.create(inner)?;
+                if !pieces(&mut read, &mut write, &mut piece, progress)? {
+                    return Ok(false);
+                }
+                write.done()?;
+            }
+        }
+        Ok(true)
+    })();
+    match written {
+        Ok(true) => {}
+        Ok(false) => return give_up(None),
+        Err(e) => return give_up(Some(e)),
+    }
+    // The copy is as old as the file, and may be used as it may.
+    part.keep(meta);
+    let placed = match (&part, dest) {
+        (Spot::Disk(part), Spot::Disk(dest)) => ops::put_in_place(part, dest),
+        (
+            Spot::Far { backend, inner, .. },
+            Spot::Far {
+                inner: dest_inner, ..
+            },
+        ) => backend.replace(inner, dest_inner),
+        _ => Err(io::Error::other("it is on another machine")),
+    };
+    match placed {
+        Ok(()) => Ok(true),
+        Err(e) => give_up(Some(e)),
+    }
+}
+
+/// Reads `read` to its end into `write`, a piece at a time. False when
+/// it was asked to stop.
+fn pieces(
+    read: &mut dyn Read,
+    write: &mut dyn Write,
+    piece: &mut [u8],
+    progress: &Progress,
+) -> io::Result<bool> {
+    loop {
+        if progress.stopped() {
+            return Ok(false);
+        }
+        let n = match read.read(piece) {
+            Ok(0) => return Ok(true),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        write.write_all(&piece[..n])?;
+        progress.bytes.fetch_add(n as u64, Relaxed);
+    }
+}
+
+/// When something was last changed, for a test to look at.
+#[cfg(test)]
+pub(super) fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    Spot::of(path).ok()?.meta().ok()??.modified
+}

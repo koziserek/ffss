@@ -267,6 +267,9 @@ impl Outcome {
 /// in `to` already is not among them: copied there it gets another name,
 /// and moved there it stays.
 pub fn clashes(from: &[PathBuf], to: &Path) -> Vec<String> {
+    if let Some(clashes) = crate::remote::clashes(from, to) {
+        return clashes;
+    }
     from.iter()
         .filter(|path| path.parent() != Some(to))
         .filter_map(|path| path.file_name())
@@ -314,6 +317,10 @@ pub(crate) fn free_name_by(name: &str, taken: impl Fn(&str) -> bool) -> String {
 /// Carries out `job`. Meant for a thread of its own.
 pub fn run(job: &Job, progress: &Progress) -> Outcome {
     progress.items_total.store(job.count() as u64, Relaxed);
+    // A path may name a server: then the job is done there.
+    if let Some(out) = crate::remote::run(job, progress) {
+        return out;
+    }
     // A path may lead into an archive: then the job is done there.
     if let Some(out) = archive::run(job, progress) {
         return out;
@@ -685,7 +692,7 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<u32> {
 }
 
 /// The bytes of the files under `path`, as far as they can be read.
-fn bytes_under(path: &Path, progress: &Progress) -> u64 {
+pub(crate) fn bytes_under(path: &Path, progress: &Progress) -> u64 {
     if progress.stopped() {
         return 0;
     }
@@ -938,17 +945,17 @@ pub(crate) fn part_name(dest: &Path) -> PathBuf {
 /// Puts the whole copy `part` where `dest` is. A rename in one folder
 /// takes the place of a file at once, so there is never a moment when
 /// neither the old file nor the new one is there.
-fn put_in_place(part: &Path, dest: &Path) -> io::Result<()> {
+pub(crate) fn put_in_place(part: &Path, dest: &Path) -> io::Result<()> {
     fs::rename(part, dest)
 }
 
 #[cfg(unix)]
-fn link(target: &Path, at: &Path) -> io::Result<()> {
+pub(crate) fn link(target: &Path, at: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, at)
 }
 
 #[cfg(windows)]
-fn link(target: &Path, at: &Path) -> io::Result<()> {
+pub(crate) fn link(target: &Path, at: &Path) -> io::Result<()> {
     // Windows has two kinds of link, and asks which one.
     let to = at.parent().map(|p| p.join(target)).unwrap_or_default();
     match to.is_dir() {

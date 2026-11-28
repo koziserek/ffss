@@ -18,10 +18,13 @@ lz4_flex = "0.14.2"
 lzma-rust2 = "0.26.0"
 rar-rs = "0.17.0"
 roxmltree = "0.21.2"
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
+russh-sftp = "4"
 ruzstd = "0.9.1"
 serde = { version = "1.0.229", features = ["derive"] }
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["bzip2", "ppmd", "deflate", "lz4", "util"] }
 tar = { version = "0.4.46", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync"] }
 trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "deflate64", "lzma", "xz", "ppmd"] }
 

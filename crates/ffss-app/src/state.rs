@@ -29,6 +29,7 @@ use egui_tiles::TileId;
 use ffss_core::ops::{self, Clash, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
+use ffss_core::remote::{self, Answers, Ask as RemoteAsk, Need, Server};
 use ffss_core::{Listing, hardlinks, list, places, preview};
 use ffss_ui::diagnostics::{self, Diagnostics};
 use ffss_ui::keymap::Keymap;
@@ -135,6 +136,10 @@ pub enum Action {
     OpenRecent,
     /// Ask for the path of a folder to show.
     AskGoTo,
+    /// Ask for a server to show the files of.
+    AskConnect,
+    /// Sign in to a server with what the user said.
+    SignIn(Server, Answers),
     /// Show the folder at this path, or the folder a file is in with the
     /// cursor on the file.
     GoToPath(PathBuf),
@@ -299,6 +304,11 @@ enum Arrived {
     Remote(PathBuf),
     /// It is time to read this folder on another machine again.
     Due(PathBuf),
+    /// A folder of this server was asked for, and the server has to be
+    /// told something before it can be signed in to.
+    SignIn(Server, RemoteAsk),
+    /// How signing in to a server went, with what the user had said.
+    SignedIn(Server, Answers, Result<(), Need>),
     /// A task ended.
     Done(u64, Outcome),
     /// A file was handed to its program: one that was unpacked out of
@@ -512,6 +522,22 @@ impl Folders {
         diagnostics::count_background();
         std::thread::spawn(move || {
             std::thread::sleep(wait);
+            // A folder on a server that is not signed in to is not
+            // read: what signing in needs is asked for first.
+            if let Some((server, _)) = remote::at(&dir)
+                && let Err(need) = remote::connect(&server, &Answers::default())
+            {
+                let why = match need {
+                    Need::Ask(ask) => {
+                        let why = remote::not_signed_in(&server);
+                        let _ = tx.send(Arrived::SignIn(server, ask));
+                        why
+                    }
+                    Need::Failed(why) => why,
+                };
+                let _ = tx.send(Arrived::Folder(dir, Err(why)));
+                return wake.call();
+            }
             // The names show as soon as they are there, and the details
             // as they come in.
             let listing = list::read_in_steps(&dir, |step| {
@@ -520,8 +546,10 @@ impl Folders {
             });
             diagnostics::count_read();
             // The window may be gone by now: then nobody waits for it.
+            // Nothing tells what changes in a folder on a server either.
+            let far = listing.is_ok() && remote::is_inside(&dir);
             let _ = tx.send(Arrived::Folder(dir.clone(), listing));
-            if places::is_remote(&dir) {
+            if far || places::is_remote(&dir) {
                 let _ = tx.send(Arrived::Remote(dir));
             }
             wake.call();
@@ -810,6 +838,8 @@ pub struct AppState {
     /// Whether the places are being looked for, in the background: asking
     /// whether a drive or a network disk is there can take seconds.
     places_looking: bool,
+    /// The servers that are being signed in to with what the user said.
+    signing_in: HashSet<Server>,
     /// What commands on files act on: the entries selected in that pane,
     /// or the one its cursor is on when none is.
     pub targets: Vec<PathBuf>,
@@ -912,6 +942,7 @@ impl Default for AppState {
             previewed: HashSet::new(),
             places: None,
             places_looking: false,
+            signing_in: HashSet::new(),
             targets: Vec::new(),
             bookmarks: Vec::new(),
             recent: Vec::new(),
@@ -1069,6 +1100,28 @@ impl AppState {
                     self.folders.look_later(&dir, pause, &self.wake);
                 }
                 Arrived::Due(dir) => self.folders.due(&dir, &self.wake),
+                // Asked once: while a question is open, or the answer
+                // to one is on its way, the folder says it waits.
+                Arrived::SignIn(server, ask) => {
+                    if self.dialog.is_none() && !self.signing_in.contains(&server) {
+                        self.dialog = Some(Dialog::sign_in(server, ask, Answers::default()));
+                    }
+                }
+                Arrived::SignedIn(server, answers, went) => {
+                    self.signing_in.remove(&server);
+                    match went {
+                        Ok(()) => {
+                            self.info(format!("Signed in to {}", server.host));
+                            self.folders.reload(&self.wake);
+                        }
+                        // The next thing it needs, or the same again.
+                        Err(Need::Ask(ask)) if self.dialog.is_none() => {
+                            self.dialog = Some(Dialog::sign_in(server, ask, answers));
+                        }
+                        Err(Need::Ask(_)) => {}
+                        Err(Need::Failed(why)) => self.error(why),
+                    }
+                }
                 Arrived::Done(id, outcome) => self.finished(id, outcome),
                 // Unless it was given up since.
                 Arrived::Watched(dir) => {
@@ -1185,9 +1238,16 @@ impl AppState {
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
-            let opened = match ffss_core::archive::is_inside(&path) {
-                false => ffss_core::open::with_system(&path).map(|()| None),
-                true => ffss_core::archive::fetch(&path).and_then(|temp| {
+            // A file on a server or in an archive is fetched first.
+            let fetched = match remote::is_inside(&path) {
+                true => Some(remote::fetch(&path)),
+                false => {
+                    (ffss_core::archive::is_inside(&path)).then(|| ffss_core::archive::fetch(&path))
+                }
+            };
+            let opened = match fetched {
+                None => ffss_core::open::with_system(&path).map(|()| None),
+                Some(fetched) => fetched.and_then(|temp| {
                     ffss_core::open::with_system(&temp)?;
                     let seen = std::fs::metadata(&temp).and_then(|m| m.modified()).ok();
                     Ok(Some(Unpacked {
@@ -1294,6 +1354,20 @@ impl AppState {
         }
     }
 
+    /// Signs in to `server` with what the user said, in the background.
+    /// The folders of it that show are read once it is signed in to.
+    pub fn sign_in(&mut self, server: Server, answers: Answers) {
+        self.signing_in.insert(server.clone());
+        self.info(format!("Signing in to {}…", server.host));
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let went = remote::connect(&server, &answers);
+            let _ = tx.send(Arrived::SignedIn(server, answers, went));
+            wake.call();
+        });
+    }
+
     /// Reads what is known about `path` in the background, for the
     /// Properties that are open.
     pub fn properties(&mut self, path: PathBuf) {
@@ -1313,6 +1387,10 @@ impl AppState {
 
     /// Opens `path` with `program`, which is then offered first.
     pub fn open_with(&mut self, path: &Path, program: String) {
+        // A program of this machine cannot reach a file on a server.
+        if remote::is_inside(path) {
+            return self.error("Copy it to this computer first to open it with another program.");
+        }
         if let Err(e) = ffss_core::open::with_program(&program, path) {
             return self.error(e);
         }

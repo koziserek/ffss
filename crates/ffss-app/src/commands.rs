@@ -68,6 +68,8 @@ pub enum Cmd {
     Recent,
     /// Type the path of a folder to show.
     GoTo,
+    /// Name a server to show the files of.
+    Connect,
     ShowTasks,
     /// Open a Terminal pane in the folder of the Files pane.
     TerminalHere,
@@ -115,6 +117,7 @@ impl Command for Cmd {
             Cmd::NextFilesPane,
             Cmd::PreviousFilesPane,
             Cmd::GoTo,
+            Cmd::Connect,
             Cmd::Recent,
             Cmd::Bookmark,
             Cmd::Reload,
@@ -196,6 +199,7 @@ impl Command for Cmd {
             Cmd::Bookmark => "bookmark".into(),
             Cmd::Recent => "go.recent".into(),
             Cmd::GoTo => "go.to".into(),
+            Cmd::Connect => "go.connect".into(),
             Cmd::NewWorkspace => "new_workspace".into(),
             Cmd::NewEmptyWorkspace => "new_empty_workspace".into(),
             Cmd::CloseWorkspace => "close_workspace".into(),
@@ -253,6 +257,7 @@ impl Command for Cmd {
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
+            Cmd::Connect => "Connect to a server (SFTP)…".into(),
             Cmd::NewWorkspace => "New workspace".into(),
             Cmd::NewEmptyWorkspace => "New empty workspace".into(),
             Cmd::CloseWorkspace => "Close workspace".into(),
@@ -371,6 +376,7 @@ impl Cmd {
             Cmd::Bookmark => Action::ToggleBookmark,
             Cmd::Recent => Action::OpenRecent,
             Cmd::GoTo => Action::AskGoTo,
+            Cmd::Connect => Action::AskConnect,
             Cmd::NewWorkspace => Action::Shell(Ask::NewWorkspace),
             Cmd::NewEmptyWorkspace => Action::Shell(Ask::NewEmptyWorkspace),
             Cmd::CloseWorkspace => Action::Shell(Ask::CloseWorkspace(None)),

@@ -45,6 +45,13 @@ pub struct Picture {
 
 /// Reads the first [`HEAD`] bytes of the file at `path`.
 pub fn read(path: &Path) -> Result<Preview, String> {
+    // A file on a server: its start is all that is fetched.
+    if let Some(head) = crate::remote::head(path, HEAD + 1) {
+        let mut head = head?;
+        let more = head.len() > HEAD;
+        head.truncate(HEAD);
+        return Ok(of_bytes(&head, more));
+    }
     let failed = |e: std::io::Error| format!("Could not read {}: {e}", path.display());
     let file = match std::fs::File::open(path) {
         Ok(file) => file,

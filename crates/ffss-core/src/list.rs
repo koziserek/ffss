@@ -98,6 +98,10 @@ const STEP: std::time::Duration = std::time::Duration::from_millis(250);
 /// network disk or in a folder of many thousands, and the names are
 /// worth showing in the meantime. What it returns is complete.
 pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listing, String> {
+    // A folder on a server arrives whole, with all its details.
+    if let Some(listing) = crate::remote::list(dir) {
+        return listing;
+    }
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(e) => {
@@ -183,7 +187,7 @@ fn fill(entry: &mut Entry, path: &Path) {
 }
 
 /// Why a folder could not be read, in words that name it.
-fn could_not_read(dir: &Path, e: &std::io::Error) -> String {
+pub(crate) fn could_not_read(dir: &Path, e: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
     let dir = dir.display();
     match e.kind() {
