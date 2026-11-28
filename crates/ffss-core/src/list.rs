@@ -26,6 +26,9 @@ pub struct Entry {
     /// it would mean reading everything below it.
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
+    /// How many names a file has: more than 1 when there are hard links
+    /// to it in other places. 1 for a folder and anything else.
+    pub names: u32,
     /// Whether file managers leave it out unless asked: a name that starts
     /// with a dot, or on Windows a file marked hidden.
     pub hidden: bool,
@@ -83,6 +86,7 @@ pub fn read(dir: &Path) -> Result<Listing, String> {
                 .filter(|_| kind == Kind::File)
                 .map(|m| m.len()),
             modified: meta.as_ref().and_then(|m| m.modified().ok()),
+            names: (meta.as_ref()).map_or(1, |m| crate::hardlinks::count(&entry.path(), m)),
             name,
             kind,
             link,
@@ -229,6 +233,7 @@ mod tests {
             link: false,
             size: (kind == Kind::File).then_some(size),
             modified: None,
+            names: 1,
             hidden: name.starts_with('.'),
         }
     }

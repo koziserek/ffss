@@ -8,6 +8,8 @@
 //! changes, whichever program changed it.
 //! So does what is done to files: each copy, move or delete is a
 //! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
+//! The other names of a file with hard links are looked for on a thread
+//! too, while the menu that lists them is open ([`OtherNames`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,7 +22,7 @@ use egui_tiles::TileId;
 use ffss_core::ops::{self, Clash, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
-use ffss_core::{Listing, list, places, preview};
+use ffss_core::{Listing, hardlinks, list, places, preview};
 use ffss_ui::diagnostics::{self, Diagnostics};
 use ffss_ui::keymap::Keymap;
 use ffss_ui::messages::Messages;
@@ -456,8 +458,20 @@ pub struct AppState {
     /// Whether a search or a dialog has the keys, so that a pane leaves
     /// them alone.
     pub modal: bool,
+    /// The search for the other names of a file, while a menu that lists
+    /// them is open.
+    pub other_names: Option<OtherNames>,
     pub wake: Wake,
     rx: Receiver<Arrived>,
+}
+
+/// A search for the other names of a file: see `hardlinks`.
+pub struct OtherNames {
+    pub path: PathBuf,
+    pub search: Arc<hardlinks::Search>,
+    /// The frame a menu last asked for it in. A search nobody asks for
+    /// any more is stopped, as it can go on looking for minutes.
+    seen: u64,
 }
 
 impl Default for AppState {
@@ -502,6 +516,7 @@ impl Default for AppState {
             dialog: None,
             arrived: None,
             modal: false,
+            other_names: None,
             wake: Wake::default(),
             rx,
         }
@@ -698,6 +713,50 @@ impl AppState {
             let _ = tx.send(Arrived::Done(id, outcome));
             wake.call();
         });
+    }
+
+    /// The search for the other names of the file at `path`, started in
+    /// the background when it is not running yet. A menu asks for it in
+    /// every frame it is open, in frame `frame`.
+    pub fn other_names(&mut self, path: &Path, frame: u64) -> Arc<hardlinks::Search> {
+        if let Some(names) = &mut self.other_names
+            && names.path == path
+        {
+            names.seen = frame;
+            return names.search.clone();
+        }
+        self.forget_other_names();
+        let search = Arc::new(hardlinks::Search::default());
+        self.other_names = Some(OtherNames {
+            path: path.to_owned(),
+            search: search.clone(),
+            seen: frame,
+        });
+        let (path, found, wake) = (path.to_owned(), search.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            hardlinks::find(&path, &found);
+            wake.call();
+        });
+        search
+    }
+
+    /// Stops the search for other names when no menu asked for it in the
+    /// frame before `frame`.
+    pub fn end_other_names(&mut self, frame: u64) {
+        if self
+            .other_names
+            .as_ref()
+            .is_some_and(|n| n.seen + 1 < frame)
+        {
+            self.forget_other_names();
+        }
+    }
+
+    fn forget_other_names(&mut self) {
+        if let Some(names) = self.other_names.take() {
+            names.search.stop.store(true, Relaxed);
+        }
     }
 
     /// Copies or moves `from` into `to`. The names that are there already
