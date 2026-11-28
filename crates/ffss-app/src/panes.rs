@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::Cmd;
 use crate::files;
 use crate::state::{Action, AppState, Folder, Select, Shown, Task};
+use crate::vim;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PaneKind {
@@ -105,6 +106,14 @@ pub struct FilesPane {
     /// pane is drawn next: only then is it known what is listed.
     #[serde(skip)]
     pub select: Option<Select>,
+    /// The vim keys pressed so far, where the user turned them on. In a
+    /// box: most panes are of another kind and would carry its room.
+    #[serde(skip)]
+    pub keys: Box<vim::Keys>,
+    /// A key asked for the box of the filter: the header opens it when
+    /// the pane is drawn next.
+    #[serde(skip)]
+    pub ask_filter: bool,
 }
 
 impl FilesPane {
@@ -121,6 +130,8 @@ impl FilesPane {
             selected: BTreeSet::new(),
             anchor: None,
             select: None,
+            keys: Box::default(),
+            ask_filter: false,
         }
     }
 
@@ -187,6 +198,7 @@ impl FilesPane {
         self.selected.clear();
         self.anchor = None;
         self.select = None;
+        self.keys.arrive();
     }
 }
 

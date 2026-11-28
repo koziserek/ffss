@@ -553,6 +553,150 @@ fn the_star_adds_the_folder_to_the_bookmarks_and_takes_it_out() {
     assert!(!shown(&h, "Bookmarks"));
 }
 
+/// Types `text` as a keyboard would, a letter to a frame.
+fn type_keys(h: &mut Harness<'static, FfssApp>, text: &str) {
+    for c in text.chars() {
+        h.event(egui::Event::Text(c.into()));
+        h.run_steps(2);
+    }
+}
+
+#[test]
+fn vim_keys_are_off_until_asked_for_and_then_letters_move() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    assert!(!h.state().state.vim);
+    h.state_mut().run(Action::ToggleVim);
+    assert!(h.state().state.vim);
+    // j is down, not the start of a name: no name here starts with it.
+    type_keys(&mut h, "j");
+    assert_eq!(h.state().state.targets, [at.join("letters")]);
+    assert!(!shown(&h, "typed:"));
+    type_keys(&mut h, "G");
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+    type_keys(&mut h, "k");
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+    type_keys(&mut h, "g");
+    assert!(shown(&h, "keys: g"));
+    type_keys(&mut h, "g2j");
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+    type_keys(&mut h, "3G");
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+    // l goes into the folder and h comes back, with the cursor on it.
+    type_keys(&mut h, "ggl");
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("letters").as_path())
+    );
+    type_keys(&mut h, "h");
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.targets, [at.join("letters")]);
+    // Off again, and n is the start of notes.txt.
+    h.state_mut().run(Action::ToggleVim);
+    type_keys(&mut h, "n");
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+}
+
+#[test]
+fn vim_keys_select_with_the_cursor_and_copy_and_paste() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleVim);
+    // From budget.csv down to notes.txt.
+    type_keys(&mut h, "3Gv");
+    assert!(shown(&h, "selecting with the cursor"));
+    type_keys(&mut h, "j");
+    assert_eq!(
+        h.state().state.targets,
+        [at.join("budget.csv"), at.join("notes.txt")]
+    );
+    // yy as in ranger: the second y does nothing.
+    type_keys(&mut h, "yy");
+    assert!(!shown(&h, "selecting with the cursor"));
+    let clip = h.state().state.clip.clone().expect("copied");
+    assert_eq!(clip.paths, [at.join("budget.csv"), at.join("notes.txt")]);
+    assert!(!clip.cut);
+    // Esc selects nothing; then into photos, and paste.
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    type_keys(&mut h, "ggjl");
+    wait_for(&mut h, "Nothing here");
+    type_keys(&mut h, "pp");
+    wait_until(&mut h, "the copies", || {
+        at.join("photos/budget.csv").exists() && at.join("photos/notes.txt").exists()
+    });
+    h.run_steps(5);
+    // One paste, so nothing was there to ask about.
+    assert!(h.state().state.dialog.is_none());
+    assert!(at.join("budget.csv").exists());
+    // d cuts, as in lf: what is cut is moved by the paste.
+    wait_for(&mut h, "notes.txt");
+    type_keys(&mut h, "ggd");
+    assert!(h.state().state.clip.as_ref().is_some_and(|c| c.cut));
+}
+
+#[test]
+fn vim_keys_find_a_name_with_a_slash() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleVim);
+    type_keys(&mut h, "gg/");
+    h.run_steps(2);
+    // Typed into the box: the cursor follows.
+    h.event(egui::Event::Text("ot".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("photos")]);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    // Enter closed the box, and did not go into photos.
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    assert_eq!(h.state().state.targets, [at.join("photos")]);
+    type_keys(&mut h, "n");
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+    type_keys(&mut h, "n");
+    assert_eq!(h.state().state.targets, [at.join("photos")]);
+    type_keys(&mut h, "N");
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+    // Esc puts the cursor back where it was.
+    type_keys(&mut h, "/");
+    h.run_steps(2);
+    h.event(egui::Event::Text("bud".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+}
+
+#[test]
+fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleVim);
+    type_keys(&mut h, "gg");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    h.run_steps(3);
+    assert!(h.state().state.bookmarks.is_empty());
+    // Half a page is more than the four entries: the last one.
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::U);
+    h.run_steps(3);
+    assert_eq!(h.state().state.targets, [at.join("letters")]);
+    h.state_mut().run(Action::ToggleVim);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    h.run_steps(3);
+    assert_eq!(h.state().state.bookmarks, std::slice::from_ref(&at));
+}
+
 /// Packs `letters` and `notes.txt` of [`sample`] into `box.zip` beside
 /// them.
 fn with_archive(at: &Path) -> std::path::PathBuf {

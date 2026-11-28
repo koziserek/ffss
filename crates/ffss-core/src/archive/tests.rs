@@ -245,7 +245,7 @@ fn packed(at: &Path) -> PathBuf {
     assert_eq!(job.title(), "Pack 2 items into new.zip");
     let out = clean(job.clone());
     assert_eq!(out.summary(&job), "Packed 2 items into new.zip");
-    assert_eq!(out.made, [zip.clone()]);
+    assert_eq!(out.made, std::slice::from_ref(&zip));
     zip
 }
 

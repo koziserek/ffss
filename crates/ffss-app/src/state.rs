@@ -111,6 +111,8 @@ pub enum Action {
     StopTask(u64),
     /// Take the finished tasks off the list.
     ClearTasks,
+    /// Turn the vim keys of the Files pane on, or off again.
+    ToggleVim,
 }
 
 /// The files that are being dragged with the mouse.
@@ -404,8 +406,9 @@ impl Folders {
             self.again.remove(&dir);
             self.unwatch(&dir);
             // The folder its archive is in was watched for it.
-            if let Some(beside) = self.within.remove(&dir).as_deref().and_then(Path::parent) {
-                self.unwatch(&beside.to_owned());
+            let archive = self.within.remove(&dir);
+            if let Some(beside) = archive.as_deref().and_then(Path::parent) {
+                self.unwatch(beside);
             }
         }
     }
@@ -445,6 +448,9 @@ type Places = Arc<Vec<Place>>;
 pub struct AppState {
     pub shell: Shell<PaneKind>,
     pub keymap: Keymap,
+    /// Whether letters are vim keys in a Files pane: see `vim`. Off
+    /// until the user asks for them.
+    pub vim: bool,
     pub pending: Vec<Action>,
     /// What the status line says, and whether it is an error.
     pub status: Option<(String, bool)>,
@@ -515,6 +521,7 @@ impl Default for AppState {
         AppState {
             shell: Shell::default(),
             keymap: Keymap::default(),
+            vim: false,
             pending: Vec::new(),
             status: None,
             messages: Messages::default(),

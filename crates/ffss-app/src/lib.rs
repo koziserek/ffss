@@ -19,6 +19,7 @@ pub mod dialogs;
 pub mod files;
 pub mod panes;
 pub mod state;
+pub mod vim;
 
 use std::path::PathBuf;
 
@@ -42,6 +43,18 @@ use commands::Cmd;
 use dialogs::Dialog;
 use panes::{Pane, PaneKind};
 use state::{Action, AppState, Clip, Select, Wake};
+
+/// What the Vim keys entry of the Edit menu says when pointed at.
+const VIM_HINT: &str = "Letters are keys as in ranger, lf and yazi, in place of jumping to a name:
+j k  down and up, 5j five down
+h l  the parent folder, into the folder or open the file
+gg G  the first and the last entry
+Ctrl+D Ctrl+U  half a page, Ctrl+F Ctrl+B  a page
+H L  back and forward, gh  home
+v  select with the cursor, Space  select one
+y  copy, d or x  cut, p  paste, D  to the trash, r  rename
+/  find a name, n N  the next and the one before
+f  filter, .  hidden files, :  search the commands";
 
 /// The icon of the app's windows, and with them of its taskbar or dock
 /// entry.
@@ -143,6 +156,9 @@ struct Saved {
     /// The folders shown lately, the last one first.
     #[serde(default)]
     recent: Vec<PathBuf>,
+    /// Whether letters are vim keys in a Files pane.
+    #[serde(default)]
+    vim: bool,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -224,6 +240,7 @@ impl FfssApp {
             state.shell.modules = s.modules;
             state.bookmarks = s.bookmarks;
             state.recent = s.recent;
+            state.vim = s.vim;
             Some(Self::with(
                 state,
                 desk,
@@ -343,6 +360,16 @@ impl FfssApp {
                 self.state.arrived = on;
             }
             Action::OpenShortcuts => self.shortcuts_window.toggle(),
+            Action::ToggleVim => {
+                self.state.vim = !self.state.vim;
+                self.state.info(match self.state.vim {
+                    true => {
+                        "Vim keys are on: h, j, k and l move, / finds a name. \
+                         Edit > Vim keys turns them off"
+                    }
+                    false => "Vim keys are off: letters jump to the name that starts with them",
+                });
+            }
             Action::OpenThemes => self.themes_window.toggle(),
             Action::Zoom(step) => self.zoom_steps.push(step),
             Action::ShowMessages => {
@@ -554,6 +581,11 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
                 ui.separator();
                 menu_item(ui, s, Cmd::Shortcuts, "Keyboard shortcuts…");
+                let mut on = s.vim;
+                let r = ui.checkbox(&mut on, "Vim keys").on_hover_text(VIM_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleVim);
+                }
             });
             ui.menu_button("Go", |ui| {
                 menu_item(ui, s, Cmd::GoBack, "Back");
@@ -1020,6 +1052,7 @@ impl eframe::App for FfssApp {
             font: self.font,
             bookmarks: self.state.bookmarks.clone(),
             recent: self.state.recent.clone(),
+            vim: self.state.vim,
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;
@@ -1111,6 +1144,7 @@ fn drops(state: &mut AppState, ctx: &egui::Context) {
 /// Runs the commands whose keys were pressed in this window.
 fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
     let typing = ctx.egui_wants_keyboard_input();
+    let vim = state.vim && !typing && !state.modal && state.active_files.is_some();
     let keys = state.keymap.global::<Cmd>();
     let mut actions = Vec::new();
     ctx.input_mut(|i| {
@@ -1118,6 +1152,9 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
             // Plain keys are typing, and the keys that move a text box's
             // cursor or change its text are its own.
             let skip = typing && (!keymap::works_while_typing(&key) || keymap::text_box_uses(&key));
+            // With the vim keys on, Ctrl with D, U, F or B moves the
+            // cursor of the Files pane.
+            let skip = skip || (vim && vim::claims(&key));
             // A hidden module's shortcut does nothing, and leaves the key.
             let hidden = matches!(cmd, Cmd::AddPane(k) if !state.shell.modules.shows(k));
             if !skip && !hidden && i.consume_shortcut(&key) {

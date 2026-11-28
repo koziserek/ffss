@@ -345,7 +345,11 @@ static LISTED: Mutex<Vec<(PathBuf, Kept)>> = Mutex::new(Vec::new());
 
 /// The archives unpacked out of other archives: by the file of the outer
 /// one, its stamp, and the path in it.
-static UNPACKED: Mutex<Vec<((PathBuf, Stamp, String), PathBuf)>> = Mutex::new(Vec::new());
+static UNPACKED: Mutex<Vec<(Inner, PathBuf)>> = Mutex::new(Vec::new());
+
+/// An archive in an archive: the file of the outer one, its stamp, and
+/// the path in it.
+type Inner = (PathBuf, Stamp, String);
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
