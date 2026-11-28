@@ -19,15 +19,15 @@
           lib = pkgs.lib;
           # eframe and winit open these at run time, so the program needs
           # them on the library path.
-          runtimeLibs = lib.optionals pkgs.stdenv.isLinux (with pkgs; [
+          runtimeLibs = lib.optionals pkgs.stdenv.hostPlatform.isLinux (with pkgs; [
             libGL
             libxkbcommon
             wayland
             vulkan-loader
-            xorg.libX11
-            xorg.libXcursor
-            xorg.libXi
-            xorg.libXrandr
+            libx11
+            libxcursor
+            libxi
+            libxrandr
           ]);
           ffss = pkgs.rustPlatform.buildRustPackage {
             pname = "ffss";
@@ -39,13 +39,13 @@
             doCheck = false;
             # The menu entry and its icon; the window names the same app
             # id, so a Wayland desktop shows the icon on it too.
-            postInstall = lib.optionalString pkgs.stdenv.isLinux ''
+            postInstall = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               install -Dm644 crates/ffss-app/assets/linux/ffss.desktop \
                 $out/share/applications/ffss.desktop
               install -Dm644 crates/ffss-app/assets/icon/icon-256.png \
                 $out/share/icons/hicolor/256x256/apps/ffss.png
             '';
-            postFixup = lib.optionalString pkgs.stdenv.isLinux ''
+            postFixup = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               wrapProgram $out/bin/ffss-app \
                 --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}
             '';
