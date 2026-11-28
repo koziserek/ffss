@@ -56,6 +56,8 @@ pub enum Cmd {
     /// Type the path of a folder to show.
     GoTo,
     ShowTasks,
+    /// Open a Terminal pane in the folder of the Files pane.
+    TerminalHere,
     NewWorkspace,
     /// A workspace without any pane.
     NewEmptyWorkspace,
@@ -105,6 +107,7 @@ impl Command for Cmd {
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
+            Cmd::TerminalHere,
             Cmd::ShowTasks,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
@@ -152,6 +155,7 @@ impl Command for Cmd {
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
             Cmd::ShowTasks => "show_tasks".into(),
+            Cmd::TerminalHere => "terminal_here".into(),
             Cmd::Bookmark => "bookmark".into(),
             Cmd::Recent => "go.recent".into(),
             Cmd::GoTo => "go.to".into(),
@@ -198,6 +202,7 @@ impl Command for Cmd {
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
+            Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
@@ -251,6 +256,8 @@ impl Command for Cmd {
             Cmd::Delete => vec![ks(Modifiers::SHIFT, Key::Delete)],
             Cmd::Rename => vec![ks(Modifiers::NONE, Key::F2)],
             Cmd::NewFolder => vec![ks(cmd | Modifiers::SHIFT, Key::N)],
+            // With Shift, so that it also works from a terminal.
+            Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
             Cmd::SearchPanes => vec![ks(cmd, Key::S)],
             Cmd::Shortcuts => vec![ks(cmd, Key::Comma)],
@@ -294,6 +301,7 @@ impl Cmd {
             Cmd::Pack => Action::AskPack,
             Cmd::Select(change) => Action::Select(change),
             Cmd::ShowTasks => Action::ShowTasks,
+            Cmd::TerminalHere => Action::TerminalHere,
             Cmd::Bookmark => Action::ToggleBookmark,
             Cmd::Recent => Action::OpenRecent,
             Cmd::GoTo => Action::AskGoTo,

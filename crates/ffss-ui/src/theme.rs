@@ -187,6 +187,24 @@ slots! {
         NoteBad "note_bad" "Callout for a failure or a danger",
         NoteExample "note_example" "Callout with an example",
     }
+    "Terminal" {
+        TermBlack "term_black" "Black",
+        TermRed "term_red" "Red",
+        TermGreen "term_green" "Green",
+        TermYellow "term_yellow" "Yellow",
+        TermBlue "term_blue" "Blue",
+        TermMagenta "term_magenta" "Magenta",
+        TermCyan "term_cyan" "Cyan",
+        TermWhite "term_white" "White",
+        TermBrightBlack "term_bright_black" "Bright black",
+        TermBrightRed "term_bright_red" "Bright red",
+        TermBrightGreen "term_bright_green" "Bright green",
+        TermBrightYellow "term_bright_yellow" "Bright yellow",
+        TermBrightBlue "term_bright_blue" "Bright blue",
+        TermBrightMagenta "term_bright_magenta" "Bright magenta",
+        TermBrightCyan "term_bright_cyan" "Bright cyan",
+        TermBrightWhite "term_bright_white" "Bright white",
+    }
 }
 
 impl Slot {
@@ -424,6 +442,7 @@ impl ThemeSpec {
                 bad: c(Slot::NoteBad),
                 example: c(Slot::NoteExample),
             },
+            terminal: TERMINAL.map(c),
         }
     }
 }
@@ -475,7 +494,32 @@ pub struct Colors {
     pub said_by_database: Color32,
     pub sql: SqlColors,
     pub notes: NoteColors,
+    /// The sixteen colours a program in a terminal names: black, red,
+    /// green, yellow, blue, magenta, cyan and white, then the bright
+    /// ones. Text that names none has the colour of text, on the
+    /// background of a text box.
+    pub terminal: [Color32; 16],
 }
+
+/// The slots of [`Colors::terminal`], in its order.
+const TERMINAL: [Slot; 16] = [
+    Slot::TermBlack,
+    Slot::TermRed,
+    Slot::TermGreen,
+    Slot::TermYellow,
+    Slot::TermBlue,
+    Slot::TermMagenta,
+    Slot::TermCyan,
+    Slot::TermWhite,
+    Slot::TermBrightBlack,
+    Slot::TermBrightRed,
+    Slot::TermBrightGreen,
+    Slot::TermBrightYellow,
+    Slot::TermBrightBlue,
+    Slot::TermBrightMagenta,
+    Slot::TermBrightCyan,
+    Slot::TermBrightWhite,
+];
 
 /// Colours of a note's Markdown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -843,6 +887,24 @@ fn own_dark() -> ThemeSpec {
             (NoteWarn, rgb(0xe0a040)),
             (NoteBad, rgb(0xe05a50)),
             (NoteExample, rgb(0xb090e8)),
+            // In a terminal: black can be told from the ground, as
+            // programs draw with it.
+            (TermBlack, rgb(0x3a3a3a)),
+            (TermRed, rgb(0xe05a50)),
+            (TermGreen, rgb(0x6cc06c)),
+            (TermYellow, rgb(0xe0a040)),
+            (TermBlue, rgb(0x719ce0)),
+            (TermMagenta, rgb(0xb090e8)),
+            (TermCyan, rgb(0x5cc0c0)),
+            (TermWhite, rgb(0xcccccc)),
+            (TermBrightBlack, rgb(0x767676)),
+            (TermBrightRed, rgb(0xf0776c)),
+            (TermBrightGreen, rgb(0x8cd88c)),
+            (TermBrightYellow, rgb(0xf0c060)),
+            (TermBrightBlue, rgb(0x8fb4f0)),
+            (TermBrightMagenta, rgb(0xc8aef5)),
+            (TermBrightCyan, rgb(0x7fd8d8)),
+            (TermBrightWhite, Color32::WHITE),
         ],
     )
 }
@@ -914,6 +976,22 @@ fn own_light() -> ThemeSpec {
         (NoteWarn, rgb(0x9a5c00)),
         (NoteBad, rgb(0xb82c22)),
         (NoteExample, rgb(0x6a40b8)),
+        (TermBlack, rgb(0x2a2a2a)),
+        (TermRed, rgb(0xb82c22)),
+        (TermGreen, rgb(0x2a802a)),
+        (TermYellow, rgb(0x9a5c00)),
+        (TermBlue, rgb(0x2a5aa8)),
+        (TermMagenta, rgb(0x6a40b8)),
+        (TermCyan, rgb(0x177e89)),
+        (TermWhite, rgb(0xa8a8a8)),
+        (TermBrightBlack, rgb(0x666666)),
+        (TermBrightRed, rgb(0xd0453a)),
+        (TermBrightGreen, rgb(0x3a9a3a)),
+        (TermBrightYellow, rgb(0xb87400)),
+        (TermBrightBlue, rgb(0x3f74c8)),
+        (TermBrightMagenta, rgb(0x8458d0)),
+        (TermBrightCyan, rgb(0x2298a4)),
+        (TermBrightWhite, rgb(0xd8d8d8)),
     ] {
         spec.set(slot, color);
     }
@@ -1023,6 +1101,14 @@ impl Palette {
             let [r, g, b, _] = rgb(self.yellow).to_array();
             Color32::from_rgba_unmultiplied(r, g, b, if self.dark { 0x50 } else { 0x70 })
         };
+        // The colours of a terminal. Black and white are the two ends
+        // between the ground and the text, the dark one first, and the
+        // bright colours are a step nearer to strong text.
+        let bright = |c: u32| mix(fg(c), strong, 0.25);
+        let (dark_end, light_end, bright_end) = match self.dark {
+            true => (mix(field, text, 0.2), text, strong),
+            false => (text, mix(field, text, 0.3), mix(field, text, 0.12)),
+        };
         let mut spec = theme(
             self.name,
             self.dark,
@@ -1100,6 +1186,25 @@ impl Palette {
                 (NoteWarn, fg(self.yellow)),
                 (NoteBad, fg(self.red)),
                 (NoteExample, fg(self.purple)),
+                (TermBlack, dark_end),
+                (TermRed, fg(self.red)),
+                (TermGreen, fg(self.green)),
+                (TermYellow, fg(self.yellow)),
+                (TermBlue, fg(self.blue)),
+                (TermMagenta, fg(self.purple)),
+                (TermCyan, fg(self.cyan)),
+                (TermWhite, light_end),
+                (
+                    TermBrightBlack,
+                    shown_on(rgb(self.muted), &[field], 2.6, text),
+                ),
+                (TermBrightRed, bright(self.red)),
+                (TermBrightGreen, bright(self.green)),
+                (TermBrightYellow, bright(self.yellow)),
+                (TermBrightBlue, bright(self.blue)),
+                (TermBrightMagenta, bright(self.purple)),
+                (TermBrightCyan, bright(self.cyan)),
+                (TermBrightWhite, bright_end),
             ],
         );
         for (slot, color) in self.with {
@@ -1563,6 +1668,30 @@ mod tests {
                 check(text, Panel, 3.0);
                 check(text, Field, 3.0);
             }
+            // The colours of a terminal are text in a text box. Black
+            // and white are the ends there, and one of them is near the
+            // ground in any theme.
+            for text in [
+                TermRed,
+                TermGreen,
+                TermYellow,
+                TermBlue,
+                TermMagenta,
+                TermCyan,
+            ] {
+                check(text, Field, 3.0);
+            }
+            for text in [
+                TermBrightRed,
+                TermBrightGreen,
+                TermBrightYellow,
+                TermBrightBlue,
+                TermBrightMagenta,
+                TermBrightCyan,
+            ] {
+                check(text, Field, 3.0);
+            }
+            check(TermBrightBlack, Field, 2.5);
             check(Text, Found, 4.0);
             for line in [Accent, KeyFileLink, ProjectLink, KeptLink, FoundFrame] {
                 check(line, Field, 2.0);

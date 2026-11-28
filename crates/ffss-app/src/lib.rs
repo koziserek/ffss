@@ -20,6 +20,7 @@ pub mod files;
 pub mod licences;
 pub mod panes;
 pub mod state;
+pub mod terminal;
 pub mod vim;
 
 use std::path::PathBuf;
@@ -300,6 +301,21 @@ impl FfssApp {
         }
     }
 
+    /// Ends the shells whose pane was closed or became another kind.
+    fn end_closed_terminals(&mut self) {
+        if self.state.terminals.is_empty() {
+            return;
+        }
+        let named: Vec<u64> = (self.desk.trees())
+            .flat_map(|tree| tree.tiles.tiles())
+            .filter_map(|tile| match tile {
+                egui_tiles::Tile::Pane(Pane::Terminal(terminal)) => Some(terminal.id),
+                _ => None,
+            })
+            .collect();
+        self.state.terminals.keep(&named);
+    }
+
     /// Carries out queued actions.
     pub fn run_pending(&mut self) {
         let actions = std::mem::take(&mut self.state.pending);
@@ -399,6 +415,18 @@ impl FfssApp {
                 let tile = self.desk.insert_pane(Pane::files(to), into);
                 self.state.shell.focused_pane = Some(tile);
                 self.state.active_files = Some(tile);
+            }
+            Action::TerminalHere => {
+                // Beside the Files pane whose folder it starts in, as a
+                // tab. The pane finds the folder when it is drawn.
+                let beside = self.state.active_files;
+                let into = beside.and_then(|t| {
+                    let tree = self.desk.tree_mut(windows::window_of(t))?;
+                    tree.tiles.parent_of(t)
+                });
+                let pane = Pane::Terminal(terminal::TerminalPane::default());
+                let tile = self.desk.insert_pane(pane, into);
+                self.state.shell.focused_pane = Some(tile);
             }
             Action::GoUp => self.in_files(|f| f.go_up(), "This is the top: no folder is above it"),
             Action::GoBack => self.in_files(|f| f.go_back(), "No folder was shown before this one"),
@@ -563,6 +591,7 @@ impl FfssApp {
             let s = &mut self.state;
             ui.menu_button("File", |ui| {
                 menu_item(ui, s, Cmd::Reload, "Read the folder again");
+                menu_item(ui, s, Cmd::TerminalHere, "Open a terminal here");
                 ui.separator();
                 if ui.button("Quit").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1034,6 +1063,7 @@ impl eframe::App for FfssApp {
         }
         self.licences_window.show(&ctx);
         self.run_pending();
+        self.end_closed_terminals();
         if let Some(text) = self.state.to_clipboard.take() {
             ctx.copy_text(text);
         }
@@ -1158,6 +1188,10 @@ fn drops(state: &mut AppState, ctx: &egui::Context) {
 /// Runs the commands whose keys were pressed in this window.
 fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
     let typing = ctx.egui_wants_keyboard_input();
+    // While a Terminal pane has the keys, they are the shell's, but for
+    // Ctrl and Shift with another key: see `terminal.rs`.
+    let focused = ctx.memory(|m| m.focused());
+    let shell = !state.modal && focused.is_some_and(|id| state.terminals.has(id));
     let vim = state.vim && !typing && !state.modal && state.active_files.is_some();
     let keys = state.keymap.global::<Cmd>();
     let mut actions = Vec::new();
@@ -1169,6 +1203,7 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
             // With the vim keys on, Ctrl with D, U, F or B moves the
             // cursor of the Files pane.
             let skip = skip || (vim && vim::claims(&key));
+            let skip = skip || (shell && !terminal::leaves(&key));
             // A hidden module's shortcut does nothing, and leaves the key.
             let hidden = matches!(cmd, Cmd::AddPane(k) if !state.shell.modules.shows(k));
             if !skip && !hidden && i.consume_shortcut(&key) {
