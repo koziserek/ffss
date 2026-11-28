@@ -55,12 +55,24 @@ pub struct Listing {
     pub entries: Vec<Entry>,
     /// How many entries could not be read, and so are not listed.
     pub unreadable: usize,
+    /// Set when the folder is in an archive: see [`crate::archive`].
+    pub archive: Option<crate::archive::Within>,
 }
 
 /// Reads the folder `dir`. An entry that cannot be asked what it is, such
 /// as a link that leads nowhere, is still listed, as [`Kind::Other`].
+///
+/// An archive reads as a folder, and so does a folder inside one.
 pub fn read(dir: &Path) -> Result<Listing, String> {
-    let read = std::fs::read_dir(dir).map_err(|e| could_not_read(dir, &e))?;
+    let read = match std::fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) => {
+            return match crate::archive::list(dir)? {
+                Some(listing) => Ok(listing),
+                None => Err(could_not_read(dir, &e)),
+            };
+        }
+    };
     let mut entries = Vec::new();
     let mut unreadable = 0;
     for entry in read {
@@ -93,6 +105,7 @@ pub fn read(dir: &Path) -> Result<Listing, String> {
         dir: dir.to_owned(),
         entries,
         unreadable,
+        archive: None,
     })
 }
 

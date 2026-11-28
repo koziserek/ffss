@@ -25,7 +25,7 @@ its licence file beside it.
 
 | Crate | What it is | Depends on |
 | --- | --- | --- |
-| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file | no other crate here |
+| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file, archives as folders | no other crate here |
 | `ffss-ui` | The interface without files: panes, workspaces, windows, commands and shortcuts, the search, themes, fonts, zoom | no other crate here |
 | `ffss-app` | `ffss`: the file manager, made of the two | core, ui |
 
@@ -48,6 +48,15 @@ In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 usual program), `size.rs` (sizes as text), `ops.rs` (copy, move, trash,
 delete, rename and new folder, each a `Job` that says how far it is and
 can be stopped).
+
+Also there, `archive.rs` and `archive/`: archives as folders. A path
+may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
+`list.rs`, `preview.rs` and `ops.rs` ask `archive` about a path that is
+not on the disk. `read.rs` reads each kind, `iso.rs` and `xar.rs` the
+two that no library reads well, `zip.rs` changes a ZIP archive, and
+`jobs.rs` carries out the jobs that an archive is part of. The archives
+the tests read are in `ffss-core/tests/archives`, made by the usual
+program for each kind.
 
 In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
 drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
@@ -95,6 +104,15 @@ asked before files change).
   and can be stopped. Nothing replaces a file without a question first.
   The tests do not move anything to the trash, since that would land in
   the trash of whoever runs them: try that by hand after a change to it.
+- **A path can lead into an archive.** Ask `ffss_core::archive` whether
+  something is there (`exists`, `is_folder`), not `Path::exists` or
+  `is_dir`, wherever the path may be one the user went to. Only a ZIP
+  archive can be changed; `Listing::archive` says so for a folder that
+  is shown.
+- **No library that needs a system library.** Every kind of archive is
+  read by Rust code, so that ffss builds the same on each system and
+  with Nix. Check `cargo tree` for a `-sys` crate that builds C before
+  adding one.
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.

@@ -22,7 +22,20 @@ pub enum Preview {
 /// Reads the first [`HEAD`] bytes of the file at `path`.
 pub fn read(path: &Path) -> Result<Preview, String> {
     let failed = |e: std::io::Error| format!("Could not read {}: {e}", path.display());
-    let file = std::fs::File::open(path).map_err(failed)?;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        // It may be a file in an archive.
+        Err(e) => {
+            return match crate::archive::head(path, HEAD + 1)? {
+                Some(mut head) => {
+                    let more = head.len() > HEAD;
+                    head.truncate(HEAD);
+                    Ok(of_bytes(&head, more))
+                }
+                None => Err(failed(e)),
+            };
+        }
+    };
     let mut head = Vec::with_capacity(HEAD);
     // One byte more than is shown tells whether the file goes on.
     (file.take(HEAD as u64 + 1))

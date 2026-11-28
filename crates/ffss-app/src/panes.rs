@@ -304,6 +304,7 @@ impl Host<Pane> for AppState {
 /// The glyph that stands for an entry in a list.
 pub fn entry_icon(entry: &Entry) -> &'static str {
     match (entry.kind, entry.link) {
+        _ if crate::files::is_archive(entry) => "📦",
         (EntryKind::Folder, _) => "📁",
         (_, true) => "🔗",
         (EntryKind::File, _) => "📄",
@@ -446,7 +447,14 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
         ui.weak("Shows the file or folder the cursor of a Files pane is on.");
         return;
     };
+    // A short archive, or one that lists what it holds at one place,
+    // shows what is in it. A long one of the other kinds would be read
+    // from start to end for a look.
+    let archive = (ffss_core::archive::Format::of_name(&entry.name))
+        .filter(|_| entry.kind == EntryKind::File)
+        .filter(|f| f.lists_fast() || entry.size.is_some_and(|s| s < 64 << 20));
     let mut about = vec![match (entry.kind, entry.link) {
+        _ if archive.is_some() => "Archive".to_owned(),
         (EntryKind::Folder, false) => "Folder".to_owned(),
         (EntryKind::Folder, true) => "Link to a folder".to_owned(),
         (EntryKind::File, false) => "File".to_owned(),
@@ -465,7 +473,7 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
     }
     ui.weak(about.join(" · "));
     match entry.kind {
-        EntryKind::Folder => {
+        EntryKind::Folder | EntryKind::File if entry.is_folder() || archive.is_some() => {
             let hidden = state.active_hidden;
             let mut go = None;
             with_folder(ui, state, &path, |ui, listing| {
@@ -473,7 +481,7 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
                 ui.weak(counted(&listed));
                 ui.separator();
                 if let Some(inside) = name_list(ui, "preview", listing, hidden, None)
-                    && inside.is_folder()
+                    && (inside.is_folder() || crate::files::is_archive(inside))
                 {
                     go = Some(path.join(&inside.name));
                 }
@@ -512,7 +520,7 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
                     });
             }
         },
-        EntryKind::Other => {}
+        EntryKind::Folder | EntryKind::Other => {}
     }
 }
 

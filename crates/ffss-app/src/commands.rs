@@ -43,6 +43,11 @@ pub enum Cmd {
     Delete,
     Rename,
     NewFolder,
+    /// Show the file under the cursor as a folder: an archive, whatever
+    /// its name says it is.
+    OpenAsFolder,
+    /// Pack what is selected into a new ZIP archive.
+    Pack,
     Select(Select),
     /// Keep this folder among the bookmarks, or take it out.
     Bookmark,
@@ -93,6 +98,8 @@ impl Command for Cmd {
             Cmd::Paste,
             Cmd::Rename,
             Cmd::NewFolder,
+            Cmd::Pack,
+            Cmd::OpenAsFolder,
             Cmd::Trash,
             Cmd::Delete,
             Cmd::Select(Select::All),
@@ -139,6 +146,8 @@ impl Command for Cmd {
             Cmd::Delete => "delete".into(),
             Cmd::Rename => "rename".into(),
             Cmd::NewFolder => "new_folder".into(),
+            Cmd::OpenAsFolder => "open_as_folder".into(),
+            Cmd::Pack => "pack".into(),
             Cmd::Select(Select::All) => "select.all".into(),
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
@@ -183,6 +192,8 @@ impl Command for Cmd {
             Cmd::Delete => "Delete the selected files for good…".into(),
             Cmd::Rename => "Rename…".into(),
             Cmd::NewFolder => "New folder…".into(),
+            Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
+            Cmd::Pack => "Pack the selected files into a ZIP archive…".into(),
             Cmd::Select(Select::All) => "Select all".into(),
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
@@ -279,6 +290,8 @@ impl Cmd {
             Cmd::Delete => Action::AskDelete,
             Cmd::Rename => Action::AskRename,
             Cmd::NewFolder => Action::AskNewFolder,
+            Cmd::OpenAsFolder => Action::OpenAsFolder,
+            Cmd::Pack => Action::AskPack,
             Cmd::Select(change) => Action::Select(change),
             Cmd::ShowTasks => Action::ShowTasks,
             Cmd::Bookmark => Action::ToggleBookmark,
