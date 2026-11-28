@@ -105,6 +105,41 @@ pub enum Action {
     ClearTasks,
 }
 
+/// The files that are being dragged with the mouse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dragged {
+    pub paths: Vec<PathBuf>,
+}
+
+impl Dragged {
+    /// Whether dropping these into the folder `to` would do anything:
+    /// not when they are in it already, and not a folder into itself.
+    pub fn fits(&self, to: &Path) -> bool {
+        let there = self.paths.iter().all(|p| p.parent() == Some(to));
+        let inside = self.paths.iter().any(|p| to.starts_with(p));
+        !there && !inside
+    }
+}
+
+/// Makes what `r` drew a place to drop dragged files: the folder `to`.
+/// While files hover over it, it is framed and named in `hint`. Returns
+/// what a drop there asks for: a move, or a copy with Ctrl held.
+pub fn drop_on(r: &egui::Response, to: &Path, hint: &mut Option<PathBuf>) -> Option<Action> {
+    if (r.dnd_hover_payload::<Dragged>()).is_some_and(|d| d.fits(to)) {
+        *hint = Some(to.to_owned());
+        let stroke = r.ctx.global_style().visuals.selection.stroke;
+        // Only the part that shows: a row is wider than its pane.
+        let shown = r.interact_rect;
+        (r.ctx.layer_painter(r.layer_id)).rect_stroke(shown, 2.0, stroke, egui::StrokeKind::Inside);
+    }
+    let dragged = r.dnd_release_payload::<Dragged>()?;
+    dragged.fits(to).then(|| Action::Transfer {
+        from: dragged.paths.clone(),
+        to: to.to_owned(),
+        moving: !r.ctx.input(|i| i.modifiers.command),
+    })
+}
+
 /// A change to what is selected in a Files pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Select {
@@ -369,6 +404,12 @@ pub struct AppState {
     /// The jobs on files, the newest last.
     pub tasks: Vec<Task>,
     next_task: u64,
+    /// The folder dragged files hover over in this frame, for the label
+    /// that follows the pointer.
+    pub drop_hint: Option<PathBuf>,
+    /// The folder of the Files pane the pointer is over in this frame:
+    /// where files dropped from another program go.
+    pub drop_dir: Option<PathBuf>,
     /// A question that is open, about a name or about deleting.
     pub dialog: Option<Dialog>,
     /// Something a task made: the cursor of the Files pane that shows its
@@ -415,6 +456,8 @@ impl Default for AppState {
             to_clipboard: None,
             tasks: Vec::new(),
             next_task: 1,
+            drop_hint: None,
+            drop_dir: None,
             dialog: None,
             arrived: None,
             modal: false,
@@ -448,6 +491,8 @@ impl AppState {
     /// before the panes are drawn.
     pub fn poll(&mut self) {
         self.folders.end_frame();
+        self.drop_hint = None;
+        self.drop_dir = None;
         if let Some(why) = self.folders.unwatched.take() {
             // Said once: the reason stays, as an empty one, so that
             // watching is not tried again.

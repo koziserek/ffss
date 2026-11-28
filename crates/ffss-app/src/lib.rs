@@ -792,11 +792,13 @@ impl eframe::App for FfssApp {
 
         self.desk.ui(ui, &mut self.state);
         self.state.note_recent();
+        drops(&mut self.state, &ctx);
         if let Some(step) = ui_zoom::wheel(&ctx) {
             self.state.request(Action::Zoom(step));
         }
         self.desk.show_windows(&ctx, &mut self.state, |ctx, state| {
             shortcuts(state, ctx);
+            drops(state, ctx);
             if let Some(step) = ui_zoom::wheel(ctx) {
                 state.request(Action::Zoom(step));
             }
@@ -904,6 +906,75 @@ fn empty_workspace() -> Workspace<Pane> {
         name: String::new(),
         tree: Tree::empty(egui::Id::unique("stand-in")),
         names: Default::default(),
+    }
+}
+
+/// What a window does about files in the air: the label that follows
+/// files dragged inside ffss, and files another program drops on it.
+fn drops(state: &mut AppState, ctx: &egui::Context) {
+    let label = |ctx: &egui::Context, at: egui::Pos2, text: String| {
+        egui::Area::new(egui::Id::unique("ffss::drag label"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(at + egui::vec2(14.0, 14.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+                });
+            });
+    };
+    let items = |n: usize| match n {
+        1 => "1 item".to_owned(),
+        n => format!("{n} items"),
+    };
+    let pointer = ctx.input(|i| i.pointer.latest_pos());
+    if let Some(dragged) = egui::DragAndDrop::payload::<state::Dragged>(ctx)
+        && let Some(at) = pointer
+    {
+        let copy = ctx.input(|i| i.modifiers.command);
+        let verb = if copy { "Copy" } else { "Move" };
+        let what = items(dragged.paths.len());
+        let text = match &state.drop_hint {
+            Some(to) => format!("{verb} {what} to {}", panes::folder_name(to)),
+            None => format!("{what}: drop on a folder to move, with Ctrl to copy"),
+        };
+        ctx.set_cursor_icon(match (&state.drop_hint, copy) {
+            (None, _) => egui::CursorIcon::Grabbing,
+            (Some(_), true) => egui::CursorIcon::Copy,
+            (Some(_), false) => egui::CursorIcon::Move,
+        });
+        label(ctx, at, text);
+    }
+
+    // From another program: into the pane under the pointer, or the one
+    // last used where the system does not say where the pointer is.
+    let (hovering, dropped) = ctx.input(|i| {
+        let dropped: Vec<PathBuf> = (i.raw.dropped_files.iter())
+            .map(|f| f.path().to_owned())
+            .collect();
+        (i.raw.hovered_files.len(), dropped)
+    });
+    let to = state.drop_dir.clone().or_else(|| state.active_dir.clone());
+    if hovering > 0
+        && let Some(to) = &to
+    {
+        let at = pointer.unwrap_or_else(|| ctx.content_rect().center());
+        let what = items(hovering);
+        label(
+            ctx,
+            at,
+            format!("Copy {what} to {}", panes::folder_name(to)),
+        );
+    }
+    if !dropped.is_empty() {
+        match to {
+            Some(to) => state.request(Action::Transfer {
+                from: dropped,
+                to,
+                moving: false,
+            }),
+            None => state.error("No folder is shown to drop files into"),
+        }
     }
 }
 

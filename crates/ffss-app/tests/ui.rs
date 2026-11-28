@@ -393,3 +393,113 @@ fn a_file_another_program_makes_shows_by_itself() {
     std::fs::write(at.join("arrived.txt"), "").unwrap();
     wait_for(&mut h, "arrived.txt");
 }
+
+/// Where the middle of the first thing with `label` in it is drawn.
+fn middle_of(h: &Harness<'static, FfssApp>, label: &str) -> egui::Pos2 {
+    let node = (h.query_all_by_label_contains(label).next())
+        .unwrap_or_else(|| panic!("{label:?} is not shown"));
+    node.rect().center()
+}
+
+/// Drags with the mouse from one place to another, in steps as a hand does.
+fn drag(h: &mut Harness<'static, FfssApp>, from: egui::Pos2, to: egui::Pos2, modifiers: Modifiers) {
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(2);
+    for step in 1..=5 {
+        h.hover_at(from + (to - from) * (step as f32 / 5.0));
+        h.run_steps(2);
+    }
+    let release = egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers,
+    };
+    h.event_modifiers(release, modifiers);
+    h.run_steps(2);
+}
+
+#[test]
+fn a_file_dragged_onto_a_folder_is_moved_into_it() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let (from, to) = (middle_of(&h, "notes.txt"), middle_of(&h, "📁 photos"));
+    drag(&mut h, from, to, Modifiers::NONE);
+    wait_until(&mut h, "the move", || at.join("photos/notes.txt").exists());
+    assert!(!at.join("notes.txt").exists());
+    wait_for(&mut h, "Moved 1 item to photos");
+}
+
+#[test]
+fn the_selection_is_dragged_whole_and_ctrl_copies_it() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // budget.csv and notes.txt are selected, and one of them is dragged.
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    for _ in 0..2 {
+        h.key_press(Key::Space);
+        h.run_steps(2);
+    }
+    let (from, to) = (middle_of(&h, "✔ notes.txt"), middle_of(&h, "📁 letters"));
+    drag(&mut h, from, to, Modifiers::COMMAND);
+    wait_until(&mut h, "the copy", || {
+        at.join("letters/notes.txt").exists() && at.join("letters/budget.csv").exists()
+    });
+    // A copy leaves them where they were.
+    assert!(at.join("notes.txt").exists() && at.join("budget.csv").exists());
+}
+
+#[test]
+fn a_drop_where_the_file_already_is_does_nothing() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let (from, to) = (middle_of(&h, "notes.txt"), middle_of(&h, "budget.csv"));
+    drag(&mut h, from, to, Modifiers::NONE);
+    h.run_steps(5);
+    assert!(at.join("notes.txt").exists());
+    assert!(h.state().state.tasks.is_empty());
+    assert!(h.state().state.dialog.is_none());
+}
+
+/// A file as another program hands it over.
+#[derive(Debug)]
+struct Handed(std::path::PathBuf);
+
+impl egui::DroppedFile for Handed {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+#[test]
+fn files_dropped_from_another_program_are_copied_into_the_folder() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("photo.jpg"), "pixels").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let file = std::sync::Arc::new(Handed(outside.path().join("photo.jpg")));
+    h.input_mut().dropped_files.push(file);
+    h.run_steps(2);
+    h.input_mut().dropped_files.clear();
+    wait_until(&mut h, "the copy", || at.join("photo.jpg").exists());
+    // It was copied, not taken away from where it came from.
+    assert!(outside.path().join("photo.jpg").exists());
+    wait_for(&mut h, "photo.jpg");
+}
