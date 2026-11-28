@@ -83,6 +83,20 @@ cargo run -p ffss-app -- some/folder # starts there
 On Linux the window needs the usual libraries for X11 or Wayland and
 OpenGL or Vulkan.
 
+On NixOS, or anywhere with Nix, the flake brings Rust and those
+libraries:
+
+```sh
+nix run                              # builds ffss and starts it
+nix build                            # the program is result/bin/ffss-app
+nix profile install .                # installs it, with its menu entry
+nix develop                          # a shell where cargo run and ./check.sh work
+./check-nix.sh                       # ./check.sh inside that shell
+```
+
+Add `--extra-experimental-features 'nix-command flakes'` to `nix` where
+flakes are not turned on.
+
 [AGENTS.md](AGENTS.md) says how the code is laid out and which rules a
 change has to keep.
 
