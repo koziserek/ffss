@@ -1,0 +1,108 @@
+# Working on ffss
+
+This page is for anyone who changes ffss's code, a person or an AI agent.
+It says what a change has to pass, where things are, and which rules a
+change has to keep.
+
+ffss is a file manager for Linux, macOS and Windows. It is not built for
+a browser or for Android, so nothing in it has to work without a file
+system or without threads.
+
+## Before you push
+
+```sh
+./check.sh    # formatting, clippy with -D warnings, tests
+```
+
+`./check.sh` is the gate. The build is `--locked`: commit `Cargo.lock`
+with a dependency change.
+
+## The crates
+
+| Crate | What it is | Depends on |
+| --- | --- | --- |
+| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file | no other crate here |
+| `ffss-ui` | The interface without files: panes, workspaces, windows, commands and shortcuts, the search, themes, fonts, zoom | no other crate here |
+| `ffss-app` | `ffss`: the file manager, made of the two | core, ui |
+
+Two rules are behind the split:
+
+- **What is done to files lives in `ffss-core`.** The app asks for it
+  and shows the result. Logic about files that you are about to write in
+  `ffss-app` belongs in the core, where it is tested without a window.
+- **`ffss-ui` knows nothing about files or about ffss.** It is given the
+  kinds of pane, the commands and the app's name by the app (the traits
+  `pane::Kind`, `pane::Pane`, `keymap::Command` and `shell::Host`, and
+  `app::set`). A text in it says "the app", never a name.
+
+Each module starts with a `//!` comment that says what it does and why.
+Read it before changing the module, and keep it true.
+
+In `ffss-core/src`: `list.rs` (a folder's entries and their order),
+`places.rs` (home, its folders, the disks, the parts of a path),
+`preview.rs` (the start of a file as text), `open.rs` (the system's
+usual program), `size.rs` (sizes as text).
+
+In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
+drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
+(changes to a tree), `windows.rs` (panes in windows of their own),
+`keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `theme.rs`,
+`themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
+`messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`.
+
+In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
+`commands.rs` (every command), `state.rs` (what panes share, and the
+folders read in the background), `panes.rs` (the kinds of pane),
+`files.rs` (the Files pane).
+
+## The app
+
+- **Panes.** The window is an `egui_tiles` tree of panes, and any pane
+  can become any other kind from its header. A new view is a new
+  `PaneKind` in `panes.rs`, not a window or a mode.
+- **State.** `state.rs` holds what panes share. A pane draws and asks: it
+  queues an `Action` instead of doing the work while it draws.
+- **Never hold up the window.** Reading a folder or a file, and later
+  copying, moving and deleting, happen in the background and arrive over
+  a channel. A folder can be on a slow disk or a network. Show progress
+  and a way to cancel for anything long.
+- **Commands.** Add a new one to `commands::Cmd`, so that it is in the
+  command search (F3) and can be given a shortcut, as well as to its menu
+  or button.
+- **Theme and font.** A new colour is a new `Slot` in `theme.rs`. Take
+  colours from `theme::colors(ctx)` and egui's visuals, never a literal
+  in a pane. Check a new layout in dark, in light and in Terminus 16.
+- **Long lists in menus** go through `long_list.rs`, which scrolls them
+  and lets them be typed into.
+- **Errors** go to the status bar through `AppState::error`.
+- **Kept between runs** (layout, workspaces, shortcuts, theme): give a
+  new saved field a default, or every user's saved state stops loading.
+- **UI tests** are in `crates/ffss-app/tests/ui.rs`, driven through
+  AccessKit with `egui_kittest`; no display is needed. They find widgets
+  by their label, so a label is part of the test. A new pane or dialog
+  gets a test that drives it.
+
+## Words
+
+One plain style runs through the interface, the errors, the comments,
+the documentation and the commit messages. Follow it.
+
+- Say what happens to the user's files, in short sentences and common
+  words.
+- An error names the thing (the file, the folder, the disk) and says
+  what to do about it.
+- Use the interface's own names: folder, file, place, pane, workspace,
+  cursor.
+- A commit subject is a sentence about the behaviour ("Show the folder
+  under the cursor in the Preview pane"); the body says what changed for
+  the user and why.
+
+## Never
+
+- **Nothing is deleted for good without the user saying so.** Deleting
+  goes to the system's trash unless the user asked for more.
+- **No code from another file manager or any other project.**
+  Reimplement from documented behaviour.
+- **The source is not public.** Do not paste it into public places or
+  services.
+- **No test is skipped or removed to get a pass.**

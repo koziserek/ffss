@@ -1,0 +1,403 @@
+//! The Files pane: one folder as a list of names with sizes and dates.
+//!
+//! Its header goes back, forward and up, and shows the path as buttons,
+//! one for each folder on the way. A click on a column's heading orders
+//! the list by it. The arrow keys move the cursor, Enter goes into a
+//! folder or opens a file, and Backspace goes up.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use egui::{Key, Modifiers, RichText, Ui};
+use egui_extras::{Column, TableBuilder};
+use egui_tiles::TileId;
+use ffss_core::{Entry, Listing, Sort, SortBy, list, places, size};
+use ffss_ui::shell::Head;
+use ffss_ui::widgets;
+
+use crate::commands::Cmd;
+use crate::panes::{FilesPane, counted, entry_icon, when};
+use crate::state::{Action, AppState, Folder};
+
+/// The entries of a folder in the order a pane lists them, kept while the
+/// folder and the pane's order, filter and hidden files stay the same:
+/// ordering a large folder again for every frame would hold up the window.
+#[derive(Clone)]
+struct Listed {
+    of: (usize, Sort, bool, String),
+    order: Arc<Vec<usize>>,
+}
+
+fn listed(ui: &Ui, tile: TileId, listing: &Arc<Listing>, pane: &FilesPane) -> Arc<Vec<usize>> {
+    let id = egui::Id::unique(("files-listed", tile));
+    // The listing is told from another by where it is kept: a folder that
+    // is read again is a new one.
+    let of = (
+        Arc::as_ptr(listing) as usize,
+        pane.sort,
+        pane.hidden,
+        pane.filter.clone(),
+    );
+    if let Some(kept) = ui.data(|d| d.get_temp::<Listed>(id))
+        && kept.of == of
+    {
+        return kept.order;
+    }
+    let order = Arc::new(list::order(
+        &listing.entries,
+        pane.sort,
+        pane.hidden,
+        &pane.filter,
+    ));
+    let kept = Listed {
+        of,
+        order: order.clone(),
+    };
+    ui.data_mut(|d| d.insert_temp(id, kept));
+    order
+}
+
+pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut AppState) {
+    // The pane that was clicked last is the one Places, Parent, Preview
+    // and the commands under Go work with. The first one drawn is, until
+    // one is clicked.
+    // So is the first one drawn when that pane is no longer shown, as
+    // after a change of workspace.
+    let frame = head.bar().ctx().cumulative_frame_nr();
+    let gone = state.active_files != Some(tile) && state.active_seen + 1 < frame;
+    if state.shell.focused_pane == Some(tile) || state.active_files.is_none() || gone {
+        state.active_files = Some(tile);
+    }
+    let active = state.active_files == Some(tile);
+    if active {
+        state.active_seen = frame;
+    }
+
+    header(head.bar(), tile, pane, state);
+    let ui = &mut head.body();
+
+    let listing = match state.folder(&pane.dir) {
+        Folder::Reading => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak(format!("Reading {}…", pane.dir.display()));
+            });
+            None
+        }
+        Folder::Failed(e) => {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+            if pane.dir.parent().is_some() && ui.button("Go up").clicked() {
+                pane.go_up();
+            }
+            None
+        }
+        Folder::Ready(listing) => Some(listing),
+    };
+    let Some(listing) = listing else {
+        if active {
+            state.active_dir = Some(pane.dir.clone());
+            state.active_hidden = pane.hidden;
+            state.picked = None;
+        }
+        return;
+    };
+    let order = listed(ui, tile, &listing, pane);
+    let entries: Vec<&Entry> = order.iter().map(|i| &listing.entries[*i]).collect();
+
+    // What the list holds, and what could not be read of it.
+    ui.horizontal(|ui| {
+        ui.weak(counted(&entries));
+        let left_out = listing.entries.len() - entries.len();
+        if left_out > 0 {
+            let why = match (pane.filter.trim().is_empty(), pane.hidden) {
+                (true, _) => "hidden",
+                (false, true) => "not matching",
+                (false, false) => "hidden or not matching",
+            };
+            ui.weak(format!("· {} {why}", size::thousands(left_out as u64)));
+        }
+        if listing.unreadable > 0 {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("· {} could not be read", listing.unreadable),
+            );
+        }
+        if state.folders.is_reading(&pane.dir) {
+            ui.spinner();
+        }
+    });
+
+    let mut at = (pane.cursor.as_deref()).and_then(|c| entries.iter().position(|e| e.name == c));
+    let mut enter = None;
+    let mut go_up = false;
+    // The keys are this pane's while it is the one worked with and
+    // nothing is being typed, so the arrows work from the start.
+    let keys = active && !state.modal && !ui.ctx().egui_wants_keyboard_input();
+    if keys && !entries.is_empty() {
+        let last = entries.len() - 1;
+        let page = (ui.available_height() / row_height(ui)).floor().max(1.0) as usize;
+        let pressed = |ui: &Ui, key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        let moved = if pressed(ui, Key::ArrowDown) {
+            Some(at.map_or(0, |i| (i + 1).min(last)))
+        } else if pressed(ui, Key::ArrowUp) {
+            Some(at.map_or(last, |i| i.saturating_sub(1)))
+        } else if pressed(ui, Key::PageDown) {
+            Some(at.map_or(0, |i| (i + page).min(last)))
+        } else if pressed(ui, Key::PageUp) {
+            Some(at.map_or(0, |i| i.saturating_sub(page)))
+        } else if pressed(ui, Key::Home) {
+            Some(0)
+        } else if pressed(ui, Key::End) {
+            Some(last)
+        } else {
+            None
+        };
+        if let Some(to) = moved {
+            at = Some(to);
+            pane.cursor = Some(entries[to].name.clone());
+            pane.reveal = true;
+        }
+        if pressed(ui, Key::Enter) {
+            enter = at;
+        }
+    }
+    if keys && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace)) {
+        go_up = true;
+    }
+
+    let mut clicked = None;
+    let mut sort = pane.sort;
+    let mut asked: Vec<Action> = Vec::new();
+    let row = row_height(ui);
+    // The size and the date are as wide as their longest text; the name
+    // takes the rest, and is cut where it does not fit.
+    let wide = |ui: &Ui, text: &str| {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let color = ui.visuals().text_color();
+        (ui.painter()
+            .layout_no_wrap(text.to_owned(), font, color)
+            .size()
+            .x
+            + 8.0)
+            .ceil()
+    };
+    let (size_width, date_width) = (wide(ui, "1023.9 MB"), wide(ui, "2026-11-28 23:59"));
+    let mut table = TableBuilder::new(ui)
+        .id_salt(("files", tile))
+        .striped(true)
+        .sense(egui::Sense::click())
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .auto_shrink([false, false])
+        .column(Column::remainder().at_least(80.0).clip(true))
+        .column(Column::exact(size_width))
+        .column(Column::exact(date_width));
+    if std::mem::take(&mut pane.reveal)
+        && let Some(i) = at
+    {
+        table = table.scroll_to_row(i, None);
+    }
+    table
+        .header(row, |mut header| {
+            for (by, label) in [
+                (SortBy::Name, "Name"),
+                (SortBy::Size, "Size"),
+                (SortBy::Modified, "Changed"),
+            ] {
+                header.col(|ui| heading(ui, &mut sort, by, label));
+            }
+        })
+        .body(|body| {
+            body.rows(row, entries.len(), |mut row| {
+                let i = row.index();
+                let entry = entries[i];
+                row.set_selected(at == Some(i));
+                row.col(|ui| {
+                    let name = format!("{} {}", entry_icon(entry), entry.name);
+                    let name = match entry.hidden {
+                        true => RichText::new(name).weak(),
+                        false => RichText::new(name),
+                    };
+                    ui.add(egui::Label::new(name).selectable(false).truncate());
+                });
+                row.col(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let text = entry.size.map(size::human).unwrap_or_default();
+                        ui.add(egui::Label::new(RichText::new(text).weak()).selectable(false));
+                    });
+                });
+                row.col(|ui| {
+                    let text = entry.modified.map(when).unwrap_or_default();
+                    ui.add(egui::Label::new(RichText::new(text).weak()).selectable(false));
+                });
+                let r = row.response();
+                if r.clicked() || r.secondary_clicked() {
+                    clicked = Some(i);
+                }
+                if r.double_clicked() {
+                    enter = Some(i);
+                }
+                let path = pane.dir.join(&entry.name);
+                if r.middle_clicked() && entry.is_folder() {
+                    asked.push(Action::GoInNewPane(path.clone()));
+                }
+                r.context_menu(|ui| {
+                    let open = match entry.is_folder() {
+                        true => "Open",
+                        false => "Open with its usual program",
+                    };
+                    if ui.button(open).clicked() {
+                        enter = Some(i);
+                    }
+                    if entry.is_folder() && ui.button("Open in a new pane").clicked() {
+                        asked.push(Action::GoInNewPane(path.clone()));
+                    }
+                    ui.separator();
+                    if ui.button("Copy path").clicked() {
+                        ui.ctx().copy_text(path.display().to_string());
+                    }
+                    if ui.button("Copy name").clicked() {
+                        ui.ctx().copy_text(entry.name.clone());
+                    }
+                });
+            });
+        });
+
+    pane.sort = sort;
+    if let Some(i) = clicked {
+        pane.cursor = Some(entries[i].name.clone());
+        at = Some(i);
+    }
+    if active {
+        state.active_dir = Some(pane.dir.clone());
+        state.active_hidden = pane.hidden;
+        state.picked = at.map(|i| (pane.dir.join(&entries[i].name), entries[i].clone()));
+    }
+    for action in asked {
+        state.request(action);
+    }
+    if let Some(i) = enter {
+        let entry = entries[i];
+        let path = pane.dir.join(&entry.name);
+        match entry.is_folder() {
+            true => pane.go(path),
+            false => state.request(Action::Open(path)),
+        }
+    } else if go_up {
+        pane.go_up();
+    }
+}
+
+fn row_height(ui: &Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + 6.0
+}
+
+/// A column's heading: a click orders the list by it, a second one turns
+/// the order round.
+fn heading(ui: &mut Ui, sort: &mut Sort, by: SortBy, label: &str) {
+    let on = sort.by == by;
+    let text = match (on, sort.descending) {
+        (true, false) => format!("{label} ⏶"),
+        (true, true) => format!("{label} ⏷"),
+        (false, _) => label.to_owned(),
+    };
+    let button = egui::Button::new(RichText::new(text).strong()).frame(false);
+    let r = ui
+        .add(button)
+        .on_hover_text(format!("Order by {}", label.to_lowercase()));
+    r.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Order by {label}"))
+    });
+    if r.clicked() {
+        *sort = Sort {
+            by,
+            // Sizes and dates start with the largest and the newest.
+            descending: match on {
+                true => !sort.descending,
+                false => by != SortBy::Name,
+            },
+        };
+    }
+}
+
+/// The pane's controls: back, forward and up, the path, and what narrows
+/// the list.
+fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState) {
+    let keys = &state.keymap;
+    let hint = |what: &str, cmd: Cmd| match keys.text(cmd) {
+        k if k.is_empty() => what.to_owned(),
+        k => format!("{what} ({k})"),
+    };
+    let button = |ui: &mut Ui, enabled: bool, icon: &str, label: &str, hover: String| {
+        let r = ui.add_enabled(enabled, egui::Button::new(icon));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        r.on_hover_text(hover).clicked()
+    };
+    if button(
+        ui,
+        !pane.back.is_empty(),
+        "⏴",
+        "Back",
+        hint("Back", Cmd::GoBack),
+    ) {
+        pane.go_back();
+    }
+    let forward = hint("Forward", Cmd::GoForward);
+    if button(ui, !pane.forward.is_empty(), "⏵", "Forward", forward) {
+        pane.go_forward();
+    }
+    let up = hint("Up to the folder this one is in", Cmd::GoUp);
+    if button(ui, pane.dir.parent().is_some(), "⏶", "Up", up) {
+        pane.go_up();
+    }
+
+    // The path, a button for each folder on the way.
+    let mut go: Option<PathBuf> = None;
+    let crumbs = places::crumbs(&pane.dir);
+    let last = crumbs.len().saturating_sub(1);
+    ui.spacing_mut().item_spacing.x = 2.0;
+    for (i, crumb) in crumbs.iter().enumerate() {
+        let text = match i == last {
+            true => RichText::new(&crumb.name).strong(),
+            false => RichText::new(&crumb.name),
+        };
+        let r = ui
+            .add(egui::Button::new(text).frame(false))
+            .on_hover_text(crumb.path.display().to_string());
+        if r.clicked() && i != last {
+            go = Some(crumb.path.clone());
+        }
+        r.context_menu(|ui| {
+            if ui.button("Copy path").clicked() {
+                ui.ctx().copy_text(crumb.path.display().to_string());
+            }
+        });
+        // The root's own name is the separator already.
+        if i != last && crumb.name != std::path::MAIN_SEPARATOR.to_string() {
+            ui.weak(std::path::MAIN_SEPARATOR.to_string());
+        }
+    }
+    if let Some(to) = go {
+        pane.go(to);
+    }
+    ui.spacing_mut().item_spacing.x = 6.0;
+    ui.add_space(4.0);
+
+    let hidden = hint("List hidden files too", Cmd::ToggleHidden);
+    let r = ui.selectable_label(pane.hidden, "👁");
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show hidden files"));
+    if r.on_hover_text(hidden).clicked() {
+        pane.hidden = !pane.hidden;
+    }
+    // The box takes room a narrow pane is short of, so it is there only
+    // while it is asked for or holds text.
+    let id = ui.scope_id().with(("files-filter", tile));
+    let shown = widgets::filter_toggle(
+        ui,
+        id,
+        &mut pane.filter,
+        "List only the names that contain a text",
+    );
+    if shown.open {
+        widgets::filter_box(ui, &mut pane.filter, 110.0, shown.focus);
+    }
+}

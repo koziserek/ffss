@@ -1,0 +1,27 @@
+[package]
+name = "ffss-app"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+eframe = { version = "0.37.0", features = ["persistence"] }
+egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
+egui_extras = "0.37.0"
+egui_tiles = "0.18.0"
+ffss-core.workspace = true
+ffss-ui.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# When a file was changed, as the time here.
+chrono = "0.4"
+
+# Compiles the icon into ffss-app.exe (see build.rs); does nothing for other
+# systems.
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+egui_kittest = { version = "0.37.0", features = ["eframe"] }
+tempfile = "3.27.0"
