@@ -35,7 +35,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Letters | Jump to the first name that starts with them |
 | Ctrl+L | Go to a folder by typing its path |
 | Ctrl+E | Go to a folder shown lately |
-| Ctrl+D | Bookmark this folder, or take the bookmark away |
+| Ctrl+D | Add this folder to the bookmarks, or take it out |
 | Space | Select what is under the cursor, and go to the next |
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
@@ -69,6 +69,14 @@ be pasted in any other, also in another workspace or window.
 - Delete moves to the trash of the system. Only Shift+Delete deletes for
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.
+
+## Bookmarks
+
+Folders you go to often can be kept as bookmarks, listed at the top of
+Places. The star in the header of a Files pane adds the folder it shows
+and is lit while that folder is a bookmark; a click on a lit star takes
+it out again. So does Ctrl+D. The right-click menu of a folder in the
+list, and of any entry in Places, has the same.
 
 ## Dragging
 

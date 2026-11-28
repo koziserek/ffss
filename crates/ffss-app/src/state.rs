@@ -89,7 +89,8 @@ pub enum Action {
     /// Keep the folder of the Files pane among the bookmarks, or take it
     /// out when it is one.
     ToggleBookmark,
-    RemoveBookmark(PathBuf),
+    /// The same for this folder.
+    ToggleBookmarkAt(PathBuf),
     /// Open the list of the folders shown lately.
     OpenRecent,
     /// Ask for the path of a folder to show.
@@ -608,11 +609,13 @@ impl AppState {
         match self.bookmarks.iter().position(|b| b == dir) {
             Some(at) => {
                 self.bookmarks.remove(at);
-                self.info(format!("{name} is not a bookmark any more"));
+                self.info(format!("{name} is not among the bookmarks any more"));
             }
             None => {
                 self.bookmarks.push(dir.to_owned());
-                self.info(format!("{name} is a bookmark now, listed in Places"));
+                self.info(format!(
+                    "{name} is a bookmark now, listed at the top of Places"
+                ));
             }
         }
     }

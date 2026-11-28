@@ -340,7 +340,10 @@ fn a_folder_is_bookmarked_and_listed_among_the_recent_ones() {
     h.key_press(Key::Enter);
     wait_for(&mut h, "to-anna.txt");
     h.key_press_modifiers(Modifiers::COMMAND, Key::D);
-    wait_for(&mut h, "letters is a bookmark now, listed in Places");
+    wait_for(
+        &mut h,
+        "letters is a bookmark now, listed at the top of Places",
+    );
     assert_eq!(h.state().state.bookmarks, [at.join("letters")]);
     // The folder that was left is the recent one to go back to.
     assert_eq!(h.state().state.recent, [at.join("letters"), at.clone()]);
@@ -502,4 +505,21 @@ fn files_dropped_from_another_program_are_copied_into_the_folder() {
     // It was copied, not taken away from where it came from.
     assert!(outside.path().join("photo.jpg").exists());
     wait_for(&mut h, "photo.jpg");
+}
+
+#[test]
+fn the_star_adds_the_folder_to_the_bookmarks_and_takes_it_out() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.get_by_label("Bookmark").click();
+    h.run_steps(3);
+    assert_eq!(h.state().state.bookmarks, [at.clone()]);
+    // It is listed in Places under its own heading.
+    assert!(shown(&h, "Bookmarks"));
+    h.get_by_label("Bookmark").click();
+    h.run_steps(3);
+    assert!(h.state().state.bookmarks.is_empty());
+    assert!(!shown(&h, "Bookmarks"));
 }

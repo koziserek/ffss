@@ -310,11 +310,13 @@ impl FfssApp {
                 self.new_pane.open = false;
                 self.recent.toggle();
             }
+            Action::ToggleBookmarkAt(dir) => self.state.toggle_bookmark(&dir),
             Action::ToggleBookmark => match self.state.active_dir.clone() {
                 Some(dir) => self.state.toggle_bookmark(&dir),
-                None => self.state.info("No folder is shown to bookmark"),
+                None => self
+                    .state
+                    .info("No folder is shown to add to the bookmarks"),
             },
-            Action::RemoveBookmark(dir) => self.state.bookmarks.retain(|b| *b != dir),
             Action::GoToPath(path) => {
                 // A file is shown in its folder, with the cursor on it.
                 let (to, on) = match path.is_dir() {
@@ -532,8 +534,8 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Recent, "Recent folders…");
                 let marked = (s.active_dir.as_ref()).is_some_and(|d| s.bookmarks.contains(d));
                 let label = match marked {
-                    true => "Take the bookmark away",
-                    false => "Bookmark this folder",
+                    true => "Take out of the bookmarks",
+                    false => "Add to the bookmarks",
                 };
                 menu_item(ui, s, Cmd::Bookmark, label);
             });

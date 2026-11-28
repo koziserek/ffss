@@ -179,7 +179,7 @@ impl Command for Cmd {
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
-            Cmd::Bookmark => "Bookmark this folder, or take the bookmark away".into(),
+            Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
             Cmd::NewWorkspace => "New workspace".into(),
