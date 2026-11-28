@@ -10,6 +10,13 @@ use egui_kittest::kittest::Queryable;
 use ffss_app::FfssApp;
 use ffss_app::state::Action;
 
+/// The Ctrl key itself. On a Mac it is not the key of the app's commands
+/// (that is Cmd), and the vim keys and the shell of a terminal want it.
+const CTRL: Modifiers = match cfg!(target_os = "macos") {
+    true => Modifiers::CTRL,
+    false => Modifiers::COMMAND,
+};
+
 /// A folder with two folders and two files in it.
 fn sample() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -772,12 +779,12 @@ fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
     wait_for(&mut h, "budget.csv");
     h.state_mut().run(Action::ToggleVim);
     type_keys(&mut h, "gg");
-    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    h.key_press_modifiers(CTRL, Key::D);
     h.run_steps(3);
     assert!(h.state().state.bookmarks.is_empty());
     // Half a page is more than the four entries: the last one.
     assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::U);
+    h.key_press_modifiers(CTRL, Key::U);
     h.run_steps(3);
     assert_eq!(h.state().state.targets, [at.join("letters")]);
     h.state_mut().run(Action::ToggleVim);
@@ -1121,7 +1128,7 @@ fn keys_are_the_shell_s_while_a_terminal_has_them_but_for_ctrl_and_shift() {
     h.run_steps(3);
     h.key_press(Key::Delete);
     h.run_steps(3);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    h.key_press_modifiers(CTRL, Key::L);
     h.run_steps(3);
     type_keys(&mut h, "a");
     h.key_press(Key::ArrowLeft);
@@ -1421,4 +1428,123 @@ fn commands_lock_a_pane_to_the_files_pane_it_shows_and_the_lock_is_kept() {
     assert_eq!(windows::window_of(there), 1);
     assert_eq!(link_of(&h, PaneKind::Places).lock, Some(there));
     assert_eq!(h.state().state.sources.order, [there]);
+}
+
+fn focus_mode(h: &Harness<'static, FfssApp>) -> bool {
+    h.state().state.shell.only_panes
+}
+
+#[test]
+fn focus_mode_leaves_only_the_panes_and_the_same_keys_bring_the_bars_back() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // The menus, the workspaces, a tab, a pane's controls, the status bar.
+    let bars = ["Help", "Two panes", "Tab bar", "Pane menu", "Ready"];
+    for bar in bars {
+        assert!(shown(&h, bar), "{bar} is not shown to begin with");
+    }
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.run_steps(3);
+    assert!(focus_mode(&h));
+    for bar in bars {
+        assert!(!shown(&h, bar), "{bar} still shows in focus mode");
+    }
+    assert!(shown(&h, "budget.csv"), "the panes are gone too");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.run_steps(2);
+    assert!(!focus_mode(&h));
+    for bar in bars {
+        assert!(shown(&h, bar), "{bar} did not come back");
+    }
+}
+
+#[test]
+fn focus_mode_asks_for_the_window_to_be_full_screen_and_back() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // What the frame that was just drawn asked of the window.
+    let asked = |h: &Harness<'static, FfssApp>, on| {
+        let cmd = egui::ViewportCommand::Fullscreen(on);
+        (h.output().viewport_output.values()).any(|v| v.commands.contains(&cmd))
+    };
+    for on in [true, false] {
+        h.state_mut().run(Action::ToggleFocus);
+        h.run_steps(1);
+        assert!(asked(&h, on), "full screen was not set to {on}");
+        h.run_steps(1);
+        assert!(!asked(&h, on), "it was asked for a second time");
+    }
+}
+
+#[test]
+fn focus_mode_says_how_to_leave_it_and_esc_does_once_nothing_else_wants_it() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // The command search has it.
+    h.key_press(Key::F3);
+    h.run_steps(3);
+    type_keys(&mut h, "focus mode");
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert!(focus_mode(&h));
+    // The status bar is hidden, so what it says shows over the panes.
+    assert!(shown(&h, "Esc brings the bars back"));
+    // Esc first selects nothing, as it does in a Files pane.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    assert_eq!(h.state().state.targets.len(), 4);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.state().state.targets.len(), 1);
+    assert!(
+        focus_mode(&h),
+        "Esc left focus mode and the selection at once"
+    );
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!focus_mode(&h));
+    assert!(shown(&h, "File"));
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_is_the_shell_s_in_focus_mode_while_a_terminal_has_the_keys() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    open_terminal(&mut h, "/bin/sh", &["-c", "exec cat -v"]);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.run_steps(3);
+    assert!(focus_mode(&h));
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    type_keys(&mut h, "a");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "^[a");
+    assert!(focus_mode(&h), "Esc left focus mode from a terminal");
+    // The keys with Ctrl and Shift still leave it.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.run_steps(3);
+    assert!(!focus_mode(&h));
+}
+
+#[test]
+fn vim_keys_filter_the_list_in_focus_mode() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleVim);
+    h.state_mut().run(Action::ToggleFocus);
+    h.run_steps(3);
+    type_keys(&mut h, "f");
+    h.run_steps(3);
+    type_keys(&mut h, "notes");
+    h.run_steps(3);
+    assert!(shown(&h, "notes.txt"));
+    assert!(!shown(&h, "budget.csv"), "the list is not filtered");
 }

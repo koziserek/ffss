@@ -446,7 +446,9 @@ impl<P: Pane> Desk<P> {
             .frame(egui::Frame::central_panel(ui.style()).inner_margin(2))
             .show(ui, |ui| {
                 let ws = &mut self.workspaces[self.active];
+                let bare = host.shell().only_panes;
                 let mut behavior = TreeBehavior::new(host, &ws.tree, &mut ws.names);
+                behavior.bare = bare;
                 ws.tree.ui(&mut behavior, ui);
                 if shell::is_empty(&ws.tree) {
                     shell::empty_workspace(ui, host.shell());

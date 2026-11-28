@@ -53,6 +53,9 @@ pub enum Action {
     /// Open the window with the licences.
     OpenLicences,
     Zoom(Step),
+    /// Focus mode on, or off again: the window full screen with only
+    /// its panes.
+    ToggleFocus,
     /// Bring the Messages pane on screen.
     ShowMessages,
     /// Show the folder `to` in the Files pane of `tile`, or in the Files
@@ -766,6 +769,9 @@ pub struct AppState {
     pub status: Option<(String, bool)>,
     /// Everything the status line said this session.
     pub messages: Messages,
+    /// How many times the status line was given something to say: in
+    /// focus mode, where it is hidden, each shows over the panes.
+    pub said: u64,
     pub diagnostics: Diagnostics,
     pub folders: Folders,
     /// The Files pane last used: the one the Places pane and the commands
@@ -869,6 +875,7 @@ impl Default for AppState {
             pending: Vec::new(),
             status: None,
             messages: Messages::default(),
+            said: 0,
             diagnostics: Diagnostics::default(),
             folders: Folders {
                 read: HashMap::new(),
@@ -942,6 +949,7 @@ impl AppState {
     pub fn say(&mut self, msg: String, error: bool) {
         self.messages.add(&msg, error);
         self.status = Some((msg, error));
+        self.said += 1;
     }
 
     /// Works out what is in the air in this frame of this window. Call
