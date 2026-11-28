@@ -1322,7 +1322,9 @@ fn the_other_names_of_a_file_are_known_from_the_table_of_names() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(search.found(), [at.join("letters/kept.txt")]);
-    // No folder was looked through for it.
+    // No folder was looked through for it. Windows keeps the list of a
+    // file's names itself, and counts the asking as one folder.
+    #[cfg(unix)]
     assert_eq!(search.folders.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
