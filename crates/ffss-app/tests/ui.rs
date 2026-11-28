@@ -1880,3 +1880,367 @@ fn a_server_seen_for_the_first_time_and_a_locked_key_are_asked_about() {
     };
     assert!(answers.no_locked_keys);
 }
+
+/// A folder with pictures in it: `wide.ppm`, 2048 pixels wide and 1024
+/// high, and three small ones of the newer kinds.
+fn pictures() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ffss-core/tests/pictures");
+    for name in ["quad.avif", "quad.heic", "quad.jxl"] {
+        std::fs::copy(samples.join(name), dir.path().join(name)).unwrap();
+    }
+    let mut wide = b"P6\n2048 1024\n255\n".to_vec();
+    for y in 0..1024u32 {
+        for x in 0..2048u32 {
+            wide.extend([(x / 8) as u8, (y / 4) as u8, 90]);
+        }
+    }
+    std::fs::write(dir.path().join("wide.ppm"), wide).unwrap();
+    dir
+}
+
+/// The tiles of the Preview panes of the workspace that shows, as they
+/// lie there.
+fn preview_tiles(h: &Harness<'static, FfssApp>) -> Vec<egui_tiles::TileId> {
+    (h.state().state.views.panes().iter())
+        .map(|pane| pane.tile)
+        .collect()
+}
+
+/// What the first Preview pane of the workspace that shows is anchored
+/// to, and the second.
+fn anchors(h: &Harness<'static, FfssApp>) -> Vec<Option<egui_tiles::TileId>> {
+    (h.state().state.views.panes().iter())
+        .map(|pane| pane.anchor)
+        .collect()
+}
+
+/// The view the Preview pane of `tile` shows its picture in.
+fn view_of(h: &Harness<'static, FfssApp>, tile: egui_tiles::TileId) -> ffss_app::picture::View {
+    let views = &h.state().state.views;
+    views.kept(views.root_of(tile))
+}
+
+/// The middle of the picture in the Preview pane of `tile`.
+fn picture_at(h: &Harness<'static, FfssApp>, tile: egui_tiles::TileId) -> egui::Pos2 {
+    let drawn = h.state().state.views.drawn(tile).expect("it was drawn");
+    drawn.rect.center() + egui::vec2(0.0, 20.0)
+}
+
+/// One notch of the wheel, away from the hand.
+fn wheel(h: &mut Harness<'static, FfssApp>, notches: f32) {
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, notches),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(3);
+}
+
+#[test]
+fn pictures_of_the_newer_kinds_are_previewed() {
+    let dir = pictures();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "wide.ppm");
+    // The cursor starts on quad.avif; quad.heic and quad.jxl follow.
+    for kind in ["AVIF", "HEIC", "JPEG XL"] {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+        // A build without the HEIC decoder shows such a file as bytes.
+        if kind != "HEIC" || cfg!(feature = "heic") {
+            wait_for(&mut h, &format!("96 × 64 pixels · {kind}"));
+        }
+    }
+}
+
+#[test]
+fn a_picture_is_zoomed_with_the_wheel_and_moved_with_the_mouse() {
+    use ffss_app::picture::View;
+    let dir = pictures();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "wide.ppm");
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "2048 × 1024 pixels · PNM");
+    let preview = preview_tiles(&h)[0];
+    assert_eq!(view_of(&h, preview), View::default());
+    // The wheel zooms in at the pointer, a step for each notch.
+    let at = picture_at(&h, preview);
+    h.hover_at(at);
+    h.run_steps(2);
+    wheel(&mut h, 2.0);
+    let zoomed = view_of(&h, preview);
+    assert!((zoomed.zoom - 1.5625).abs() < 1e-3, "{zoomed:?}");
+    // The mouse drags the picture: to the right shows what is left.
+    drag(&mut h, at, at + egui::vec2(40.0, 0.0), Modifiers::NONE);
+    let moved = view_of(&h, preview);
+    assert!(moved.centre.x < zoomed.centre.x, "{moved:?}");
+    assert_eq!(moved.zoom, zoomed.zoom);
+    // The buttons over the picture: each pixel as one of the screen,
+    // which is larger than this pane shows the small picture read for
+    // the preview, so all its pixels are read.
+    h.get_by_label(ffss_app::panes::ACTUAL).click();
+    h.run_steps(3);
+    let path = dir.path().join("wide.ppm");
+    assert!(view_of(&h, preview).zoom > 2.0);
+    wait_until(&mut h, "all the pixels are read", || true);
+    assert!(h.state().state.looks_closer(&path));
+    wait_for(&mut h, "100%");
+    h.get_by_label(ffss_app::panes::FIT).click();
+    h.run_steps(3);
+    assert_eq!(view_of(&h, preview), View::default());
+    // They are let go once the picture is whole again.
+    h.run_steps(3);
+    assert!(!h.state().state.looks_closer(&path));
+    // The keys do the same, and another picture starts whole.
+    h.key_press_modifiers(Modifiers::ALT, Key::Num1);
+    h.run_steps(3);
+    assert!(view_of(&h, preview).zoom > 2.0);
+    h.key_press_modifiers(Modifiers::ALT, Key::Minus);
+    h.run_steps(3);
+    h.key_press(Key::ArrowUp);
+    wait_for(&mut h, "96 × 64 pixels · JPEG XL");
+    assert_eq!(view_of(&h, preview), View::default());
+}
+
+#[test]
+fn two_previews_anchored_to_one_another_zoom_and_move_together() {
+    use ffss_app::panes::PaneKind;
+    use ffss_app::picture::View;
+    use ffss_ui::layout::PaneOp;
+    use ffss_ui::shell::Ask;
+    let dir = pictures();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "wide.ppm");
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "2048 × 1024 pixels · PNM");
+    // The Preview pane goes under the panel it is a tab of, and the
+    // Tasks pane that shows there now becomes a second Preview pane.
+    let second = preview_tiles(&h)[0];
+    let split = Ask::Pane {
+        op: PaneOp::SplitDown,
+        tile: Some(second),
+    };
+    h.state_mut().run(Action::Shell(split));
+    h.run_steps(3);
+    let first = {
+        use ffss_ui::pane::Pane as _;
+        let desk = &h.state().desk;
+        let tree = &desk.workspaces[desk.active].tree;
+        let is_tasks = |(_, tile): &(_, &egui_tiles::Tile<ffss_app::panes::Pane>)| matches!(tile, egui_tiles::Tile::Pane(pane) if pane.kind() == PaneKind::Tasks);
+        *tree.tiles.iter().find(is_tasks).expect("a Tasks pane").0
+    };
+    let pane = h.state_mut().desk.pane_mut(first).expect("the Tasks pane");
+    *pane = ffss_app::panes::Pane::Preview(Default::default());
+    h.run_steps(3);
+    wait_for(&mut h, "2048 × 1024 pixels · PNM");
+    assert_eq!(preview_tiles(&h), [first, second]);
+    assert!(picture_at(&h, first).y < picture_at(&h, second).y);
+    assert_eq!(anchors(&h), [None, None]);
+    // Each zooms on its own.
+    h.hover_at(picture_at(&h, first));
+    h.run_steps(2);
+    wheel(&mut h, 3.0);
+    let zoomed = view_of(&h, first);
+    assert!(zoomed.zoom > 1.9);
+    assert_eq!(view_of(&h, second), View::default());
+    // The ⚓ button of the second one anchors it to the first.
+    let button = (h.query_all_by_label("⚓"))
+        .max_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y))
+        .expect("a ⚓ button");
+    button.click();
+    h.run_steps(3);
+    assert!(shown(&h, ffss_app::panes::ALONE));
+    h.get_by_label("Preview · wide.ppm").click();
+    h.run_steps(3);
+    let anchored_to = |h: &Harness<'static, FfssApp>, tile| {
+        let panes = h.state().state.views.panes();
+        panes.iter().find(|p| p.tile == tile).expect("there").anchor
+    };
+    assert_eq!(anchored_to(&h, second), Some(first));
+    let said = h.state().state.status.clone().expect("a line about it").0;
+    assert!(
+        said.contains("same zoom and place as Preview · wide.ppm"),
+        "{said}"
+    );
+    // It shows its picture as the first does, and what moves the one
+    // moves the other.
+    assert_eq!(view_of(&h, second), zoomed);
+    let at = picture_at(&h, second);
+    drag(&mut h, at, at + egui::vec2(-30.0, 0.0), Modifiers::NONE);
+    let moved = view_of(&h, first);
+    assert!(moved.centre.x > zoomed.centre.x, "{moved:?}");
+    assert_eq!(view_of(&h, second), moved);
+    // Shared, the view stays when another picture comes.
+    h.key_press(Key::ArrowUp);
+    wait_for(&mut h, "96 × 64 pixels · JPEG XL");
+    assert_eq!(view_of(&h, second).zoom, moved.zoom);
+    // The command lets the pane last clicked go, where it is, and
+    // anchors it again.
+    h.state_mut().state.shell.focused_pane = Some(second);
+    h.state_mut().run(Action::ToggleAnchor);
+    h.run_steps(3);
+    assert_eq!(anchored_to(&h, second), None);
+    h.hover_at(picture_at(&h, first));
+    h.run_steps(2);
+    wheel(&mut h, -1.0);
+    assert!(view_of(&h, first).zoom < view_of(&h, second).zoom);
+    h.state_mut().run(Action::ToggleAnchor);
+    h.run_steps(3);
+    assert_eq!(anchored_to(&h, second), Some(first));
+    // The anchor is saved with the layout.
+    let json = serde_json::to_string(&h.state().desk).unwrap();
+    assert!(json.contains(r#""anchor":"#), "{json}");
+    // When the first one is closed, the second is on its own again.
+    let close = Ask::Pane {
+        op: PaneOp::Close,
+        tile: Some(first),
+    };
+    h.state_mut().run(Action::Shell(close));
+    h.run_steps(3);
+    assert_eq!(preview_tiles(&h), [second]);
+    assert_eq!(anchored_to(&h, second), None);
+    let said = h.state().state.status.clone().expect("a line about it").0;
+    assert!(said.contains("was anchored to was closed"), "{said}");
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, None);
+}
+
+/// Opens the list of bookmarks with the folders of the sample as its
+/// two bookmarks: letters is 1 and photos is 2.
+fn bookmark_list(h: &mut Harness<'static, FfssApp>, at: &Path) {
+    h.state_mut().state.bookmarks = vec![at.join("letters"), at.join("photos")];
+    h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    wait_for(h, "Go to the same folder as in pane:");
+    assert!(shown(h, "1 letters") && shown(h, "2 photos"));
+}
+
+#[test]
+fn a_number_goes_to_its_bookmark_without_enter() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    bookmark_list(&mut h, &at);
+    type_keys(&mut h, "2");
+    h.run_steps(3);
+    assert!(!h.state().bookmark_list.open);
+    let photos = at.join("photos");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(photos.as_path())
+    );
+}
+
+#[test]
+fn letters_narrow_the_bookmarks_and_wait_for_enter_until_told_not_to() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // A bookmark is found by its whole path, and the path of the sample
+    // is made of letters that differ from run to run: = and + are in
+    // none, so each of them leaves one bookmark whatever the path is.
+    for (folder, file) in [("to=do", "monday.txt"), ("in+out", "ledger.txt")] {
+        std::fs::create_dir(at.join(folder)).unwrap();
+        std::fs::write(at.join(folder).join(file), "").unwrap();
+    }
+    let open = |h: &mut Harness<'static, FfssApp>| {
+        h.state_mut().state.bookmarks = vec![at.join("to=do"), at.join("in+out")];
+        h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+        wait_for(h, "1 to=do");
+        assert!(shown(h, "2 in+out"));
+    };
+    open(&mut h);
+    type_keys(&mut h, "=");
+    h.run_steps(3);
+    // One is left, and it is still asked for with Enter.
+    assert!(shown(&h, "1 to=do") && !shown(&h, "2 in+out"));
+    assert!(h.state().bookmark_list.open);
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "monday.txt");
+    assert!(!h.state().bookmark_list.open);
+
+    // The box at the foot of the list lets typing go there by itself.
+    open(&mut h);
+    h.get_by_label("Go at once when typing leaves one").click();
+    h.run_steps(3);
+    assert!(h.state().state.go_when_alone);
+    type_keys(&mut h, "+");
+    wait_for(&mut h, "ledger.txt");
+    assert!(!h.state().bookmark_list.open);
+    let there = at.join("in+out");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(there.as_path()));
+}
+
+#[test]
+fn the_arrows_and_the_mouse_choose_a_bookmark() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    bookmark_list(&mut h, &at);
+    // The cursor starts on the first bookmark, not on line 0.
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let photos = at.join("photos");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(photos.as_path())
+    );
+    bookmark_list(&mut h, &at);
+    h.get_by_label_contains("1 letters").click();
+    wait_for(&mut h, "to-anna.txt");
+    assert!(!h.state().bookmark_list.open);
+}
+
+#[test]
+fn zero_unfolds_into_the_other_files_panes_to_show_the_folder_of_one() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // With one Files pane there is nothing to unfold, and 0 does nothing.
+    bookmark_list(&mut h, &at);
+    assert!(shown(&h, "no other Files pane is open"));
+    type_keys(&mut h, "0");
+    assert!(h.state().bookmark_list.open && shown(&h, "1 letters"));
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!h.state().bookmark_list.open);
+
+    let (first, second) = two_files_panes(&mut h);
+    let photos = at.join("photos");
+    let go = Action::Go {
+        tile: Some(second),
+        to: photos.clone(),
+    };
+    h.state_mut().run(go);
+    use_pane(&mut h, first);
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    bookmark_list(&mut h, &at);
+    // 0 shows the other pane in place of the bookmarks, as number 1.
+    type_keys(&mut h, "0");
+    assert!(shown(&h, "1 photos") && !shown(&h, "1 letters"));
+    // Backspace is the way back, and 0 and 1 the way there.
+    h.key_press(Key::Backspace);
+    h.run_steps(3);
+    assert!(shown(&h, "1 letters"));
+    type_keys(&mut h, "01");
+    h.run_steps(3);
+    assert!(!h.state().bookmark_list.open);
+    assert_eq!(h.state().state.active_files, Some(first));
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(photos.as_path())
+    );
+}

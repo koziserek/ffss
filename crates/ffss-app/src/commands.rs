@@ -11,6 +11,7 @@ use ffss_ui::ui_zoom::Step;
 use ffss_ui::windows::MoveTo;
 
 use crate::panes::PaneKind;
+use crate::picture::Zoom;
 use crate::state::{Action, Select};
 
 /// A command that can be given keyboard shortcuts.
@@ -64,6 +65,12 @@ pub enum Cmd {
     Select(Select),
     /// Keep this folder among the bookmarks, or take it out.
     Bookmark,
+    /// The list of the bookmarks, each with a number, to go to one; and
+    /// of the other Files panes, to go to the folder one of them shows.
+    Bookmarks,
+    /// Whether typing in that list goes at once to the one bookmark it
+    /// leaves, or waits for Enter.
+    GoWhenAlone,
     /// The list of the folders shown lately.
     Recent,
     /// Type the path of a folder to show.
@@ -107,6 +114,13 @@ pub enum Cmd {
     ToggleLink,
     /// Open the list of the Files panes such a pane can go by.
     ChooseLink,
+    /// Zoom the picture in the Preview pane last clicked, or in every
+    /// one on screen.
+    PictureZoom(Zoom),
+    /// Anchor the Preview pane last clicked to the other one, so that
+    /// both show their pictures at the same zoom and place, or let it
+    /// go again.
+    ToggleAnchor,
 }
 
 impl Command for Cmd {
@@ -122,6 +136,8 @@ impl Command for Cmd {
             Cmd::GoTo,
             Cmd::Connect,
             Cmd::Recent,
+            Cmd::Bookmarks,
+            Cmd::GoWhenAlone,
             Cmd::Bookmark,
             Cmd::Reload,
             Cmd::ToggleHidden,
@@ -166,6 +182,8 @@ impl Command for Cmd {
         v.extend(PaneOp::ALL.into_iter().map(Cmd::Pane));
         v.extend([Cmd::MoveToNewWindow, Cmd::MoveToMainWindow]);
         v.extend([Cmd::ToggleLink, Cmd::ChooseLink]);
+        v.extend(Zoom::ALL.into_iter().map(Cmd::PictureZoom));
+        v.push(Cmd::ToggleAnchor);
         v
     }
 
@@ -203,6 +221,8 @@ impl Command for Cmd {
             Cmd::SearchNames => "search.names".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::Bookmark => "bookmark".into(),
+            Cmd::Bookmarks => "go.bookmark".into(),
+            Cmd::GoWhenAlone => "go.bookmark.when_alone".into(),
             Cmd::Recent => "go.recent".into(),
             Cmd::GoTo => "go.to".into(),
             Cmd::Connect => "go.connect".into(),
@@ -226,6 +246,11 @@ impl Command for Cmd {
             Cmd::MoveToMainWindow => "pane.to_main_window".into(),
             Cmd::ToggleLink => "pane.link.toggle".into(),
             Cmd::ChooseLink => "pane.link.choose".into(),
+            Cmd::PictureZoom(Zoom::Fit) => "picture.fit".into(),
+            Cmd::PictureZoom(Zoom::Actual) => "picture.actual".into(),
+            Cmd::PictureZoom(Zoom::In) => "picture.zoom_in".into(),
+            Cmd::PictureZoom(Zoom::Out) => "picture.zoom_out".into(),
+            Cmd::ToggleAnchor => "pane.anchor.toggle".into(),
         }
     }
 
@@ -263,6 +288,12 @@ impl Command for Cmd {
             Cmd::SearchNames => "Search the names of all your files…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
+            Cmd::Bookmarks => {
+                "Go to a bookmark by its number or name, or to the folder of another pane…".into()
+            }
+            Cmd::GoWhenAlone => {
+                "Bookmarks: go at once when typing leaves one, or wait for Enter".into()
+            }
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
             Cmd::Connect => "Connect to a server (SFTP)…".into(),
@@ -292,6 +323,13 @@ impl Command for Cmd {
                 "Pane: lock to the Files pane it shows now, or follow the one last used".into()
             }
             Cmd::ChooseLink => "Pane: choose the Files pane it follows or is locked to…".into(),
+            Cmd::PictureZoom(Zoom::Fit) => "Picture: show it whole".into(),
+            Cmd::PictureZoom(Zoom::Actual) => "Picture: show it at 100%".into(),
+            Cmd::PictureZoom(Zoom::In) => "Picture: zoom in".into(),
+            Cmd::PictureZoom(Zoom::Out) => "Picture: zoom out".into(),
+            Cmd::ToggleAnchor => {
+                "Preview: same zoom and place as the other Preview pane, or on its own".into()
+            }
         }
     }
 
@@ -315,6 +353,7 @@ impl Command for Cmd {
             Cmd::SearchNames => vec![ks(cmd, Key::F)],
             Cmd::Recent => vec![ks(cmd, Key::E)],
             Cmd::Bookmark => vec![ks(cmd, Key::D)],
+            Cmd::Bookmarks => vec![ks(cmd, Key::G)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
             Cmd::ToggleHidden => vec![ks(cmd, Key::H)],
             // A desktop window hands these three over as clipboard events,
@@ -348,6 +387,11 @@ impl Command for Cmd {
             Cmd::Zoom(Step::Reset) => vec![ks(cmd, Key::Num0)],
             // With Shift, so that it also works from a terminal.
             Cmd::FocusMode => vec![ks(cmd | Modifiers::SHIFT, Key::F)],
+            // What Ctrl does to the whole interface, Alt does to a picture.
+            Cmd::PictureZoom(Zoom::In) => vec![ks(alt, Key::Plus), ks(alt, Key::Equals)],
+            Cmd::PictureZoom(Zoom::Out) => vec![ks(alt, Key::Minus)],
+            Cmd::PictureZoom(Zoom::Fit) => vec![ks(alt, Key::Num0)],
+            Cmd::PictureZoom(Zoom::Actual) => vec![ks(alt, Key::Num1)],
             _ => Vec::new(),
         }
     }
@@ -387,6 +431,8 @@ impl Cmd {
             Cmd::SearchNames => Action::ShowSearch,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::Bookmark => Action::ToggleBookmark,
+            Cmd::Bookmarks => Action::OpenBookmarks,
+            Cmd::GoWhenAlone => Action::ToggleGoWhenAlone,
             Cmd::Recent => Action::OpenRecent,
             Cmd::GoTo => Action::AskGoTo,
             Cmd::Connect => Action::AskConnect,
@@ -414,6 +460,8 @@ impl Cmd {
             }),
             Cmd::ToggleLink => Action::ToggleLink,
             Cmd::ChooseLink => Action::ChooseLink,
+            Cmd::PictureZoom(zoom) => Action::PictureZoom(zoom),
+            Cmd::ToggleAnchor => Action::ToggleAnchor,
         }
     }
 }

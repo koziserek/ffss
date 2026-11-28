@@ -17,12 +17,17 @@
 //! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
 //! The other names of a file with hard links are looked for on a thread
 //! too, while the menu that lists them is open ([`OtherNames`]).
+//!
+//! A picture takes long to decode, so only a few are decoded at a time
+//! ([`Slot`]), and one that no Preview pane shows any more by the time
+//! its turn comes is not decoded at all.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
@@ -40,6 +45,7 @@ use ffss_ui::ui_zoom::Step;
 
 use crate::dialogs::Dialog;
 use crate::panes::{Link, PaneKind};
+use crate::picture::{Views, Zoom};
 
 /// Something a pane, a menu, a shortcut or the command search asks for.
 /// It is carried out after the frame is drawn (`FfssApp::run`).
@@ -133,6 +139,12 @@ pub enum Action {
     ToggleBookmark,
     /// The same for this folder.
     ToggleBookmarkAt(PathBuf),
+    /// Open the list of the bookmarks and of the other Files panes, to
+    /// go to one by its number or its name.
+    OpenBookmarks,
+    /// Let typing in that list go at once to the one bookmark it leaves,
+    /// or make it wait for Enter again.
+    ToggleGoWhenAlone,
     /// Open the list of the folders shown lately.
     OpenRecent,
     /// Ask for the path of a folder to show.
@@ -177,6 +189,19 @@ pub enum Action {
     ToggleLink,
     /// Open the list of the Files panes such a pane can go by.
     ChooseLink,
+    /// Anchor the Preview pane of `tile` to the one of `to`, so that
+    /// both show their pictures at the same zoom and place, or let it
+    /// show its picture on its own again.
+    Anchor {
+        tile: TileId,
+        to: Option<TileId>,
+    },
+    /// Anchor the Preview pane last clicked to the other one, or let it
+    /// go again.
+    ToggleAnchor,
+    /// Zoom the picture in the Preview pane last clicked, or in every
+    /// one on screen.
+    PictureZoom(Zoom),
 }
 
 /// The files that are being dragged with the mouse.
@@ -306,6 +331,8 @@ enum Arrived {
     Step(PathBuf, Listing),
     Folder(PathBuf, Result<Listing, String>),
     Preview(PathBuf, Result<Preview, String>),
+    /// A picture with all its pixels, cut into parts that fit a texture.
+    Closer(PathBuf, Result<Parts, String>),
     /// The table of the names under a folder: one that was kept from the
     /// run before, or, when `fresh`, as the disk was read just now.
     Names {
@@ -932,6 +959,90 @@ pub enum Shown {
     Failed(String),
 }
 
+/// A picture with all its pixels, or as many as are kept
+/// ([`CLOSER_PIXELS`]): its size, and its parts, each with where in the
+/// picture it is, from 0 to 1 across and down. The graphics card takes
+/// pictures only up to a size, so a larger one is in several parts.
+type Parts = ((u32, u32), Vec<(egui::Rect, egui::ColorImage)>);
+
+/// A picture with all its pixels, as the graphics card holds it.
+#[derive(Clone)]
+pub struct Sharp {
+    /// How many pixels across and down the parts have together.
+    pub size: (u32, u32),
+    pub parts: Arc<Vec<(egui::Rect, egui::TextureHandle)>>,
+}
+
+/// A closer look at a picture, as far as it was read.
+enum Closer {
+    /// Being read, while this says that it is still wanted.
+    Reading(Arc<AtomicBool>),
+    /// Read, and not yet handed to the graphics card.
+    Arrived(Parts),
+    Ready(Sharp),
+    /// It could not be read, which the status line said.
+    Failed,
+}
+
+/// The most pixels of a picture that are kept for a closer look: a
+/// picture with more is made smaller. Each pixel takes four bytes here
+/// and four on the graphics card.
+pub const CLOSER_PIXELS: u64 = 32_000_000;
+
+/// How many pictures are decoded at a time. Each takes a processor for
+/// a while, and some decoders take several.
+const DECODERS: usize = 2;
+
+/// One of the few turns to decode a picture. Taking one waits until one
+/// is free, and it is free again when this is dropped.
+struct Slot;
+
+static SLOTS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+impl Slot {
+    fn take() -> Slot {
+        let (taken, freed) = &SLOTS;
+        let mut taken = taken.lock().unwrap_or_else(|e| e.into_inner());
+        while *taken >= DECODERS {
+            taken = freed.wait(taken).unwrap_or_else(|e| e.into_inner());
+        }
+        *taken += 1;
+        Slot
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let (taken, freed) = &SLOTS;
+        *taken.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        freed.notify_one();
+    }
+}
+
+/// A picture cut into parts no wider and no higher than `side`.
+fn parts(picture: &preview::Picture, side: usize) -> Parts {
+    let (wide, high) = (picture.width as usize, picture.height as usize);
+    let side = side.max(1);
+    let mut parts = Vec::new();
+    for top in (0..high).step_by(side) {
+        let rows = side.min(high - top);
+        for left in (0..wide).step_by(side) {
+            let columns = side.min(wide - left);
+            let mut rgba = Vec::with_capacity(rows * columns * 4);
+            for row in top..top + rows {
+                let start = (row * wide + left) * 4;
+                rgba.extend_from_slice(&picture.rgba[start..start + columns * 4]);
+            }
+            let image = egui::ColorImage::from_rgba_unmultiplied([columns, rows], &rgba);
+            let at =
+                |x: usize, y: usize| egui::pos2(x as f32 / wide as f32, y as f32 / high as f32);
+            let part = egui::Rect::from_min_max(at(left, top), at(left + columns, top + rows));
+            parts.push((part, image));
+        }
+    }
+    ((picture.width, picture.height), parts)
+}
+
 /// Asks for a new frame, from a thread that has something to show.
 #[derive(Clone, Default)]
 pub struct Wake(Option<Arc<dyn Fn() + Send + Sync>>);
@@ -961,6 +1072,9 @@ pub struct AppState {
     /// Whether letters are vim keys in a Files pane: see `vim`. Off
     /// until the user asks for them.
     pub vim: bool,
+    /// Whether typing in the list of bookmarks goes at once to the one
+    /// it leaves. Off until the user asks for it: Enter is waited for.
+    pub go_when_alone: bool,
     /// What two fingers moved sideways do in a Files pane. Off, they go
     /// up and down the folders, and with Ctrl held (⌘ on a Mac) back and
     /// forward. On, it is the other way round.
@@ -999,6 +1113,14 @@ pub struct AppState {
     /// were read, and the ones asked for since the frame began.
     previews: HashMap<PathBuf, Shown>,
     previewed: HashSet<PathBuf>,
+    /// For each of them that is being read: whether it is still wanted.
+    previewing: HashMap<PathBuf, Arc<AtomicBool>>,
+    /// The pictures that were zoomed into, with all their pixels, and
+    /// the ones asked for since the frame began.
+    closer: HashMap<PathBuf, Closer>,
+    closer_asked: HashSet<PathBuf>,
+    /// How the Preview panes show their pictures.
+    pub views: Views,
     /// The places of this machine, and when they were looked for.
     places: Option<(Instant, Places, Places)>,
     /// Whether the places are being looked for, in the background: asking
@@ -1079,6 +1201,7 @@ impl Default for AppState {
             shell: Shell::default(),
             keymap: Keymap::default(),
             vim: false,
+            go_when_alone: false,
             swipe_history: false,
             pending: Vec::new(),
             status: None,
@@ -1110,6 +1233,10 @@ impl Default for AppState {
             sources: Sources::default(),
             previews: HashMap::new(),
             previewed: HashSet::new(),
+            previewing: HashMap::new(),
+            closer: HashMap::new(),
+            closer_asked: HashSet::new(),
+            views: Views::default(),
             places: None,
             places_looking: false,
             signing_in: HashSet::new(),
@@ -1190,6 +1317,24 @@ impl AppState {
         // The start of a file no Preview pane asked for is not kept.
         let previewed = std::mem::take(&mut self.previewed);
         self.previews.retain(|path, _| previewed.contains(path));
+        // One that is still waiting for its turn need not be read.
+        self.previewing.retain(|path, wanted| {
+            let still = matches!(self.previews.get(path), Some(Shown::Reading));
+            if !self.previews.contains_key(path) {
+                wanted.store(false, Relaxed);
+            }
+            still
+        });
+        // Nor are the pixels of a picture that is not zoomed into now.
+        let asked = std::mem::take(&mut self.closer_asked);
+        self.closer.retain(|path, closer| {
+            let keep = asked.contains(path);
+            if let (false, Closer::Reading(wanted)) = (keep, closer) {
+                wanted.store(false, Relaxed);
+            }
+            keep
+        });
+        self.views.start_frame();
         self.drop_hint = None;
         self.drop_dir = None;
         if let Some(why) = self.folders.unwatched.take() {
@@ -1217,7 +1362,7 @@ impl AppState {
                     }
                     self.note_unpacked(&path);
                     // A file that is previewed may read differently now.
-                    self.previews.remove(&path);
+                    self.forget_preview(&path);
                 }
                 Arrived::Names { root, table, fresh } => {
                     if fresh {
@@ -1382,6 +1527,22 @@ impl AppState {
                         };
                     }
                 }
+                Arrived::Closer(path, read) => {
+                    let failed = match (self.closer.get_mut(&path), read) {
+                        (Some(closer), Ok(parts)) => {
+                            *closer = Closer::Arrived(parts);
+                            None
+                        }
+                        (Some(closer), Err(e)) => {
+                            *closer = Closer::Failed;
+                            Some(e)
+                        }
+                        (None, _) => None,
+                    };
+                    if let Some(e) = failed {
+                        self.error(e);
+                    }
+                }
             }
         }
     }
@@ -1423,15 +1584,101 @@ impl AppState {
             return shown.clone();
         }
         self.previews.insert(path.to_owned(), Shown::Reading);
+        let wanted = Arc::new(AtomicBool::new(true));
+        self.previewing.insert(path.to_owned(), wanted.clone());
         let (tx, wake, path) = (self.folders.tx.clone(), self.wake.clone(), path.to_owned());
         diagnostics::count_background();
         std::thread::spawn(move || {
-            let read = preview::read(&path);
+            // A picture waits for its turn to be decoded, and is left
+            // alone when no pane shows it any more by then.
+            let mut slot = None;
+            let read = preview::read_if(&path, &mut || {
+                slot = Some(Slot::take());
+                wanted.load(Relaxed)
+            });
+            drop(slot);
             diagnostics::count_read();
-            let _ = tx.send(Arrived::Preview(path, read));
-            wake.call();
+            if let Some(read) = read.transpose() {
+                let _ = tx.send(Arrived::Preview(path, read));
+                wake.call();
+            }
         });
         Shown::Reading
+    }
+
+    /// Lets go of what was read of the file at `path` for a preview: it
+    /// is read again when a pane asks for it.
+    fn forget_preview(&mut self, path: &Path) {
+        self.previews.remove(path);
+        if let Some(wanted) = self.previewing.remove(path) {
+            wanted.store(false, Relaxed);
+        }
+        if let Some(Closer::Reading(wanted)) = self.closer.remove(path) {
+            wanted.store(false, Relaxed);
+        }
+    }
+
+    /// The picture at `path` with all its pixels, for a pane that is
+    /// zoomed into it, once it was read: until then the pane shows the
+    /// small one. It is kept for as long as a pane asks for it in every
+    /// frame. `side` is the longest side the graphics card takes.
+    pub fn closer_look(&mut self, ctx: &egui::Context, path: &Path, side: usize) -> Option<Sharp> {
+        self.closer_asked.insert(path.to_owned());
+        match self.closer.get_mut(path) {
+            Some(Closer::Ready(sharp)) => return Some(sharp.clone()),
+            Some(Closer::Reading(_) | Closer::Failed) => return None,
+            Some(closer @ Closer::Arrived(_)) => {
+                let Closer::Arrived((size, parts)) = std::mem::replace(closer, Closer::Failed)
+                else {
+                    unreachable!("it arrived")
+                };
+                // Each pixel is shown as it is when it is larger than
+                // one of the screen, not blurred into the next; and where
+                // several of them share one of the screen, all of them
+                // count, not one picked from among them.
+                let options = egui::TextureOptions {
+                    magnification: egui::TextureFilter::Nearest,
+                    mipmap_mode: Some(egui::TextureFilter::Linear),
+                    ..egui::TextureOptions::LINEAR
+                };
+                let parts = parts.into_iter().map(|(part, image)| {
+                    (part, ctx.load_texture("preview, closer", image, options))
+                });
+                let sharp = Sharp {
+                    size,
+                    parts: Arc::new(parts.collect()),
+                };
+                *closer = Closer::Ready(sharp.clone());
+                return Some(sharp);
+            }
+            None => {}
+        }
+        let wanted = Arc::new(AtomicBool::new(true));
+        (self.closer).insert(path.to_owned(), Closer::Reading(wanted.clone()));
+        let (tx, wake, path) = (self.folders.tx.clone(), self.wake.clone(), path.to_owned());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let slot = Slot::take();
+            if !wanted.load(Relaxed) {
+                return;
+            }
+            let read = preview::picture(&path, CLOSER_PIXELS);
+            drop(slot);
+            diagnostics::count_read();
+            let read = read.map(|picture| parts(&picture, side));
+            let _ = tx.send(Arrived::Closer(path, read));
+            wake.call();
+        });
+        None
+    }
+
+    /// Whether the picture at `path` is kept with all its pixels, or is
+    /// being read so.
+    pub fn looks_closer(&self, path: &Path) -> bool {
+        matches!(
+            self.closer.get(path),
+            Some(Closer::Reading(_) | Closer::Arrived(_) | Closer::Ready(_))
+        )
     }
 
     /// Opens the file at `path` with the program the system has for it.
@@ -1865,6 +2112,7 @@ impl AppState {
             *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
         }
         self.previews.clear();
+        self.closer.clear();
     }
 
     /// The user's own folders and the disks of this machine. Looked for
@@ -1896,6 +2144,8 @@ impl AppState {
             kept: vec![
                 ("folders", self.folders.read.len()),
                 ("shells", self.terminals.len()),
+                ("previews", self.previews.len()),
+                ("pictures zoomed into", self.closer.len()),
             ],
         }
     }

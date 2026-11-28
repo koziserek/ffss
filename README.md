@@ -18,7 +18,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | --- | --- |
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
-| Preview | The file under the cursor as text, as a picture (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO), or as its first bytes; the folder or archive under it as a list. |
+| Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
 | Places | The bookmarks, the home folder, its usual folders, the disks, and what is mounted from other machines. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
@@ -34,6 +34,47 @@ follows the one last used again. The command search (F3) has both ways
 too: "Pane: lock to the Files pane it shows now, or follow the one last
 used" and "Pane: choose the Files pane it follows or is locked to…".
 
+## Pictures
+
+The Preview pane shows pictures of these kinds: PNG, JPEG, GIF, WebP,
+BMP, TIFF, ICO, TGA, DDS, QOI, PNM, farbfeld, Radiance HDR and OpenEXR;
+JPEG XL, AVIF and HEIC (the photos of an iPhone); and, of a camera's raw
+file (CR2, CR3, NEF, ARW, DNG, RAF, RW2, ORF, PEF and the like), the
+picture that the camera put into it, which is not always as large as
+what the sensor saw. A photo taken with the camera on its side is turned
+upright. Each of them is read in the background. All of this is Rust
+code built into ffss: no library of the system is used. HEIC is coded
+with HEVC, which has patents on it in some countries; a build with
+`cargo build -p ffss-app --no-default-features` leaves its decoder out.
+
+A picture starts whole. Then:
+
+| Do this | To |
+| --- | --- |
+| Turn the wheel | Zoom in or out at the pointer |
+| Pinch on a touchpad, or hold Ctrl and turn the wheel | The same |
+| Move two fingers on a touchpad | Move the picture |
+| Drag with the mouse | Move the picture |
+| Double click | Show it at 100 %, or whole again |
+| **Fit**, **100%**, **−**, **+** over the picture | Show it whole, at 100 %, smaller, larger |
+| Alt+0, Alt+1, Alt+−, Alt++ | The same four, in the Preview pane last clicked or in all of them |
+
+At 100 % each pixel of the picture is one of the screen. A picture that
+is zoomed into is read again with all its pixels (up to 32 million of
+them; a larger one is made that small), and looks soft for the moment
+that takes.
+
+To compare two pictures, open two Preview panes, lock each to a Files
+pane of its own with 🔗, and anchor one to the other with the ⚓ button
+in its header. Both then show their pictures at the same zoom and with
+the same point in the middle, counted as a share of the picture's width
+and height: pictures of different sizes line up, and whatever zooms or
+moves one does the same to the other. Anchored panes keep their zoom
+from one picture to the next; a pane on its own starts each picture
+whole. The anchor is kept with the layout. The command search (F3) has
+it as "Preview: same zoom and place as the other Preview pane, or on
+its own".
+
 ## Keys
 
 | Key | What it does |
@@ -48,6 +89,7 @@ used" and "Pane: choose the Files pane it follows or is locked to…".
 | Ctrl+L | Go to a folder by typing its path |
 | Ctrl+E | Go to a folder shown lately |
 | Ctrl+D | Add this folder to the bookmarks, or take it out |
+| Ctrl+G | Go to a bookmark by its number or name, or to the folder of another Files pane |
 | Space | Select what is under the cursor, and go to the next |
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
@@ -241,6 +283,23 @@ Places. The star in the header of a Files pane adds the folder it shows
 and is lit while that folder is a bookmark; a click on a lit star takes
 it out again. So does Ctrl+D. The right-click menu of a folder in the
 list, and of any entry in Places, has the same.
+
+Ctrl+G lists the bookmarks, each with a number, and goes to one in the
+Files pane last used:
+
+- A number goes there at once, without Enter: Ctrl+G and then 2 is the
+  second bookmark. With ten or more, 1 waits for Enter or for the second
+  digit of 10.
+- Letters narrow the list to the bookmarks whose path has them in that
+  order: `hve` leaves `/hive` and `/home/verso`. The arrows choose among
+  them and Enter goes there, as does a click.
+- When typing leaves one bookmark, Enter is still waited for. Tick "Go
+  at once when typing leaves one" at the foot of the list to go there
+  without it.
+- Line 0, "Go to the same folder as in pane:", unfolds into the other
+  Files panes on screen, numbered in the same way: Ctrl+G, 0 and then 3
+  shows the folder of the third one. Backspace goes back to the
+  bookmarks.
 
 ## Dragging
 

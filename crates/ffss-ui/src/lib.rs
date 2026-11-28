@@ -11,7 +11,8 @@
 //!
 //! and gets the rest: the tile tree and the ☰ menu of a pane
 //! ([`shell`], [`layout`]), workspaces and windows of their own
-//! ([`desk`], [`windows`]), the search box ([`palette`]), the shortcuts
+//! ([`desk`], [`windows`]), the search box ([`palette`]), a list to pick
+//! from by number ([`numbered`]), the shortcuts
 //! window ([`shortcuts`]), themes and their window ([`theme`],
 //! [`themes`]), fonts and zoom ([`fonts`], [`ui_zoom`]), and what keeps
 //! an app honest when it stops or is slow ([`crash`], [`diagnostics`]).
@@ -29,6 +30,7 @@ pub mod keymap;
 pub mod layout;
 pub mod long_list;
 pub mod messages;
+pub mod numbered;
 pub mod palette;
 pub mod pane;
 pub mod shell;

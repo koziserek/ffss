@@ -52,7 +52,10 @@ Read it before changing the module, and keep it true.
 
 In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `places.rs` (home, its folders, the disks, the parts of a path),
-`preview.rs` (the start of a file as text, a picture, or bytes),
+`preview.rs` (the start of a file as text, a picture, or bytes; in
+`preview/`, `decode.rs` tells the kinds of picture apart and reads them,
+`avif.rs` reads an AVIF file, `raw.rs` finds the picture a camera put
+in its raw file),
 `open.rs` (the system's usual program, or one the user names),
 `host.rs` (running a program on the system from inside a Flatpak),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
@@ -92,7 +95,8 @@ In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
 drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 (changes to a tree), `windows.rs` (panes in windows of their own),
 `app.rs` (the app's name, version and icon, given by the app),
-`keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `theme.rs`,
+`keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `numbered.rs`
+(a list to pick from by number, as the bookmarks are), `theme.rs`,
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`, `wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
@@ -105,7 +109,9 @@ In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
 `commands.rs` (every command), `clipboard.rs` (lists of files on the
 system's clipboard), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
-of pane, and the Search pane), `files.rs` (the Files pane), `licences.rs` (the Licences window and the
+of pane, and the Search pane), `picture.rs` (how a picture lies in a Preview pane, zoomed and
+moved, and how panes anchored to one another share that),
+`files.rs` (the Files pane), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
 asked before files change), `terminal.rs` (the Terminal pane: the grid,
@@ -181,10 +187,17 @@ key, of pasted text and of the mouse).
   thread, and what it needs (`Need::Ask`) comes back as a dialog. A new
   kind of server is a `Scheme` and a `Backend`; the jobs and the app
   need no change. What is typed to sign in is kept in memory only.
-- **No library that needs a system library.** Every kind of archive is
-  read by Rust code, so that ffss builds the same on each system and
-  with Nix. Check `cargo tree` for a `-sys` crate that builds C before
-  adding one.
+- **No library that needs a system library.** Every kind of archive and
+  of picture is read by Rust code, so that ffss builds the same on each
+  system and with Nix. Check `cargo tree` for a `-sys` crate that builds
+  C before adding one. `rav1d`, which decodes AVIF, is built without its
+  `asm` feature for that reason: with it, it needs an assembler.
+- **Pictures are decoded a few at a time, in the background**
+  (`Slot` in `state.rs`), and a decoder is only started for a picture
+  that a Preview pane still shows. The pictures the tests read are in
+  `ffss-core/tests/pictures`. The decoders are built optimized in a
+  debug build too (the workspace's `Cargo.toml`): without that, one
+  picture takes a minute.
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.
