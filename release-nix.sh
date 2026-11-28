@@ -54,8 +54,9 @@
 # its `release` shell for this script, its `windows` shell for that build,
 # and the shell of ./check-nix.sh for the checks.
 #
-# There is no archive for macOS yet: ffss builds there with cargo, see the
-# README.
+# The disk image for macOS is made on a Mac, with ./release-macos.sh
+# --upload, and the Flatpak with ./release-flatpak.sh --upload; both add
+# their file to the release this makes.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -283,6 +284,9 @@ $text
       git checkout -q -- Cargo.lock Cargo.toml crates/*/Cargo.toml
       stop "the crates do not resolve after the change to $next; see above. The change was undone."
     fi
+    # Software centres and Flathub list the versions from the metainfo.
+    sed -i "s|^  <releases>\$|&\n    <release version=\"$next\" date=\"$(date -u +%F)\"/>|" \
+      crates/ffss-app/assets/linux/io.github.koziserek.ffss.metainfo.xml
     git commit --quiet -am "Set crate versions to $next"
     git push --quiet origin main
     echo "Crates set to $next and pushed to main."

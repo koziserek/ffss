@@ -97,6 +97,14 @@
               cargo rustc zig git gh jq zip xz gnutar
             ]);
           };
+          # For release-flatpak.sh: flatpak-builder, the tool that lists the
+          # crates for it, and the checks of the menu entry and metainfo.
+          # Flatpak itself comes with the system, which runs its sandbox.
+          flatpak = pkgs.mkShell {
+            packages = with pkgs; [
+              flatpak-builder flatpak-builder-tools appstream desktop-file-utils git gh
+            ];
+          };
           # For the Windows part of release-nix.sh: nixpkgs' Rust that also
           # has the standard library for 64-bit Windows, and the MinGW C
           # compiler and linker, all from the binary cache. Nothing of

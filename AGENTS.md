@@ -54,6 +54,7 @@ In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `places.rs` (home, its folders, the disks, the parts of a path),
 `preview.rs` (the start of a file as text, a picture, or bytes),
 `open.rs` (the system's usual program, or one the user names),
+`host.rs` (running a program on the system from inside a Flatpak),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, permissions, and putting things back, each a `Job` that says how

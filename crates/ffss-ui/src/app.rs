@@ -28,6 +28,17 @@ pub fn name() -> &'static str {
     INFO.get().map_or("app", |i| i.name)
 }
 
+/// The app id of its windows: the name, or in a Flatpak the id it was
+/// installed under. A Wayland desktop finds the menu entry, and so the
+/// icon, by this id, and a Flatpak's menu entry is named after its id.
+pub fn window_id() -> &'static str {
+    static ID: OnceLock<&'static str> = OnceLock::new();
+    ID.get_or_init(|| match std::env::var("FLATPAK_ID") {
+        Ok(id) if !id.is_empty() => id.leak(),
+        _ => name(),
+    })
+}
+
 pub fn version() -> &'static str {
     INFO.get().map_or("", |i| i.version)
 }

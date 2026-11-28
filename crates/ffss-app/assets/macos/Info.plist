@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- What macOS reads about ffss.app. A bundling script copies this into the
+<!-- What macOS reads about ffss.app. ./release-macos.sh copies this into the
      bundle with the version of the crate in place of @VERSION@. -->
 <plist version="1.0">
 <dict>
@@ -30,5 +30,17 @@
 	<string>NSApplication</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<!-- What macOS shows when it asks the user whether ffss may open these
+	     places the first time ffss lists one. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>ffss shows and changes the files on your Desktop when you open it.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>ffss shows and changes the files in Documents when you open it.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>ffss shows and changes the files in Downloads when you open it.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>ffss shows and changes the files on disks you connect when you open one.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>ffss shows and changes the files on network disks when you open one.</string>
 </dict>
 </plist>

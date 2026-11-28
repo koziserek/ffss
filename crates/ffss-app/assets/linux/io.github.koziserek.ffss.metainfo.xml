@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centres and Flathub show about ffss. ./release-nix.sh
+     adds a line under <releases> for each version it sets. -->
+<component type="desktop-application">
+  <id>io.github.koziserek.ffss</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>ffss</name>
+  <summary>File manager made of panes</summary>
+  <developer id="io.github.koziserek">
+    <name>Jakub Sadowski</name>
+  </developer>
+  <description>
+    <p>
+      A file manager whose window is made of panes. Any pane can become any
+      other kind from its header, be split, moved into a tab, or taken out
+      into a window of its own. Workspaces keep a layout each.
+    </p>
+    <ul>
+      <li>Files, Parent, Preview, Places, Tasks, Messages and Terminal panes</li>
+      <li>Archives open as folders: ZIP, tar, 7z, RAR, ISO and more</li>
+      <li>Copying, moving and deleting run in the background, and can be stopped and undone</li>
+      <li>Every command can be searched for and given a shortcut, with vim keys if you want them</li>
+      <li>Folders on screen follow changes by themselves</li>
+    </ul>
+    <p>
+      The Flatpak sees all of your files, and runs the shell of a Terminal
+      pane and the programs you open files with on your system, as ffss
+      installed any other way does.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.koziserek.ffss.desktop</launchable>
+  <provides>
+    <binary>ffss-app</binary>
+  </provides>
+  <url type="homepage">https://github.com/koziserek/ffss</url>
+  <url type="bugtracker">https://github.com/koziserek/ffss/issues</url>
+  <url type="vcs-browser">https://github.com/koziserek/ffss</url>
+  <categories>
+    <category>System</category>
+    <category>FileManager</category>
+  </categories>
+  <keywords>
+    <keyword>files</keyword>
+    <keyword>folders</keyword>
+    <keyword>panes</keyword>
+    <keyword>archive</keyword>
+  </keywords>
+  <requires>
+    <display_length compare="ge">640</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <branding>
+    <color type="primary" scheme_preference="light">#f6c85f</color>
+    <color type="primary" scheme_preference="dark">#262d3d</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.0" date="2026-11-28"/>
+  </releases>
+</component>

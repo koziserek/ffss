@@ -139,7 +139,7 @@ impl<P> Detached<P> {
             .with_title(self.title())
             .with_inner_size(at.size.unwrap_or([900.0, 600.0]))
             .with_min_inner_size([320.0, 200.0]);
-        b = b.with_app_id(crate::app::name());
+        b = b.with_app_id(crate::app::window_id());
         if let Some(icon) = crate::app::icon() {
             b = b.with_icon(icon);
         }
