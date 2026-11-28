@@ -682,7 +682,16 @@ fn vim_keys_h_and_l_go_to_the_files_pane_before_and_the_next_one() {
     assert_eq!(dir_is(&h).as_deref(), Some(at.join("letters").as_path()));
     // Round the end: after the last one is the first again.
     type_keys(&mut h, "l");
-    assert_eq!(h.state().state.active_files, first);
+    assert_eq!(
+        h.state().state.active_files,
+        first,
+        "the status line: {:?}, the pane with the keys: {:?}, a question: {}, typing: {}, letters is read: {}",
+        h.state().state.status,
+        h.state().state.shell.focused_pane,
+        h.state().state.modal,
+        h.ctx.egui_wants_keyboard_input(),
+        h.state().state.is_reading(&at.join("letters")),
+    );
     // The keys now go to the pane that was stepped to: gg moves its cursor.
     type_keys(&mut h, "lgg");
     assert_eq!(h.state().state.targets, [at.join("letters/to-anna.txt")]);
