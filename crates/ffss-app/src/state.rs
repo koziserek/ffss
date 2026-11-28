@@ -60,6 +60,11 @@ pub enum Action {
     GoBack,
     GoForward,
     GoHome,
+    /// Use the Files pane after the one last used, or before it, in the
+    /// same workspace or window: round the end, and its tab is shown.
+    StepFilesPane {
+        forward: bool,
+    },
     /// Read the folders on screen again.
     Reload,
     ToggleHidden,

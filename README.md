@@ -92,7 +92,7 @@ cursor here; the star in a Files pane still adds a bookmark.
 | Key | What it does |
 | --- | --- |
 | `j`, `k` | Down and up. A number first says how far: `5j` |
-| `h`, `l` | The parent folder; into the folder, or open the file |
+| `h`, `l` | The Files pane before and the next one, in the workspace |
 | `gg`, `G` | The first and the last entry. `7G` is the seventh |
 | Ctrl+D, Ctrl+U | Half a page down and up |
 | Ctrl+F, Ctrl+B | A page down and up |

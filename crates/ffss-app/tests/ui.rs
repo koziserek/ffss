@@ -584,20 +584,42 @@ fn vim_keys_are_off_until_asked_for_and_then_letters_move() {
     assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
     type_keys(&mut h, "3G");
     assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
-    // l goes into the folder and h comes back, with the cursor on it.
-    type_keys(&mut h, "ggl");
-    wait_for(&mut h, "to-anna.txt");
-    assert_eq!(
-        h.state().state.active_dir.as_deref(),
-        Some(at.join("letters").as_path())
-    );
-    type_keys(&mut h, "h");
-    wait_for(&mut h, "budget.csv");
+    // h and l are not the parent folder and into one: with one Files
+    // pane they go nowhere.
+    type_keys(&mut h, "gghl");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
     assert_eq!(h.state().state.targets, [at.join("letters")]);
     // Off again, and n is the start of notes.txt.
     h.state_mut().run(Action::ToggleVim);
     type_keys(&mut h, "n");
     assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+}
+
+#[test]
+fn vim_keys_h_and_l_go_to_the_files_pane_before_and_the_next_one() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleVim);
+    let first = h.state().state.active_files;
+    h.state_mut().run(Action::GoInNewPane(at.join("letters")));
+    wait_for(&mut h, "to-anna.txt");
+    let second = h.state().state.active_files;
+    assert_ne!(first, second);
+    let dir_is = |h: &Harness<'static, FfssApp>| h.state().state.active_dir.clone();
+    type_keys(&mut h, "h");
+    assert_eq!(h.state().state.active_files, first);
+    assert_eq!(dir_is(&h).as_deref(), Some(at.as_path()));
+    type_keys(&mut h, "l");
+    assert_eq!(h.state().state.active_files, second);
+    assert_eq!(dir_is(&h).as_deref(), Some(at.join("letters").as_path()));
+    // Round the end: after the last one is the first again.
+    type_keys(&mut h, "l");
+    assert_eq!(h.state().state.active_files, first);
+    // The keys now go to the pane that was stepped to: gg moves its cursor.
+    type_keys(&mut h, "lgg");
+    assert_eq!(h.state().state.targets, [at.join("letters/to-anna.txt")]);
 }
 
 #[test]
@@ -624,7 +646,8 @@ fn vim_keys_select_with_the_cursor_and_copy_and_paste() {
     // Esc selects nothing; then into photos, and paste.
     h.key_press(Key::Escape);
     h.run_steps(2);
-    type_keys(&mut h, "ggjl");
+    type_keys(&mut h, "ggj");
+    h.key_press(Key::Enter);
     wait_for(&mut h, "Nothing here");
     type_keys(&mut h, "pp");
     wait_until(&mut h, "the copies", || {

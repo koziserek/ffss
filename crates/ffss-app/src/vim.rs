@@ -8,7 +8,7 @@
 //! | Keys | What they do |
 //! | --- | --- |
 //! | `j` `k` | Down and up; `5j` goes five down |
-//! | `h` `l` | The parent folder; into the folder, or open the file |
+//! | `h` `l` | The Files pane before and the next one, in the workspace |
 //! | `gg` `G` | The first and the last entry; `7G` the seventh |
 //! | Ctrl+D, Ctrl+U | Half a page down and up |
 //! | Ctrl+F, Ctrl+B | A page down and up |
@@ -51,10 +51,9 @@ pub enum Ask {
     Last,
     /// The entry with this number, counted from 1.
     Line(usize),
-    /// The folder this one is in.
-    Out,
-    /// Into the folder under the cursor, or open the file.
-    In,
+    /// The Files pane before this one, and the next one.
+    PreviousPane,
+    NextPane,
     Back,
     Forward,
     Home,
@@ -139,8 +138,8 @@ impl Keys {
                 Some(n) => Ask::Line(n),
                 None => Ask::Last,
             },
-            (None, 'h') => Ask::Out,
-            (None, 'l') => Ask::In,
+            (None, 'h') => Ask::PreviousPane,
+            (None, 'l') => Ask::NextPane,
             (None, 'H') => Ask::Back,
             (None, 'L') => Ask::Forward,
             (None, 'v' | 'V') => Ask::Visual,
@@ -253,7 +252,7 @@ mod tests {
         assert_eq!(typed(&mut k, "5j12k"), [Ask::Down(5), Ask::Up(12)]);
         assert_eq!(
             typed(&mut k, "hlHL"),
-            [Ask::Out, Ask::In, Ask::Back, Ask::Forward]
+            [Ask::PreviousPane, Ask::NextPane, Ask::Back, Ask::Forward]
         );
         // A zero alone is no count, and a count does not outlive its key.
         assert_eq!(typed(&mut k, "0j"), [Ask::Down(1)]);

@@ -39,7 +39,7 @@ use ffss_ui::shell::Ask;
 use ffss_ui::shortcuts::ShortcutsWindow;
 use ffss_ui::theme::{self, Theme};
 use ffss_ui::themes::ThemesWindow;
-use ffss_ui::{crash, diagnostics, long_list, ui_zoom, widgets, windows};
+use ffss_ui::{crash, diagnostics, layout, long_list, ui_zoom, widgets, windows};
 use serde::{Deserialize, Serialize};
 
 use commands::Cmd;
@@ -296,6 +296,39 @@ impl FfssApp {
         tile
     }
 
+    /// Makes the Files pane after the one commands act on, or the one
+    /// before, the one they act on: among the Files panes of its own
+    /// workspace or window, in the order they lie on screen and round the
+    /// end. A tab that was hidden is shown.
+    fn step_files_pane(&mut self, forward: bool) {
+        let from = self.files_pane();
+        let Some(tree) = self.desk.tree_mut(windows::window_of(from)) else {
+            return;
+        };
+        let files: Vec<_> = (layout::panes_in_order(tree).into_iter())
+            .filter(|t| {
+                matches!(
+                    tree.tiles.get(*t),
+                    Some(egui_tiles::Tile::Pane(Pane::Files(_)))
+                )
+            })
+            .collect();
+        let Some(at) = files.iter().position(|t| *t == from) else {
+            return;
+        };
+        if files.len() < 2 {
+            self.state.info("This is the only Files pane here");
+            return;
+        }
+        let to = match forward {
+            true => files[(at + 1) % files.len()],
+            false => files[(at + files.len() - 1) % files.len()],
+        };
+        layout::reveal(tree, to);
+        self.state.shell.focused_pane = Some(to);
+        self.state.active_files = Some(to);
+    }
+
     /// Does `change` to the Files pane commands act on. It says whether
     /// there was something to do; if not, `nothing` goes to the status line.
     fn in_files(&mut self, change: impl FnOnce(&mut panes::FilesPane) -> bool, nothing: &str) {
@@ -444,6 +477,7 @@ impl FfssApp {
                 }),
                 None => self.state.error("This system names no home folder"),
             },
+            Action::StepFilesPane { forward } => self.step_files_pane(forward),
             Action::Reload => self.state.reload(),
             Action::ToggleHidden => self.in_files(
                 |f| {
