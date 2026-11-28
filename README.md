@@ -143,6 +143,23 @@ nix develop                          # a shell where cargo run and ./check.sh wo
 Add `--extra-experimental-features 'nix-command flakes'` to `nix` where
 flakes are not turned on.
 
+## Making a release
+
+`./release-nix.sh` makes a release on your own machine with Nix. It
+brings main up to date, tests and merges the open pull requests one by
+one, sets the next version, and builds `dist/release`:
+
+```sh
+./release-nix.sh --dry-run           # only says what it would merge and release
+./release-nix.sh                     # merges, sets the version, builds the Linux archive
+./release-nix.sh --publish           # also Windows, the tag and the release on GitHub
+./release-nix.sh --help              # everything it does, and the other options
+```
+
+The Linux archive runs on other distributions too (glibc 2.31 or
+newer); its `install-desktop.sh` adds the menu entry and the icon. It
+needs `gh auth login` done once.
+
 [AGENTS.md](AGENTS.md) says how the code is laid out and which rules a
 change has to keep.
 
