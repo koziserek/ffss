@@ -1,0 +1,12 @@
+[package]
+name = "ffss-term"
+version = "0.2.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+# The terminal itself: what the bytes of a program mean, the screen they
+# make, and the shell behind it (a pty, or ConPTY on Windows). Only
+# `engine.rs` names it.
+alacritty_terminal = "0.26.0"

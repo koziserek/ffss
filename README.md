@@ -18,17 +18,18 @@ own. Workspaces keep a layout each, and the app comes with three:
 | --- | --- |
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
-| Preview | The file under the cursor as text, or the folder under it as a list. |
+| Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
 | Places | The bookmarks, the home folder, its usual folders, and the disks. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
+| Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 
 ## Keys
 
 | Key | What it does |
 | --- | --- |
 | Arrows, Page Up, Page Down, Home, End | Move the cursor |
-| Enter | Go into the folder, or open the file with its usual program |
+| Enter | Go into the folder or the archive, or open the file with its usual program |
 | Backspace, Alt+Up | Go to the parent folder |
 | Alt+Left, Alt+Right | Back and forward |
 | Alt+Home | Go to the home folder |
@@ -42,8 +43,11 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Ctrl+A, Esc | Select all, select nothing |
 | Ctrl+C, Ctrl+X | Note the selected files, to copy or to move them |
 | Ctrl+V | Copy or move them into this folder |
-| F2 | Rename |
+| F2 | Rename; with many selected, rename them all at once |
 | Ctrl+Shift+N | New folder |
+| Ctrl+Alt+N | New empty file |
+| Ctrl+Z | Undo the last change to files |
+| Alt+Enter | Properties: size, dates, owner, and who may read, write and run it |
 | Delete | Move to the trash |
 | Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
@@ -53,6 +57,29 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
+
+## The terminal
+
+File > Open a terminal here (Ctrl+Shift+T) opens a Terminal pane beside
+the Files pane, with your shell in the folder that pane shows. Any pane
+can also become a terminal from its header.
+
+While a terminal has the keys, they go to the shell: F5 and Ctrl+L mean
+something to the programs in it. Click another pane to give the keys
+back. These still work in a terminal:
+
+| Key | What it does |
+| --- | --- |
+| Ctrl+Shift+C | Copy what is selected. Ctrl+C does too while something is selected, and stops the program otherwise |
+| Ctrl+Shift+V, Ctrl+V | Paste |
+| Shift+Page Up, Shift+Page Down, the wheel | Scroll back through what was written |
+| Ctrl+Shift+P | Search the commands |
+| Any other shortcut with Ctrl+Shift | Its command |
+
+Drag to select, click twice for a word and three times for a line. A
+program that asks for the mouse gets it: hold Shift to select there.
+When the shell ends, the pane keeps what it wrote, and Enter starts a
+new one.
 
 ## Vim keys
 
@@ -105,6 +132,64 @@ be pasted in any other, also in another workspace or window.
 - Delete moves to the trash of the system. Only Shift+Delete deletes for
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.
+- A file that is replaced stays as it was until its copy is whole: the
+  copy is written beside it under a hidden name and then takes its
+  place. A copy that fails or is stopped leaves it alone.
+- Copied and cut files go to the clipboard of the system as files, so
+  another file manager can paste them. Files copied in another program
+  are pasted in ffss as a copy. Where the clipboard holds files and no
+  text, Ctrl+V is seen only when V is let go of before Ctrl; Ctrl+Shift+V
+  always works.
+- Ctrl+Z undoes the last rename, move, new folder or file, change of
+  permissions, or move to the trash (on Linux and Windows; the trash of
+  macOS cannot be asked from outside the Finder). A copy is undone by
+  moving the copies to the trash. What replaced files cannot be undone,
+  and neither can deleting for good.
+- With many files selected, F2 renames them at once: a text in each name
+  is replaced, or the whole name but its ending, and `{n}` numbers them.
+  Names may change places.
+- Open with (File menu, or the menu of a row) opens a file with a
+  program you name; the last ones are offered again.
+
+## Archives
+
+An archive is a folder. Enter goes into one, the path at the top goes on
+through it, and Backspace comes back out. What is in it is listed,
+previewed, copied out and dragged as on the disk. An archive inside an
+archive opens the same way, as deep as they go.
+
+| Kind | What ffss does with it |
+| --- | --- |
+| ZIP, and what is one inside: `.jar`, `.apk`, `.cbz`, `.whl`, … | Reads and changes |
+| 7z, RAR, TAR (alone or packed with gzip, bzip2, xz, zstd, lz4, lzip, lzma) | Reads |
+| ISO disc images, CAB, LZH, XAR and `.pkg`, cpio, `ar` with `.deb` and `.a` | Reads |
+| One packed file, such as `notes.txt.gz` | Reads, as a folder of one file |
+
+- **In a ZIP archive** files are pasted and dropped in, renamed, moved,
+  deleted, and folders made, as in a folder. Edit > Pack into a ZIP
+  archive… makes a new one of what is selected. A change writes the
+  archive anew beside the old one and then takes its place, so one that
+  fails or is stopped leaves the archive as it was. That also holds for
+  a ZIP archive inside ZIP archives: the change is put back into each
+  one around it.
+- **An archive has no trash.** Delete asks there, and then deletes for
+  good.
+- **A file opened from an archive** is unpacked for its program. When
+  the program saves it, ffss asks whether the changed file goes back
+  into the archive.
+- **The other kinds are read only**, which the line above the list
+  says. Copy the files out to change them.
+- A document that is a ZIP archive inside, such as `.docx`, opens in its
+  program as before. Right-click > Open as a folder looks into it.
+- The Preview pane lists what is in the archive under the cursor.
+
+All of it is read by libraries written in Rust: nothing has to be
+installed for any kind. What is not there yet:
+
+- An archive locked with a password is listed, where its names are not
+  locked too, but its files cannot be read.
+- Links inside an archive are listed and left where they are.
+- 7z archives packed with zstd, which only a variant of 7-Zip writes.
 
 ## Bookmarks
 
@@ -166,8 +251,8 @@ watch a folder, as on some network disks, F5 reads it again.
 
 ## What is not there yet
 
-Files cannot be dragged out into other programs, and many files cannot
-be renamed at once.
+Files can be dragged out into other programs only on Wayland (see
+Dragging).
 
 ## Build and run
 
@@ -216,5 +301,6 @@ change has to keep.
 
 ## Licence
 
-Copyright (c) 2026 Jakub Sadowski. All rights reserved. The terms are
-not decided yet; see [LICENSE](LICENSE).
+Copyright (c) 2026 Jakub Sadowski. ffss is licensed under either of
+[Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT),
+at your option.

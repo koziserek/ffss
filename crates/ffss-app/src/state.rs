@@ -43,6 +43,8 @@ pub enum Action {
     NewPane,
     OpenShortcuts,
     OpenThemes,
+    /// Open the window with the licences.
+    OpenLicences,
     Zoom(Step),
     /// Bring the Messages pane on screen.
     ShowMessages,
@@ -61,8 +63,15 @@ pub enum Action {
     /// Read the folders on screen again.
     Reload,
     ToggleHidden,
-    /// Open a file with the program the system has for it.
+    /// Open a file with the program the system has for it. One in an
+    /// archive is unpacked for that first.
     Open(PathBuf),
+    /// Show what the cursor is on as a folder: an archive, whatever its
+    /// name says it is.
+    OpenAsFolder,
+    /// Ask for the name of a new ZIP archive to pack what is selected
+    /// into.
+    AskPack,
     /// Note what is selected, to paste a copy of it somewhere.
     Copy,
     /// Note what is selected, to move it to where it is pasted.
@@ -77,6 +86,20 @@ pub enum Action {
     AskRename,
     /// Ask for the name of a new folder in the folder of the Files pane.
     AskNewFolder,
+    /// Ask for the name of a new, empty file there.
+    AskNewFile,
+    /// Undo the last change to files that can be undone.
+    Undo,
+    /// Ask which program to open what the cursor is on with.
+    AskOpenWith,
+    /// Open `path` with the program `program` names, and keep the name
+    /// among those offered next time.
+    OpenWith {
+        path: PathBuf,
+        program: String,
+    },
+    /// Show what is known about what the cursor is on, and who may use it.
+    AskProperties,
     /// Change what is selected in the Files pane.
     Select(Select),
     /// Carry out a job on files, in the background.
@@ -108,6 +131,9 @@ pub enum Action {
     ClearTasks,
     /// Turn the vim keys of the Files pane on, or off again.
     ToggleVim,
+    /// Open a Terminal pane whose shell starts in the folder of the
+    /// Files pane.
+    TerminalHere,
 }
 
 /// The files that are being dragged with the mouse.
@@ -205,6 +231,9 @@ pub const RECENT_KEPT: usize = 30;
 /// How many finished tasks the list keeps.
 const TASKS_KEPT: usize = 50;
 
+/// How many programs Open with offers that files were opened with.
+const PROGRAMS_KEPT: usize = 10;
+
 /// A folder as far as it was read.
 #[derive(Debug, Clone)]
 pub enum Folder {
@@ -215,6 +244,18 @@ pub enum Folder {
     Failed(String),
 }
 
+/// A file of an archive that was unpacked to be opened by another
+/// program, and is watched for what that program does to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unpacked {
+    /// Where the unpacked file is.
+    pub temp: PathBuf,
+    /// Where it is in the archive.
+    pub from: PathBuf,
+    /// When the unpacked file was changed last, as far as was seen.
+    seen: Option<std::time::SystemTime>,
+}
+
 /// What arrives from the threads that read.
 enum Arrived {
     Folder(PathBuf, Result<Listing, String>),
@@ -223,6 +264,11 @@ enum Arrived {
     Changed(PathBuf),
     /// A task ended.
     Done(u64, Outcome),
+    /// A file was handed to its program: one that was unpacked out of
+    /// an archive for it, or why it could not be opened.
+    Opened(Result<Option<Unpacked>, String>),
+    /// What is known about a path, for its Properties.
+    Info(PathBuf, Result<ffss_core::info::Info, String>),
     /// The names that are already in `to`, found before a copy or move.
     Checked {
         from: Vec<PathBuf>,
@@ -247,6 +293,11 @@ pub struct Folders {
     /// When each folder was last read, so that one that keeps changing
     /// is not read without a pause.
     last_read: HashMap<PathBuf, Instant>,
+    /// The folders on screen that are in an archive, and the file on
+    /// the disk each is in: when that file changes, they are read again.
+    within: HashMap<PathBuf, PathBuf>,
+    /// How many are interested in each path that is watched.
+    watched: HashMap<PathBuf, usize>,
     /// Tells when something changes in a folder on screen. `None` until
     /// the first folder is shown, and where the system has no such thing.
     watcher: Option<notify::RecommendedWatcher>,
@@ -298,6 +349,12 @@ impl Folders {
                 Err(e) => self.unwatched = Some(e.to_string()),
             }
         }
+        // Watched once, however many ask for it.
+        let interested = self.watched.entry(dir.to_owned()).or_default();
+        *interested += 1;
+        if *interested > 1 {
+            return;
+        }
         if let Some(watcher) = &mut self.watcher
             && let Err(e) = watcher.watch(dir, notify::RecursiveMode::NonRecursive)
             // A folder that is not there fails to be read, and says so.
@@ -305,6 +362,21 @@ impl Folders {
             && self.unwatched.is_none()
         {
             self.unwatched = Some(e.to_string());
+        }
+    }
+
+    /// Stops watching `dir` when nobody else is interested in it.
+    fn unwatch(&mut self, dir: &Path) {
+        use notify::Watcher as _;
+        let Some(interested) = self.watched.get_mut(dir) else {
+            return;
+        };
+        *interested -= 1;
+        if *interested == 0 {
+            self.watched.remove(dir);
+            if let Some(watcher) = &mut self.watcher {
+                let _ = watcher.unwatch(dir);
+            }
         }
     }
 
@@ -349,7 +421,6 @@ impl Folders {
     /// Forgets the folders no pane asked for since the last call, so that
     /// a folder shown again later is read as it is then.
     fn end_frame(&mut self) {
-        use notify::Watcher as _;
         let shown = std::mem::take(&mut self.shown);
         let gone: Vec<PathBuf> = (self.read.keys())
             .filter(|dir| !shown.contains(*dir))
@@ -359,8 +430,11 @@ impl Folders {
             self.read.remove(&dir);
             self.last_read.remove(&dir);
             self.again.remove(&dir);
-            if let Some(watcher) = &mut self.watcher {
-                let _ = watcher.unwatch(&dir);
+            self.unwatch(&dir);
+            // The folder its archive is in was watched for it.
+            let archive = self.within.remove(&dir);
+            if let Some(beside) = archive.as_deref().and_then(Path::parent) {
+                self.unwatch(beside);
             }
         }
     }
@@ -383,7 +457,7 @@ impl Wake {
         Wake(Some(Arc::new(wake)))
     }
 
-    fn call(&self) {
+    pub(crate) fn call(&self) {
         if let Some(wake) = &self.0 {
             wake();
         }
@@ -419,6 +493,11 @@ pub struct AppState {
     /// Parent pane shows the folder this one is in, the same way.
     pub active_dir: Option<PathBuf>,
     pub active_hidden: bool,
+    /// Set while that folder is in an archive: what the archive is in,
+    /// and whether it can be changed.
+    pub active_archive: Option<ffss_core::archive::Within>,
+    /// The files of archives that were opened by other programs.
+    pub unpacked: Vec<Unpacked>,
     /// The entry the cursor of that pane is on: what the Preview pane
     /// shows.
     pub picked: Option<(PathBuf, ffss_core::Entry)>,
@@ -439,6 +518,18 @@ pub struct AppState {
     pub to_clipboard: Option<String>,
     /// The jobs on files, the newest last.
     pub tasks: Vec<Task>,
+    /// What undoes the last change to files that can be undone.
+    pub undo: Option<Job>,
+    /// The tasks that undo something, which cannot be undone in turn.
+    undoing: HashSet<u64>,
+    /// The programs files were opened with lately, the last one first.
+    pub programs: Vec<String>,
+    /// The clipboard of the system, for lists of files. It is kept for
+    /// as long as ffss runs: on X11 what was copied goes when it goes.
+    /// None where there is none, as in the tests.
+    pub clipboard: Option<crate::clipboard::Clipboard>,
+    /// Whether the window handed over a paste since Ctrl+V was last let go.
+    pub pasted: bool,
     next_task: u64,
     /// The folder dragged files hover over in this frame, for the label
     /// that follows the pointer.
@@ -461,6 +552,8 @@ pub struct AppState {
     /// The search for the other names of a file, while a menu that lists
     /// them is open.
     pub other_names: Option<OtherNames>,
+    /// The shells of the Terminal panes.
+    pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
     rx: Receiver<Arrived>,
 }
@@ -491,6 +584,8 @@ impl Default for AppState {
                 shown: HashSet::new(),
                 again: HashSet::new(),
                 last_read: HashMap::new(),
+                within: HashMap::new(),
+                watched: HashMap::new(),
                 watcher: None,
                 unwatched: None,
                 tx,
@@ -499,6 +594,8 @@ impl Default for AppState {
             active_seen: 0,
             active_dir: None,
             active_hidden: false,
+            active_archive: None,
+            unpacked: Vec::new(),
             picked: None,
             preview: None,
             places: None,
@@ -508,6 +605,11 @@ impl Default for AppState {
             clip: None,
             to_clipboard: None,
             tasks: Vec::new(),
+            undo: None,
+            undoing: HashSet::new(),
+            programs: Vec::new(),
+            clipboard: None,
+            pasted: false,
             next_task: 1,
             drop_hint: None,
             drop_dir: None,
@@ -517,6 +619,7 @@ impl Default for AppState {
             arrived: None,
             modal: false,
             other_names: None,
+            terminals: Default::default(),
             wake: Wake::default(),
             rx,
         }
@@ -582,13 +685,24 @@ impl AppState {
         while let Ok(arrived) = self.rx.try_recv() {
             match arrived {
                 Arrived::Changed(path) => {
-                    if self.folders.read.contains_key(&path) {
-                        match self.folders.is_reading(&path) {
+                    // The folders that are in an archive at this path
+                    // changed with it.
+                    let mut changed: Vec<PathBuf> = (self.folders.within.iter())
+                        .filter(|(_, file)| **file == path)
+                        .map(|(dir, _)| dir.clone())
+                        .collect();
+                    changed.push(path.clone());
+                    for dir in changed {
+                        if !self.folders.read.contains_key(&dir) {
+                            continue;
+                        }
+                        match self.folders.is_reading(&dir) {
                             // What is being read may be from before the change.
-                            true => drop(self.folders.again.insert(path.clone())),
-                            false => self.folders.start(&path, &self.wake),
+                            true => drop(self.folders.again.insert(dir)),
+                            false => self.folders.start(&dir, &self.wake),
                         }
                     }
+                    self.note_unpacked(&path);
                     // The file that is previewed may read differently now.
                     if self.preview.as_ref().is_some_and(|(of, _)| *of == path) {
                         self.preview = None;
@@ -600,6 +714,19 @@ impl AppState {
                     if self.folders.again.remove(&dir) && self.folders.read.contains_key(&dir) {
                         self.folders.start(&dir, &self.wake);
                     }
+                    // The file an archive is in is replaced by a new one
+                    // when the archive changes, so the folder it is in
+                    // is what is watched.
+                    if let Ok(listing) = &listing
+                        && let Some(within) = &listing.archive
+                        && self.folders.read.contains_key(&dir)
+                        && !self.folders.within.contains_key(&dir)
+                    {
+                        (self.folders.within).insert(dir.clone(), within.file.clone());
+                        if let Some(beside) = within.file.parent() {
+                            self.folders.watch(beside, &self.wake);
+                        }
+                    }
                     // A folder no pane shows any more is not kept.
                     if let Some(folder) = self.folders.read.get_mut(&dir) {
                         *folder = match listing {
@@ -609,6 +736,22 @@ impl AppState {
                     }
                 }
                 Arrived::Done(id, outcome) => self.finished(id, outcome),
+                Arrived::Info(path, info) => match &mut self.dialog {
+                    Some(Dialog::Properties {
+                        path: of,
+                        info: shown,
+                        mode,
+                    }) if *of == path => {
+                        if let Ok(info) = &info {
+                            *mode = info.mode;
+                        }
+                        *shown = Some(info);
+                    }
+                    _ => {}
+                },
+                Arrived::Opened(Ok(None)) => {}
+                Arrived::Opened(Err(e)) => self.error(e),
+                Arrived::Opened(Ok(Some(unpacked))) => self.watch_unpacked(unpacked),
                 Arrived::Checked {
                     from,
                     to,
@@ -665,6 +808,81 @@ impl AppState {
         Shown::Reading
     }
 
+    /// Opens the file at `path` with the program the system has for it.
+    /// A file in an archive is unpacked first, in the background, and
+    /// watched: see [`AppState::note_unpacked`].
+    pub fn open(&mut self, path: PathBuf) {
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let opened = match ffss_core::archive::is_inside(&path) {
+                false => ffss_core::open::with_system(&path).map(|()| None),
+                true => ffss_core::archive::fetch(&path).and_then(|temp| {
+                    ffss_core::open::with_system(&temp)?;
+                    let seen = std::fs::metadata(&temp).and_then(|m| m.modified()).ok();
+                    Ok(Some(Unpacked {
+                        temp,
+                        from: path,
+                        seen,
+                    }))
+                }),
+            };
+            let _ = tx.send(Arrived::Opened(opened));
+            wake.call();
+        });
+    }
+
+    /// Watches a file that was unpacked out of an archive for what the
+    /// program it was opened with does to it.
+    fn watch_unpacked(&mut self, unpacked: Unpacked) {
+        // The program may write the file anew under its name, so its
+        // folder is what is watched.
+        if let Some(dir) = unpacked.temp.parent() {
+            self.folders.watch(dir, &self.wake);
+        }
+        self.unpacked.retain(|u| u.from != unpacked.from);
+        self.unpacked.push(unpacked);
+    }
+
+    /// Something changed at `path`. If that is a file of an archive that
+    /// another program has open, and the program saved it, asks whether
+    /// the changed file is to be put into the archive.
+    fn note_unpacked(&mut self, path: &Path) {
+        let Some(at) = (self.unpacked.iter()).position(|u| u.temp == path) else {
+            return;
+        };
+        let now = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        // Gone for a moment while it is written anew, or only read.
+        if now.is_none() || now == self.unpacked[at].seen {
+            return;
+        }
+        self.unpacked[at].seen = now;
+        let unpacked = self.unpacked[at].clone();
+        // An archive that can only be read cannot take it back.
+        if let Some(why) = ffss_core::archive::read_only(&unpacked.from) {
+            return self.error(format!(
+                "{} was changed, but {why}. The changed file is at {}",
+                crate::panes::folder_name(&unpacked.from),
+                unpacked.temp.display()
+            ));
+        }
+        match &self.dialog {
+            // Asked about already, or something else is being asked: it
+            // is said instead, and the file stays where it was unpacked.
+            Some(Dialog::PutBack { temp, .. }) if *temp == unpacked.temp => {}
+            Some(_) => self.info(format!(
+                "{} was changed. Open it from its archive again to put the changed file in",
+                crate::panes::folder_name(&unpacked.from)
+            )),
+            None => {
+                self.dialog = Some(Dialog::PutBack {
+                    temp: unpacked.temp,
+                    to: unpacked.from,
+                })
+            }
+        }
+    }
+
     /// Notes the folder the Files pane shows among the recent ones. Call
     /// once a frame, after the panes are drawn.
     pub fn note_recent(&mut self) {
@@ -693,6 +911,45 @@ impl AppState {
                 ));
             }
         }
+    }
+
+    /// Undoes the last change to files that can be undone.
+    pub fn undo(&mut self) {
+        match self.undo.take() {
+            Some(job) => {
+                self.undoing.insert(self.next_task);
+                self.start(job);
+            }
+            None => self.info("Nothing to undo"),
+        }
+    }
+
+    /// Reads what is known about `path` in the background, for the
+    /// Properties that are open.
+    pub fn properties(&mut self, path: PathBuf) {
+        self.dialog = Some(Dialog::Properties {
+            path: path.clone(),
+            info: None,
+            mode: 0,
+        });
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let info = ffss_core::info::of(&path);
+            let _ = tx.send(Arrived::Info(path, info));
+            wake.call();
+        });
+    }
+
+    /// Opens `path` with `program`, which is then offered first.
+    pub fn open_with(&mut self, path: &Path, program: String) {
+        if let Err(e) = ffss_core::open::with_program(&program, path) {
+            return self.error(e);
+        }
+        let program = program.trim().to_owned();
+        self.programs.retain(|p| *p != program);
+        self.programs.insert(0, program);
+        self.programs.truncate(PROGRAMS_KEPT);
     }
 
     /// Starts `job` on a thread of its own, and lists it as a task.
@@ -785,11 +1042,21 @@ impl AppState {
         let said = outcome.summary(&self.tasks[at].job);
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();
+        // What undoes something is not undone in turn: Undo goes back
+        // one step, not back and forth.
+        if !self.undoing.remove(&id)
+            && let Some(undo) = &outcome.undo
+        {
+            self.undo = Some(undo.clone());
+        }
         // A rename or a new folder that went well is over with its line
         // in the status bar; the rest stays listed until cleared.
         let quick = matches!(
             self.tasks[at].job,
-            Job::Rename { .. } | Job::NewFolder { .. }
+            Job::Rename { .. }
+                | Job::NewFolder { .. }
+                | Job::NewFile { .. }
+                | Job::Permissions { .. }
         );
         if quick && outcome.is_clean() {
             self.tasks.remove(at);
@@ -851,7 +1118,10 @@ impl AppState {
         diagnostics::Held {
             waiting: self.running(),
             reading: self.folders.reading.len(),
-            kept: vec![("folders", self.folders.read.len())],
+            kept: vec![
+                ("folders", self.folders.read.len()),
+                ("shells", self.terminals.len()),
+            ],
         }
     }
 }
@@ -1024,6 +1294,60 @@ mod tests {
         // Nothing was copied yet.
         assert!(state.tasks.is_empty());
         assert_eq!(std::fs::read_to_string(at.join("to/a.txt")).unwrap(), "old");
+    }
+
+    #[test]
+    fn a_file_of_an_archive_that_its_program_changed_is_asked_about_and_put_back() {
+        let dir = tempfile::tempdir().unwrap();
+        // As the system writes it: the changes are told by that path.
+        let at = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(at.join("notes.txt"), "buy milk").unwrap();
+        let zip = at.join("box.zip");
+        let packed = ops::run(
+            &Job::Pack {
+                from: vec![at.join("notes.txt")],
+                to: zip.clone(),
+            },
+            &Progress::default(),
+        );
+        assert!(packed.is_clean(), "{packed:?}");
+        let from = zip.join("notes.txt");
+        // What opening it does, without starting a program.
+        let temp = std::fs::canonicalize(ffss_core::archive::fetch(&from).unwrap()).unwrap();
+        let seen = std::fs::metadata(&temp).and_then(|m| m.modified()).ok();
+        let mut state = AppState::default();
+        state.watch_unpacked(Unpacked {
+            temp: temp.clone(),
+            from: from.clone(),
+            seen,
+        });
+        state.poll();
+        assert!(state.dialog.is_none());
+        // The program saves the file.
+        std::fs::write(&temp, "buy milk and bread").unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        let file = std::fs::File::options().write(true).open(&temp).unwrap();
+        file.set_modified(later).unwrap();
+        drop(file);
+        settle(&mut state, |s| s.dialog.is_some());
+        let Some(Dialog::PutBack { temp: asked, to }) = state.dialog.take() else {
+            panic!("a question about the changed file");
+        };
+        assert_eq!((&asked, &to), (&temp, &from));
+        // Nothing is put in before the answer.
+        let read = |path: &Path| match preview::read(path).unwrap() {
+            Preview::Text { text, .. } => text,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(read(&from), "buy milk");
+        state.start(Job::Copy {
+            from: vec![asked],
+            to: zip.clone(),
+            clash: Clash::Replace,
+        });
+        settle(&mut state, |s| s.running() == 0);
+        assert_eq!(read(&from), "buy milk and bread");
+        let _ = std::fs::remove_dir_all(temp.parent().unwrap());
     }
 
     #[test]

@@ -155,7 +155,7 @@ fn is_function_key(key: Key) -> bool {
 /// change the text. A shortcut on them gives way while a text box has
 /// focus: Ctrl+Right is then the next word, not a split.
 ///
-/// Cut, copy and paste are among them. A desktop window turns Ctrl+X, C
+/// Cut, copy, paste and undo are among them. A desktop window turns Ctrl+X, C
 /// and V into the clipboard event before they are keys (egui-winit), so a
 /// shortcut on one of them never fires, and cannot be recorded.
 ///
@@ -168,7 +168,7 @@ pub fn text_box_uses(k: &KeyboardShortcut) -> bool {
     matches!(
         k.logical_key,
         ArrowLeft | ArrowRight | ArrowUp | ArrowDown | Home | End | Backspace | Delete
-    ) || (clipboard && matches!(k.logical_key, A | C | V | X))
+    ) || (clipboard && matches!(k.logical_key, A | C | V | X | Z))
 }
 
 /// A shortcut as text, such as "Ctrl+Shift+Z".

@@ -1,7 +1,9 @@
-//! The questions ffss asks before it changes files: a new name, the name
-//! of a new folder, whether to delete for good, and what to do about
-//! names that are already where a copy or a move goes. The box that
-//! takes a path to go to is here as well.
+//! The questions ffss asks before it changes files: a new name, new
+//! names for many files at once, the name of a new folder or file,
+//! whether to delete for good, and what to do about names that are
+//! already where a copy or a move goes. The box that takes a path to go
+//! to, the one that takes a program to open a file with, and the
+//! Properties of a file are here as well.
 //!
 //! One is open at a time and has the keys while it is. Enter answers a
 //! question about a name, Esc closes any of them without doing anything.
@@ -31,6 +33,31 @@ pub enum Dialog {
         name: String,
         fresh: bool,
     },
+    NewFile {
+        dir: PathBuf,
+        name: String,
+        fresh: bool,
+    },
+    /// New names for these, by replacing a text in each.
+    RenameMany {
+        paths: Vec<PathBuf>,
+        find: String,
+        with: String,
+        fresh: bool,
+    },
+    /// Which program to open `path` with?
+    OpenWith {
+        path: PathBuf,
+        program: String,
+        fresh: bool,
+    },
+    /// What is known about `path`, once it was read, and the
+    /// permissions as they are being changed.
+    Properties {
+        path: PathBuf,
+        info: Option<Result<ffss_core::info::Info, String>>,
+        mode: u32,
+    },
     /// Which folder to show?
     GoTo {
         /// The folder a path that does not start at the root starts in.
@@ -42,6 +69,18 @@ pub enum Dialog {
     },
     /// Delete these for good?
     Delete(Vec<PathBuf>),
+    /// The name of a new ZIP archive in `dir` that `from` is packed
+    /// into.
+    Pack {
+        dir: PathBuf,
+        from: Vec<PathBuf>,
+        name: String,
+        fresh: bool,
+    },
+    /// A file that was opened out of an archive was changed by its
+    /// program: put the changed file, at `temp`, into the archive at
+    /// `to`?
+    PutBack { temp: PathBuf, to: PathBuf },
     /// These names of `from` are already in `to`.
     Clash {
         from: Vec<PathBuf>,
@@ -77,6 +116,51 @@ impl Dialog {
         }
     }
 
+    /// Asks for the name of an archive for `from`, to be made in `dir`.
+    pub fn pack(dir: PathBuf, from: Vec<PathBuf>) -> Dialog {
+        // Named after the one thing packed, or after the folder they
+        // are all in.
+        let of = match from.as_slice() {
+            [one] => one.as_path(),
+            _ => dir.as_path(),
+        };
+        let stem = (of.file_stem())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "archive".to_owned());
+        Dialog::Pack {
+            dir,
+            from,
+            name: format!("{stem}.zip"),
+            fresh: true,
+        }
+    }
+
+    pub fn rename_many(paths: Vec<PathBuf>) -> Dialog {
+        Dialog::RenameMany {
+            paths,
+            find: String::new(),
+            with: String::new(),
+            fresh: true,
+        }
+    }
+
+    pub fn open_with(path: PathBuf, last: Option<&String>) -> Dialog {
+        Dialog::OpenWith {
+            path,
+            program: last.cloned().unwrap_or_default(),
+            fresh: true,
+        }
+    }
+
+    pub fn new_file(dir: PathBuf) -> Dialog {
+        let name = ops::free_name(&dir, "New file.txt");
+        Dialog::NewFile {
+            dir,
+            name,
+            fresh: true,
+        }
+    }
+
     pub fn new_folder(dir: PathBuf) -> Dialog {
         let name = ops::free_name(&dir, "New folder");
         Dialog::NewFolder {
@@ -106,8 +190,14 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     let title = match &dialog {
         Dialog::Rename { .. } => "Rename",
         Dialog::NewFolder { .. } => "New folder",
+        Dialog::NewFile { .. } => "New file",
+        Dialog::RenameMany { .. } => "Rename many",
+        Dialog::OpenWith { .. } => "Open with",
+        Dialog::Properties { .. } => "Properties",
         Dialog::GoTo { .. } => "Go to a folder",
         Dialog::Delete(_) => "Delete for good",
+        Dialog::Pack { .. } => "Pack into a ZIP archive",
+        Dialog::PutBack { .. } => "Changed outside the archive",
         Dialog::Clash { moving: false, .. } => "Copy: names already there",
         Dialog::Clash { moving: true, .. } => "Move: names already there",
     };
@@ -144,13 +234,61 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         other => other,
                     }
                 }
+                Dialog::NewFile { dir, name, fresh } => {
+                    ui.label(format!("Name of the new file in {}:", folder_name(dir)));
+                    match name_box(ui, name, fresh, "Make file", true) {
+                        Answer::Do(_) => Answer::Do(Action::Start(Job::NewFile {
+                            dir: dir.clone(),
+                            name: name.clone(),
+                        })),
+                        other => other,
+                    }
+                }
+                Dialog::RenameMany {
+                    paths,
+                    find,
+                    with,
+                    fresh,
+                } => rename_many(ui, paths, find, with, fresh),
+                Dialog::OpenWith {
+                    path,
+                    program,
+                    fresh,
+                } => open_with(ui, path, program, fresh, &state.programs),
+                Dialog::Properties { path, info, mode } => properties(ui, path, info, mode),
                 Dialog::GoTo {
                     from,
                     text,
                     fresh,
                     wrong,
                 } => go_to(ui, from, text, fresh, wrong),
-                Dialog::Delete(paths) => delete(ui, paths),
+                Dialog::Delete(paths) => delete(ui, paths, state.active_archive.is_some()),
+                Dialog::Pack {
+                    dir,
+                    from,
+                    name,
+                    fresh,
+                } => {
+                    ui.label(match from.as_slice() {
+                        [one] => format!("Name of the archive for {}:", folder_name(one)),
+                        many => format!("Name of the archive for these {} items:", many.len()),
+                    });
+                    match name_box(ui, name, fresh, "Pack", true) {
+                        Answer::Do(_) => {
+                            // A ZIP archive is known by its ending.
+                            let name = match name.to_lowercase().ends_with(".zip") {
+                                true => name.clone(),
+                                false => format!("{name}.zip"),
+                            };
+                            Answer::Do(Action::Start(Job::Pack {
+                                from: from.clone(),
+                                to: dir.join(name),
+                            }))
+                        }
+                        other => other,
+                    }
+                }
+                Dialog::PutBack { temp, to } => put_back(ui, temp, to),
                 Dialog::Clash {
                     from,
                     to,
@@ -263,7 +401,7 @@ fn go_to(
     ui.horizontal(|ui| {
         if ui.button("Go").clicked() || entered {
             let path = typed_path(from, text);
-            match path.exists() {
+            match ffss_core::archive::exists(&path) {
                 true => answer = Answer::Do(Action::GoToPath(path)),
                 false => {
                     *wrong = Some(format!("There is nothing at {}", path.display()));
@@ -272,6 +410,261 @@ fn go_to(
             }
         }
         if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+/// A text box that takes the keys when it is new, with its label for
+/// the tests and for screen readers.
+fn text_box(ui: &mut Ui, text: &mut String, fresh: &mut bool, label: &str) -> egui::Response {
+    let r = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+    let named = label.to_owned();
+    r.widget_info(move || egui::WidgetInfo::labeled(egui::Role::TextInput, true, &named));
+    if std::mem::take(fresh) {
+        r.request_focus();
+    }
+    r
+}
+
+fn rename_many(
+    ui: &mut Ui,
+    paths: &[PathBuf],
+    find: &mut String,
+    with: &mut String,
+    fresh: &mut bool,
+) -> Answer {
+    ui.label(format!("New names for these {} items.", paths.len()));
+    ui.add_space(4.0);
+    let mut entered = false;
+    egui::Grid::new("rename-many")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("Find:");
+            let r = text_box(ui, find, fresh, "Find");
+            entered |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            ui.end_row();
+            ui.label("Replace with:");
+            let r = text_box(ui, with, &mut false, "Replace with");
+            entered |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            ui.end_row();
+        });
+    ui.weak(
+        "With Find empty, the whole name but its ending is replaced. {n} in the new \
+         name is the number of the file: 1, 2, 3 and on.",
+    );
+    let names = ops::new_names(paths, find, with);
+    let changed = names
+        .iter()
+        .filter(|(path, name)| folder_name(path) != *name)
+        .count();
+    ui.add_space(4.0);
+    for (path, name) in names.iter().take(LISTED) {
+        ui.label(format!("{} becomes {name}", folder_name(path)));
+    }
+    if names.len() > LISTED {
+        ui.weak(format!("and {} more", names.len() - LISTED));
+    }
+    let wrong = match changed {
+        0 => None,
+        _ => ops::check_names(&names).err(),
+    };
+    if let Some(why) = &wrong {
+        ui.colored_label(ui.visuals().error_fg_color, why);
+    }
+    let ok = wrong.is_none() && changed > 0;
+    let mut answer = Answer::Open;
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let go = format!("Rename {changed}");
+        if ui.add_enabled(ok, egui::Button::new(go)).clicked() || (entered && ok) {
+            answer = Answer::Do(Action::Start(Job::RenameMany(names.clone())));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+fn open_with(
+    ui: &mut Ui,
+    path: &Path,
+    program: &mut String,
+    fresh: &mut bool,
+    lately: &[String],
+) -> Answer {
+    ui.label(format!("The program to open {} with:", folder_name(path)));
+    let r = text_box(ui, program, fresh, "Program");
+    ui.weak(match cfg!(target_os = "macos") {
+        true => "The name of an application, as in TextEdit.",
+        false => "A command, as in gimp or code --new-window. The file goes after it.",
+    });
+    let mut answer = Answer::Open;
+    if !lately.is_empty() {
+        ui.add_space(4.0);
+        ui.label("Used lately:");
+        ui.horizontal_wrapped(|ui| {
+            for used in lately {
+                if ui.button(used).clicked() {
+                    answer = Answer::Do(Action::OpenWith {
+                        path: path.to_owned(),
+                        program: used.clone(),
+                    });
+                }
+            }
+        });
+    }
+    let ok = !program.trim().is_empty();
+    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui.add_enabled(ok, egui::Button::new("Open")).clicked() || (entered && ok) {
+            answer = Answer::Do(Action::OpenWith {
+                path: path.to_owned(),
+                program: program.clone(),
+            });
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+/// A time as the Files pane shows one, to the second.
+fn when(time: Option<std::time::SystemTime>) -> String {
+    match time {
+        Some(t) => chrono::DateTime::<chrono::Local>::from(t)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string(),
+        None => "not known".to_owned(),
+    }
+}
+
+fn properties(
+    ui: &mut Ui,
+    path: &Path,
+    info: &Option<Result<ffss_core::info::Info, String>>,
+    mode: &mut u32,
+) -> Answer {
+    let info = match info {
+        None => {
+            ui.spinner();
+            return Answer::Open;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+            return match ui.button("Close").clicked() {
+                true => Answer::Cancel,
+                false => Answer::Open,
+            };
+        }
+        Some(Ok(info)) => info,
+    };
+    ui.label(RichText::new(folder_name(path)).strong());
+    ui.add_space(4.0);
+    egui::Grid::new("properties").num_columns(2).show(ui, |ui| {
+        let row = |ui: &mut Ui, what: &str, text: String| {
+            ui.weak(what);
+            ui.label(text);
+            ui.end_row();
+        };
+        row(ui, "Kind", info.kind.to_owned());
+        row(
+            ui,
+            "Where",
+            path.parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+        );
+        if let Some(target) = &info.target {
+            row(ui, "Leads to", target.display().to_string());
+        }
+        if let Some(bytes) = info.size {
+            let exact = ffss_core::size::thousands(bytes);
+            row(
+                ui,
+                "Size",
+                format!("{} ({exact} bytes)", ffss_core::size::human(bytes)),
+            );
+        }
+        if let Some(n) = info.inside {
+            row(
+                ui,
+                "Holds",
+                match n {
+                    1 => "1 item".to_owned(),
+                    n => format!("{} items", ffss_core::size::thousands(n as u64)),
+                },
+            );
+        }
+        row(ui, "Changed", when(info.modified));
+        row(ui, "Read", when(info.accessed));
+        row(ui, "Made", when(info.created));
+        if let (Some(owner), Some(group)) = (&info.owner, &info.group) {
+            row(ui, "Owner", format!("{owner}, group {group}"));
+        }
+    });
+    ui.add_space(6.0);
+    // A link's own permissions mean nothing: what it leads to has them.
+    let can_change = info.target.is_none();
+    if can_change && cfg!(unix) {
+        ui.label(format!(
+            "Who may use it: {}",
+            ffss_core::info::mode_text(*mode)
+        ));
+        egui::Grid::new("mode").num_columns(4).show(ui, |ui| {
+            ui.label("");
+            for what in ["Read", "Write", "Run"] {
+                ui.weak(what);
+            }
+            ui.end_row();
+            for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
+                ui.label(who);
+                for bit in [4, 2, 1] {
+                    let flag = bit << shift;
+                    let mut on = *mode & flag != 0;
+                    let r = ui.checkbox(&mut on, "");
+                    let named = format!(
+                        "{who} may {}",
+                        match bit {
+                            4 => "read",
+                            2 => "write",
+                            _ => "run",
+                        }
+                    );
+                    r.widget_info(move || {
+                        egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &named)
+                    });
+                    if r.changed() {
+                        *mode ^= flag;
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    } else if can_change {
+        let mut read_only = *mode & 0o200 == 0;
+        if ui.checkbox(&mut read_only, "Read-only").changed() {
+            *mode = if read_only { 0o444 } else { 0o644 };
+        }
+    }
+    let changed = can_change && *mode != info.mode;
+    let mut answer = Answer::Open;
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(changed, egui::Button::new("Apply"))
+            .clicked()
+        {
+            answer = Answer::Do(Action::Start(Job::Permissions {
+                path: path.to_owned(),
+                mode: *mode,
+            }));
+        }
+        if ui.button("Close").clicked() {
             answer = Answer::Cancel;
         }
     });
@@ -289,17 +682,56 @@ fn names(ui: &mut Ui, all: impl ExactSizeIterator<Item = String>) {
     }
 }
 
-fn delete(ui: &mut Ui, paths: &[PathBuf]) -> Answer {
+/// Whether the changed file `temp` is to take the place of `to` in its
+/// archive.
+fn put_back(ui: &mut Ui, temp: &Path, to: &Path) -> Answer {
+    let name = folder_name(to);
+    let archive = to.parent().map(folder_name).unwrap_or_default();
+    ui.label(format!(
+        "{name} was changed by the program it was opened with. Put the changed file \
+         into {archive}, in place of the one there?"
+    ));
+    ui.add_space(4.0);
+    ui.weak(format!(
+        "Until then the changed file is only at {}",
+        temp.display()
+    ));
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        if ui.button("Put it in").clicked()
+            && let Some(dir) = to.parent()
+        {
+            answer = Answer::Do(Action::Start(Job::Copy {
+                from: vec![temp.to_owned()],
+                to: dir.to_owned(),
+                clash: Clash::Replace,
+            }));
+        }
+        if ui.button("Not now").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+fn delete(ui: &mut Ui, paths: &[PathBuf], in_archive: bool) -> Answer {
     ui.label(match paths.len() {
         1 => "Delete this for good?".to_owned(),
         n => format!("Delete these {n} items for good?"),
     });
     names(ui, paths.iter().map(|p| folder_name(p)));
     ui.add_space(4.0);
-    ui.label(
-        "A folder goes with everything in it. Nothing of this goes to the trash, so it \
-         cannot be taken back.",
-    );
+    ui.label(match in_archive {
+        true => {
+            "A folder goes with everything in it. An archive has no trash, so this cannot \
+             be taken back."
+        }
+        false => {
+            "A folder goes with everything in it. Nothing of this goes to the trash, so it \
+             cannot be taken back."
+        }
+    });
     ui.add_space(4.0);
     let mut answer = Answer::Open;
     ui.horizontal(|ui| {

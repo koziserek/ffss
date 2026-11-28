@@ -6,7 +6,8 @@
 //! Places panes follow the Files pane that was used last: put Parent on
 //! its left and Preview on its right, and they are the three columns of
 //! ranger. The Tasks pane lists what is being copied, moved or deleted,
-//! and how each of those ended.
+//! and how each of those ended. The Terminal pane is a shell: see
+//! `terminal.rs`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use egui::{RichText, Ui};
 use egui_tiles::TileId;
 use ffss_core::preview::Preview;
 use ffss_core::{Entry, Kind as EntryKind, Listing, Sort, list, places, size};
+use ffss_ui::fonts;
 use ffss_ui::pane::{self, Kind as _};
 use ffss_ui::shell::{Head, Host, Shell, ShellCmd};
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::Cmd;
 use crate::files;
 use crate::state::{Action, AppState, Folder, Select, Shown, Task};
+use crate::terminal::TerminalPane;
 use crate::vim;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +36,7 @@ pub enum PaneKind {
     Places,
     Tasks,
     Messages,
+    Terminal,
 }
 
 impl pane::Kind for PaneKind {
@@ -44,6 +48,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places,
             PaneKind::Tasks,
             PaneKind::Messages,
+            PaneKind::Terminal,
         ]
     }
 
@@ -55,6 +60,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places => "Places",
             PaneKind::Tasks => "Tasks",
             PaneKind::Messages => "Messages",
+            PaneKind::Terminal => "Terminal",
         }
     }
 
@@ -66,6 +72,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places => "📌",
             PaneKind::Tasks => "⏳",
             PaneKind::Messages => "📜",
+            PaneKind::Terminal => "🖳",
         }
     }
 }
@@ -217,6 +224,8 @@ pub enum Pane {
     Tasks,
     /// What the status line said.
     Messages,
+    /// A shell in a folder.
+    Terminal(TerminalPane),
 }
 
 impl Pane {
@@ -237,6 +246,7 @@ impl pane::Pane for Pane {
             PaneKind::Places => Pane::Places,
             PaneKind::Tasks => Pane::Tasks,
             PaneKind::Messages => Pane::Messages,
+            PaneKind::Terminal => Pane::Terminal(TerminalPane::default()),
         }
     }
 
@@ -248,6 +258,7 @@ impl pane::Pane for Pane {
             Pane::Places => PaneKind::Places,
             Pane::Tasks => PaneKind::Tasks,
             Pane::Messages => PaneKind::Messages,
+            Pane::Terminal(_) => PaneKind::Terminal,
         }
     }
 
@@ -292,6 +303,7 @@ impl Host<Pane> for AppState {
             Pane::Places => places_pane(head, self),
             Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
+            Pane::Terminal(terminal) => crate::terminal::ui(head, terminal, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;
@@ -303,6 +315,7 @@ impl Host<Pane> for AppState {
 /// The glyph that stands for an entry in a list.
 pub fn entry_icon(entry: &Entry) -> &'static str {
     match (entry.kind, entry.link) {
+        _ if crate::files::is_archive(entry) => "📦",
         (EntryKind::Folder, _) => "📁",
         (_, true) => "🔗",
         // Pages on pages: a file with names in other places too.
@@ -357,7 +370,10 @@ fn name_list<'a>(
         return None;
     }
     let mut clicked = None;
-    let row = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+    let font = fonts::list_font(ui.style());
+    let row = (ui.fonts_mut(|f| f.row_height(&font)))
+        .max(ui.text_style_height(&egui::TextStyle::Button))
+        + 2.0 * ui.spacing().button_padding.y;
     egui::ScrollArea::vertical()
         .id_salt(salt)
         .auto_shrink([false, false])
@@ -365,6 +381,7 @@ fn name_list<'a>(
             for entry in &listed[rows] {
                 let on = lit == Some(entry.name.as_str());
                 let label = format!("{} {}", entry_icon(entry), entry.name);
+                let label = RichText::new(label).font(font.clone());
                 let r = ui.add(egui::Button::selectable(on, label).truncate());
                 // The folder the Files pane shows stays in sight.
                 if on && !ui.is_rect_visible(r.rect) {
@@ -423,7 +440,7 @@ fn parent(mut head: Head<'_>, state: &mut AppState) {
         if let Some(entry) = name_list(ui, "parent", listing, hidden, here.as_deref())
             && entry.is_folder()
         {
-            go = Some(parent.join(&entry.name));
+            go = Some(entry.path_in(&parent));
         }
     });
     if let Some(to) = go {
@@ -443,7 +460,14 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
         ui.weak("Shows the file or folder the cursor of a Files pane is on.");
         return;
     };
+    // A short archive, or one that lists what it holds at one place,
+    // shows what is in it. A long one of the other kinds would be read
+    // from start to end for a look.
+    let archive = (ffss_core::archive::Format::of_name(&entry.name))
+        .filter(|_| entry.kind == EntryKind::File)
+        .filter(|f| f.lists_fast() || entry.size.is_some_and(|s| s < 64 << 20));
     let mut about = vec![match (entry.kind, entry.link) {
+        _ if archive.is_some() => "Archive".to_owned(),
         (EntryKind::Folder, false) => "Folder".to_owned(),
         (EntryKind::Folder, true) => "Link to a folder".to_owned(),
         (EntryKind::File, false) => "File".to_owned(),
@@ -462,7 +486,7 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
     }
     ui.weak(about.join(" · "));
     match entry.kind {
-        EntryKind::Folder => {
+        EntryKind::Folder | EntryKind::File if entry.is_folder() || archive.is_some() => {
             let hidden = state.active_hidden;
             let mut go = None;
             with_folder(ui, state, &path, |ui, listing| {
@@ -470,9 +494,9 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
                 ui.weak(counted(&listed));
                 ui.separator();
                 if let Some(inside) = name_list(ui, "preview", listing, hidden, None)
-                    && inside.is_folder()
+                    && (inside.is_folder() || crate::files::is_archive(inside))
                 {
-                    go = Some(path.join(&inside.name));
+                    go = Some(inside.path_in(&path));
                 }
             });
             if let Some(to) = go {
@@ -489,9 +513,24 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
             Shown::Ready(Preview::Empty) => {
                 ui.weak("The file is empty.");
             }
-            Shown::Ready(Preview::Binary) => {
-                ui.weak("Not a text file, so nothing of it is shown here.");
+            Shown::Ready(Preview::Binary(bytes)) => {
+                ui.weak(format!(
+                    "Not a text file. Its first {} as numbers:",
+                    size::human(bytes.len() as u64)
+                ));
+                ui.separator();
+                egui::ScrollArea::both()
+                    .id_salt("preview-bytes")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let text = ffss_core::preview::hex(&bytes);
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace())
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    });
             }
+            Shown::Ready(Preview::Image(picture)) => picture_preview(ui, &path, &picture),
             Shown::Ready(Preview::Text { text, more }) => {
                 if more {
                     let shown = size::human(ffss_core::preview::HEAD as u64);
@@ -509,8 +548,32 @@ fn preview(mut head: Head<'_>, state: &mut AppState) {
                     });
             }
         },
-        EntryKind::Other => {}
+        EntryKind::Folder | EntryKind::Other => {}
     }
+}
+
+/// A picture, as large as the pane lets it be but no larger than it is.
+/// Its texture is kept while the same file is shown.
+fn picture_preview(ui: &mut egui::Ui, path: &Path, picture: &ffss_core::preview::Picture) {
+    let (w, h) = picture.full;
+    ui.weak(format!("{w} × {h} pixels"));
+    ui.separator();
+    let id = egui::Id::unique("preview-picture");
+    let kept = ui.data(|d| d.get_temp::<(PathBuf, egui::TextureHandle)>(id));
+    let texture = match kept {
+        Some((of, texture)) if of == path => texture,
+        _ => {
+            let size = [picture.width as usize, picture.height as usize];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
+            let texture = ui.ctx().load_texture("preview", image, Default::default());
+            ui.data_mut(|d| d.insert_temp(id, (path.to_owned(), texture.clone())));
+            texture
+        }
+    };
+    let room = ui.available_size();
+    let full = egui::vec2(w as f32, h as f32);
+    let scale = (room.x / full.x).min(room.y / full.y).min(1.0);
+    ui.add(egui::Image::new(&texture).fit_to_exact_size(full * scale.max(0.01)));
 }
 
 /// The Places pane: the user's own folders and the disks. A click shows
@@ -798,6 +861,7 @@ mod tests {
     fn a_list_says_how_much_is_in_it() {
         let entry = |name: &str, kind, bytes| Entry {
             name: name.into(),
+            file_name: name.into(),
             kind,
             link: false,
             size: (kind == EntryKind::File).then_some(bytes),

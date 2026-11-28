@@ -1,0 +1,872 @@
+//! The Terminal pane: the user's shell in a folder, drawn as a grid of
+//! characters.
+//!
+//! The shell and its screen are a `Session` of `ffss-term`. A pane only
+//! names its session, by a number: the sessions are kept in
+//! [`Terminals`], since a pane is copied, compared and saved, and a
+//! running shell is none of that. A session lives as long as a pane
+//! names it, shown or not, and its shell is told to go when the pane is
+//! closed or becomes another kind.
+//!
+//! While a Terminal pane has the keys, they are the shell's: F5 and
+//! Ctrl+L mean something to the programs in it. The commands of ffss
+//! whose keys are Ctrl+Shift with another key still run, as terminals
+//! have it, and so does everything in the menus. Ctrl+Shift+C copies
+//! what is selected and Ctrl+Shift+V pastes. A click on another pane
+//! gives the keys back.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use ffss_term::keys::{Button, Key, Mods, Motion};
+use ffss_term::{Cell, Color, CursorShape, Palette, Said, Screen, Select, Session, Size, Start};
+use ffss_ui::shell::Head;
+use ffss_ui::theme;
+use serde::{Deserialize, Serialize};
+
+use crate::state::AppState;
+
+/// What a Terminal pane keeps.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TerminalPane {
+    /// The folder the shell starts in. None until it starts: then it is
+    /// the folder of the Files pane last used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+    /// Which session of [`Terminals`] is the pane's. 0 until it is drawn
+    /// first, and again in the next run: a shell does not outlive ffss.
+    #[serde(skip)]
+    pub id: u64,
+}
+
+impl TerminalPane {
+    /// A pane whose shell starts in `dir`.
+    pub fn at(dir: PathBuf) -> Self {
+        TerminalPane {
+            dir: Some(dir),
+            id: 0,
+        }
+    }
+}
+
+/// The shells that run, by the number their pane has for them.
+#[derive(Default)]
+pub struct Terminals {
+    live: HashMap<u64, Live>,
+    last_id: u64,
+    /// A program to run in place of the user's shell, and what it is
+    /// given: a test knows what its own program writes.
+    pub program: Option<(String, Vec<String>)>,
+}
+
+/// A session and what the pane keeps about it between frames.
+struct Live {
+    /// The session, or why it could not be started.
+    session: Result<Session, String>,
+    screen: Screen,
+    /// What a program called the terminal.
+    title: Option<String>,
+    /// The shell ended, with this code where the system gave one.
+    ended: Option<Option<i32>>,
+    /// The mouse button is held since it started a selection.
+    selecting: bool,
+    /// The button a program was told is held, and the cell the pointer
+    /// was last said to be on.
+    held: Option<Button>,
+    told: Option<(usize, usize)>,
+    had_keys: bool,
+    /// The pane is to take the keys when it is drawn next.
+    take_keys: bool,
+    /// How far the wheel has turned short of a whole line.
+    wheel: f32,
+}
+
+impl Terminals {
+    fn take_id(&mut self) -> u64 {
+        self.last_id += 1;
+        self.last_id
+    }
+
+    /// How many shells there are, running or ended.
+    pub fn len(&self) -> usize {
+        self.live.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.live.is_empty()
+    }
+
+    /// Whether `id` is the grid of a Terminal pane: a shortcut gives way
+    /// to the shell while one has the keys.
+    pub fn has(&self, id: egui::Id) -> bool {
+        self.live.keys().any(|session| widget_id(*session) == id)
+    }
+
+    /// Ends the shells no pane names any more. `named` are the numbers
+    /// the panes have.
+    pub fn keep(&mut self, named: &[u64]) {
+        self.live.retain(|id, _| named.contains(id));
+    }
+
+    /// What the terminal of a pane shows, for a test.
+    pub fn text(&self, pane: &TerminalPane) -> Option<String> {
+        self.live.get(&pane.id).map(|live| live.screen.text())
+    }
+}
+
+/// Whether a shortcut still runs its command while a Terminal pane has
+/// the keys: one with Ctrl and Shift, but for the two the pane uses
+/// itself, to copy and to paste.
+pub fn leaves(key: &egui::KeyboardShortcut) -> bool {
+    let m = key.modifiers;
+    let own = matches!(key.logical_key, egui::Key::C | egui::Key::V) && !m.alt;
+    m.command && m.shift && !own
+}
+
+/// The id of the grid of a session, which is what has the keys.
+fn widget_id(session: u64) -> egui::Id {
+    egui::Id::unique(("terminal", session))
+}
+
+/// The folder a new shell starts in: the one the Files pane last used
+/// shows, or the one its archive is in; else home.
+fn start_dir(state: &AppState) -> PathBuf {
+    let within = (state.active_archive.as_ref()).and_then(|a| a.file.parent().map(PathBuf::from));
+    within
+        .or_else(|| state.active_dir.clone())
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(ffss_core::places::start)
+}
+
+/// The size of a cell of the grid: every character of the font is as
+/// wide as this one.
+fn cell_size(ui: &Ui, font: &FontId) -> egui::Vec2 {
+    ui.fonts_mut(|f| vec2(f.glyph_width(font, 'M'), f.row_height(font)))
+}
+
+pub fn ui(mut head: Head<'_>, pane: &mut TerminalPane, state: &mut AppState) {
+    if pane.id == 0 {
+        pane.id = state.terminals.take_id();
+    }
+    let mut live = state.terminals.live.remove(&pane.id);
+    let mut again = false;
+    {
+        let bar = head.bar();
+        let ended = live.as_ref().and_then(|l| l.ended);
+        let title = (live.as_ref().and_then(|l| l.title.clone()))
+            .or_else(|| pane.dir.as_ref().map(|dir| dir.display().to_string()))
+            .unwrap_or_default();
+        if let Some(code) = ended {
+            if bar
+                .button("Start again")
+                .on_hover_text("Start a new shell in the same folder (Enter)")
+                .clicked()
+            {
+                again = true;
+            }
+            bar.weak(match code {
+                Some(code) if code != 0 => format!("The shell ended with code {code}."),
+                _ => "The shell ended.".to_owned(),
+            });
+        } else {
+            bar.add(egui::Label::new(RichText::new(title).strong()).truncate());
+        }
+    }
+    let ui = &mut head.body();
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let cell = cell_size(ui, &font);
+    let rect = ui.available_rect_before_wrap();
+    let pixels = ui.pixels_per_point();
+    let size = Size {
+        cols: (rect.width() / cell.x).floor().clamp(2.0, 1000.0) as u16,
+        rows: (rect.height() / cell.y).floor().clamp(1.0, 1000.0) as u16,
+        cell: ((cell.x * pixels) as u16, (cell.y * pixels) as u16),
+    };
+    let mut live = live.take().unwrap_or_else(|| {
+        let dir = (pane.dir.clone().filter(|dir| dir.is_dir())).unwrap_or_else(|| start_dir(state));
+        pane.dir = Some(dir.clone());
+        let wake = state.wake.clone();
+        let start = Start {
+            dir: Some(dir),
+            program: state.terminals.program.clone(),
+            size,
+        };
+        Live {
+            session: Session::start(start, move || wake.call()),
+            screen: Screen::default(),
+            title: None,
+            ended: None,
+            selecting: false,
+            held: None,
+            told: None,
+            had_keys: false,
+            // Someone who opens a terminal is about to type in it.
+            take_keys: true,
+            wheel: 0.0,
+        }
+    });
+    again |= grid_ui(ui, rect, size, (font, cell), pane.id, &mut live, state);
+    match again {
+        // The pane starts a new shell when it is drawn next.
+        true => ui.ctx().request_repaint(),
+        false => drop(state.terminals.live.insert(pane.id, live)),
+    }
+}
+
+/// The grid of a session, with its keys and its mouse. True when a new
+/// shell was asked for.
+fn grid_ui(
+    ui: &mut Ui,
+    rect: Rect,
+    size: Size,
+    (font, cell): (FontId, egui::Vec2),
+    id: u64,
+    live: &mut Live,
+    state: &mut AppState,
+) -> bool {
+    let session = match &mut live.session {
+        Ok(session) => session,
+        Err(why) => {
+            ui.colored_label(ui.visuals().error_fg_color, why.as_str());
+            return ui.button("Try again").clicked();
+        }
+    };
+    for said in session.poll() {
+        match said {
+            Said::Title(title) => live.title = title,
+            Said::Copy(text) => state.to_clipboard = Some(text),
+            Said::Bell => {}
+            Said::Ended(code) => live.ended = Some(code),
+        }
+    }
+    session.resize(size);
+    let colors = theme::colors(ui.ctx());
+    let paint = Paint::new(ui, &colors, font, cell);
+    session.set_palette(paint.palette());
+
+    let wid = widget_id(id);
+    let r = ui.interact(rect, wid, Sense::click_and_drag());
+    if std::mem::take(&mut live.take_keys) || (r.is_pointer_button_down_on() && !r.has_focus()) {
+        r.request_focus();
+    }
+    // The keys that would move the focus on are the shell's.
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            wid,
+            egui::EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            },
+        );
+    });
+    // A menu that is open has the keys: Escape closes it.
+    let has_keys = r.has_focus() && !state.modal && !egui::Popup::is_any_open(ui.ctx());
+    if has_keys != live.had_keys {
+        live.had_keys = has_keys;
+        session.focused(has_keys);
+    }
+    let mut again = false;
+    if has_keys {
+        match live.ended {
+            Some(_) => {
+                again = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            }
+            None => keys(ui, session, state, &live.screen),
+        }
+    }
+    let grid = Grid {
+        origin: rect.min,
+        cell,
+        cols: usize::from(size.cols),
+        rows: usize::from(size.rows),
+    };
+    mouse(ui, &r, &grid, live, state);
+    if let Ok(session) = &live.session {
+        session.screen(&mut live.screen);
+    }
+    paint.screen(ui, rect, &live.screen, has_keys);
+    r.widget_info(|| {
+        let text = format!("Terminal\n{}", live.screen.text());
+        egui::WidgetInfo::labeled(egui::Role::Terminal, true, text)
+    });
+    again
+}
+
+/// Where the cells of the grid are in the window.
+struct Grid {
+    origin: Pos2,
+    cell: egui::Vec2,
+    cols: usize,
+    rows: usize,
+}
+
+impl Grid {
+    /// The cell at a point of the window, the nearest one for a point
+    /// outside the grid, and whether the point is in its right half.
+    fn at(&self, pos: Pos2) -> (usize, usize, bool) {
+        let x = ((pos.x - self.origin.x) / self.cell.x).max(0.0);
+        let y = ((pos.y - self.origin.y) / self.cell.y).max(0.0);
+        let col = (x as usize).min(self.cols.saturating_sub(1));
+        let row = (y as usize).min(self.rows.saturating_sub(1));
+        (col, row, x.fract() >= 0.5 || x as usize >= self.cols)
+    }
+
+    fn rect(&self, col: usize, row: usize, cols: usize) -> Rect {
+        let min = self.origin + vec2(col as f32 * self.cell.x, row as f32 * self.cell.y);
+        Rect::from_min_size(min, vec2(cols as f32 * self.cell.x, self.cell.y))
+    }
+}
+
+fn mods(m: egui::Modifiers) -> Mods {
+    Mods {
+        shift: m.shift,
+        alt: m.alt,
+        // On a Mac, Cmd is the key of the app's commands and Ctrl is
+        // the shell's. Elsewhere the two are one key.
+        ctrl: m.ctrl || (m.command && !cfg!(target_os = "macos")),
+    }
+}
+
+/// The key of a terminal that a key of the window is, if it is one that
+/// is not text.
+fn named(key: egui::Key) -> Option<Key> {
+    use egui::Key as K;
+    Some(match key {
+        K::Enter => Key::Enter,
+        K::Tab => Key::Tab,
+        K::Backspace => Key::Backspace,
+        K::Escape => Key::Escape,
+        K::ArrowUp => Key::Up,
+        K::ArrowDown => Key::Down,
+        K::ArrowLeft => Key::Left,
+        K::ArrowRight => Key::Right,
+        K::Home => Key::Home,
+        K::End => Key::End,
+        K::PageUp => Key::PageUp,
+        K::PageDown => Key::PageDown,
+        K::Insert => Key::Insert,
+        K::Delete => Key::Delete,
+        _ => {
+            let number = key.name().strip_prefix('F')?.parse().ok()?;
+            Key::F(number)
+        }
+    })
+}
+
+/// The character on a key, for the keys Ctrl makes something of.
+fn key_char(key: egui::Key) -> Option<char> {
+    use egui::Key as K;
+    Some(match key {
+        K::Space => ' ',
+        K::Minus => '-',
+        K::OpenBracket => '[',
+        K::CloseBracket => ']',
+        K::Backslash => '\\',
+        K::Slash => '/',
+        K::Questionmark => '?',
+        _ => {
+            let mut name = key.name().chars();
+            let c = name.next().filter(char::is_ascii_alphanumeric)?;
+            name.next().is_none().then_some(c)?
+        }
+    })
+}
+
+/// Hands the keys of this frame to the shell, and takes them from the
+/// window so that nothing else acts on them.
+fn keys(ui: &Ui, session: &Session, state: &mut AppState, screen: &Screen) {
+    let mac = cfg!(target_os = "macos");
+    let mut mine = Vec::new();
+    ui.input_mut(|i| {
+        i.events.retain(|event| {
+            use egui::Event as E;
+            let take = matches!(
+                event,
+                E::Text(_) | E::Key { .. } | E::Copy | E::Cut | E::Paste(_) | E::Ime(_)
+            );
+            if take {
+                mine.push(event.clone());
+            }
+            !take
+        });
+    });
+    // What is selected goes to the clipboard, and is selected no more.
+    let copy = |state: &mut AppState| match session.selected() {
+        Some(text) => {
+            state.to_clipboard = Some(text);
+            session.unselect();
+            true
+        }
+        None => false,
+    };
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::NONE
+    };
+    let alt = ui.input(|i| i.modifiers.alt);
+    for event in mine {
+        match event {
+            // Alt with a letter is Escape and the letter, except on a
+            // Mac, where it types another letter.
+            egui::Event::Text(text) if alt && !mac => session.text(&format!("\x1b{text}")),
+            egui::Event::Text(text) => session.text(&text),
+            egui::Event::Ime(egui::ImeEvent::Commit(text)) => session.text(&text),
+            egui::Event::Paste(text) => session.paste(&text),
+            // Cmd+C on a Mac copies. Elsewhere the window hands over
+            // Ctrl+C as this: it copies what is selected, and with
+            // nothing selected it is the key that stops a program.
+            egui::Event::Copy => {
+                if !copy(state) && !mac {
+                    session.key(Key::Char('c'), ctrl);
+                }
+            }
+            egui::Event::Cut if !mac => drop(session.key(Key::Char('x'), ctrl)),
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                let chord = modifiers.command && modifiers.shift && !modifiers.alt;
+                let page = screen.rows.saturating_sub(1).max(1) as i32;
+                match key {
+                    egui::Key::C if chord => drop(copy(state)),
+                    egui::Key::V if chord => {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    }
+                    // A program that fills the screen has nothing to
+                    // scroll back to, and gets the key.
+                    egui::Key::PageUp if modifiers.shift_only() && !screen.full_screen => {
+                        session.scroll(page);
+                    }
+                    egui::Key::PageDown if modifiers.shift_only() && !screen.full_screen => {
+                        session.scroll(-page);
+                    }
+                    _ => {
+                        let key = named(key).or_else(|| {
+                            // Without Ctrl, the key of a character
+                            // arrives as text.
+                            key_char(key)
+                                .filter(|_| mods(modifiers).ctrl)
+                                .map(Key::Char)
+                        });
+                        if let Some(key) = key {
+                            session.key(key, mods(modifiers));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What the mouse does in the grid: a program that asked is told, and
+/// otherwise a drag selects, the wheel scrolls back and the right button
+/// opens a menu. Shift keeps the mouse from a program.
+fn mouse(ui: &Ui, r: &egui::Response, grid: &Grid, live: &mut Live, state: &mut AppState) {
+    let Ok(session) = &live.session else {
+        return;
+    };
+    let (modifiers, pos) = ui.input(|i| (i.modifiers, i.pointer.latest_pos()));
+    let over = r.contains_pointer();
+    let m = mods(modifiers);
+    let to_program = live.screen.mouse && !modifiers.shift && live.ended.is_none();
+
+    if let Some(pos) = pos.filter(|_| over && !modifiers.command) {
+        // The wheel says how far in points: a line is as high as a row.
+        live.wheel += ui.input(|i| i.smooth_scroll_delta().y);
+        let lines = (live.wheel / grid.cell.y).trunc();
+        live.wheel -= lines * grid.cell.y;
+        if lines != 0.0 {
+            let (col, row, _) = grid.at(pos);
+            session.wheel(lines as i32, col, row, m);
+        }
+    }
+
+    if to_program {
+        live.selecting = false;
+        let events = ui.input(|i| i.events.clone());
+        for event in events {
+            match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    ..
+                } => {
+                    let button = match button {
+                        egui::PointerButton::Primary => Button::Left,
+                        egui::PointerButton::Middle => Button::Middle,
+                        egui::PointerButton::Secondary => Button::Right,
+                        _ => continue,
+                    };
+                    // A button let go outside the grid was still
+                    // pressed in it.
+                    if !(over && pressed) && live.held != Some(button) {
+                        continue;
+                    }
+                    let (col, row, _) = grid.at(pos);
+                    let motion = if pressed {
+                        Motion::Press
+                    } else {
+                        Motion::Release
+                    };
+                    session.mouse(Some(button), motion, col, row, m);
+                    live.held = pressed.then_some(button);
+                    live.told = Some((col, row));
+                }
+                egui::Event::PointerMoved(pos) if over || live.held.is_some() => {
+                    let (col, row, _) = grid.at(pos);
+                    if live.told != Some((col, row)) {
+                        live.told = Some((col, row));
+                        session.mouse(live.held, Motion::Move, col, row, m);
+                    }
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+    live.held = None;
+
+    let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+    if let Some(pos) = pos {
+        let (col, row, right) = grid.at(pos);
+        if pressed && over {
+            session.select(Select::Chars, col, row, right);
+            live.selecting = true;
+        } else if live.selecting && down {
+            session.select_to(col, row, right);
+            // Past the top or the bottom, the screen follows.
+            if pos.y < r.rect.top() {
+                session.scroll(1);
+                ui.ctx().request_repaint();
+            } else if pos.y > r.rect.bottom() {
+                session.scroll(-1);
+                ui.ctx().request_repaint();
+            }
+        }
+        // A second click takes the word, a third the line.
+        if r.triple_clicked() {
+            session.select(Select::Lines, col, row, right);
+        } else if r.double_clicked() {
+            session.select(Select::Words, col, row, right);
+        }
+    }
+    if !down {
+        live.selecting = false;
+    }
+
+    let mut paste = false;
+    r.context_menu(|ui| {
+        let selected = session.selected();
+        if ui
+            .add_enabled(selected.is_some(), egui::Button::new("Copy"))
+            .clicked()
+        {
+            state.to_clipboard = selected;
+            session.unselect();
+        }
+        paste = ui.button("Paste").clicked();
+    });
+    if paste {
+        // What is pasted arrives as a key press does, for the pane
+        // that has the keys.
+        live.take_keys = true;
+        (ui.ctx()).send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    }
+}
+
+/// What the grid is painted with.
+struct Paint {
+    font: FontId,
+    cell: egui::Vec2,
+    text: Color32,
+    strong: Color32,
+    ground: Color32,
+    selection: Color32,
+    selection_text: Color32,
+    bar: Color32,
+    ansi: [Color32; 16],
+}
+
+/// How a run of characters is drawn.
+#[derive(Clone, Copy, PartialEq)]
+struct Style {
+    color: Color32,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+}
+
+impl Paint {
+    fn new(ui: &Ui, colors: &theme::Colors, font: FontId, cell: egui::Vec2) -> Self {
+        let v = ui.visuals();
+        Paint {
+            font,
+            cell,
+            text: v.text_color(),
+            strong: v.strong_text_color(),
+            ground: v.text_edit_bg_color(),
+            selection: v.selection.bg_fill,
+            selection_text: v.selection.stroke.color,
+            bar: v.widgets.inactive.bg_fill,
+            ansi: colors.terminal,
+        }
+    }
+
+    /// The colours, for the programs that ask which they are.
+    fn palette(&self) -> Palette {
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        Palette {
+            text: rgb(self.text),
+            ground: rgb(self.ground),
+            ansi: self.ansi.map(rgb),
+        }
+    }
+
+    /// A colour of a cell. No font here is bold, so bold text is the
+    /// bright one of its colour, as terminals without a bold font have
+    /// it.
+    fn color(&self, color: Color, bold: bool) -> Color32 {
+        match color {
+            Color::Text if bold => self.strong,
+            Color::Text => self.text,
+            Color::Ground => self.ground,
+            Color::Ansi(i) if bold && i < 8 => self.ansi[usize::from(i) + 8],
+            Color::Ansi(i) => self.ansi[usize::from(i) % 16],
+            Color::Rgb([r, g, b]) => Color32::from_rgb(r, g, b),
+        }
+    }
+
+    fn style(&self, cell: &Cell) -> Style {
+        let color = match cell.selected {
+            true => self.selection_text,
+            false => {
+                let color = self.color(cell.fg, cell.bold);
+                // Dim text lets the ground through.
+                if cell.dim {
+                    color.gamma_multiply(0.6)
+                } else {
+                    color
+                }
+            }
+        };
+        Style {
+            color,
+            italic: cell.italic,
+            underline: cell.underline,
+            strike: cell.strike,
+        }
+    }
+
+    /// Draws `text` from the left edge of a cell.
+    fn run(&self, p: &egui::Painter, at: Pos2, text: &str, style: Style) {
+        let text = text.trim_end_matches(' ');
+        if text.is_empty() {
+            return;
+        }
+        if !(style.italic || style.underline || style.strike) {
+            p.text(at, Align2::LEFT_TOP, text, self.font.clone(), style.color);
+            return;
+        }
+        let line = Stroke::new(1.0, style.color);
+        let format = egui::TextFormat {
+            font_id: self.font.clone(),
+            color: style.color,
+            italics: style.italic,
+            underline: if style.underline { line } else { Stroke::NONE },
+            strikethrough: if style.strike { line } else { Stroke::NONE },
+            ..Default::default()
+        };
+        let job = egui::text::LayoutJob::single_section(text.to_owned(), format);
+        p.galley(at, p.layout_job(job), style.color);
+    }
+
+    fn screen(&self, ui: &Ui, rect: Rect, screen: &Screen, has_keys: bool) {
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 0.0, self.ground);
+        let grid = Grid {
+            origin: rect.min,
+            cell: self.cell,
+            cols: screen.cols,
+            rows: screen.rows,
+        };
+        let mut marks = screen.marks.iter().peekable();
+        for row in 0..screen.rows {
+            let cells = &screen.cells[row * screen.cols..(row + 1) * screen.cols];
+            // What is behind the text, a run of one colour at a time.
+            let behind = |cell: &Cell| match cell.selected {
+                true => self.selection,
+                false => self.color(cell.bg, false),
+            };
+            let mut from = 0;
+            for col in 1..=cells.len() {
+                let color = behind(&cells[from]);
+                if col == cells.len() || behind(&cells[col]) != color {
+                    if color != self.ground {
+                        p.rect_filled(grid.rect(from, row, col - from), 0.0, color);
+                    }
+                    from = col;
+                }
+            }
+            // The text. Letters of one style are drawn as one piece. A
+            // character that may be wider or narrower than a cell is
+            // drawn alone, so that what follows it stays in its column.
+            let mut run = String::new();
+            let mut run_at = 0;
+            let mut run_style = None;
+            let flush = |run: &mut String, at: usize, style: &mut Option<Style>| {
+                if let Some(style) = style.take() {
+                    self.run(&p, grid.rect(at, row, 1).min, run, style);
+                }
+                run.clear();
+            };
+            for (col, cell) in cells.iter().enumerate() {
+                let at = row * screen.cols + col;
+                let mut marked = String::new();
+                while let Some((_, mark)) = marks.next_if(|(place, _)| *place <= at) {
+                    marked.push(*mark);
+                }
+                if cell.spacer {
+                    continue;
+                }
+                let plain = !(cell.underline || cell.strike);
+                if cell.ch == ' ' && plain && marked.is_empty() {
+                    // A blank is part of whatever run it is in.
+                    if run_style.is_some() {
+                        run.push(' ');
+                    }
+                    continue;
+                }
+                let style = self.style(cell);
+                if !cell.ch.is_ascii() || cell.wide || !marked.is_empty() {
+                    flush(&mut run, run_at, &mut run_style);
+                    let alone = format!("{}{marked}", cell.ch);
+                    self.run(&p, grid.rect(col, row, 1).min, &alone, style);
+                    continue;
+                }
+                if run_style != Some(style) {
+                    flush(&mut run, run_at, &mut run_style);
+                    run_at = col;
+                    run_style = Some(style);
+                }
+                run.push(cell.ch);
+            }
+            flush(&mut run, run_at, &mut run_style);
+        }
+        if let Some(cursor) = screen.cursor {
+            let cell = screen.cell(cursor.col, cursor.row);
+            let at = grid.rect(cursor.col, cursor.row, if cell.wide { 2 } else { 1 });
+            let color = self.text;
+            let thin = (self.cell.y / 8.0).max(1.0);
+            match (cursor.shape, has_keys) {
+                // Without the keys, the cursor is an outline.
+                (CursorShape::Hollow, _) | (_, false) => {
+                    p.rect_stroke(at, 0.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+                }
+                (CursorShape::Block, true) => {
+                    p.rect_filled(at, 0.0, color);
+                    let style = Style {
+                        color: self.ground,
+                        ..self.style(cell)
+                    };
+                    self.run(&p, at.min, &cell.ch.to_string(), style);
+                }
+                (CursorShape::Underline, true) => {
+                    let line = Rect::from_min_max(pos2(at.left(), at.bottom() - thin), at.max);
+                    p.rect_filled(line, 0.0, color);
+                }
+                (CursorShape::Beam, true) => {
+                    let line = Rect::from_min_max(at.min, pos2(at.left() + thin, at.bottom()));
+                    p.rect_filled(line, 0.0, color);
+                }
+            }
+        }
+        // While it is scrolled back, a bar at the right says how far.
+        if screen.scrolled > 0 {
+            let all = (screen.history + screen.rows) as f32;
+            let top = (screen.history - screen.scrolled.min(screen.history)) as f32 / all;
+            let part = (screen.rows as f32 / all).max(12.0 / rect.height().max(12.0));
+            let y = rect.top() + top * rect.height();
+            let bar = Rect::from_min_max(
+                pos2(rect.right() - 4.0, y),
+                pos2(rect.right(), (y + part * rect.height()).min(rect.bottom())),
+            );
+            p.rect_filled(bar, 2.0, self.bar);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_of_the_window_is_a_cell_and_one_of_its_halves() {
+        let grid = Grid {
+            origin: pos2(100.0, 50.0),
+            cell: vec2(8.0, 16.0),
+            cols: 80,
+            rows: 24,
+        };
+        assert_eq!(grid.at(pos2(100.0, 50.0)), (0, 0, false));
+        assert_eq!(grid.at(pos2(121.0, 83.0)), (2, 2, true));
+        assert_eq!(grid.at(pos2(117.0, 66.0)), (2, 1, false));
+        // Outside, it is the nearest cell: a drag goes on past the edge.
+        assert_eq!(grid.at(pos2(10.0, 10.0)), (0, 0, false));
+        assert_eq!(grid.at(pos2(5000.0, 5000.0)), (79, 23, true));
+        assert_eq!(grid.rect(2, 1, 2).min, pos2(116.0, 66.0));
+        assert_eq!(grid.rect(2, 1, 2).size(), vec2(16.0, 16.0));
+    }
+
+    #[test]
+    fn keys_of_the_window_are_keys_of_a_terminal() {
+        assert_eq!(named(egui::Key::ArrowUp), Some(Key::Up));
+        assert_eq!(named(egui::Key::F5), Some(Key::F(5)));
+        assert_eq!(named(egui::Key::F12), Some(Key::F(12)));
+        assert_eq!(named(egui::Key::A), None);
+        assert_eq!(named(egui::Key::F), None);
+        assert_eq!(key_char(egui::Key::C), Some('C'));
+        assert_eq!(key_char(egui::Key::Num2), Some('2'));
+        assert_eq!(key_char(egui::Key::Space), Some(' '));
+        assert_eq!(key_char(egui::Key::OpenBracket), Some('['));
+        assert_eq!(key_char(egui::Key::F5), None);
+        assert_eq!(key_char(egui::Key::Enter), None);
+    }
+
+    #[test]
+    fn only_ctrl_and_shift_chords_are_left_to_the_app() {
+        use egui::{Key, KeyboardShortcut as Ks, Modifiers as M};
+        assert!(leaves(&Ks::new(M::COMMAND | M::SHIFT, Key::P)));
+        assert!(leaves(&Ks::new(M::COMMAND | M::SHIFT, Key::T)));
+        // These are the pane's own: copy and paste.
+        assert!(!leaves(&Ks::new(M::COMMAND | M::SHIFT, Key::C)));
+        assert!(!leaves(&Ks::new(M::COMMAND | M::SHIFT, Key::V)));
+        // And these mean something to a shell or to a program in it.
+        assert!(!leaves(&Ks::new(M::COMMAND, Key::L)));
+        assert!(!leaves(&Ks::new(M::NONE, Key::F5)));
+        assert!(!leaves(&Ks::new(M::ALT, Key::ArrowLeft)));
+        assert!(!leaves(&Ks::new(M::NONE, Key::Delete)));
+    }
+
+    #[test]
+    fn a_pane_is_saved_with_its_folder_and_without_its_shell() {
+        let mut pane = TerminalPane::at("/home/anna".into());
+        pane.id = 7;
+        let json = serde_json::to_string(&pane).unwrap();
+        assert_eq!(json, r#"{"dir":"/home/anna"}"#);
+        let back: TerminalPane = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, TerminalPane::at("/home/anna".into()));
+        // One that never started names no folder.
+        assert_eq!(
+            serde_json::to_string(&TerminalPane::default()).unwrap(),
+            "{}"
+        );
+    }
+}

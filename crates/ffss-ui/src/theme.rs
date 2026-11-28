@@ -2,8 +2,7 @@
 //!
 //! A theme ([`ThemeSpec`]) is a name and one colour for each [`Slot`]: a
 //! thing on screen that has a colour of its own, such as a pane's
-//! background, a pressed button, the header of an input step or a keyword
-//! in SQL. From a theme come egui's [`Visuals`] and the app's own
+//! background, a pressed button or a colour of the terminal. From a theme come egui's [`Visuals`] and the app's own
 //! [`Colors`], and nothing else decides a colour.
 //!
 //! The app comes with the themes of [`builtins`]. The first two are
@@ -47,27 +46,6 @@ impl Theme {
 /// The names of the app's own two themes.
 pub const DARK: &str = "Dark";
 pub const LIGHT: &str = "Light";
-
-/// The colours the Graph offers for the lines of a tag, one after the
-/// other: apart from each other and from the colours lines have without
-/// a tag, in dark and in light. Any other colour can be chosen there.
-pub const LINE_COLOURS: [[u8; 3]; 8] = [
-    [0xd6, 0x45, 0x6b],
-    [0x9b, 0x6b, 0xdf],
-    [0x1f, 0xa8, 0xa8],
-    [0xe0, 0x7b, 0x39],
-    [0xc2, 0x4f, 0xc2],
-    [0x8a, 0xa8, 0x2c],
-    [0x5b, 0x8d, 0xef],
-    [0xa0, 0x6a, 0x4a],
-];
-
-/// The marks drawn on a picture of the window for a report (`annotate.rs`).
-/// They go into the picture, which is read outside the app, so they are the
-/// same in every theme: a red that shows on dark and on light, and the
-/// yellow of a highlighter.
-pub const MARK_RED: Color32 = Color32::from_rgb(0xe5, 0x25, 0x2a);
-pub const MARK_HIGHLIGHT: Color32 = Color32::from_rgb(0xff, 0xe1, 0x1a);
 
 /// Declares [`Slot`]: for each group, its slots with the key a theme file
 /// names them by and the label the Themes window shows.
@@ -143,49 +121,23 @@ slots! {
         Warn "warn" "Warning",
         Error "error" "Error",
     }
-    "Designer" {
-        HeaderText "header_text" "Text on step and table headers",
-        StepInput "step_input" "Input step",
-        StepOutput "step_output" "Output step",
-        StepJoin "step_join" "Join step",
-        StepRunJob "step_run_job" "Run job step",
-        StepAi "step_ai" "Step that asks a model",
-        StepOther "step_other" "Any other step",
-        RunPassed "run_passed" "Wire the rows of a run have passed",
-        RunRejected "run_rejected" "Wire of rows left out or rejected",
-    }
-    "Graph and tables" {
-        TableHeader "table_header" "Header of a table in the Graph",
-        KeyFileLink "key_file_link" "Key from a key file",
-        ProjectLink "project_link" "Relation declared in the project",
-        KeptLink "kept_link" "Line that a click keeps",
-        Found "found" "Behind text that Find found",
-        FoundInHeader "found_in_header" "The same in a table's header",
-        FoundFrame "found_frame" "Around the place Find is at",
-        KeptCell "kept_cell" "Highlighted cell of a table",
-        SaidByKeyFile "said_by_key_file" "The words \"Key file\" over a description",
-        SaidByDatabase "said_by_database" "The words \"Database comment\"",
-    }
-    "SQL" {
-        SqlKeyword "sql_keyword" "Keyword",
-        SqlFunction "sql_function" "Function",
-        SqlString "sql_string" "Text in quotes",
-        SqlNumber "sql_number" "Number",
-        SqlComment "sql_comment" "Comment",
-        SqlQuotedName "sql_quoted_name" "Quoted name",
-        SqlParameter "sql_parameter" "Parameter",
-        SqlOperator "sql_operator" "Operator",
-        SqlName "sql_name" "Name",
-    }
-    "Notes" {
-        NoteTag "note_tag" "Tag",
-        NoteHighlight "note_highlight" "Behind highlighted text",
-        NoteCode "note_code" "Code",
-        NoteInfo "note_info" "Callout that informs",
-        NoteGood "note_good" "Callout for a tip or a success",
-        NoteWarn "note_warn" "Callout that warns or asks",
-        NoteBad "note_bad" "Callout for a failure or a danger",
-        NoteExample "note_example" "Callout with an example",
+    "Terminal" {
+        TermBlack "term_black" "Black",
+        TermRed "term_red" "Red",
+        TermGreen "term_green" "Green",
+        TermYellow "term_yellow" "Yellow",
+        TermBlue "term_blue" "Blue",
+        TermMagenta "term_magenta" "Magenta",
+        TermCyan "term_cyan" "Cyan",
+        TermWhite "term_white" "White",
+        TermBrightBlack "term_bright_black" "Bright black",
+        TermBrightRed "term_bright_red" "Bright red",
+        TermBrightGreen "term_bright_green" "Bright green",
+        TermBrightYellow "term_bright_yellow" "Bright yellow",
+        TermBrightBlue "term_bright_blue" "Bright blue",
+        TermBrightMagenta "term_bright_magenta" "Bright magenta",
+        TermBrightCyan "term_bright_cyan" "Bright cyan",
+        TermBrightWhite "term_bright_white" "Bright white",
     }
 }
 
@@ -384,132 +336,45 @@ impl ThemeSpec {
         Colors {
             accent: c(Slot::Accent),
             ok: c(Slot::Ok),
-            header_text: c(Slot::HeaderText),
-            step_input: c(Slot::StepInput),
-            step_output: c(Slot::StepOutput),
-            step_join: c(Slot::StepJoin),
-            step_run_job: c(Slot::StepRunJob),
-            step_ai: c(Slot::StepAi),
-            step_other: c(Slot::StepOther),
-            run_passed: c(Slot::RunPassed),
-            run_rejected: c(Slot::RunRejected),
-            table_header: c(Slot::TableHeader),
-            key_file_link: c(Slot::KeyFileLink),
-            project_link: c(Slot::ProjectLink),
-            kept_link: c(Slot::KeptLink),
-            found: c(Slot::Found),
-            found_in_header: c(Slot::FoundInHeader),
-            found_frame: c(Slot::FoundFrame),
-            kept_cell: c(Slot::KeptCell),
-            said_by_key_file: c(Slot::SaidByKeyFile),
-            said_by_database: c(Slot::SaidByDatabase),
-            sql: SqlColors {
-                keyword: c(Slot::SqlKeyword),
-                function: c(Slot::SqlFunction),
-                string: c(Slot::SqlString),
-                number: c(Slot::SqlNumber),
-                comment: c(Slot::SqlComment),
-                quoted_name: c(Slot::SqlQuotedName),
-                parameter: c(Slot::SqlParameter),
-                operator: c(Slot::SqlOperator),
-                name: c(Slot::SqlName),
-            },
-            notes: NoteColors {
-                tag: c(Slot::NoteTag),
-                highlight: c(Slot::NoteHighlight),
-                code: c(Slot::NoteCode),
-                info: c(Slot::NoteInfo),
-                good: c(Slot::NoteGood),
-                warn: c(Slot::NoteWarn),
-                bad: c(Slot::NoteBad),
-                example: c(Slot::NoteExample),
-            },
+            terminal: TERMINAL.map(c),
         }
     }
 }
 
-/// The colours the app paints with beyond egui's own [`Visuals`]: SQL
-/// highlighting, step and table headers, and the links of the Graph. Every
+/// The colours the app paints with beyond egui's own [`Visuals`]. Every
 /// colour that is not in `Visuals` belongs here, and has a [`Slot`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Colors {
-    /// What is picked, dragged or in focus; and a key of the database in
-    /// the Graph.
+    /// What is picked, dragged or in focus.
     pub accent: Color32,
     /// A check that passed.
     pub ok: Color32,
-    /// Text on the coloured headers of steps and tables.
-    pub header_text: Color32,
-    pub step_input: Color32,
-    pub step_output: Color32,
-    pub step_join: Color32,
-    pub step_run_job: Color32,
-    /// A step that asks a model: a purple darker than the icon's.
-    pub step_ai: Color32,
-    pub step_other: Color32,
-    /// The part of a wire the rows of a run have passed.
-    pub run_passed: Color32,
-    /// The same for rows a step left out or an output rejected.
-    pub run_rejected: Color32,
-    /// The header of a table in the Graph.
-    pub table_header: Color32,
-    /// A key that comes from a key file.
-    pub key_file_link: Color32,
-    /// A relation declared in the project.
-    pub project_link: Color32,
-    /// The line of the Graph that a click keeps: an amber brighter than
-    /// a project's relation, to tell the two apart.
-    pub kept_link: Color32,
-    /// Behind text that Find found in the Graph: in a column's name, and
-    /// in a table's header.
-    pub found: Color32,
-    pub found_in_header: Color32,
-    /// Around the place Find is at.
-    pub found_frame: Color32,
-    /// Behind a cell of a table that stays highlighted: see through, so
-    /// that the stripes of a table and the cells picked show under it.
-    pub kept_cell: Color32,
-    /// The words "Key file" and "Database comment" over a description in
-    /// the Graph's popup: the colours of their lines, as text.
-    pub said_by_key_file: Color32,
-    pub said_by_database: Color32,
-    pub sql: SqlColors,
-    pub notes: NoteColors,
+    /// The sixteen colours a program in a terminal names: black, red,
+    /// green, yellow, blue, magenta, cyan and white, then the bright
+    /// ones. Text that names none has the colour of text, on the
+    /// background of a text box.
+    pub terminal: [Color32; 16],
 }
 
-/// Colours of a note's Markdown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NoteColors {
-    /// A `#tag`.
-    pub tag: Color32,
-    /// Behind `==highlighted==` text.
-    pub highlight: Color32,
-    /// Code in the source of a note.
-    pub code: Color32,
-    /// Callouts that inform, such as `[!note]`.
-    pub info: Color32,
-    /// Callouts for what is good to know or went well, such as `[!tip]`.
-    pub good: Color32,
-    /// Callouts that warn or ask.
-    pub warn: Color32,
-    /// Callouts for what failed or is dangerous.
-    pub bad: Color32,
-    pub example: Color32,
-}
-
-/// Colours of the parts of an SQL text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SqlColors {
-    pub keyword: Color32,
-    pub function: Color32,
-    pub string: Color32,
-    pub number: Color32,
-    pub comment: Color32,
-    pub quoted_name: Color32,
-    pub parameter: Color32,
-    pub operator: Color32,
-    pub name: Color32,
-}
+/// The slots of [`Colors::terminal`], in its order.
+const TERMINAL: [Slot; 16] = [
+    Slot::TermBlack,
+    Slot::TermRed,
+    Slot::TermGreen,
+    Slot::TermYellow,
+    Slot::TermBlue,
+    Slot::TermMagenta,
+    Slot::TermCyan,
+    Slot::TermWhite,
+    Slot::TermBrightBlack,
+    Slot::TermBrightRed,
+    Slot::TermBrightGreen,
+    Slot::TermBrightYellow,
+    Slot::TermBrightBlue,
+    Slot::TermBrightMagenta,
+    Slot::TermBrightCyan,
+    Slot::TermBrightWhite,
+];
 
 /// Where a window keeps the [`Colors`] of the theme it is drawn with.
 fn colors_id() -> egui::Id {
@@ -802,47 +667,24 @@ fn own_dark() -> ThemeSpec {
             (Ok, rgb(0x6cc06c)),
             (Warn, rgb(0xe0a040)),
             (Error, rgb(0xe05a50)),
-            // Headers are the same in the app's two themes: white text on
-            // a saturated fill reads well on either background.
-            (HeaderText, Color32::WHITE),
-            (StepInput, rgb(0x3b6e4b)),
-            (StepOutput, rgb(0x8f5a2a)),
-            (StepJoin, rgb(0x5d4f92)),
-            (StepRunJob, rgb(0x2a6a8f)),
-            (StepAi, rgb(0x4c2491)),
-            (StepOther, rgb(0x46505e)),
-            (RunPassed, rgb(0x5cc86c)),
-            (RunRejected, rgb(0xe0a040)),
-            (TableHeader, rgb(0x3a557a)),
-            (KeyFileLink, rgb(0x3e9e6a)),
-            (ProjectLink, rgb(0xc08430)),
-            (KeptLink, rgb(0xffb300)),
-            (Found, rgb(0x6b5a12)),
-            (FoundInHeader, rgb(0x8a6d0a)),
-            (FoundFrame, rgb(0xf0c840)),
-            (
-                KeptCell,
-                Color32::from_rgba_unmultiplied(0xff, 0xe6, 0x1a, 0x50),
-            ),
-            (SaidByKeyFile, rgb(0x5cc08a)),
-            (SaidByDatabase, rgb(0x7fa8e8)),
-            (SqlKeyword, rgb(0x82aaff)),
-            (SqlFunction, rgb(0xd7a6f0)),
-            (SqlString, rgb(0xa6d189)),
-            (SqlNumber, rgb(0xef9f76)),
-            (SqlComment, rgb(0x858a93)),
-            (SqlQuotedName, rgb(0x81c8be)),
-            (SqlParameter, rgb(0xe5c890)),
-            (SqlOperator, rgb(0x99d1db)),
-            (SqlName, rgb(0xe0e0e0)),
-            (NoteTag, rgb(0xd7a6f0)),
-            (NoteHighlight, rgb(0x6b5a12)),
-            (NoteCode, rgb(0xa6d189)),
-            (NoteInfo, rgb(0x719ce0)),
-            (NoteGood, rgb(0x5cc0a0)),
-            (NoteWarn, rgb(0xe0a040)),
-            (NoteBad, rgb(0xe05a50)),
-            (NoteExample, rgb(0xb090e8)),
+            // In a terminal: black can be told from the ground, as
+            // programs draw with it.
+            (TermBlack, rgb(0x3a3a3a)),
+            (TermRed, rgb(0xe05a50)),
+            (TermGreen, rgb(0x6cc06c)),
+            (TermYellow, rgb(0xe0a040)),
+            (TermBlue, rgb(0x719ce0)),
+            (TermMagenta, rgb(0xb090e8)),
+            (TermCyan, rgb(0x5cc0c0)),
+            (TermWhite, rgb(0xcccccc)),
+            (TermBrightBlack, rgb(0x767676)),
+            (TermBrightRed, rgb(0xf0776c)),
+            (TermBrightGreen, rgb(0x8cd88c)),
+            (TermBrightYellow, rgb(0xf0c060)),
+            (TermBrightBlue, rgb(0x8fb4f0)),
+            (TermBrightMagenta, rgb(0xc8aef5)),
+            (TermBrightCyan, rgb(0x7fd8d8)),
+            (TermBrightWhite, Color32::WHITE),
         ],
     )
 }
@@ -886,34 +728,22 @@ fn own_light() -> ThemeSpec {
         (Ok, rgb(0x2a802a)),
         (Warn, rgb(0x9a5c00)),
         (Error, rgb(0xb82c22)),
-        (RunPassed, rgb(0x1f9a3a)),
-        (RunRejected, rgb(0xc07810)),
-        (KeptLink, rgb(0xe88e00)),
-        (Found, rgb(0xf5e070)),
-        (FoundFrame, rgb(0xb07800)),
-        (
-            KeptCell,
-            Color32::from_rgba_premultiplied(0x9c, 0x86, 0x10, 0x9c),
-        ),
-        (SaidByKeyFile, rgb(0x1f7a4a)),
-        (SaidByDatabase, rgb(0x2f5ca0)),
-        (SqlKeyword, rgb(0x1e4fb8)),
-        (SqlFunction, rgb(0x8839a8)),
-        (SqlString, rgb(0x408020)),
-        (SqlNumber, rgb(0xb05010)),
-        (SqlComment, rgb(0x808080)),
-        (SqlQuotedName, rgb(0x177e89)),
-        (SqlParameter, rgb(0x8a6a10)),
-        (SqlOperator, rgb(0x306070)),
-        (SqlName, rgb(0x202020)),
-        (NoteTag, rgb(0x8839a8)),
-        (NoteHighlight, rgb(0xf5e070)),
-        (NoteCode, rgb(0x408020)),
-        (NoteInfo, rgb(0x2a5aa8)),
-        (NoteGood, rgb(0x127a60)),
-        (NoteWarn, rgb(0x9a5c00)),
-        (NoteBad, rgb(0xb82c22)),
-        (NoteExample, rgb(0x6a40b8)),
+        (TermBlack, rgb(0x2a2a2a)),
+        (TermRed, rgb(0xb82c22)),
+        (TermGreen, rgb(0x2a802a)),
+        (TermYellow, rgb(0x9a5c00)),
+        (TermBlue, rgb(0x2a5aa8)),
+        (TermMagenta, rgb(0x6a40b8)),
+        (TermCyan, rgb(0x177e89)),
+        (TermWhite, rgb(0xa8a8a8)),
+        (TermBrightBlack, rgb(0x666666)),
+        (TermBrightRed, rgb(0xd0453a)),
+        (TermBrightGreen, rgb(0x3a9a3a)),
+        (TermBrightYellow, rgb(0xb87400)),
+        (TermBrightBlue, rgb(0x3f74c8)),
+        (TermBrightMagenta, rgb(0x8458d0)),
+        (TermBrightCyan, rgb(0x2298a4)),
+        (TermBrightWhite, rgb(0xd8d8d8)),
     ] {
         spec.set(slot, color);
     }
@@ -930,7 +760,7 @@ struct Palette {
     panel: u32,
     window: u32,
     field: u32,
-    /// A button, a button under the pointer, and a step darker or
+    /// A button, a button under the pointer, and a shade darker or
     /// lighter than that for edges.
     button: u32,
     hovered: u32,
@@ -940,15 +770,14 @@ struct Palette {
     muted: u32,
     accent: u32,
     red: u32,
-    orange: u32,
     yellow: u32,
     green: u32,
     cyan: u32,
     blue: u32,
     purple: u32,
-    /// Text, and the header of a table, where the scheme is known for
-    /// another choice than [`Palette::theme`] makes, such as Dracula's
-    /// pink keywords. These are kept readable in the same way.
+    /// Text where the scheme is known for another choice than
+    /// [`Palette::theme`] makes, such as Gruvbox's aqua links. These are
+    /// kept readable in the same way.
     with: &'static [(Slot, u32)],
 }
 
@@ -1006,8 +835,6 @@ impl Palette {
         let grounds = [panel, window, field];
         let fg = |c: u32| shown_on(rgb(c), &grounds, 3.2, strong);
         let line = |c: u32| shown_on(rgb(c), &grounds, 2.2, strong);
-        // A fill that carries the white text of a header.
-        let header = |c: Color32| shown_on(c, &[Color32::WHITE], 4.5, Color32::BLACK);
         // A pressed button and a selected row carry strong text.
         let pressed = shown_on(rgb(self.accent), &[strong], 4.5, panel);
         // A selected row is the accent itself with white text where that
@@ -1017,11 +844,13 @@ impl Palette {
             true => (accent, Color32::WHITE),
             false => (pressed, strong),
         };
-        // Behind text that was found: as yellow as the text on it allows.
-        let found = shown_on(mix(panel, rgb(self.yellow), 0.35), &[text], 4.2, panel);
-        let kept_cell = {
-            let [r, g, b, _] = rgb(self.yellow).to_array();
-            Color32::from_rgba_unmultiplied(r, g, b, if self.dark { 0x50 } else { 0x70 })
+        // The colours of a terminal. Black and white are the two ends
+        // between the ground and the text, the dark one first, and the
+        // bright colours are a step nearer to strong text.
+        let bright = |c: u32| mix(fg(c), strong, 0.25);
+        let (dark_end, light_end, bright_end) = match self.dark {
+            true => (mix(field, text, 0.2), text, strong),
+            false => (text, mix(field, text, 0.3), mix(field, text, 0.12)),
         };
         let mut spec = theme(
             self.name,
@@ -1061,53 +890,29 @@ impl Palette {
                 (Ok, fg(self.green)),
                 (Warn, fg(self.yellow)),
                 (Error, fg(self.red)),
-                (HeaderText, Color32::WHITE),
-                (StepInput, header(rgb(self.green))),
-                (StepOutput, header(rgb(self.orange))),
-                (StepJoin, header(rgb(self.purple))),
-                (StepRunJob, header(rgb(self.cyan))),
-                (StepAi, header(mix(rgb(self.purple), Color32::BLACK, 0.35))),
-                (StepOther, header(mix(edge, panel, 0.3))),
-                (RunPassed, line(self.green)),
-                (RunRejected, line(self.orange)),
-                (TableHeader, header(rgb(self.blue))),
-                (KeyFileLink, line(self.green)),
-                (ProjectLink, line(self.orange)),
-                (KeptLink, line(self.yellow)),
-                (Found, found),
-                (FoundInHeader, header(rgb(self.yellow))),
-                (FoundFrame, line(self.yellow)),
-                (KeptCell, kept_cell),
-                (SaidByKeyFile, fg(self.green)),
-                (SaidByDatabase, fg(self.blue)),
-                (SqlKeyword, fg(self.blue)),
-                (SqlFunction, fg(self.purple)),
-                (SqlString, fg(self.green)),
-                (SqlNumber, fg(self.orange)),
-                (SqlComment, shown_on(rgb(self.muted), &[field], 2.6, text)),
-                (SqlQuotedName, fg(self.cyan)),
-                (SqlParameter, fg(self.yellow)),
+                (TermBlack, dark_end),
+                (TermRed, fg(self.red)),
+                (TermGreen, fg(self.green)),
+                (TermYellow, fg(self.yellow)),
+                (TermBlue, fg(self.blue)),
+                (TermMagenta, fg(self.purple)),
+                (TermCyan, fg(self.cyan)),
+                (TermWhite, light_end),
                 (
-                    SqlOperator,
-                    shown_on(mix(rgb(self.cyan), text, 0.5), &grounds, 3.2, strong),
+                    TermBrightBlack,
+                    shown_on(rgb(self.muted), &[field], 2.6, text),
                 ),
-                (SqlName, text),
-                (NoteTag, fg(self.purple)),
-                (NoteHighlight, found),
-                (NoteCode, fg(self.green)),
-                (NoteInfo, fg(self.blue)),
-                (NoteGood, fg(self.green)),
-                (NoteWarn, fg(self.yellow)),
-                (NoteBad, fg(self.red)),
-                (NoteExample, fg(self.purple)),
+                (TermBrightRed, bright(self.red)),
+                (TermBrightGreen, bright(self.green)),
+                (TermBrightYellow, bright(self.yellow)),
+                (TermBrightBlue, bright(self.blue)),
+                (TermBrightMagenta, bright(self.purple)),
+                (TermBrightCyan, bright(self.cyan)),
+                (TermBrightWhite, bright_end),
             ],
         );
         for (slot, color) in self.with {
-            let color = match slot {
-                TableHeader => header(rgb(*color)),
-                _ => fg(*color),
-            };
-            spec.set(*slot, color);
+            spec.set(*slot, fg(*color));
         }
         spec
     }
@@ -1129,13 +934,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x7b88a1,
         accent: 0x88c0d0,
         red: 0xbf616a,
-        orange: 0xd08770,
         yellow: 0xebcb8b,
         green: 0xa3be8c,
         cyan: 0x8fbcbb,
         blue: 0x81a1c1,
         purple: 0xb48ead,
-        with: &[(Slot::TableHeader, 0x5e81ac)],
+        with: &[],
     },
     Palette {
         name: "Dracula",
@@ -1150,22 +954,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x6272a4,
         accent: 0xbd93f9,
         red: 0xff5555,
-        orange: 0xffb86c,
         yellow: 0xf1fa8c,
         green: 0x50fa7b,
         cyan: 0x8be9fd,
         blue: 0x8be9fd,
         purple: 0xbd93f9,
-        with: &[
-            (Slot::SqlKeyword, 0xff79c6),
-            (Slot::SqlFunction, 0x50fa7b),
-            (Slot::SqlString, 0xf1fa8c),
-            (Slot::SqlNumber, 0xbd93f9),
-            (Slot::SqlParameter, 0xffb86c),
-            (Slot::SqlOperator, 0xff79c6),
-            (Slot::NoteTag, 0xff79c6),
-            (Slot::TableHeader, 0x4f5d8f),
-        ],
+        with: &[],
     },
     Palette {
         name: "Catppuccin Mocha",
@@ -1180,13 +974,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x7f849c,
         accent: 0xcba6f7,
         red: 0xf38ba8,
-        orange: 0xfab387,
         yellow: 0xf9e2af,
         green: 0xa6e3a1,
         cyan: 0x94e2d5,
         blue: 0x89b4fa,
         purple: 0xcba6f7,
-        with: &[(Slot::SqlOperator, 0x89dceb), (Slot::NoteTag, 0xf5c2e7)],
+        with: &[],
     },
     Palette {
         name: "Catppuccin Latte",
@@ -1201,13 +994,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x8c8fa1,
         accent: 0x8839ef,
         red: 0xd20f39,
-        orange: 0xfe640b,
         yellow: 0xdf8e1d,
         green: 0x40a02b,
         cyan: 0x179299,
         blue: 0x1e66f5,
         purple: 0x8839ef,
-        with: &[(Slot::SqlOperator, 0x04a5e5), (Slot::NoteTag, 0xea76cb)],
+        with: &[],
     },
     Palette {
         name: "Solarized Dark",
@@ -1222,13 +1014,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x657b83,
         accent: 0x268bd2,
         red: 0xdc322f,
-        orange: 0xcb4b16,
         yellow: 0xb58900,
         green: 0x859900,
         cyan: 0x2aa198,
         blue: 0x268bd2,
         purple: 0x6c71c4,
-        with: &[(Slot::NoteTag, 0xd33682)],
+        with: &[],
     },
     Palette {
         name: "Solarized Light",
@@ -1243,13 +1034,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x93a1a1,
         accent: 0x268bd2,
         red: 0xdc322f,
-        orange: 0xcb4b16,
         yellow: 0xb58900,
         green: 0x859900,
         cyan: 0x2aa198,
         blue: 0x268bd2,
         purple: 0x6c71c4,
-        with: &[(Slot::NoteTag, 0xd33682)],
+        with: &[],
     },
     Palette {
         name: "macOS Dark",
@@ -1264,13 +1054,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x98989d,
         accent: 0x0a84ff,
         red: 0xff453a,
-        orange: 0xff9f0a,
         yellow: 0xffd60a,
         green: 0x32d74b,
         cyan: 0x64d2ff,
         blue: 0x0a84ff,
         purple: 0xbf5af2,
-        with: &[(Slot::NoteTag, 0xff375f)],
+        with: &[],
     },
     Palette {
         name: "macOS Light",
@@ -1285,13 +1074,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x8e8e93,
         accent: 0x007aff,
         red: 0xff3b30,
-        orange: 0xff9500,
         yellow: 0xffcc00,
         green: 0x28cd41,
         cyan: 0x32ade6,
         blue: 0x007aff,
         purple: 0xaf52de,
-        with: &[(Slot::NoteTag, 0xff2d55)],
+        with: &[],
     },
     Palette {
         name: "Gruvbox Dark",
@@ -1306,13 +1094,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x928374,
         accent: 0xfe8019,
         red: 0xfb4934,
-        orange: 0xfe8019,
         yellow: 0xfabd2f,
         green: 0xb8bb26,
         cyan: 0x8ec07c,
         blue: 0x83a598,
         purple: 0xd3869b,
-        with: &[(Slot::SqlKeyword, 0xfb4934), (Slot::Link, 0x83a598)],
+        with: &[(Slot::Link, 0x83a598)],
     },
     Palette {
         name: "Gruvbox Light",
@@ -1327,13 +1114,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x928374,
         accent: 0xaf3a03,
         red: 0x9d0006,
-        orange: 0xaf3a03,
         yellow: 0xb57614,
         green: 0x79740e,
         cyan: 0x427b58,
         blue: 0x076678,
         purple: 0x8f3f71,
-        with: &[(Slot::SqlKeyword, 0x9d0006)],
+        with: &[],
     },
     Palette {
         name: "Tokyo Night",
@@ -1348,13 +1134,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x565f89,
         accent: 0x7aa2f7,
         red: 0xf7768e,
-        orange: 0xff9e64,
         yellow: 0xe0af68,
         green: 0x9ece6a,
         cyan: 0x7dcfff,
         blue: 0x7aa2f7,
         purple: 0xbb9af7,
-        with: &[(Slot::SqlKeyword, 0xbb9af7), (Slot::SqlFunction, 0x7aa2f7)],
+        with: &[],
     },
     Palette {
         name: "One Dark",
@@ -1369,13 +1154,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x5c6370,
         accent: 0x61afef,
         red: 0xe06c75,
-        orange: 0xd19a66,
         yellow: 0xe5c07b,
         green: 0x98c379,
         cyan: 0x56b6c2,
         blue: 0x61afef,
         purple: 0xc678dd,
-        with: &[(Slot::SqlKeyword, 0xc678dd), (Slot::SqlFunction, 0x61afef)],
+        with: &[],
     },
     Palette {
         name: "Monokai",
@@ -1390,19 +1174,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x75715e,
         accent: 0xa6e22e,
         red: 0xf92672,
-        orange: 0xfd971f,
         yellow: 0xe6db74,
         green: 0xa6e22e,
         cyan: 0x66d9ef,
         blue: 0x66d9ef,
         purple: 0xae81ff,
-        with: &[
-            (Slot::SqlKeyword, 0xf92672),
-            (Slot::SqlFunction, 0xa6e22e),
-            (Slot::SqlString, 0xe6db74),
-            (Slot::SqlNumber, 0xae81ff),
-            (Slot::SqlOperator, 0xf92672),
-        ],
+        with: &[],
     },
     Palette {
         name: "GitHub Dark",
@@ -1417,13 +1194,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x8b949e,
         accent: 0x58a6ff,
         red: 0xf85149,
-        orange: 0xdb6d28,
         yellow: 0xd29922,
         green: 0x3fb950,
         cyan: 0x39c5cf,
         blue: 0x58a6ff,
         purple: 0xbc8cff,
-        with: &[(Slot::SqlKeyword, 0xff7b72), (Slot::SqlString, 0xa5d6ff)],
+        with: &[],
     },
     Palette {
         name: "GitHub Light",
@@ -1438,13 +1214,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x6e7781,
         accent: 0x0969da,
         red: 0xcf222e,
-        orange: 0xbc4c00,
         yellow: 0x9a6700,
         green: 0x1a7f37,
         cyan: 0x1b7c83,
         blue: 0x0969da,
         purple: 0x8250df,
-        with: &[(Slot::SqlKeyword, 0xcf222e), (Slot::SqlString, 0x0a3069)],
+        with: &[],
     },
     Palette {
         name: "Everforest",
@@ -1459,13 +1234,12 @@ const PALETTES: &[Palette] = &[
         muted: 0x859289,
         accent: 0xa7c080,
         red: 0xe67e80,
-        orange: 0xe69875,
         yellow: 0xdbbc7f,
         green: 0xa7c080,
         cyan: 0x83c092,
         blue: 0x7fbbb3,
         purple: 0xd699b6,
-        with: &[(Slot::SqlKeyword, 0xe67e80)],
+        with: &[],
     },
 ];
 
@@ -1508,7 +1282,7 @@ mod tests {
 
     /// Text can be read in every theme the app comes with: on a pane, in
     /// a text box, on a button in each of its states, on a selected row
-    /// and on the headers of steps and tables.
+    /// and in a terminal.
     #[test]
     fn built_in_themes_are_readable() {
         use Slot::*;
@@ -1534,40 +1308,32 @@ mod tests {
             check(PressedText, Pressed, 3.0);
             check(SelectionText, Selection, 3.0);
             check(ButtonText, Open, 4.0);
-            for header in [
-                StepInput,
-                StepOutput,
-                StepJoin,
-                StepRunJob,
-                StepAi,
-                StepOther,
-                TableHeader,
-                FoundInHeader,
+            // The colours of a terminal are text in a text box. Black
+            // and white are the ends there, and one of them is near the
+            // ground in any theme.
+            for text in [
+                TermRed,
+                TermGreen,
+                TermYellow,
+                TermBlue,
+                TermMagenta,
+                TermCyan,
             ] {
-                check(HeaderText, header, 4.0);
+                check(text, Field, 3.0);
             }
             for text in [
-                SqlKeyword,
-                SqlFunction,
-                SqlString,
-                SqlNumber,
-                SqlQuotedName,
-                SqlParameter,
-                SqlOperator,
-                SqlName,
+                TermBrightRed,
+                TermBrightGreen,
+                TermBrightYellow,
+                TermBrightBlue,
+                TermBrightMagenta,
+                TermBrightCyan,
             ] {
                 check(text, Field, 3.0);
             }
-            check(SqlComment, Field, 2.5);
-            for text in [NoteTag, NoteCode, NoteInfo, NoteGood, NoteWarn, NoteBad] {
-                check(text, Panel, 3.0);
-                check(text, Field, 3.0);
-            }
-            check(Text, Found, 4.0);
-            for line in [Accent, KeyFileLink, ProjectLink, KeptLink, FoundFrame] {
-                check(line, Field, 2.0);
-                check(line, Panel, 1.8);
-            }
+            check(TermBrightBlack, Field, 2.5);
+            check(Accent, Field, 2.0);
+            check(Accent, Panel, 1.8);
             // A dark theme is dark.
             assert_eq!(
                 luminance(c(Panel)) < luminance(c(Text)),
@@ -1599,13 +1365,13 @@ mod tests {
 
     #[test]
     fn a_written_theme_may_leave_slots_out_and_name_unknown_ones() {
-        let text = r##"{"name": "Mine", "colors": {"panel": "#ffeedd", "kept_cell": "10203040",
+        let text = r##"{"name": "Mine", "colors": {"panel": "#ffeedd", "selection": "10203040",
                        "from_a_later_version": "#000000", "text": "no colour"}}"##;
         let theme = ThemeSpec::from_text(text).unwrap();
         assert!(!theme.dark);
         assert_eq!(theme.get(Slot::Panel), rgb(0xffeedd));
         assert_eq!(
-            theme.get(Slot::KeptCell),
+            theme.get(Slot::Selection),
             Color32::from_rgba_unmultiplied(0x10, 0x20, 0x30, 0x40)
         );
         let light = builtin(LIGHT);
@@ -1721,8 +1487,7 @@ mod tests {
         assert_eq!(light.extreme_bg_color, grey(0xf6));
         assert_eq!(light.selection.stroke.color, rgb(0x123466));
         let colors = builtin(LIGHT).colors();
-        assert_eq!(colors.step_input, rgb(0x3b6e4b));
-        assert_eq!(colors.sql.keyword, rgb(0x1e4fb8));
+        assert_eq!(colors.ok, rgb(0x2a802a));
         assert_eq!(colors.accent, ACCENT);
     }
 }

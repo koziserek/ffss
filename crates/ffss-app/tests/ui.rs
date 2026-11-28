@@ -733,3 +733,440 @@ fn a_file_with_hard_links_lists_its_other_names_to_go_to() {
     let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
     assert_eq!(picked, Some(at.join("letters/kept.txt")));
 }
+
+#[test]
+fn the_licences_window_shows_ffss_s_licence_and_each_component_s() {
+    use egui::accesskit::Role;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.get_by_label("Help").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Licences").click();
+    h.run_steps(3);
+    // ffss's own licence comes first.
+    assert!(shown(&h, "Jakub Sadowski"));
+    h.get_by_label_contains("Other components").click();
+    h.run_steps(3);
+    // A library, with the text of its licence and not only its name.
+    let filter = |h: &mut Harness<'static, FfssApp>, text: &str| {
+        h.get_by_role(Role::TextInput).focus();
+        h.run_steps(3);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run_steps(3);
+        h.get_by_role(Role::TextInput).type_text(text);
+        h.run_steps(3);
+    };
+    filter(&mut h, "egui_tiles");
+    h.get_by_label_contains("egui_tiles 0").click();
+    h.run_steps(3);
+    assert!(shown(&h, "Permission is hereby granted"));
+    // The fonts the app comes with are in the same list.
+    for (font, holder) in [
+        ("Iosevka", "Renzhi Li"),
+        ("IBM Plex Mono", "IBM Corp."),
+        ("Terminus TTF", "Dimitar Toshkov Zhekov"),
+    ] {
+        filter(&mut h, font);
+        h.get_by_label_contains(&format!("{font} ")).click();
+        h.run_steps(3);
+        assert!(shown(&h, &format!("By: {holder}")), "{font}");
+        assert!(shown(&h, "SIL OPEN FONT LICENSE"), "{font}");
+    }
+}
+
+#[test]
+fn the_font_menu_offers_iosevka_and_plex_and_the_list_is_still_drawn() {
+    use ffss_ui::fonts::FontChoice;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    for (label, choice) in [
+        ("Iosevka", FontChoice::Iosevka),
+        ("IBM Plex", FontChoice::Plex),
+    ] {
+        h.get_by_label("View").click();
+        h.run_steps(3);
+        h.get_by_label("Font").click();
+        h.run_steps(3);
+        h.get_by_label_contains(label).click();
+        h.run_steps(3);
+        assert_eq!(h.state().font, choice);
+        wait_for(&mut h, "budget.csv");
+        assert!(shown(&h, "notes.txt"));
+    }
+}
+/// Packs `letters` and `notes.txt` of [`sample`] into `box.zip` beside
+/// them.
+fn with_archive(at: &Path) -> std::path::PathBuf {
+    use ffss_core::ops::{Job, Progress, run};
+    let zip = at.join("box.zip");
+    let job = Job::Pack {
+        from: vec![at.join("letters"), at.join("notes.txt")],
+        to: zip.clone(),
+    };
+    let out = run(&job, &Progress::default());
+    assert!(out.is_clean(), "{out:?}");
+    zip
+}
+
+/// The names in a folder, on the disk or in an archive.
+fn names(dir: &Path) -> Vec<String> {
+    let listing = ffss_core::list::read(dir).unwrap();
+    let mut names: Vec<_> = listing.entries.into_iter().map(|e| e.name).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn enter_goes_into_an_archive_as_into_a_folder() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let zip = with_archive(&at);
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.zip");
+    // letters, photos, then box.zip. The Preview pane lists what is in
+    // it before it is gone into.
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "Archive ·");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(zip.as_path()));
+    // Into "letters" in it, where the file is previewed as on the disk.
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(zip.join("letters").as_path())
+    );
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    wait_for(&mut h, "Dear Anna,");
+    // Backspace goes up, out of the archive in the end.
+    h.key_press(Key::Backspace);
+    wait_until(&mut h, "going up", || true);
+    h.key_press(Key::Backspace);
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+}
+
+#[test]
+fn a_file_is_pasted_into_a_zip_archive_and_deleted_from_it() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let zip = with_archive(&at);
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.zip");
+    // The cursor goes to budget.csv, the row after box.zip.
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run_steps(2);
+    h.key_press(Key::ArrowUp);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    wait_for(&mut h, "Copied 1 item to box.zip");
+    assert_eq!(names(&zip), ["budget.csv", "letters", "notes.txt"]);
+    // The cursor is on what arrived. The key for the trash asks first
+    // here, since an archive has none.
+    for _ in 0..200 {
+        h.run_steps(3);
+        if h.state().state.targets == [zip.join("budget.csv")] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.state().state.targets, [zip.join("budget.csv")]);
+    h.key_press(Key::Delete);
+    wait_for(&mut h, "An archive has no trash");
+    assert_eq!(names(&zip), ["budget.csv", "letters", "notes.txt"]);
+    h.get_by_label("Delete").click();
+    wait_for(&mut h, "Deleted 1 item");
+    assert_eq!(names(&zip), ["letters", "notes.txt"]);
+    // The file on the disk was only copied.
+    assert!(at.join("budget.csv").exists());
+}
+
+#[test]
+fn what_is_selected_is_packed_into_a_new_zip_archive() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The cursor goes to "letters".
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.state_mut().run(Action::AskPack);
+    wait_for(&mut h, "Name of the archive for letters:");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "Packed 1 item into letters.zip");
+    assert_eq!(names(&at.join("letters.zip/letters")), ["to-anna.txt"]);
+    assert!(at.join("letters/to-anna.txt").exists());
+}
+
+#[test]
+fn an_archive_that_can_only_be_read_says_so() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let made = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../ffss-core/tests/archives/sample.7z"
+    );
+    std::fs::copy(made, at.join("box.7z")).unwrap();
+    let before = std::fs::read(at.join("box.7z")).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.7z");
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive, read only");
+    assert!(shown(&h, "hello.txt"));
+    // A rename is asked for, and answered with why it cannot be.
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press(Key::F2);
+    wait_for(&mut h, "New name for hello.txt:");
+    h.get_by_label("Name").type_text("bye");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "box.7z can only be read");
+    assert_eq!(std::fs::read(at.join("box.7z")).unwrap(), before);
+}
+
+/// Opens a Terminal pane that runs `program`, and waits for it to take
+/// the keys. The tests name a plain shell, whatever the shell of whoever
+/// runs them is.
+#[cfg(unix)]
+fn open_terminal(h: &mut Harness<'static, FfssApp>, program: &str, args: &[&str]) {
+    let args = args.iter().map(|a| a.to_string()).collect();
+    h.state_mut().state.terminals.program = Some((program.into(), args));
+    h.state_mut().run(Action::TerminalHere);
+    wait_until(h, "the shell starts", || true);
+    wait_for(h, "Terminal\n");
+}
+
+/// What the Terminal pane shows.
+#[cfg(unix)]
+fn terminal_text(h: &Harness<'static, FfssApp>) -> String {
+    use ffss_app::panes::Pane;
+    let app = h.state();
+    (app.desk.trees())
+        .flat_map(|tree| tree.tiles.tiles())
+        .find_map(|tile| match tile {
+            egui_tiles::Tile::Pane(Pane::Terminal(pane)) => app.state.terminals.text(pane),
+            _ => None,
+        })
+        .expect("a Terminal pane")
+}
+
+/// Draws until the terminal shows `text`: the shell answers a little
+/// after it was asked.
+#[cfg(unix)]
+fn wait_for_terminal(h: &mut Harness<'static, FfssApp>, text: &str) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        if terminal_text(h).contains(text) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!(
+        "{text:?} was never shown. The terminal:\n{}",
+        terminal_text(h)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_opens_in_the_folder_of_the_files_pane_and_runs_what_is_typed() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    open_terminal(&mut h, "/bin/sh", &[]);
+    // The shell is in the folder that the Files pane shows.
+    type_keys(&mut h, "ls -d p*; echo $((6*7))x");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "42x");
+    assert!(
+        terminal_text(&h).contains("\nphotos\n"),
+        "{}",
+        terminal_text(&h)
+    );
+    // What it shows can be read out, as the rest of the window can.
+    assert!(shown(&h, "42x"));
+    // What is pasted is typed for the shell.
+    h.event(egui::Event::Paste("echo past''ed".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "\npasted");
+}
+
+#[cfg(unix)]
+#[test]
+fn keys_are_the_shell_s_while_a_terminal_has_them_but_for_ctrl_and_shift() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    // A program that writes each key it gets as text: `^[` for Escape.
+    // It is started by the shell, which finds it wherever the system
+    // keeps it: only `/bin/sh` is at the same path everywhere.
+    open_terminal(&mut h, "/bin/sh", &["-c", "exec cat -v"]);
+    // F2 renames in a Files pane, Delete moves to the trash, Ctrl+L asks
+    // for a path and the arrows move the cursor. Here they are keys for
+    // the program, which writes out what it was sent.
+    h.key_press(Key::F2);
+    h.run_steps(3);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    h.run_steps(3);
+    type_keys(&mut h, "a");
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "\n^[OQ^[[3~^La^[[D");
+    assert!(h.state().state.dialog.is_none());
+    assert!(dir.path().join("letters").exists());
+    // Ctrl+Shift+P still opens the search for a command.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+    h.run_steps(3);
+    assert!(shown(&h, "Keyboard shortcuts"), "the search did not open");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_that_ended_starts_again_and_goes_with_its_pane() {
+    use ffss_ui::layout::PaneOp;
+    use ffss_ui::shell::Ask;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    open_terminal(&mut h, "/bin/sh", &[]);
+    type_keys(&mut h, "echo first; exit 3");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "The shell ended with code 3.");
+    // What it wrote stays to be read.
+    wait_for_terminal(&mut h, "\nfirst");
+    // Enter starts a new one in the same folder.
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "a new shell", || true);
+    type_keys(&mut h, "echo sec''ond");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "\nsecond");
+    assert!(!shown(&h, "The shell ended"));
+    assert_eq!(h.state().state.terminals.len(), 1);
+    // Closing the pane ends the shell.
+    let close = Ask::Pane {
+        op: PaneOp::Close,
+        tile: None,
+    };
+    h.state_mut().run(Action::Shell(close));
+    h.run_steps(3);
+    assert!(h.state().state.terminals.is_empty());
+}
+
+#[test]
+fn many_selected_files_are_renamed_at_once_and_undone() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // budget.csv and notes.txt.
+    for _ in 0..3 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    for _ in 0..2 {
+        h.key_press(Key::Space);
+        h.run_steps(2);
+    }
+    h.key_press(Key::F2);
+    wait_for(&mut h, "New names for these 2 items.");
+    h.get_by_label("Replace with").click();
+    h.run_steps(2);
+    h.get_by_label("Replace with").type_text("file {n}");
+    h.run_steps(2);
+    assert!(shown(&h, "notes.txt becomes file 2.txt"));
+    h.get_by_label("Rename 2").click();
+    wait_until(&mut h, "the renames", || {
+        at.join("file 1.csv").exists() && at.join("file 2.txt").exists()
+    });
+    wait_for(&mut h, "Renamed 2 items");
+    assert_eq!(text(at.join("file 2.txt")), "buy milk\n");
+    // Ctrl+Z gives them their names back.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    wait_until(&mut h, "the undo", || {
+        at.join("budget.csv").exists() && at.join("notes.txt").exists()
+    });
+    assert!(!at.join("file 1.csv").exists());
+    assert!(h.state().state.undo.is_none());
+}
+
+#[test]
+fn a_new_empty_file_is_made_with_the_name_typed() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::N);
+    wait_for(&mut h, "Name of the new file in");
+    h.get_by_label("Name").type_text("todo");
+    h.run_steps(2);
+    h.get_by_label("Make file").click();
+    wait_until(&mut h, "the file", || at.join("todo.txt").is_file());
+    wait_for(&mut h, "Made the file todo.txt");
+    assert_eq!(text(at.join("todo.txt")), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn properties_show_a_file_and_change_who_may_run_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let notes = at.join("notes.txt");
+    std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::ALT, Key::Enter);
+    wait_for(&mut h, "Who may use it: rw-r--r--");
+    assert!(shown(&h, "9 B (9 bytes)"));
+    h.get_by_label("Owner may run").click();
+    h.run_steps(2);
+    assert!(shown(&h, "Who may use it: rwxr--r--"));
+    h.get_by_label("Apply").click();
+    let mode = || std::fs::metadata(&notes).unwrap().permissions().mode() & 0o777;
+    wait_until(&mut h, "the change", || mode() == 0o744);
+}
+
+#[test]
+fn a_picture_under_the_cursor_is_previewed() {
+    let dir = sample();
+    // A picture of one pixel.
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDAT\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\0\x05\0\x01\xff\x89\x99\x3d\x1d\0\0\0\0IEND\xaeB`\x82";
+    std::fs::write(dir.path().join("dot.png"), png).unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "dot.png");
+    // letters, photos, budget.csv, then dot.png.
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    wait_for(&mut h, "1 × 1 pixels");
+}

@@ -14,6 +14,10 @@
 //! Ctrl held. Files dropped from another program are copied into the
 //! pane they are dropped on.
 //!
+//! An archive is a folder: Enter goes into one, and into an archive
+//! that is in it. What is done to files is done the same in a ZIP
+//! archive; the other kinds are read only, and say so above the list.
+//!
 //! Space selects the entry under the cursor and goes to the next, Shift
 //! with an arrow or a click selects a range, Ctrl with a click one more,
 //! and Esc none. What is selected is what Copy, Cut, the trash and Delete
@@ -31,9 +35,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use egui::{Key, Modifiers, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
-use ffss_core::{Entry, Listing, Sort, SortBy, hardlinks, list, places, size};
+use ffss_core::{Entry, Listing, Sort, SortBy, archive, hardlinks, list, places, size};
 use ffss_ui::shell::Head;
-use ffss_ui::{long_list, widgets};
+use ffss_ui::{fonts, long_list, widgets};
 
 use crate::commands::Cmd;
 use crate::panes::{FilesPane, counted, entry_icon, when};
@@ -133,6 +137,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         if active {
             state.active_dir = Some(pane.dir.clone());
             state.active_hidden = pane.hidden;
+            state.active_archive = None;
             state.picked = None;
             state.targets.clear();
         }
@@ -196,6 +201,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 (false, false) => "hidden or not matching",
             };
             ui.weak(format!("· {} {why}", size::thousands(left_out as u64)));
+        }
+        // An archive is a folder like any other, but for what cannot be
+        // done in it.
+        if let Some(within) = &listing.archive {
+            match &within.read_only {
+                Some(why) => drop(ui.weak("· archive, read only").on_hover_text(why)),
+                None => drop(ui.weak("· archive")),
+            }
         }
         if listing.unreadable > 0 {
             ui.colored_label(
@@ -452,6 +465,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let mut drop_hint = None;
     let air = state.air.clone();
     let mut menu_on = None;
+    let mut go_into = None;
     let held = ui.input(|i| i.modifiers);
     let marked = ui.visuals().warn_fg_color;
     let keys = &state.keymap;
@@ -468,7 +482,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // The size and the date are as wide as their longest text; the name
     // takes the rest, and is cut where it does not fit.
     let wide = |ui: &Ui, text: &str| {
-        let font = egui::TextStyle::Body.resolve(ui.style());
+        let font = fonts::list_font(ui.style());
         let color = ui.visuals().text_color();
         (ui.painter()
             .layout_no_wrap(text.to_owned(), font, color)
@@ -478,6 +492,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             .ceil()
     };
     let (size_width, date_width) = (wide(ui, "1023.9 MB"), wide(ui, "2026-11-28 23:59"));
+    let list_font = fonts::list_font(ui.style());
     let mut table = TableBuilder::new(ui)
         .id_salt(("files", tile))
         .striped(true)
@@ -528,12 +543,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 row.col(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let text = entry.size.map(size::human).unwrap_or_default();
-                        ui.add(egui::Label::new(RichText::new(text).weak()).selectable(false));
+                        let text = RichText::new(text).weak().font(list_font.clone());
+                        ui.add(egui::Label::new(text).selectable(false));
                     });
                 });
                 row.col(|ui| {
                     let text = entry.modified.map(when).unwrap_or_default();
-                    ui.add(egui::Label::new(RichText::new(text).weak()).selectable(false));
+                    let text = RichText::new(text).weak().font(list_font.clone());
+                    ui.add(egui::Label::new(text).selectable(false));
                 });
                 let r = row.response();
                 if r.clicked() {
@@ -545,26 +562,43 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 if r.double_clicked() {
                     enter = Some(i);
                 }
-                let path = pane.dir.join(&entry.name);
+                let path = entry.path_in(&pane.dir);
                 if r.drag_started() {
                     drag_from = Some(i);
                 }
-                if entry.is_folder() {
+                // Files are dropped into a ZIP archive as into a folder.
+                let zip = archive::Format::of_name(&entry.name) == Some(archive::Format::Zip);
+                if entry.is_folder() || (zip && entry.kind == ffss_core::Kind::File) {
                     asked.extend(drop_on(&r, &path, air.as_ref(), &mut drop_hint));
                 }
                 if r.middle_clicked() && entry.is_folder() {
                     asked.push(Action::GoInNewPane(path.clone()));
                 }
                 r.context_menu(|ui| {
-                    let open = match entry.is_folder() {
-                        true => "Open",
-                        false => "Open with its usual program",
-                    };
-                    if ui.button(open).clicked() {
+                    // An archive opens as the folder it is, and still
+                    // has a program of its own.
+                    let archive = is_archive(entry);
+                    if (entry.is_folder() || archive) && ui.button("Open").clicked() {
                         enter = Some(i);
                     }
-                    if entry.is_folder() && ui.button("Open in a new pane").clicked() {
+                    if (entry.is_folder() || archive) && ui.button("Open in a new pane").clicked() {
                         asked.push(Action::GoInNewPane(path.clone()));
+                    }
+                    if !entry.is_folder() {
+                        if ui.button("Open with its usual program").clicked() {
+                            asked.push(Action::Open(path.clone()));
+                        }
+                        if !archive
+                            && ui
+                                .button("Open as a folder")
+                                .on_hover_text(
+                                    "For a file that is an archive under another name, \
+                                     as many documents are",
+                                )
+                                .clicked()
+                        {
+                            go_into = Some(path.clone());
+                        }
                     }
                     if entry.names > 1 {
                         names_of = Some(path.clone());
@@ -602,7 +636,12 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     item(ui, "Move to the trash", Cmd::Trash);
                     item(ui, "Delete for good…", Cmd::Delete);
                     ui.separator();
+                    item(ui, "Open with…", Cmd::OpenWith);
+                    item(ui, "Properties…", Cmd::Properties);
+                    ui.separator();
                     item(ui, "New folder…", Cmd::NewFolder);
+                    item(ui, "New file…", Cmd::NewFile);
+                    item(ui, "Pack into a ZIP archive…", Cmd::Pack);
                     ui.separator();
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(path.display().to_string());
@@ -625,9 +664,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         let paths = match pane.selected.contains(name) {
             true => (entries.iter())
                 .filter(|e| pane.selected.contains(&e.name))
-                .map(|e| pane.dir.join(&e.name))
+                .map(|e| e.path_in(&pane.dir))
                 .collect(),
-            false => vec![pane.dir.join(name)],
+            false => vec![entries[i].path_in(&pane.dir)],
         };
         egui::DragAndDrop::set_payload(ui.ctx(), Dragged { paths });
     }
@@ -686,15 +725,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if active {
         state.active_dir = Some(pane.dir.clone());
         state.active_hidden = pane.hidden;
-        state.picked = at.map(|i| (pane.dir.join(&entries[i].name), entries[i].clone()));
+        state.active_archive = listing.archive.clone();
+        state.picked = at.map(|i| (entries[i].path_in(&pane.dir), entries[i].clone()));
         state.targets = match pane.selected.is_empty() {
             true => at
-                .map(|i| pane.dir.join(&entries[i].name))
+                .map(|i| entries[i].path_in(&pane.dir))
                 .into_iter()
                 .collect(),
             false => (entries.iter())
                 .filter(|e| pane.selected.contains(&e.name))
-                .map(|e| pane.dir.join(&e.name))
+                .map(|e| e.path_in(&pane.dir))
                 .collect(),
         };
     }
@@ -703,14 +743,23 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     }
     if let Some(i) = enter {
         let entry = entries[i];
-        let path = pane.dir.join(&entry.name);
-        match entry.is_folder() {
+        let path = entry.path_in(&pane.dir);
+        // Enter goes into an archive as into a folder.
+        match entry.is_folder() || is_archive(entry) {
             true => pane.go(path),
             false => state.request(Action::Open(path)),
         }
+    } else if let Some(path) = go_into {
+        pane.go(path);
     } else if go_up {
         pane.go_up();
     }
+}
+
+/// Whether `entry` is a file that its name says is an archive, which
+/// opens as a folder.
+pub fn is_archive(entry: &Entry) -> bool {
+    entry.kind == ffss_core::Kind::File && archive::Format::of_name(&entry.name).is_some()
 }
 
 /// The box a name to find is typed into, after `/` with the vim keys on.
@@ -818,7 +867,8 @@ fn other_names(ui: &mut Ui, search: Option<&hardlinks::Search>) -> Option<PathBu
 }
 
 fn row_height(ui: &Ui) -> f32 {
-    ui.text_style_height(&egui::TextStyle::Body) + 6.0
+    let font = fonts::list_font(ui.style());
+    ui.fonts_mut(|f| f.row_height(&font)) + 6.0
 }
 
 /// A column's heading: a click orders the list by it, a second one turns
@@ -968,7 +1018,7 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
 /// the picture of a folder, and the name must not jump when a row is
 /// selected.
 fn icon_and_name(ui: &Ui, icon: &str, name: &str, color: egui::Color32) -> egui::text::LayoutJob {
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    let font = fonts::list_font(ui.style());
     let (wide, space) = ui.fonts_mut(|f| {
         let wide: f32 = icon.chars().map(|c| f.glyph_width(&font, c)).sum();
         (wide, f.glyph_width(&font, ' '))

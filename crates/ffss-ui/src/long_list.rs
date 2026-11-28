@@ -1,13 +1,13 @@
-//! A list in a menu that can be longer than the window: the sources of a
-//! project, the tables of a database, the columns of a table.
+//! A list in a menu that can be longer than the window, such as the
+//! themes to choose from.
 //!
 //! A menu is as tall as what is in it, and what goes past the edge of the
-//! window cannot be reached. So a list that grows with the project goes
+//! window cannot be reached. So a list that can grow goes
 //! through here: it is never taller than [`MAX_HEIGHT`], scrolls past
 //! that, and from [`FIND_FROM`] entries on has a Find box over it that
 //! narrows it to the names holding what is typed. Only the rows in sight
-//! are drawn, so a database of thousands of tables costs no more than one
-//! of twenty.
+//! are drawn, so a list of thousands of entries costs no more than one of
+//! twenty.
 //!
 //! A menu closes on any click inside it unless it is told otherwise, and
 //! that would close it on a click into the Find box or on the scroll bar.

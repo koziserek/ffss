@@ -41,8 +41,22 @@ pub enum Cmd {
     Trash,
     /// Delete what is selected for good, after asking.
     Delete,
+    /// Rename what the cursor is on, or many selected at once.
     Rename,
     NewFolder,
+    /// A new, empty file.
+    NewFile,
+    /// Undo the last change to files that can be undone.
+    Undo,
+    /// Open what the cursor is on with a program the user names.
+    OpenWith,
+    /// What is known about what the cursor is on, and who may use it.
+    Properties,
+    /// Show the file under the cursor as a folder: an archive, whatever
+    /// its name says it is.
+    OpenAsFolder,
+    /// Pack what is selected into a new ZIP archive.
+    Pack,
     Select(Select),
     /// Keep this folder among the bookmarks, or take it out.
     Bookmark,
@@ -51,6 +65,8 @@ pub enum Cmd {
     /// Type the path of a folder to show.
     GoTo,
     ShowTasks,
+    /// Open a Terminal pane in the folder of the Files pane.
+    TerminalHere,
     NewWorkspace,
     /// A workspace without any pane.
     NewEmptyWorkspace,
@@ -64,6 +80,8 @@ pub enum Cmd {
     Zoom(Step),
     /// The Themes window.
     Themes,
+    /// The window with ffss's licence and those of its components.
+    Licences,
     AddPane(PaneKind),
     /// A change to the layout around the pane last clicked.
     Pane(PaneOp),
@@ -89,13 +107,20 @@ impl Command for Cmd {
             Cmd::Copy,
             Cmd::Cut,
             Cmd::Paste,
+            Cmd::Undo,
             Cmd::Rename,
             Cmd::NewFolder,
+            Cmd::NewFile,
+            Cmd::OpenWith,
+            Cmd::Properties,
+            Cmd::Pack,
+            Cmd::OpenAsFolder,
             Cmd::Trash,
             Cmd::Delete,
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
+            Cmd::TerminalHere,
             Cmd::ShowTasks,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
@@ -110,6 +135,7 @@ impl Command for Cmd {
             Cmd::Shortcuts,
             Cmd::VimKeys,
             Cmd::Themes,
+            Cmd::Licences,
         ];
         v.extend(PaneKind::all().iter().copied().map(Cmd::AddPane));
         v.extend(PaneOp::ALL.into_iter().map(Cmd::Pane));
@@ -136,10 +162,17 @@ impl Command for Cmd {
             Cmd::Delete => "delete".into(),
             Cmd::Rename => "rename".into(),
             Cmd::NewFolder => "new_folder".into(),
+            Cmd::NewFile => "new_file".into(),
+            Cmd::Undo => "undo".into(),
+            Cmd::OpenWith => "open_with".into(),
+            Cmd::Properties => "properties".into(),
+            Cmd::OpenAsFolder => "open_as_folder".into(),
+            Cmd::Pack => "pack".into(),
             Cmd::Select(Select::All) => "select.all".into(),
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
             Cmd::ShowTasks => "show_tasks".into(),
+            Cmd::TerminalHere => "terminal_here".into(),
             Cmd::Bookmark => "bookmark".into(),
             Cmd::Recent => "go.recent".into(),
             Cmd::GoTo => "go.to".into(),
@@ -153,6 +186,7 @@ impl Command for Cmd {
             Cmd::Shortcuts => "keyboard_shortcuts".into(),
             Cmd::VimKeys => "vim_keys".into(),
             Cmd::Themes => "themes".into(),
+            Cmd::Licences => "licences".into(),
             Cmd::AddPane(k) => format!("add_pane.{k:?}").to_lowercase(),
             Cmd::Pane(op) => op.id().into(),
             Cmd::MoveToNewWindow => "pane.to_new_window".into(),
@@ -179,10 +213,17 @@ impl Command for Cmd {
             Cmd::Delete => "Delete the selected files for good…".into(),
             Cmd::Rename => "Rename…".into(),
             Cmd::NewFolder => "New folder…".into(),
+            Cmd::NewFile => "New empty file…".into(),
+            Cmd::Undo => "Undo the last change to files".into(),
+            Cmd::OpenWith => "Open with a program…".into(),
+            Cmd::Properties => "Properties: size, dates and who may use it…".into(),
+            Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
+            Cmd::Pack => "Pack the selected files into a ZIP archive…".into(),
             Cmd::Select(Select::All) => "Select all".into(),
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
+            Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
@@ -196,6 +237,7 @@ impl Command for Cmd {
             Cmd::Shortcuts => "Keyboard shortcuts…".into(),
             Cmd::VimKeys => "Vim keys: h, j, k, l and the like, on or off".into(),
             Cmd::Themes => "Themes…".into(),
+            Cmd::Licences => "Licences…".into(),
             Cmd::AddPane(k) => format!("Add pane: {}", k.label()),
             Cmd::Pane(op) => op.label().into(),
             Cmd::MoveToNewWindow => "Pane: move to a new window".into(),
@@ -235,6 +277,11 @@ impl Command for Cmd {
             Cmd::Delete => vec![ks(Modifiers::SHIFT, Key::Delete)],
             Cmd::Rename => vec![ks(Modifiers::NONE, Key::F2)],
             Cmd::NewFolder => vec![ks(cmd | Modifiers::SHIFT, Key::N)],
+            Cmd::NewFile => vec![ks(cmd | alt, Key::N)],
+            Cmd::Undo => vec![ks(cmd, Key::Z)],
+            Cmd::Properties => vec![ks(alt, Key::Enter)],
+            // With Shift, so that it also works from a terminal.
+            Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
             Cmd::SearchPanes => vec![ks(cmd, Key::S)],
             Cmd::Shortcuts => vec![ks(cmd, Key::Comma)],
@@ -274,8 +321,15 @@ impl Cmd {
             Cmd::Delete => Action::AskDelete,
             Cmd::Rename => Action::AskRename,
             Cmd::NewFolder => Action::AskNewFolder,
+            Cmd::NewFile => Action::AskNewFile,
+            Cmd::Undo => Action::Undo,
+            Cmd::OpenWith => Action::AskOpenWith,
+            Cmd::Properties => Action::AskProperties,
+            Cmd::OpenAsFolder => Action::OpenAsFolder,
+            Cmd::Pack => Action::AskPack,
             Cmd::Select(change) => Action::Select(change),
             Cmd::ShowTasks => Action::ShowTasks,
+            Cmd::TerminalHere => Action::TerminalHere,
             Cmd::Bookmark => Action::ToggleBookmark,
             Cmd::Recent => Action::OpenRecent,
             Cmd::GoTo => Action::AskGoTo,
@@ -287,6 +341,7 @@ impl Cmd {
             Cmd::Shortcuts => Action::OpenShortcuts,
             Cmd::VimKeys => Action::ToggleVim,
             Cmd::Themes => Action::OpenThemes,
+            Cmd::Licences => Action::OpenLicences,
             Cmd::AddPane(kind) => Action::Shell(Ask::AddPane { kind, into: None }),
             Cmd::Pane(op) => Action::Shell(Ask::Pane { op, tile: None }),
             Cmd::MoveToNewWindow => Action::Shell(Ask::MovePane {

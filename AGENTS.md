@@ -15,16 +15,23 @@ system or without threads.
 ```
 
 `./check-nix.sh` runs it inside the flake's shell, with no rustup needed.
+The same gate runs on Linux, macOS and Windows for each pull request
+(`.github/workflows/check.yml`); code behind `cfg(windows)` or
+`cfg(target_os = "macos")` is only tested there.
 `./check.sh` is the gate. The build is `--locked`: commit `Cargo.lock`
-with a dependency change.
+with a dependency change, and run `tools/third-party.py` after it, which
+writes the list that Help > Licences shows (`crates/ffss-app/third-party.json`).
+A font added to `crates/ffss-ui/assets/fonts` goes into that tool too, with
+its licence file beside it.
 
 ## The crates
 
 | Crate | What it is | Depends on |
 | --- | --- | --- |
-| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file | no other crate here |
+| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file, archives as folders | no other crate here |
 | `ffss-ui` | The interface without files: panes, workspaces, windows, commands and shortcuts, the search, themes, fonts, zoom | no other crate here |
-| `ffss-app` | `ffss`: the file manager, made of the two | core, ui |
+| `ffss-term` | A terminal without a window: a shell in a folder, the screen its programs draw, and what a key is sent to them as | no other crate here |
+| `ffss-app` | `ffss`: the file manager, made of the three | core, ui, term |
 
 Two rules are behind the split:
 
@@ -35,16 +42,32 @@ Two rules are behind the split:
   kinds of pane, the commands and the app's name by the app (the traits
   `pane::Kind`, `pane::Pane`, `keymap::Command` and `shell::Host`, and
   `app::set`). A text in it says "the app", never a name.
+- **Only `ffss-term/src/engine.rs` names the terminal library**
+  (`alacritty_terminal`). The app sees the crate's own `Session`,
+  `Screen` and `Said`, so another library can take its place without a
+  change outside the crate.
 
 Each module starts with a `//!` comment that says what it does and why.
 Read it before changing the module, and keep it true.
 
 In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `places.rs` (home, its folders, the disks, the parts of a path),
-`preview.rs` (the start of a file as text), `open.rs` (the system's
-usual program), `size.rs` (sizes as text), `ops.rs` (copy, move, trash,
-delete, rename and new folder, each a `Job` that says how far it is and
-can be stopped).
+`preview.rs` (the start of a file as text, a picture, or bytes),
+`open.rs` (the system's usual program, or one the user names),
+`info.rs` (what the Properties show), `size.rs` (sizes as text),
+`ops.rs` (copy, move, trash, delete, rename one or many, new folder or
+file, permissions, and putting things back, each a `Job` that says how
+far it is and can be stopped, and whose `Outcome` says which job undoes
+it).
+
+Also there, `archive.rs` and `archive/`: archives as folders. A path
+may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
+`list.rs`, `preview.rs` and `ops.rs` ask `archive` about a path that is
+not on the disk. `read.rs` reads each kind, `iso.rs` and `xar.rs` the
+two that no library reads well, `zip.rs` changes a ZIP archive, and
+`jobs.rs` carries out the jobs that an archive is part of. The archives
+the tests read are in `ffss-core/tests/archives`, made by the usual
+program for each kind.
 
 In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
 drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
@@ -56,11 +79,18 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 library leaves out).
 
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
-`commands.rs` (every command), `state.rs` (what panes share, the folders
+`commands.rs` (every command), `clipboard.rs` (lists of files on the
+system's clipboard), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
-of pane), `files.rs` (the Files pane), `vim.rs` (what the vim keys of the Files
+of pane), `files.rs` (the Files pane), `licences.rs` (the Licences window and the
+list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
-asked before files change).
+asked before files change), `terminal.rs` (the Terminal pane: the grid,
+its keys and its mouse, and the shells that run).
+
+In `ffss-term/src`: `lib.rs` (what a screen and a cell are), `engine.rs`
+(the session, made of the terminal library), `keys.rs` (the bytes of a
+key, of pasted text and of the mouse).
 
 ## The app
 
@@ -78,7 +108,8 @@ asked before files change).
   or button.
 - **Theme and font.** A new colour is a new `Slot` in `theme.rs`. Take
   colours from `theme::colors(ctx)` and egui's visuals, never a literal
-  in a pane. Check a new layout in dark, in light and in Terminus 16.
+  in a pane. Names, sizes and dates of files are drawn in
+  `fonts::list_font`, which is a font of its own in the IBM Plex choice. Check a new layout in dark, in light and in Terminus 16.
 - **Long lists in menus** go through `long_list.rs`, which scrolls them
   and lets them be typed into.
 - **Folders on screen are watched** (`notify`, in `state.rs`) and read
@@ -87,9 +118,24 @@ asked before files change).
   it changed something.
 - **Changes to files** are a `Job` in `ffss-core`'s `ops.rs`, started
   with `AppState::start`, so that each is a task that shows its progress
-  and can be stopped. Nothing replaces a file without a question first.
+  and can be stopped. Nothing replaces a file without a question first,
+  and a file is only ever replaced by a rename of a whole copy over it
+  (`part_name` and `put_in_place` in `ops.rs`), never by writing into
+  it. A new job that can be undone sets `Outcome::undo`.
+- **Names are bytes.** A name on Linux need not be UTF-8. Make a path to
+  an entry with `Entry::path_in`, which keeps the name as the disk has
+  it; `Entry::name` is only for showing.
   The tests do not move anything to the trash, since that would land in
   the trash of whoever runs them: try that by hand after a change to it.
+- **A path can lead into an archive.** Ask `ffss_core::archive` whether
+  something is there (`exists`, `is_folder`), not `Path::exists` or
+  `is_dir`, wherever the path may be one the user went to. Only a ZIP
+  archive can be changed; `Listing::archive` says so for a folder that
+  is shown.
+- **No library that needs a system library.** Every kind of archive is
+  read by Rust code, so that ffss builds the same on each system and
+  with Nix. Check `cargo tree` for a `-sys` crate that builds C before
+  adding one.
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.
@@ -119,6 +165,4 @@ the documentation and the commit messages. Follow it.
   goes to the system's trash unless the user asked for more.
 - **No code from another file manager or any other project.**
   Reimplement from documented behaviour.
-- **The source is not public.** Do not paste it into public places or
-  services.
 - **No test is skipped or removed to get a pass.**
