@@ -121,7 +121,9 @@ key, of pasted text and of the mouse).
 - **Folders on screen are watched** (`notify`, in `state.rs`) and read
   again when they change, with a pause between two reads of a folder
   that keeps changing. So a pane never needs to ask for a reload after
-  it changed something.
+  it changed something. A folder on another machine
+  (`places::is_remote`) is also read again every few seconds, since
+  nothing tells what is changed there from elsewhere.
 - **Changes to files** are a `Job` in `ffss-core`'s `ops.rs`, started
   with `AppState::start`, so that each is a task that shows its progress
   and can be stopped. Nothing replaces a file without a question first,

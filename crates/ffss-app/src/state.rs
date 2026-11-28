@@ -6,6 +6,8 @@
 //! thread and arrives over a channel, so the window is never held up.
 //! A folder on screen is watched, and read again when something in it
 //! changes, whichever program changed it.
+//! One on another machine is also read again every few seconds: nothing
+//! tells what is changed there from elsewhere.
 //! So does what is done to files: each copy, move or delete is a
 //! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
 //! The other names of a file with hard links are looked for on a thread
@@ -270,6 +272,11 @@ enum Arrived {
     Preview(PathBuf, Result<Preview, String>),
     /// Something changed in or at this path, says the system.
     Changed(PathBuf),
+    /// This folder, just read, is on another machine: see
+    /// [`Folders::look_later`].
+    Remote(PathBuf),
+    /// It is time to read this folder on another machine again.
+    Due(PathBuf),
     /// A task ended.
     Done(u64, Outcome),
     /// A file was handed to its program: one that was unpacked out of
@@ -323,6 +330,12 @@ pub struct Folders {
     watching: HashSet<PathBuf>,
     /// Why folders are not watched, to be said once.
     unwatched: Option<String>,
+    /// The folders on another machine that a thread waits to say it is
+    /// time to read again.
+    due: HashSet<PathBuf>,
+    /// How long a folder on another machine shows before it is read
+    /// again.
+    remote_pause: Duration,
     tx: Sender<Arrived>,
 }
 
@@ -365,6 +378,12 @@ fn watching(mut watcher: notify::RecommendedWatcher, tx: Sender<Arrived>) -> Sen
 
 /// The shortest time between two reads of a folder that keeps changing.
 const READ_PAUSE: Duration = Duration::from_millis(400);
+
+/// How long a folder on another machine shows before it is read again.
+/// The system only tells what this machine changes there, so what others
+/// change is looked for: often enough to be seen soon, and seldom enough
+/// not to load a slow line.
+const REMOTE_PAUSE: Duration = Duration::from_secs(15);
 
 impl Folders {
     /// The folder `dir`, as far as it was read. One that was not asked
@@ -475,9 +494,43 @@ impl Folders {
             });
             diagnostics::count_read();
             // The window may be gone by now: then nobody waits for it.
-            let _ = tx.send(Arrived::Folder(dir, listing));
+            let _ = tx.send(Arrived::Folder(dir.clone(), listing));
+            if places::is_remote(&dir) {
+                let _ = tx.send(Arrived::Remote(dir));
+            }
             wake.call();
         });
+    }
+
+    /// Has the folder `dir`, which is on another machine, looked at
+    /// again `after` this long, for as long as it is on screen: nothing
+    /// tells when another machine changes something in it. One thread
+    /// waits for a folder, however often this is asked.
+    fn look_later(&mut self, dir: &Path, after: Duration, wake: &Wake) {
+        if !self.read.contains_key(dir) || !self.due.insert(dir.to_owned()) {
+            return;
+        }
+        let (tx, wake, dir) = (self.tx.clone(), wake.clone(), dir.to_owned());
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            let _ = tx.send(Arrived::Due(dir));
+            wake.call();
+        });
+    }
+
+    /// Takes in that the wait for `dir` is over: reads it again, unless
+    /// it was read since, and then waits for the rest of the time.
+    fn due(&mut self, dir: &Path, wake: &Wake) {
+        self.due.remove(dir);
+        // One that is being read asks again when it is read.
+        if !self.read.contains_key(dir) || self.is_reading(dir) {
+            return;
+        }
+        let since = self.last_read.get(dir).map(Instant::elapsed);
+        match since.and_then(|since| self.remote_pause.checked_sub(since)) {
+            Some(rest) if !rest.is_zero() => self.look_later(dir, rest, wake),
+            _ => self.start(dir, wake),
+        }
     }
 
     /// Forgets the folders no pane asked for since the last call, so that
@@ -654,6 +707,8 @@ impl Default for AppState {
                 watcher: None,
                 watching: HashSet::new(),
                 unwatched: None,
+                due: HashSet::new(),
+                remote_pause: REMOTE_PAUSE,
                 tx,
             },
             active_files: None,
@@ -816,6 +871,11 @@ impl AppState {
                         };
                     }
                 }
+                Arrived::Remote(dir) => {
+                    let pause = self.folders.remote_pause;
+                    self.folders.look_later(&dir, pause, &self.wake);
+                }
+                Arrived::Due(dir) => self.folders.due(&dir, &self.wake),
                 Arrived::Done(id, outcome) => self.finished(id, outcome),
                 // Unless it was given up since.
                 Arrived::Watched(dir) => {
@@ -1328,6 +1388,42 @@ mod tests {
         std::fs::remove_file(at.join("a.txt")).unwrap();
         std::fs::remove_file(at.join("b.txt")).unwrap();
         settle(&mut state, |s| count(s) == 0);
+    }
+
+    #[test]
+    fn a_folder_on_another_machine_is_read_again_after_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("share");
+        std::fs::create_dir(&at).unwrap();
+        let mut state = AppState::default();
+        state.folders.remote_pause = Duration::from_millis(50);
+        // Nothing tells of a change, as on another machine.
+        state.folders.unwatched = Some(String::new());
+        settle(&mut state, |s| matches!(s.folder(&at), Folder::Ready(_)));
+        let count = |s: &mut AppState| match s.folder(&at) {
+            Folder::Ready(listing) => listing.entries.len(),
+            _ => 0,
+        };
+        // As the thread that read it says of a folder that is.
+        let _ = state.folders.tx.send(Arrived::Remote(at.clone()));
+        std::fs::write(at.join("a.txt"), "").unwrap();
+        settle(&mut state, |s| count(s) == 1);
+        // Read by its own wish in between, it is still looked at later,
+        // and by one thread only.
+        let _ = state.folders.tx.send(Arrived::Remote(at.clone()));
+        let _ = state.folders.tx.send(Arrived::Remote(at.clone()));
+        state.folder(&at);
+        state.poll();
+        assert_eq!(state.folders.due.len(), 1);
+        std::fs::write(at.join("b.txt"), "").unwrap();
+        settle(&mut state, |s| count(s) == 2);
+        // Off the screen, it is not read any more.
+        state.poll();
+        state.poll();
+        std::thread::sleep(Duration::from_millis(120));
+        state.poll();
+        assert!(state.folders.read.is_empty());
+        assert!(!state.folders.is_reading(&at));
     }
 
     #[test]
