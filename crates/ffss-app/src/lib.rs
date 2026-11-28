@@ -8,6 +8,10 @@
 //!   runs.
 //! - F3 opens a search over every command; Edit > Keyboard shortcuts
 //!   changes the keys of any of them.
+//! - A Parent, Preview or Places pane follows the Files pane last used,
+//!   or is locked to one: after each frame the app tells the panes which
+//!   Files panes there are, and unlocks the ones whose Files pane was
+//!   closed (`FfssApp::follow_panes`).
 //!
 //! The interface itself (panes, workspaces, commands, themes, fonts) is
 //! `ffss-ui`, which knows nothing of files. What is known about files is
@@ -45,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use commands::Cmd;
 use dialogs::Dialog;
 use licences::LicencesWindow;
-use panes::{Pane, PaneKind};
+use panes::{Link, Pane, PaneKind};
 use state::{Action, AppState, Clip, Select, Wake};
 
 /// What the Vim keys entry of the Edit menu says when pointed at.
@@ -59,6 +63,9 @@ v  select with the cursor, Space  select one
 y  copy, d or x  cut, p  paste, D  to the trash, r  rename
 /  find a name, n N  the next and the one before
 f  filter, .  hidden files, :  search the commands";
+
+/// What a command about locks says when no pane is there to lock.
+const NO_LINK_PANE: &str = "No Parent, Preview or Places pane is on screen to lock to a Files pane";
 
 /// The icon of the app's windows, and with them of its taskbar or dock
 /// entry.
@@ -103,9 +110,10 @@ fn layout_for(name: &str, n: usize) -> Tree<Pane> {
 /// Places beside a Files pane, and the Preview on the right.
 fn browse_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
     Workspace::new("Browse", n, |tiles| {
-        let places = desk::panel(tiles, vec![Pane::Places]);
+        let places = desk::panel(tiles, vec![Pane::Places(Link::default())]);
         let files = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
-        let preview = desk::panel(tiles, vec![Pane::Preview, Pane::Tasks, Pane::Messages]);
+        let side = vec![Pane::Preview(Link::default()), Pane::Tasks, Pane::Messages];
+        let preview = desk::panel(tiles, side);
         let root = tiles.insert_horizontal_tile(vec![places, files, preview]);
         desk::set_shares(tiles, root, &[(places, 1.0), (files, 4.0), (preview, 2.0)]);
         root
@@ -116,9 +124,9 @@ fn browse_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
 /// the cursor is on.
 fn columns_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
     Workspace::new("Columns", n, |tiles| {
-        let parent = desk::panel(tiles, vec![Pane::Parent]);
+        let parent = desk::panel(tiles, vec![Pane::Parent(Link::default())]);
         let files = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
-        let preview = desk::panel(tiles, vec![Pane::Preview]);
+        let preview = desk::panel(tiles, vec![Pane::Preview(Link::default())]);
         let root = tiles.insert_horizontal_tile(vec![parent, files, preview]);
         desk::set_shares(tiles, root, &[(parent, 1.0), (files, 3.0), (preview, 2.0)]);
         root
@@ -128,7 +136,7 @@ fn columns_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
 /// Two folders side by side, as in a commander.
 fn two_panes_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
     Workspace::new("Two panes", n, |tiles| {
-        let places = desk::panel(tiles, vec![Pane::Places]);
+        let places = desk::panel(tiles, vec![Pane::Places(Link::default())]);
         let left = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
         let right = desk::panel(tiles, vec![Pane::files(dir.to_owned())]);
         let root = tiles.insert_horizontal_tile(vec![places, left, right]);
@@ -181,6 +189,9 @@ pub struct FfssApp {
     pub new_pane: Palette,
     /// The list of the folders shown lately.
     pub recent: Palette,
+    /// The list of the Files panes a Parent, Preview or Places pane can
+    /// go by.
+    pub link: Palette,
     pub shortcuts_window: ShortcutsWindow<Cmd>,
     pub themes_window: ThemesWindow,
     pub licences_window: LicencesWindow,
@@ -220,6 +231,7 @@ impl FfssApp {
             pane_search: Palette::default(),
             new_pane: Palette::default(),
             recent: Palette::default(),
+            link: Palette::default(),
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
             licences_window: LicencesWindow::default(),
@@ -340,6 +352,181 @@ impl FfssApp {
         }
     }
 
+    /// The panes a command about locks acts on, each with its tile, its
+    /// kind and its link: the Parent, Preview or Places pane last
+    /// clicked, else every one on screen.
+    fn link_panes(&mut self) -> Vec<(egui_tiles::TileId, PaneKind, Link)> {
+        use pane::Pane as _;
+        let focused = self.state.shell.focused_pane;
+        let clicked = focused.and_then(|tile| {
+            let pane = self.desk.pane_mut(tile)?;
+            Some((tile, pane.kind(), pane.link()?))
+        });
+        if let Some(clicked) = clicked {
+            return vec![clicked];
+        }
+        let mut found = Vec::new();
+        for tree in self.shown_trees() {
+            for tile in layout::panes_in_order(tree) {
+                if let Some(egui_tiles::Tile::Pane(pane)) = tree.tiles.get(tile)
+                    && let Some(link) = pane.link()
+                {
+                    found.push((tile, pane.kind(), link));
+                }
+            }
+        }
+        found
+    }
+
+    /// The trees on screen: the workspace that shows, then the windows.
+    fn shown_trees(&self) -> impl Iterator<Item = &Tree<Pane>> {
+        let shows = &self.desk.workspaces[self.desk.active].tree;
+        std::iter::once(shows).chain(self.desk.windows.iter().map(|w| &w.tree))
+    }
+
+    /// Locks the pane of `tile` to the Files pane of `to`, or makes it
+    /// follow the Files pane last used, and says so.
+    fn set_link(&mut self, tile: egui_tiles::TileId, to: Option<egui_tiles::TileId>) {
+        use pane::{Kind as _, Pane as _};
+        let Some(pane) = self.desk.pane_mut(tile) else {
+            return self.state.info("That pane was closed");
+        };
+        let kind = pane.kind().label();
+        let Some(link) = pane.link_mut() else {
+            return (self.state).info(format!("A {kind} pane does not go by a Files pane"));
+        };
+        let labels = self.state.sources.labels();
+        let name = to.and_then(|to| labels.iter().find(|(t, _)| *t == to));
+        match (to, name) {
+            (None, _) => {
+                link.lock = None;
+                (self.state).info(format!("{kind} follows the Files pane last used"));
+            }
+            (Some(to), Some((_, name))) => {
+                link.lock = Some(to);
+                (self.state).info(format!("{kind} is locked to the Files pane {name}"));
+            }
+            (Some(_), None) => self.state.info("That Files pane was closed"),
+        }
+    }
+
+    /// Every way to change which Files pane the panes of
+    /// [`Self::link_panes`] go by, for the list that asks.
+    fn link_entries(&mut self) -> Vec<Entry<Action>> {
+        use pane::Kind as _;
+        let labels = self.state.sources.labels();
+        let mut entries = Vec::new();
+        for (tile, kind, link) in self.link_panes() {
+            let kind = kind.label();
+            let now = |on: bool| if on { "now" } else { "" };
+            entries.push(Entry::new(
+                format!("{kind}: follow the Files pane last used"),
+                now(link.lock.is_none()),
+                Action::Link { tile, to: None },
+            ));
+            for (files, name) in &labels {
+                let to = Some(*files);
+                entries.push(Entry::new(
+                    format!("{kind}: lock to {name}"),
+                    now(link.lock == to),
+                    Action::Link { tile, to },
+                ));
+            }
+        }
+        entries
+    }
+
+    /// Tells the panes which Files panes are on screen, and keeps the
+    /// locks to them right. Call once a frame, after what was asked for
+    /// is carried out.
+    ///
+    /// A Files pane that went to another window has another tile there:
+    /// the panes locked to it are locked to that. One that was closed, or
+    /// became another kind, leaves the panes locked to it to follow the
+    /// Files pane last used again, and the status line says so.
+    pub fn follow_panes(&mut self) {
+        use pane::{Kind as _, Pane as _};
+        let main = |tile: egui_tiles::TileId| windows::window_of(tile) == windows::MAIN;
+        // A lock is to a tile of the workspace the pane is in, or of a
+        // window: the tiles of the workspaces that do not show are told
+        // apart by the same numbers.
+        let active = self.desk.active;
+        let relock = |desk: &mut Desk<Pane>, from: egui_tiles::TileId, to: Option<_>| {
+            let mut kinds = Vec::new();
+            let mut trees: Vec<&mut Tree<Pane>> = Vec::new();
+            for (i, ws) in desk.workspaces.iter_mut().enumerate() {
+                if i == active || !main(from) {
+                    trees.push(&mut ws.tree);
+                }
+            }
+            trees.extend(desk.windows.iter_mut().map(|w| &mut w.tree));
+            for tree in trees {
+                for tile in tree.tiles.tiles_mut() {
+                    if let egui_tiles::Tile::Pane(pane) = tile
+                        && let kind = pane.kind()
+                        && let Some(link) = pane.link_mut()
+                        && link.lock == Some(from)
+                    {
+                        link.lock = to;
+                        kinds.push(kind);
+                    }
+                }
+            }
+            kinds
+        };
+        for (from, to) in std::mem::take(&mut self.state.shell.moved) {
+            self.state.sources.moved(from, to);
+            relock(&mut self.desk, from, Some(to));
+        }
+        // Another workspace shows: its Files panes are other ones, and
+        // the ones that showed before were not closed.
+        let workspace = Some(self.desk.workspaces[active].tree.id());
+        if self.state.sources.workspace != workspace {
+            self.state.sources.workspace = workspace;
+            for tile in self.state.sources.tiles() {
+                if main(tile) {
+                    self.state.sources.forget(tile);
+                }
+            }
+        }
+        let mut order = Vec::new();
+        let shows = &self.desk.workspaces[active];
+        let trees = std::iter::once((&shows.tree, &shows.names))
+            .chain(self.desk.windows.iter().map(|w| (&w.tree, &w.names)));
+        for (tree, names) in trees {
+            for tile in layout::panes_in_order(tree) {
+                if let Some(egui_tiles::Tile::Pane(pane)) = tree.tiles.get(tile)
+                    && let Pane::Files(files) = pane
+                {
+                    let title = pane::title(pane, names.get(tile));
+                    (self.state.sources).note(tile, title, &files.dir, files.hidden);
+                    order.push(tile);
+                }
+            }
+        }
+        let mut unlocked = Vec::new();
+        for tile in self.state.sources.tiles() {
+            if !order.contains(&tile) {
+                self.state.sources.forget(tile);
+                unlocked.extend(relock(&mut self.desk, tile, None));
+            }
+        }
+        self.state.sources.order = order;
+        match unlocked.as_slice() {
+            [] => {}
+            [kind] => self.state.info(format!(
+                "The Files pane that {} was locked to was closed: it follows the Files pane \
+                 last used again",
+                kind.label()
+            )),
+            many => self.state.info(format!(
+                "The Files pane that {} panes were locked to was closed: they follow the \
+                 Files pane last used again",
+                many.len()
+            )),
+        }
+    }
+
     /// Ends the shells whose pane was closed or became another kind.
     fn end_closed_terminals(&mut self) {
         if self.state.terminals.is_empty() {
@@ -378,26 +565,57 @@ impl FfssApp {
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.link.open = false;
                 self.palette.toggle();
             }
             Action::SearchPanes => {
                 self.palette.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.link.open = false;
                 self.pane_search.toggle();
             }
             Action::NewPane => {
                 self.palette.open = false;
                 self.pane_search.open = false;
                 self.recent.open = false;
+                self.link.open = false;
                 self.new_pane.toggle();
             }
             Action::OpenRecent => {
                 self.palette.open = false;
                 self.pane_search.open = false;
                 self.new_pane.open = false;
+                self.link.open = false;
                 self.recent.toggle();
             }
+            Action::ChooseLink => {
+                if self.link_panes().is_empty() {
+                    return self.state.info(NO_LINK_PANE);
+                }
+                self.palette.open = false;
+                self.pane_search.open = false;
+                self.new_pane.open = false;
+                self.recent.open = false;
+                self.link.toggle();
+            }
+            Action::Link { tile, to } => self.set_link(tile, to),
+            Action::ToggleLink => match self.link_panes().as_slice() {
+                [] => self.state.info(NO_LINK_PANE),
+                [(tile, _, link)] => {
+                    let to = match link.lock {
+                        Some(_) => None,
+                        // The one it goes by now: the one last used.
+                        None => match self.state.active_files {
+                            Some(files) if self.state.sources.get(files).is_some() => Some(files),
+                            _ => return self.state.info("No Files pane is open to lock to"),
+                        },
+                    };
+                    self.set_link(*tile, to);
+                }
+                // Which of them is meant is asked.
+                _ => self.run(Action::ChooseLink),
+            },
             Action::ToggleBookmarkAt(dir) => self.state.toggle_bookmark(&dir),
             Action::ToggleBookmark => match self.state.active_dir.clone() {
                 Some(dir) => self.state.toggle_bookmark(&dir),
@@ -915,6 +1133,7 @@ impl FfssApp {
             || self.pane_search.open
             || self.new_pane.open
             || self.recent.open
+            || self.link.open
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
@@ -1067,6 +1286,7 @@ impl eframe::App for FfssApp {
             || self.pane_search.open
             || self.new_pane.open
             || self.recent.open
+            || self.link.open
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
@@ -1156,7 +1376,19 @@ impl eframe::App for FfssApp {
             theme::apply(&ctx, self.themes.current());
         }
         self.licences_window.show(&ctx);
+        if self.link.open {
+            let entries = self.link_entries();
+            let words = Words {
+                name: "Files pane to go by",
+                hint: "Follow the Files pane last used, or lock to one…",
+                none: "No matching Files pane",
+            };
+            if let Some(a) = self.link.show_entries(&ctx, &words, entries) {
+                self.state.request(a);
+            }
+        }
         self.run_pending();
+        self.follow_panes();
         self.end_closed_terminals();
         if let Some(text) = self.state.to_clipboard.take() {
             ctx.copy_text(text);

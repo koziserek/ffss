@@ -163,8 +163,8 @@ impl<P> Detached<P> {
     }
 
     /// The window's panes, taken out of it, in the order of their ids,
-    /// each with the name the user gave it.
-    pub fn take_panes(&mut self) -> Vec<(P, Option<String>)> {
+    /// each with the tile it had and the name the user gave it.
+    pub fn take_panes(&mut self) -> Vec<(TileId, P, Option<String>)> {
         let mut ids: Vec<TileId> = self
             .tree
             .tiles
@@ -175,7 +175,7 @@ impl<P> Detached<P> {
         ids.sort_by_key(|id| id.0);
         ids.into_iter()
             .filter_map(|id| match self.tree.tiles.remove(id) {
-                Some(Tile::Pane(p)) => Some((p, self.names.take(id))),
+                Some(Tile::Pane(p)) => Some((id, p, self.names.take(id))),
                 _ => None,
             })
             .collect()

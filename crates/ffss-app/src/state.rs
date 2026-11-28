@@ -1,6 +1,11 @@
 //! What the panes share: the folders that were read, what is picked, the
 //! keys, and what was asked for.
 //!
+//! The Files pane last used says what it shows (`active_dir`, `picked`),
+//! and every Files pane on screen says the same of itself ([`Sources`]):
+//! a Parent, Preview or Places pane goes by the one or by one of the
+//! others, as its [`Link`] says ([`AppState::shown_to`]).
+//!
 //! A pane draws and asks: it queues an [`Action`] instead of doing the
 //! work while it draws. Reading a folder or a file happens on another
 //! thread and arrives over a channel, so the window is never held up.
@@ -30,7 +35,7 @@ use ffss_ui::shell::{Ask, Shell};
 use ffss_ui::ui_zoom::Step;
 
 use crate::dialogs::Dialog;
-use crate::panes::PaneKind;
+use crate::panes::{Link, PaneKind};
 
 /// Something a pane, a menu, a shortcut or the command search asks for.
 /// It is carried out after the frame is drawn (`FfssApp::run`).
@@ -139,6 +144,17 @@ pub enum Action {
     /// Open a Terminal pane whose shell starts in the folder of the
     /// Files pane.
     TerminalHere,
+    /// Make the pane of `tile` go by the Files pane of `to` from now on,
+    /// or by the Files pane last used.
+    Link {
+        tile: TileId,
+        to: Option<TileId>,
+    },
+    /// Lock the Parent, Preview or Places pane last clicked to the Files
+    /// pane it goes by now, or let it follow the one last used again.
+    ToggleLink,
+    /// Open the list of the Files panes such a pane can go by.
+    ChooseLink,
 }
 
 /// The files that are being dragged with the mouse.
@@ -502,6 +518,155 @@ impl Folders {
     }
 }
 
+/// What a Files pane on screen shows: what a pane that is locked to it
+/// goes by.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    /// What its tab calls it.
+    pub title: String,
+    /// The folder it lists, and whether with the hidden files.
+    pub dir: PathBuf,
+    pub hidden: bool,
+    /// The entry its cursor is on.
+    pub picked: Option<(PathBuf, ffss_core::Entry)>,
+    /// Where it was drawn last, and in which window: a menu that names
+    /// it frames it there.
+    pub drawn: Option<(egui::ViewportId, egui::Rect)>,
+}
+
+/// What each Files pane on screen shows, by its tile. A pane says it
+/// when it is drawn; the app adds the ones behind a tab, names them all,
+/// and takes out the ones that were closed (`FfssApp::follow_panes`).
+#[derive(Debug, Default)]
+pub struct Sources {
+    by_tile: HashMap<TileId, Source>,
+    /// The tiles as their panes lie on screen: the workspace that shows,
+    /// then the other windows.
+    pub order: Vec<TileId>,
+    /// The workspace whose Files panes these are: the tiles of another
+    /// one may be the same numbers.
+    pub workspace: Option<egui::Id>,
+}
+
+impl Sources {
+    pub fn get(&self, tile: TileId) -> Option<&Source> {
+        self.by_tile.get(&tile)
+    }
+
+    /// The tiles that are known, in no order.
+    pub fn tiles(&self) -> Vec<TileId> {
+        self.by_tile.keys().copied().collect()
+    }
+
+    /// Notes what the Files pane of `tile` shows now. It keeps the name
+    /// it has; a new one is called by its folder until it is named.
+    pub fn show(
+        &mut self,
+        tile: TileId,
+        dir: &Path,
+        hidden: bool,
+        picked: Option<(PathBuf, ffss_core::Entry)>,
+        drawn: (egui::ViewportId, egui::Rect),
+    ) {
+        match self.by_tile.get_mut(&tile) {
+            Some(source) => {
+                if source.dir != dir {
+                    source.dir = dir.to_owned();
+                }
+                source.hidden = hidden;
+                source.picked = picked;
+                source.drawn = Some(drawn);
+            }
+            None => {
+                let source = Source {
+                    title: crate::panes::folder_name(dir),
+                    dir: dir.to_owned(),
+                    hidden,
+                    picked,
+                    drawn: Some(drawn),
+                };
+                self.by_tile.insert(tile, source);
+            }
+        }
+    }
+
+    /// Notes a Files pane that may not have been drawn: one behind a
+    /// tab. What its cursor was on stays while its folder is the same.
+    pub fn note(&mut self, tile: TileId, title: String, dir: &Path, hidden: bool) {
+        match self.by_tile.get_mut(&tile) {
+            Some(source) => {
+                if source.dir != dir {
+                    source.dir = dir.to_owned();
+                    source.picked = None;
+                }
+                source.hidden = hidden;
+                source.title = title;
+            }
+            None => {
+                let source = Source {
+                    title,
+                    dir: dir.to_owned(),
+                    hidden,
+                    picked: None,
+                    drawn: None,
+                };
+                self.by_tile.insert(tile, source);
+            }
+        }
+    }
+
+    /// The pane of `from` has the tile `to` now.
+    pub fn moved(&mut self, from: TileId, to: TileId) {
+        if let Some(mut source) = self.by_tile.remove(&from) {
+            // It is drawn somewhere else from now on.
+            source.drawn = None;
+            self.by_tile.insert(to, source);
+        }
+    }
+
+    pub fn forget(&mut self, tile: TileId) {
+        self.by_tile.remove(&tile);
+    }
+
+    /// The Files panes on screen as a menu lists them: by what their
+    /// tabs say. One in another window says which, and of two with one
+    /// name the later ones are numbered.
+    pub fn labels(&self) -> Vec<(TileId, String)> {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut labels = Vec::with_capacity(self.order.len());
+        for tile in &self.order {
+            let Some(source) = self.by_tile.get(tile) else {
+                continue;
+            };
+            let label = match ffss_ui::windows::window_of(*tile) {
+                ffss_ui::windows::MAIN => source.title.clone(),
+                window => format!("{} · {}", source.title, ffss_ui::windows::label(window)),
+            };
+            let n = seen.entry(label.clone()).or_default();
+            *n += 1;
+            labels.push((
+                *tile,
+                match *n {
+                    1 => label,
+                    n => format!("{label} ({n})"),
+                },
+            ));
+        }
+        labels
+    }
+}
+
+/// What the Files pane that a pane goes by shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shows {
+    /// The Files pane it is, when the pane is locked to it. None for the
+    /// Files pane last used, whichever that is.
+    pub tile: Option<TileId>,
+    pub dir: Option<PathBuf>,
+    pub hidden: bool,
+    pub picked: Option<(PathBuf, ffss_core::Entry)>,
+}
+
 /// What a Preview pane shows of the entry that is picked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shown {
@@ -563,8 +728,13 @@ pub struct AppState {
     /// The entry the cursor of that pane is on: what the Preview pane
     /// shows.
     pub picked: Option<(PathBuf, ffss_core::Entry)>,
-    /// The start of the file that is picked, once it was read.
-    preview: Option<(PathBuf, Shown)>,
+    /// What every Files pane on screen shows, for the panes that are
+    /// locked to one of them.
+    pub sources: Sources,
+    /// The starts of the files the Preview panes show, as far as they
+    /// were read, and the ones asked for since the frame began.
+    previews: HashMap<PathBuf, Shown>,
+    previewed: HashSet<PathBuf>,
     /// The places of this machine, and when they were looked for.
     places: Option<(Instant, Places, Places)>,
     /// Whether the places are being looked for, in the background: asking
@@ -663,7 +833,9 @@ impl Default for AppState {
             active_archive: None,
             unpacked: Vec::new(),
             picked: None,
-            preview: None,
+            sources: Sources::default(),
+            previews: HashMap::new(),
+            previewed: HashSet::new(),
             places: None,
             places_looking: false,
             targets: Vec::new(),
@@ -737,6 +909,9 @@ impl AppState {
     /// before the panes are drawn.
     pub fn poll(&mut self) {
         self.folders.end_frame();
+        // The start of a file no Preview pane asked for is not kept.
+        let previewed = std::mem::take(&mut self.previewed);
+        self.previews.retain(|path, _| previewed.contains(path));
         self.drop_hint = None;
         self.drop_dir = None;
         if let Some(why) = self.folders.unwatched.take() {
@@ -770,10 +945,8 @@ impl AppState {
                         }
                     }
                     self.note_unpacked(&path);
-                    // The file that is previewed may read differently now.
-                    if self.preview.as_ref().is_some_and(|(of, _)| *of == path) {
-                        self.preview = None;
-                    }
+                    // A file that is previewed may read differently now.
+                    self.previews.remove(&path);
                 }
                 // A step of a folder being read is shown while nothing
                 // better is: the folder read before stays until the new
@@ -866,9 +1039,7 @@ impl AppState {
                 },
                 Arrived::Preview(path, read) => {
                     // Another file may be picked by now.
-                    if let Some((of, shown)) = &mut self.preview
-                        && *of == path
-                    {
+                    if let Some(shown) = self.previews.get_mut(&path) {
                         *shown = match read {
                             Ok(preview) => Shown::Ready(preview),
                             Err(e) => Shown::Failed(e),
@@ -884,15 +1055,38 @@ impl AppState {
         self.folders.get(dir, &self.wake)
     }
 
-    /// The start of the file at `path`, as far as it was read. Only the
-    /// file asked for last is kept.
+    /// What the Files pane shows that a pane with this link goes by: the
+    /// one it is locked to while that is on screen, else the one last
+    /// used.
+    pub fn shown_to(&self, link: Link) -> Shows {
+        let locked = link
+            .lock
+            .and_then(|tile| Some((tile, self.sources.get(tile)?)));
+        match locked {
+            Some((tile, source)) => Shows {
+                tile: Some(tile),
+                dir: Some(source.dir.clone()),
+                hidden: source.hidden,
+                picked: source.picked.clone(),
+            },
+            None => Shows {
+                tile: None,
+                dir: self.active_dir.clone(),
+                hidden: self.active_hidden,
+                picked: self.picked.clone(),
+            },
+        }
+    }
+
+    /// The start of the file at `path`, as far as it was read. It is
+    /// kept for as long as a Preview pane asks for it in every frame:
+    /// two of them may show two files.
     pub fn preview_of(&mut self, path: &Path) -> Shown {
-        if let Some((of, shown)) = &self.preview
-            && of == path
-        {
+        self.previewed.insert(path.to_owned());
+        if let Some(shown) = self.previews.get(path) {
             return shown.clone();
         }
-        self.preview = Some((path.to_owned(), Shown::Reading));
+        self.previews.insert(path.to_owned(), Shown::Reading);
         let (tx, wake, path) = (self.folders.tx.clone(), self.wake.clone(), path.to_owned());
         diagnostics::count_background();
         std::thread::spawn(move || {
@@ -1195,7 +1389,7 @@ impl AppState {
         if let Some((at, ..)) = &mut self.places {
             *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
         }
-        self.preview = None;
+        self.previews.clear();
     }
 
     /// The user's own folders and the disks of this machine. Looked for
@@ -1307,6 +1501,81 @@ mod tests {
             more: false,
         };
         assert_eq!(state.preview_of(&path), Shown::Ready(text));
+    }
+
+    #[test]
+    fn two_previews_keep_the_starts_of_two_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        std::fs::write(&a, "one").unwrap();
+        std::fs::write(&b, "two").unwrap();
+        let mut state = AppState::default();
+        let both = |s: &mut AppState| (s.preview_of(&a), s.preview_of(&b));
+        both(&mut state);
+        settle(&mut state, |s| {
+            let (a, b) = both(s);
+            a != Shown::Reading && b != Shown::Reading
+        });
+        // Neither is read again for the other.
+        state.poll();
+        let text = |text: &str| {
+            Shown::Ready(Preview::Text {
+                text: text.into(),
+                more: false,
+            })
+        };
+        assert_eq!(both(&mut state), (text("one"), text("two")));
+        // One that no pane asks for any more is not kept.
+        state.poll();
+        state.preview_of(&a);
+        state.poll();
+        assert_eq!(state.previews.len(), 1);
+    }
+
+    #[test]
+    fn a_pane_goes_by_the_files_pane_it_is_locked_to_while_that_is_on_screen() {
+        let mut state = AppState {
+            active_dir: Some("/home/anna".into()),
+            ..Default::default()
+        };
+        let follows = state.shown_to(Link::default());
+        assert_eq!(follows.tile, None);
+        assert_eq!(follows.dir.as_deref(), Some(Path::new("/home/anna")));
+        let (docs, tax) = (TileId::from_u64(3), TileId::from_u64(4));
+        let at = (egui::ViewportId::ROOT, egui::Rect::ZERO);
+        state
+            .sources
+            .show(docs, Path::new("/home/anna/docs"), true, None, at);
+        state
+            .sources
+            .note(tax, "Tax".into(), Path::new("/home/tax"), false);
+        // Another window's, in the same folder as the first.
+        let far = TileId::from_u64((1 << 32) + 1);
+        state
+            .sources
+            .show(far, Path::new("/home/anna/docs"), false, None, at);
+        state.sources.order = vec![docs, tax, far, TileId::from_u64(9)];
+        let locked = state.shown_to(Link { lock: Some(docs) });
+        assert_eq!(locked.tile, Some(docs));
+        assert_eq!(locked.dir.as_deref(), Some(Path::new("/home/anna/docs")));
+        assert!(locked.hidden);
+        // They are listed by what their tabs say.
+        let labels: Vec<String> = (state.sources.labels().into_iter())
+            .map(|(_, label)| label)
+            .collect();
+        assert_eq!(labels, ["docs", "Tax", "docs · window 1"]);
+        // A pane that is named keeps its name when it is drawn, and one
+        // that went to another window what it shows.
+        state
+            .sources
+            .note(docs, "Papers".into(), Path::new("/home/anna/docs"), true);
+        state
+            .sources
+            .show(docs, Path::new("/home/anna/docs"), true, None, at);
+        state.sources.moved(docs, far);
+        assert_eq!(state.sources.get(far).unwrap().title, "Papers");
+        // Locked to a pane that is not on screen, it follows.
+        assert_eq!(state.shown_to(Link { lock: Some(docs) }), follows);
     }
 
     #[test]

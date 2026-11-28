@@ -128,6 +128,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     header(head.bar(), tile, pane, state);
     let mut body = head.body();
     let area = body.max_rect();
+    // Where a pane that is locked to this one finds it.
+    let drawn = (body.ctx().viewport_id(), area);
     let over = (body.input(|i| i.pointer.latest_pos())).is_some_and(|p| area.contains(p));
     // A mouse's own back and forward buttons, over this pane.
     if over {
@@ -199,6 +201,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         Folder::Ready(listing) => Some(listing),
     };
     let Some(listing) = listing else {
+        (state.sources).show(tile, &pane.dir, pane.hidden, None, drawn);
         if active {
             state.active_dir = Some(pane.dir.clone());
             state.active_hidden = pane.hidden;
@@ -799,11 +802,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         pane.cursor = Some(entries[i].name.clone());
         at = Some(i);
     }
+    // What the panes go by that are locked to this one, and, of the one
+    // last used, the ones that follow.
+    let picked = at.map(|i| (entries[i].path_in(&pane.dir), entries[i].clone()));
     if active {
         state.active_dir = Some(pane.dir.clone());
         state.active_hidden = pane.hidden;
         state.active_archive = listing.archive.clone();
-        state.picked = at.map(|i| (entries[i].path_in(&pane.dir), entries[i].clone()));
+        state.picked = picked.clone();
         state.targets = match pane.selected.is_empty() {
             true => at
                 .map(|i| entries[i].path_in(&pane.dir))
@@ -815,6 +821,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 .collect(),
         };
     }
+    (state.sources).show(tile, &pane.dir, pane.hidden, picked, drawn);
     for action in asked {
         state.request(action);
     }
