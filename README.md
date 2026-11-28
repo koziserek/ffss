@@ -296,6 +296,44 @@ The Linux archive runs on other distributions too (glibc 2.31 or
 newer); its `install-desktop.sh` adds the menu entry and the icon. It
 needs `gh auth login` done once.
 
+Two more files are made on their own and added to the same release:
+
+```sh
+./release-macos.sh --upload          # on a Mac: ffss.app in a disk image, for Apple silicon
+./release-flatpak.sh --upload        # with Flatpak installed: a .flatpak file
+./release-flatpak.sh --install       # builds the Flatpak and installs it for you, to try it
+./release-flatpak.sh --flathub DIR   # what Flathub takes for this release
+```
+
+**macOS.** It is made for Apple silicon only; there is no build for Intel
+Macs. The app is signed ad hoc unless `FFSS_SIGN_IDENTITY` names a
+Developer ID, and notarized when `FFSS_NOTARY_PROFILE` names the
+credentials kept with `xcrun notarytool store-credentials`; both need a
+paid Apple Developer account. An app that is not notarized opens on
+another Mac only after Control-click > Open, or on macOS 15 and later
+after allowing it under System Settings > Privacy & Security. macOS asks
+once before ffss may list Desktop, Documents, Downloads, and disks that
+are connected or on the network; Full Disk Access (System Settings >
+Privacy & Security) is needed for folders such as `~/Library/Mail`. An app
+signed ad hoc is asked again after each update, since macOS knows it by
+its signature.
+
+**Flatpak.** The id is `io.github.koziserek.ffss`, as on macOS. Its
+sandbox gives ffss:
+
+- every file and disk (`--filesystem=host`). The system's own `/usr` and
+  `/etc` are under `/run/host`: `/usr` in ffss is the Flatpak runtime's.
+- the user's trash: ffss is started with `XDG_DATA_HOME` set to
+  `~/.local/share`, so the trash is the one the desktop shows, and the
+  settings are those of ffss installed any other way.
+- the system's programs, through `flatpak-spawn --host`
+  (`--talk-name=org.freedesktop.Flatpak`). The Terminal pane runs your
+  shell on the system, and Open with runs the program you name there.
+  This is a way out of the sandbox, which Flathub accepts only with a
+  reason given.
+- opening a file with its usual program, which goes through the
+  desktop's portal and may ask which program to use.
+
 [AGENTS.md](AGENTS.md) says how the code is laid out and which rules a
 change has to keep.
 

@@ -9,6 +9,7 @@
 
 pub mod archive;
 pub mod hardlinks;
+pub mod host;
 pub mod info;
 pub mod list;
 pub mod open;

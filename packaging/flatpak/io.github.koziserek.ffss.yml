@@ -1,0 +1,66 @@
+# How flatpak-builder makes ffss's Flatpak. ./release-flatpak.sh builds
+# with it from this checkout; the copy sent to Flathub takes the source
+# from a release tag instead (see that script's --help).
+id: io.github.koziserek.ffss
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: ffss-app
+
+finish-args:
+  # The window: Wayland, or X11 where there is no Wayland, and OpenGL.
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # A file manager is for all of the user's files: every folder and disk,
+  # also the system's /usr and /etc, which are under /run/host here.
+  - --filesystem=host
+  - --filesystem=host-os
+  - --filesystem=host-etc
+  # Network disks that the desktop mounts for the user (GNOME's).
+  - --filesystem=xdg-run/gvfs
+  # A program named in Open with, and the shell of a Terminal pane, are
+  # the system's: flatpak-spawn --host starts them there. Without this a
+  # terminal would have only the sandbox's sh and none of the user's tools.
+  - --talk-name=org.freedesktop.Flatpak
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    # Where cargo-sources.json puts the crates, for a build with no network.
+    CARGO_HOME: /run/build/ffss/cargo
+    CARGO_NET_OFFLINE: 'true'
+
+modules:
+  - name: ffss
+    buildsystem: simple
+    build-commands:
+      - cargo build --profile dist --locked --offline -p ffss-app
+      # The program, and in front of it the script that starts it with the
+      # user's own trash (see ffss-app.sh).
+      - install -Dm755 target/dist/ffss-app /app/libexec/ffss-app
+      - install -Dm755 packaging/flatpak/ffss-app.sh /app/bin/ffss-app
+      - install -Dm644 crates/ffss-app/assets/linux/ffss.desktop
+        /app/share/applications/io.github.koziserek.ffss.desktop
+      - desktop-file-edit --set-icon=io.github.koziserek.ffss
+        /app/share/applications/io.github.koziserek.ffss.desktop
+      - install -Dm644 crates/ffss-app/assets/icon/icon-256.png
+        /app/share/icons/hicolor/256x256/apps/io.github.koziserek.ffss.png
+      - install -Dm644 crates/ffss-app/assets/linux/io.github.koziserek.ffss.metainfo.xml
+        /app/share/metainfo/io.github.koziserek.ffss.metainfo.xml
+    sources:
+      # This checkout. ./release-flatpak.sh --flathub puts the release tag
+      # in place of this source.
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+          - .flatpak-builder
+          - packaging/flatpak/build
+      # Every crate of Cargo.lock, made by ./release-flatpak.sh with
+      # flatpak-cargo-generator. Not kept in git: it follows Cargo.lock.
+      - cargo-sources.json

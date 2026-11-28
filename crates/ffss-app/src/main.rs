@@ -6,12 +6,14 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("ffss")
             // On Wayland this is how the desktop finds ffss.desktop, which
-            // names the icon there. It is also the name eframe keeps the
-            // settings under.
-            .with_app_id("ffss")
+            // names the icon there (in a Flatpak, the Flatpak's id).
+            .with_app_id(ffss_ui::app::window_id())
             .with_icon(ffss_app::app_icon())
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0]),
+        // Where eframe keeps the settings: under the name, not the window's
+        // id, so that they stay where they are in a Flatpak too.
+        persistence_path: eframe::storage_dir(ffss_ui::app::name()).map(|dir| dir.join("app.ron")),
         ..Default::default()
     };
     // `ffss-app some/folder` starts in that folder.

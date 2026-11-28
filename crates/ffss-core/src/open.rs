@@ -49,7 +49,8 @@ pub fn with_program(program: &str, path: &Path) -> Result<(), String> {
         c.arg("-a").arg(program.trim());
         c
     } else {
-        let mut c = Command::new(first);
+        // From a Flatpak the program is the system's, not the sandbox's.
+        let mut c = crate::host::command(first);
         c.args(words);
         c
     };

@@ -4,3 +4,8 @@
 
 # macOS Finder metadata
 .DS_Store
+
+# What ./release-flatpak.sh makes and fetches
+/packaging/flatpak/build
+/packaging/flatpak/cargo-sources.json
+/.flatpak-builder

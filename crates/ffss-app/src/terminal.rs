@@ -188,8 +188,9 @@ pub fn ui(mut head: Head<'_>, pane: &mut TerminalPane, state: &mut AppState) {
         pane.dir = Some(dir.clone());
         let wake = state.wake.clone();
         let start = Start {
-            dir: Some(dir),
-            program: state.terminals.program.clone(),
+            dir: Some(dir.clone()),
+            // In a Flatpak, the user's shell on the system.
+            program: (state.terminals.program.clone()).or_else(|| ffss_core::host::shell(&dir)),
             size,
         };
         Live {
