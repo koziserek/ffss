@@ -1,6 +1,9 @@
 //! How a tree of panes is drawn: the tabs, the header of a pane with its
 //! type switch, and the ☰ and ➕ menus that change the layout.
 //!
+//! In focus mode ([`Shell::only_panes`]) the main window draws neither the
+//! tabs nor the line of controls of a pane: only what the panes show.
+//!
 //! What is *in* a pane is the app's: it implements [`Host`], and gets a
 //! [`Head`] to put the pane's own controls and content into. What the
 //! menus ask for is queued in the [`Shell`] as [`Ask`]s, which the
@@ -71,6 +74,9 @@ pub struct Shell<K> {
     /// each as the tile before and the tile after. They wait here for the
     /// app to take: what it keeps by tile goes with the pane.
     pub moved: Vec<(TileId, TileId)>,
+    /// Focus mode: the main window shows only its panes, without their
+    /// tabs and lines of controls. The app hides its own bars by it.
+    pub only_panes: bool,
 }
 
 impl<K> Default for Shell<K> {
@@ -81,6 +87,7 @@ impl<K> Default for Shell<K> {
             windows: Vec::new(),
             asks: Vec::new(),
             moved: Vec::new(),
+            only_panes: false,
         }
     }
 }
@@ -117,6 +124,8 @@ pub struct TreeBehavior<'a, P: Pane, H: Host<P>> {
     /// Where each pane sits, for its ☰ menu. Worked out before drawing,
     /// because drawing a pane does not get to see the tree.
     pub places: HashMap<TileId, Place>,
+    /// Draw only what the panes show: no tabs, no lines of controls.
+    pub bare: bool,
     kind: std::marker::PhantomData<P>,
 }
 
@@ -133,6 +142,7 @@ impl<'a, P: Pane, H: Host<P>> TreeBehavior<'a, P, H> {
             host,
             names,
             places,
+            bare: false,
             kind: std::marker::PhantomData,
         }
     }
@@ -314,6 +324,31 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
         if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
             self.host.shell().focused_pane = Some(tile_id);
         }
+        if self.bare {
+            // The pane still puts its controls somewhere: into a line
+            // that is not drawn and takes no clicks.
+            let full = ui.available_rect_before_wrap();
+            let line = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 0.0));
+            let bar = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("bar")
+                    .max_rect(line)
+                    .invisible(),
+            );
+            let top = full.top();
+            let hidden = true;
+            (self.host).pane_ui(
+                Head {
+                    ui,
+                    bar,
+                    top,
+                    hidden,
+                },
+                tile_id,
+                pane,
+            );
+            return UiResponse::None;
+        }
         let place = self.places.get(&tile_id).copied().unwrap_or_default();
 
         // The ☰ button keeps the top right corner, whatever the toolbar
@@ -381,7 +416,13 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
         if kind != pane.kind() {
             *pane = P::new(kind);
         }
-        let head = Head { ui, bar, top };
+        let hidden = false;
+        let head = Head {
+            ui,
+            bar,
+            top,
+            hidden,
+        };
         self.host.pane_ui(head, tile_id, pane);
         if drag {
             UiResponse::DragStarted
@@ -428,6 +469,10 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
         room.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Group, true, "Tab bar"));
         egui::Popup::context_menu(&room)
             .show(|ui| add_pane_menu(ui, self.host.shell(), Some(tile_id)));
+    }
+
+    fn is_tab_bar_visible(&self, _tile_id: TileId, _tabs: &egui_tiles::Tabs) -> bool {
+        !self.bare
     }
 
     fn is_tab_closable(&self, _tiles: &Tiles<P>, _tile_id: TileId) -> bool {
@@ -600,6 +645,8 @@ pub struct Head<'a> {
     ui: &'a mut Ui,
     bar: Ui,
     top: f32,
+    /// Focus mode: the line of controls is not drawn.
+    hidden: bool,
 }
 
 impl Head<'_> {
@@ -609,11 +656,30 @@ impl Head<'_> {
         &mut self.bar
     }
 
+    /// Whether the line of controls is not drawn, as in focus mode. What
+    /// is put into it then is neither seen nor clicked, and a pane that
+    /// has to ask something there asks it in its body.
+    pub fn hidden(&self) -> bool {
+        self.hidden
+    }
+
     /// Ends the controls and returns the room below them, inside the
     /// pane's margins. A rule goes between the two, as far under the
     /// controls as the pane's top is above them.
     pub fn body(self) -> Ui {
-        let Head { ui, bar, top } = self;
+        let Head {
+            ui,
+            bar,
+            top,
+            hidden,
+        } = self;
+        let margin = f32::from(PANE_MARGIN);
+        if hidden {
+            let rest = ui
+                .available_rect_before_wrap()
+                .shrink2(egui::vec2(margin, margin / 2.0));
+            return ui.new_child(egui::UiBuilder::new().id_salt("body").max_rect(rest));
+        }
         let full = ui.max_rect();
         let rule = bar
             .min_rect()
@@ -632,7 +698,6 @@ impl Head<'_> {
             rule,
             ui.visuals().widgets.noninteractive.bg_stroke,
         );
-        let margin = f32::from(PANE_MARGIN);
         let mut rest = ui.available_rect_before_wrap();
         rest.min.x += margin;
         rest.max.x -= margin;

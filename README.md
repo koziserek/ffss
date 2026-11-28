@@ -64,6 +64,7 @@ used" and "Pane: choose the Files pane it follows or is locked to…".
 | Ctrl+H | Show or hide hidden files |
 | F3 | Search the commands and places |
 | Ctrl+S | Go to a workspace or a pane |
+| Ctrl+Shift+F | Focus mode: the window full screen with only the panes. The same keys, or Esc, bring the bars back |
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
