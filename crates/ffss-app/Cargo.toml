@@ -5,6 +5,13 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
 
+# HEIC pictures in the Preview pane. They are coded with HEVC, which has
+# patents on it in some countries: who must not ship a decoder for it
+# builds with `--no-default-features`.
+[features]
+default = ["heic"]
+heic = ["ffss-core/heic"]
+
 [dependencies]
 arboard = { version = "3.7.0", default-features = false }
 eframe = { version = "0.37.0", features = ["persistence"] }
