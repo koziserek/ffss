@@ -302,13 +302,35 @@ mod tests {
     }
 
     /// Linux lets a name be any bytes but `/`, so it need not be UTF-8.
+    /// The path to an entry keeps those bytes, whatever the name shows.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_path_to_an_entry_keeps_the_bytes_of_its_name() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let raw = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        let entry = Entry {
+            file_name: raw.to_owned(),
+            ..entry("caf\u{fffd}.txt", Kind::File, 7)
+        };
+        let path = entry.path_in(Path::new("/home/anna"));
+        assert_eq!(path.as_os_str().as_bytes(), b"/home/anna/caf\xe9.txt");
+    }
+
+    /// The same on the disk, where it takes such a name: a file system
+    /// made to hold only UTF-8 names (ZFS with utf8only, ext4 with
+    /// strict casefolding) refuses it with EILSEQ, and then no file can
+    /// have one there.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_name_that_is_not_utf8_still_leads_to_its_file() {
         use std::os::unix::ffi::OsStrExt as _;
         let dir = tempfile::tempdir().unwrap();
         let raw = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
-        std::fs::write(dir.path().join(raw), "latin-1").unwrap();
+        const EILSEQ: i32 = 84;
+        match std::fs::write(dir.path().join(raw), "latin-1") {
+            Err(e) if e.raw_os_error() == Some(EILSEQ) => return,
+            written => written.unwrap(),
+        }
         let listing = read(dir.path()).unwrap();
         let [entry] = listing.entries.as_slice() else {
             panic!("one entry")
