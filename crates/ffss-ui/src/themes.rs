@@ -12,7 +12,7 @@
 //! text: Copy puts the one in use on the clipboard, and Paste takes one
 //! from text put in a box.
 
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use egui_extras::{Size, StripBuilder};
 
 use crate::theme::{self, Slot, ThemeSpec, Themes};
@@ -402,7 +402,6 @@ fn picture_of(ui: &mut Ui, t: &ThemeSpec) {
     let c = |slot| t.get(slot);
     let body = egui::TextStyle::Body.resolve(ui.style());
     let small = egui::TextStyle::Small.resolve(ui.style());
-    let mono = egui::TextStyle::Monospace.resolve(ui.style());
     let width = ui.available_width() - 8.0;
     let line = |slot| Stroke::new(1.0, c(slot));
 
@@ -527,18 +526,18 @@ fn picture_of(ui: &mut Ui, t: &ThemeSpec) {
         c(Slot::Text),
     );
 
-    // A table: stripes, a selected row, a highlighted cell, text found.
+    // A list of files: stripes and a selected row.
     ui.add_space(8.0);
     let row_h = 18.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, row_h * 5.0 + 2.0), Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 4.0, c(Slot::Field));
     let rows = [
-        ["part", "name", "ata"],
-        ["4711-2", "Fuel pump", "28"],
-        ["4712-1", "Selected row", "28"],
-        ["4713-9", "Found text", "32"],
-        ["4720-3", "Kept cell", "32"],
+        ["Name", "Size", "Modified"],
+        ["notes.txt", "4 KB", "Yesterday"],
+        ["Selected row", "12 KB", "Today"],
+        ["photo.jpg", "2.1 MB", "Monday"],
+        ["archive.zip", "88 MB", "March"],
     ];
     for (i, cells) in rows.iter().enumerate() {
         let r = Rect::from_min_size(
@@ -558,269 +557,14 @@ fn picture_of(ui: &mut Ui, t: &ThemeSpec) {
             _ => {}
         }
         for (col, cell) in cells.iter().enumerate() {
-            let left = r.left() + 8.0 + [0.0, 70.0, 200.0][col];
-            let pos = pos2(left, r.center().y);
-            if (i, col) == (3, 1) {
-                let found = p.layout_no_wrap("Found".to_owned(), body.clone(), text);
-                let behind =
-                    Rect::from_min_size(pos - vec2(0.0, found.size().y / 2.0), found.size());
-                p.rect_filled(behind, 2.0, c(Slot::Found));
-                p.rect_stroke(
-                    behind,
-                    2.0,
-                    line(Slot::FoundFrame),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            if (i, col) == (4, 1) {
-                let cell = Rect::from_min_max(
-                    pos2(left - 4.0, r.top()),
-                    pos2(r.left() + 200.0, r.bottom()),
-                );
-                p.rect_filled(cell, 0.0, c(Slot::KeptCell));
-            }
-            p.text(pos, Align2::LEFT_CENTER, *cell, body.clone(), text);
-        }
-    }
-
-    // The steps of a job, with wires between them.
-    ui.add_space(8.0);
-    let steps = [
-        ("Input", Slot::StepInput),
-        ("Join", Slot::StepJoin),
-        ("Output", Slot::StepOutput),
-        ("Run job", Slot::StepRunJob),
-        ("Ask a model", Slot::StepAi),
-        ("Filter", Slot::StepOther),
-    ];
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 92.0), Sense::hover());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 4.0, c(Slot::Field));
-    let step_w = (rect.width() - 16.0 - 2.0 * 22.0) / 3.0;
-    let mut boxes = Vec::new();
-    for (i, (label, slot)) in steps.iter().enumerate() {
-        let min = rect.left_top()
-            + vec2(
-                8.0 + (step_w + 22.0) * (i % 3) as f32,
-                8.0 + 42.0 * (i / 3) as f32,
-            );
-        let r = Rect::from_min_size(min, vec2(step_w, 34.0));
-        p.rect_filled(r, 4.0, c(Slot::Panel));
-        let head = Rect::from_min_size(r.min, vec2(step_w, 17.0));
-        p.rect_filled(
-            head,
-            CornerRadius {
-                nw: 4,
-                ne: 4,
-                sw: 0,
-                se: 0,
-            },
-            c(*slot),
-        );
-        p.rect_stroke(r, 4.0, line(Slot::Separator), egui::StrokeKind::Inside);
-        p.with_clip_rect(head).text(
-            head.left_center() + vec2(5.0, 0.0),
-            Align2::LEFT_CENTER,
-            *label,
-            small.clone(),
-            c(Slot::HeaderText),
-        );
-        boxes.push(r);
-    }
-    for (i, slot) in [
-        (0, Slot::RunPassed),
-        (1, Slot::RunRejected),
-        (3, Slot::ButtonText),
-        (4, Slot::Accent),
-    ] {
-        p.hline(
-            boxes[i].right()..=boxes[i + 1].left(),
-            boxes[i].center().y,
-            Stroke::new(2.0, c(slot)),
-        );
-    }
-
-    // Two tables of the Graph and the lines between them.
-    ui.add_space(8.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 96.0), Sense::hover());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 4.0, c(Slot::Field));
-    let table_w = 92.0;
-    let tables = [
-        (rect.left() + 8.0, "part", "found"),
-        (rect.right() - 8.0 - table_w, "rotable", ""),
-    ];
-    for (left, name, found) in tables {
-        let r = Rect::from_min_size(pos2(left, rect.top() + 8.0), vec2(table_w, 80.0));
-        p.rect_filled(r, 4.0, c(Slot::Panel));
-        let head = Rect::from_min_size(r.min, vec2(table_w, 17.0));
-        p.rect_filled(
-            head,
-            CornerRadius {
-                nw: 4,
-                ne: 4,
-                sw: 0,
-                se: 0,
-            },
-            c(Slot::TableHeader),
-        );
-        let name_at = head.left_center() + vec2(5.0, 0.0);
-        let after = p
-            .text(
-                name_at,
-                Align2::LEFT_CENTER,
-                name,
-                small.clone(),
-                c(Slot::HeaderText),
-            )
-            .right();
-        if !found.is_empty() {
-            let g = p.layout_no_wrap(found.to_owned(), small.clone(), c(Slot::HeaderText));
-            let behind = Rect::from_min_size(
-                pos2(after + 5.0, head.center().y - g.size().y / 2.0),
-                g.size(),
-            );
-            p.rect_filled(behind.expand(1.0), 2.0, c(Slot::FoundInHeader));
-            p.galley(behind.min, g, c(Slot::HeaderText));
-        }
-        p.rect_stroke(r, 4.0, line(Slot::Separator), egui::StrokeKind::Inside);
-        for (i, col) in ["partno", "ata_chapter", "condition", "owner"]
-            .iter()
-            .enumerate()
-        {
+            let left = r.left() + 8.0 + [0.0, 110.0, 180.0][col];
             p.text(
-                pos2(r.left() + 5.0, r.top() + 26.0 + 14.0 * i as f32),
+                pos2(left, r.center().y),
                 Align2::LEFT_CENTER,
-                *col,
-                small.clone(),
-                c(Slot::Text),
+                *cell,
+                body.clone(),
+                text,
             );
-        }
-    }
-    let (from, to) = (tables[0].0 + table_w, tables[1].0);
-    let words = [
-        ("database", Slot::Accent),
-        ("key file", Slot::KeyFileLink),
-        ("project", Slot::ProjectLink),
-        ("kept", Slot::KeptLink),
-    ];
-    for (i, (word, slot)) in words.iter().enumerate() {
-        let y = rect.top() + 34.0 + 14.0 * i as f32;
-        p.hline(from..=to, y, Stroke::new(1.5, c(*slot)));
-        let g = p.layout_no_wrap((*word).to_owned(), small.clone(), c(*slot));
-        let at = pos2((from + to) / 2.0 - g.size().x / 2.0, y - g.size().y / 2.0);
-        p.rect_filled(
-            Rect::from_min_size(at, g.size()).expand2(vec2(3.0, 0.0)),
-            0.0,
-            c(Slot::Field),
-        );
-        p.galley(at, g, c(*slot));
-    }
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("Key file")
-                .small()
-                .color(c(Slot::SaidByKeyFile)),
-        );
-        ui.label(
-            RichText::new("Database comment")
-                .small()
-                .color(c(Slot::SaidByDatabase)),
-        );
-    });
-
-    // A query.
-    ui.add_space(6.0);
-    let sql: [&[(&str, Slot)]; 3] = [
-        &[
-            ("SELECT", Slot::SqlKeyword),
-            (" p.partno, ", Slot::SqlName),
-            ("upper", Slot::SqlFunction),
-            ("(", Slot::SqlOperator),
-            ("\"Desc\"", Slot::SqlQuotedName),
-            (")", Slot::SqlOperator),
-        ],
-        &[
-            ("FROM", Slot::SqlKeyword),
-            (" part p ", Slot::SqlName),
-            ("WHERE", Slot::SqlKeyword),
-            (" ata ", Slot::SqlName),
-            (">=", Slot::SqlOperator),
-            (" 28", Slot::SqlNumber),
-        ],
-        &[
-            ("  AND", Slot::SqlKeyword),
-            (" owner ", Slot::SqlName),
-            ("=", Slot::SqlOperator),
-            (" 'KLM'", Slot::SqlString),
-            (" :p", Slot::SqlParameter),
-            (" -- note", Slot::SqlComment),
-        ],
-    ];
-    coloured_lines(
-        ui,
-        width,
-        c(Slot::Field),
-        &mono,
-        &sql.map(|l| l.iter().map(|(t, s)| (*t, c(*s), None)).collect()),
-    );
-
-    // A note.
-    ui.add_space(8.0);
-    let hl = Some(c(Slot::NoteHighlight));
-    let code = Some(c(Slot::CodeBg));
-    let note: Vec<Vec<(&str, Color32, Option<Color32>)>> = vec![
-        vec![
-            ("A note ", c(Slot::Text), None),
-            ("#tag", c(Slot::NoteTag), None),
-            (" ", c(Slot::Text), None),
-            ("highlighted", c(Slot::Text), hl),
-            (" ", c(Slot::Text), None),
-            ("code", c(Slot::NoteCode), code),
-        ],
-        vec![
-            ("ℹ Note  ", c(Slot::NoteInfo), None),
-            ("💡 Tip  ", c(Slot::NoteGood), None),
-            ("⚠ Warning", c(Slot::NoteWarn), None),
-        ],
-        vec![
-            ("✖ Failure  ", c(Slot::NoteBad), None),
-            ("📋 Example", c(Slot::NoteExample), None),
-        ],
-    ];
-    coloured_lines(ui, width, c(Slot::Panel), &body, &note);
-}
-
-/// Lines of text in pieces, each piece in its colour and on its
-/// background, on a box of `fill`.
-fn coloured_lines(
-    ui: &mut Ui,
-    width: f32,
-    fill: Color32,
-    font: &FontId,
-    lines: &[Vec<(&str, Color32, Option<Color32>)>],
-) {
-    let row_h = ui.fonts_mut(|f| f.row_height(font)) + 4.0;
-    let size = vec2(width, row_h * lines.len() as f32 + 8.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 4.0, fill);
-    p.rect_stroke(
-        rect,
-        4.0,
-        Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        egui::StrokeKind::Inside,
-    );
-    for (i, line) in lines.iter().enumerate() {
-        let mut at = rect.left_top() + vec2(8.0, 4.0 + row_h * i as f32);
-        for (text, color, behind) in line {
-            let g = p.layout_no_wrap((*text).to_owned(), font.clone(), *color);
-            if let Some(behind) = behind {
-                p.rect_filled(Rect::from_min_size(at, g.size()), 2.0, *behind);
-            }
-            let w = g.size().x;
-            p.galley(at, g, *color);
-            at.x += w;
         }
     }
 }

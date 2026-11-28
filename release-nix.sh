@@ -299,7 +299,7 @@ $text
   cargo zigbuild --profile dist --locked --target x86_64-unknown-linux-gnu.2.31 -p ffss-app
   name="ffss-$next-linux-x86_64"
   mkdir "$out/$name"
-  cp target/x86_64-unknown-linux-gnu/dist/ffss-app README.md LICENSE "$out/$name/"
+  cp target/x86_64-unknown-linux-gnu/dist/ffss-app README.md LICENSE LICENSE-MIT LICENSE-APACHE "$out/$name/"
   # The menu entry and its icon, and the script that installs them for
   # the user: a Wayland desktop shows the icon only once they are.
   cp crates/ffss-app/assets/linux/ffss.desktop crates/ffss-app/assets/linux/install-desktop.sh "$out/$name/"
@@ -315,7 +315,7 @@ $text
       cargo build --profile dist --locked --target x86_64-pc-windows-gnu -p ffss-app
     name="ffss-$next-windows-x86_64"
     mkdir "$out/$name"
-    cp target/x86_64-pc-windows-gnu/dist/ffss-app.exe README.md LICENSE "$out/$name/"
+    cp target/x86_64-pc-windows-gnu/dist/ffss-app.exe README.md LICENSE LICENSE-MIT LICENSE-APACHE "$out/$name/"
     (cd "$out" && zip -9 -q -r "$name.zip" "$name")
     rm -r "${out:?}/$name"
   fi

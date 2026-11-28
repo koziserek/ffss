@@ -241,5 +241,6 @@ change has to keep.
 
 ## Licence
 
-Copyright (c) 2026 Jakub Sadowski. All rights reserved. The terms are
-not decided yet; see [LICENSE](LICENSE).
+Copyright (c) 2026 Jakub Sadowski. ffss is licensed under either of
+[Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT),
+at your option.

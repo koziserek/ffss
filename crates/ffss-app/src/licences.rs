@@ -13,8 +13,14 @@ use std::sync::OnceLock;
 use ffss_ui::widgets;
 use serde::Deserialize;
 
-/// ffss's own licence, as in the `LICENSE` file.
-pub const OWN: &str = include_str!("../../../LICENSE");
+/// ffss's own licence: the `LICENSE` file and the two licences it names.
+pub const OWN: &str = concat!(
+    include_str!("../../../LICENSE"),
+    "\n\n",
+    include_str!("../../../LICENSE-MIT"),
+    "\n\n",
+    include_str!("../../../LICENSE-APACHE"),
+);
 
 const THIRD_PARTY: &str = include_str!("../third-party.json");
 

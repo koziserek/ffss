@@ -142,6 +142,4 @@ the documentation and the commit messages. Follow it.
   goes to the system's trash unless the user asked for more.
 - **No code from another file manager or any other project.**
   Reimplement from documented behaviour.
-- **The source is not public.** Do not paste it into public places or
-  services.
 - **No test is skipped or removed to get a pass.**

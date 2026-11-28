@@ -4,7 +4,7 @@
 //! a pane does to draw itself is done again each time. Work that belongs
 //! in the background, or that should be done once and kept, shows as a
 //! window that is slow, a fan that runs, or memory that grows, and never
-//! as an error. This is for finding it on the machine and the project
+//! as an error. This is for finding it on the machine and with the folders
 //! where it happens.
 //!
 //! Off, which it is unless asked for, it costs a check of one flag per
@@ -497,7 +497,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
             d.stop(started, || "Files · home".into());
             let started = d.start();
-            d.stop(started, || "Graph".into());
+            d.stop(started, || "Preview".into());
             d.end_frame(&ctx, Some(0.004), Held::default);
         }
         // No second has passed, so nothing was written.
@@ -505,7 +505,7 @@ mod tests {
         let held = Held {
             waiting: 7,
             reading: 8,
-            kept: vec![("sources", 12), ("views", 3)],
+            kept: vec![("listings", 12), ("previews", 3)],
         };
         d.finish_second(SECOND, held);
         let s = d.last.clone().unwrap();
@@ -513,7 +513,7 @@ mod tests {
         assert_eq!(s.parts[0].0, "Files · home");
         assert!(s.parts[0].1.longest >= Duration::from_millis(2));
         let names: Vec<&str> = s.parts.iter().map(|p| p.0.as_str()).collect();
-        assert!(names.contains(&"Graph") && names.contains(&"everything else"));
+        assert!(names.contains(&"Preview") && names.contains(&"everything else"));
         // Other tests count too, so these are at least what was counted here.
         assert!(s.reads >= 2 && s.background >= 1);
 
@@ -522,7 +522,7 @@ mod tests {
         assert!(line.contains("frames 3 in 1.0 s"), "{line}");
         assert!(line.contains("slowest: Files · home: avg "), "{line}");
         assert!(line.contains("waiting 7, reading 8"), "{line}");
-        assert!(line.contains("kept: sources 12, views 3"), "{line}");
+        assert!(line.contains("kept: listings 12, previews 3"), "{line}");
         assert!(line.contains("with painting avg 4.0 ms"), "{line}");
         // The next second starts from nothing.
         assert_eq!(d.counting.frames.times, 0);
