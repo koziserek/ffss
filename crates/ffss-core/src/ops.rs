@@ -1528,10 +1528,12 @@ mod tests {
             ["Could not rename first.txt: b.txt is already there. Choose another name"]
         );
         assert_eq!(text(at.join("b.txt")), "beta");
-        assert_eq!(
-            done(rename("b.txt", "x/y")).errors,
-            ["A name cannot contain /"]
-        );
+        // Windows keeps more characters out of a name, and says so.
+        let cannot = match cfg!(windows) {
+            true => r#"A name cannot contain any of \ / : * ? " < > |"#,
+            false => "A name cannot contain /",
+        };
+        assert_eq!(done(rename("b.txt", "x/y")).errors, [cannot]);
         assert_eq!(done(rename("b.txt", "")).errors, ["A name cannot be empty"]);
         // Only the case of a letter changes.
         let out = done(rename("b.txt", "B.txt"));

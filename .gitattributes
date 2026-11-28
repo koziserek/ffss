@@ -1,0 +1,3 @@
+# The archives the tests read are kept byte for byte: one of them
+# (sample.a) is all text, and git on Windows would change its line ends.
+crates/ffss-core/tests/archives/** -text
