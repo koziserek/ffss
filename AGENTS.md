@@ -103,6 +103,10 @@ key, of pasted text and of the mouse).
   copying, moving and deleting, happen in the background and arrive over
   a channel. A folder can be on a slow disk or a network. Show progress
   and a way to cancel for anything long.
+  A folder's names are shown first and its sizes and dates as they are
+  asked for (`list::read_in_steps`). The places and the watching of
+  folders are on threads too: a drive or a network disk that does not
+  answer must never stop a list from showing.
 - **Commands.** Add a new one to `commands::Cmd`, so that it is in the
   command search (F3) and can be given a shortcut, as well as to its menu
   or button.

@@ -22,16 +22,22 @@
 //! with an arrow or a click selects a range, Ctrl with a click one more,
 //! and Esc none. What is selected is what Copy, Cut, the trash and Delete
 //! act on; with nothing selected they act on the entry under the cursor.
+//!
+//! A file with hard links, that is with names in other folders too, has
+//! an icon of its own, and its menu lists the other names to go to. On
+//! Linux and macOS they are looked for while the menu is open: see
+//! `ffss_core::hardlinks`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 
 use egui::{Key, Modifiers, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
-use ffss_core::{Entry, Listing, Sort, SortBy, archive, list, places, size};
+use ffss_core::{Entry, Listing, Sort, SortBy, archive, hardlinks, list, places, size};
 use ffss_ui::shell::Head;
-use ffss_ui::{fonts, widgets};
+use ffss_ui::{fonts, long_list, widgets};
 
 use crate::commands::Cmd;
 use crate::panes::{FilesPane, counted, entry_icon, when};
@@ -167,6 +173,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // What the list holds, and what could not be read of it.
     ui.horizontal(|ui| {
         ui.weak(counted(&entries));
+        // The names are listed before the sizes and dates are known.
+        if !listing.complete {
+            ui.spinner();
+            ui.weak("reading sizes and dates…");
+        }
         // The start of a name that is being typed to jump to it.
         let typed = ui.data(|d| d.get_temp::<Typed>(egui::Id::unique(("files-typed", tile))));
         if let Some(typed) = typed.filter(|t| ui.input(|i| i.time) - t.at < TYPING_PAUSE) {
@@ -468,6 +479,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let bookmarks = &state.bookmarks;
     let mut sort = pane.sort;
     let mut asked: Vec<Action> = Vec::new();
+    // The file whose other names a menu lists in this frame, and the
+    // search for them as it was when the frame began.
+    let mut names_of: Option<PathBuf> = None;
+    let names_now = (state.other_names.as_ref()).map(|n| (n.path.clone(), n.search.clone()));
     let row = row_height(ui);
     // The size and the date are as wide as their longest text; the name
     // takes the rest, and is cut where it does not fit.
@@ -521,7 +536,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                         (false, false) => ui.visuals().text_color(),
                     };
                     let name = icon_and_name(ui, icon, &entry.name, color);
-                    ui.add(egui::Label::new(name).selectable(false).truncate());
+                    let r = ui.add(egui::Label::new(name).selectable(false).truncate());
+                    if entry.names > 1 {
+                        r.on_hover_text(format!(
+                            "This file has {} names: it is in other places too. \
+                             Right-click to go to them.",
+                            entry.names
+                        ));
+                    }
                 });
                 row.col(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -583,6 +605,18 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                             go_into = Some(path.clone());
                         }
                     }
+                    if entry.names > 1 {
+                        names_of = Some(path.clone());
+                        let search = (names_now.as_ref())
+                            .filter(|(of, _)| *of == path)
+                            .map(|(_, search)| search.as_ref());
+                        let label = format!("Other names ({})", entry.names - 1);
+                        long_list::submenu(ui, label, |ui| {
+                            if let Some(to) = other_names(ui, search) {
+                                asked.push(Action::GoToPath(to));
+                            }
+                        });
+                    }
                     if entry.is_folder() {
                         let label = match bookmarks.contains(&path) {
                             true => "Take out of the bookmarks",
@@ -625,6 +659,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         });
 
     pane.sort = sort;
+    if let Some(path) = names_of {
+        state.other_names(&path, ui.ctx().cumulative_frame_nr());
+    }
     if let Some(i) = drag_from {
         // The selection goes along when the row is part of it, else the
         // row alone.
@@ -772,6 +809,66 @@ fn find_box(ui: &mut Ui, pane: &mut FilesPane, entries: &[&Entry]) {
         }
         pane.keys.find = None;
     }
+}
+
+/// The other names of a file, as far as `search` has found them, each a
+/// button that goes to it; the one clicked. No search is there yet in the
+/// first frame the menu is open.
+fn other_names(ui: &mut Ui, search: Option<&hardlinks::Search>) -> Option<PathBuf> {
+    let Some(search) = search else {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.weak("Looking for them…");
+        });
+        return None;
+    };
+    let found = search.found();
+    let labels: Vec<String> = (found.iter())
+        .map(|p| match hardlinks::in_trash(p) {
+            true => format!("{} (in the trash)", p.display()),
+            false => p.display().to_string(),
+        })
+        .collect();
+    let mut picked = None;
+    long_list::rows(ui, "other-names", &labels, |ui, i| {
+        let r = ui.button(&labels[i]).on_hover_text("Show it in its folder");
+        if r.clicked() {
+            picked = Some(found[i].clone());
+            ui.close();
+        }
+    });
+    let folders = search.folders.load(Relaxed);
+    let unreadable = search.unreadable.load(Relaxed);
+    let missing = search
+        .wanted
+        .load(Relaxed)
+        .saturating_sub(found.len() as u64);
+    if let Some(e) = search.error() {
+        ui.colored_label(ui.visuals().error_fg_color, e);
+    } else if !search.is_done() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            let folders = match folders {
+                1 => "1 folder".to_owned(),
+                n => format!("{n} folders"),
+            };
+            ui.weak(format!("Looking… {folders} so far"));
+        });
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    } else if missing > 0 {
+        let said = match missing {
+            1 => "1 name was not found".to_owned(),
+            n => format!("{n} names were not found"),
+        };
+        let why = match unreadable {
+            0 => String::new(),
+            1 => ": 1 folder could not be read".to_owned(),
+            n => format!(": {n} folders could not be read"),
+        };
+        ui.weak(format!("{said}{why}."));
+    }
+    picked
 }
 
 fn row_height(ui: &Ui) -> f32 {
@@ -956,7 +1053,7 @@ mod tests {
                 glyphs.iter().find(|g| g.chr == 'n').unwrap().pos.x
             };
             let marked = start("✔");
-            for icon in ["📁", "📄", "🔗"] {
+            for icon in ["📁", "📄", "📑", "🔗"] {
                 assert_eq!(start(icon), marked, "after {icon}");
             }
         });

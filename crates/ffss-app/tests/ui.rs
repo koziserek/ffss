@@ -698,6 +698,43 @@ fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
 }
 
 #[test]
+fn a_file_with_hard_links_lists_its_other_names_to_go_to() {
+    let dir = sample();
+    // As the system names it: the other names are found by that path.
+    let at = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::hard_link(at.join("notes.txt"), at.join("letters/kept.txt")).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "notes.txt");
+    // Its icon says so, and so does its menu.
+    assert!(shown(&h, "📑 notes.txt"), "notes.txt has no mark");
+    assert!(shown(&h, "📄 budget.csv"), "budget.csv has a mark");
+    let row = middle_of(&h, "notes.txt");
+    h.hover_at(row);
+    h.run_steps(2);
+    let click = |pressed| egui::Event::PointerButton {
+        pos: row,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(click(true));
+    h.event(click(false));
+    wait_for(&mut h, "Other names (1)");
+    h.get_by_label_contains("Other names (1)").click();
+    let other = at.join("letters/kept.txt").display().to_string();
+    wait_for(&mut h, &other);
+    h.get_by_label(&other).click();
+    // It is shown in its folder, with the cursor on it.
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("letters").as_path())
+    );
+    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+    assert_eq!(picked, Some(at.join("letters/kept.txt")));
+}
+
+#[test]
 fn the_licences_window_shows_ffss_s_licence_and_each_component_s() {
     use egui::accesskit::Role;
     let dir = sample();
