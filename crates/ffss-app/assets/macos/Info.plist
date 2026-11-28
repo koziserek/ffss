@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- What macOS reads about ffss.app. ./release-macos.sh copies this into the
+<!-- What macOS reads about ffss.app. ./release-nix.sh copies this into the
      bundle with the version of the crate in place of @VERSION@. -->
 <plist version="1.0">
 <dict>
