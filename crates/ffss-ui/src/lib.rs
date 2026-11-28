@@ -33,6 +33,7 @@ pub mod palette;
 pub mod pane;
 pub mod shell;
 pub mod shortcuts;
+pub mod swipe;
 #[cfg(test)]
 mod testpane;
 pub mod theme;
