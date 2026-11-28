@@ -16,6 +16,7 @@ flate2 = "1.1.11"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 lz4_flex = "0.14.2"
 lzma-rust2 = "0.26.0"
+memchr = "2.8.3"
 rar-rs = "0.17.0"
 roxmltree = "0.21.2"
 ruzstd = "0.9.1"
