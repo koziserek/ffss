@@ -23,13 +23,18 @@
 #        SHA256SUMS
 #      With --publish also:
 #        ffss-<version>-windows-x86_64.zip
+#        ffss-<version>-macos-arm64.tar.xz
 #      The Linux program is linked against glibc 2.31 and the usual
 #      loader, so it runs on other distributions, also older ones. (On
 #      NixOS itself use the flake instead: nix run .) Its archive holds
 #      the menu entry, the icon and install-desktop.sh, which installs
 #      both for the user. The Windows program is cross-compiled with MinGW
 #      from the flake's `windows` shell and uses only DLLs that come with
-#      Windows.
+#      Windows. The macOS one is for Apple silicon only, cross-compiled
+#      from the flake's `macos` shell: zig links it against Apple's SDK,
+#      which nixpkgs fetches, and rcodesign signs ffss.app ad hoc. A Mac
+#      that downloads it asks once to allow it, under System Settings >
+#      Privacy & Security, since no Developer ID signed it.
 #
 # Without --publish nothing is tagged or released: the run leaves main
 # merged, checked and at the new version, and the Linux archive to try.
@@ -51,12 +56,11 @@
 #   ./release-nix.sh --publish        all release files, the tag and the release
 #
 # It needs `gh auth login` done once. Everything else comes from the flake:
-# its `release` shell for this script, its `windows` shell for that build,
-# and the shell of ./check-nix.sh for the checks.
+# its `release` shell for this script, its `windows` and `macos` shells
+# for those builds, and the shell of ./check-nix.sh for the checks.
 #
-# The disk image for macOS is made on a Mac, with ./release-macos.sh
-# --upload, and the Flatpak with ./release-flatpak.sh --upload; both add
-# their file to the release this makes.
+# The Flatpak is made with ./release-flatpak.sh --upload, which adds its
+# file to the release this makes.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -256,9 +260,9 @@ $text
   if (( dry )); then
     echo "Would release $next (crates are at $current, newest tag is ${last:-none})."
     if (( publish )); then
-      echo "Would build the archives for Linux and Windows, tag v$next and make the release on GitHub."
+      echo "Would build the archives for Linux, Windows and macOS, tag v$next and make the release on GitHub."
     else
-      echo "Would build only the Linux archive; --publish builds the one for Windows and publishes both."
+      echo "Would build only the Linux archive; --publish builds the ones for Windows and macOS and publishes them all."
     fi
     exit
   fi
@@ -311,8 +315,9 @@ $text
   tar -C "$out" -cf - "$name" | xz -9e > "$out/$name.tar.xz"
   rm -r "${out:?}/$name"
 
-  # The Windows build fetches a second compiler the first time, so it
-  # waits for --publish: a run without it is for trying the release here.
+  # The Windows and macOS builds fetch a second compiler (and Apple's SDK)
+  # the first time, so they wait for --publish: a run without it is for
+  # trying the release here.
   if (( publish )); then
     say "Windows x86_64"
     "${nix[@]}" develop .#windows --command \
@@ -321,6 +326,23 @@ $text
     mkdir "$out/$name"
     cp target/x86_64-pc-windows-gnu/dist/ffss-app.exe README.md LICENSE LICENSE-MIT LICENSE-APACHE "$out/$name/"
     (cd "$out" && zip -9 -q -r "$name.zip" "$name")
+    rm -r "${out:?}/$name"
+
+    say "macOS arm64"
+    "${nix[@]}" develop .#macos --command \
+      cargo zigbuild --profile dist --locked --target aarch64-apple-darwin -p ffss-app
+    name="ffss-$next-macos-arm64"
+    local app="$out/$name/ffss.app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp target/aarch64-apple-darwin/dist/ffss-app "$app/Contents/MacOS/"
+    sed "s/@VERSION@/$next/g" crates/ffss-app/assets/macos/Info.plist > "$app/Contents/Info.plist"
+    cp crates/ffss-app/assets/icon/icon.icns "$app/Contents/Resources/ffss.icns"
+    printf 'APPL????' > "$app/Contents/PkgInfo"
+    # Signed ad hoc: Apple silicon runs no program without a signature, and
+    # the one zig gave the program does not cover Info.plist and the icon.
+    "${nix[@]}" develop .#macos --command rcodesign sign "$app"
+    cp README.md LICENSE LICENSE-MIT LICENSE-APACHE "$out/$name/"
+    tar -C "$out" -cf - "$name" | xz -9e > "$out/$name.tar.xz"
     rm -r "${out:?}/$name"
   fi
 
@@ -348,7 +370,7 @@ $text
     cat <<EOT
 
 Only the Linux archive was built, and nothing is published. main is at
-$next. For Windows, the tag and the release:
+$next. For Windows, macOS, the tag and the release:
   ./release-nix.sh --publish
 EOT
   fi

@@ -33,7 +33,7 @@ its licence file beside it.
 | `ffss-term` | A terminal without a window: a shell in a folder, the screen its programs draw, and what a key is sent to them as | no other crate here |
 | `ffss-app` | `ffss`: the file manager, made of the three | core, ui, term |
 
-Two rules are behind the split:
+Three rules are behind the split:
 
 - **What is done to files lives in `ffss-core`.** The app asks for it
   and shows the result. Logic about files that you are about to write in
@@ -56,6 +56,7 @@ In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `open.rs` (the system's usual program, or one the user names),
 `host.rs` (running a program on the system from inside a Flatpak),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
+`hardlinks.rs` (how many names a file has, and where the others are),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, permissions, and putting things back, each a `Job` that says how
 far it is and can be stopped, and whose `Outcome` says which job undoes
@@ -78,12 +79,15 @@ program for each kind.
 In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
 drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 (changes to a tree), `windows.rs` (panes in windows of their own),
+`app.rs` (the app's name, version and icon, given by the app),
 `keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `theme.rs`,
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`, `wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
 library leaves out), `swipe.rs` (two fingers moved sideways on a
-touchpad, as a way back and forward).
+touchpad, as a way back and forward), `grip.rs` (the handle a row of a
+list is moved by), `testpane.rs` (a kind of pane for this crate's own
+tests).
 
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
 `commands.rs` (every command), `clipboard.rs` (lists of files on the
@@ -169,6 +173,23 @@ key, of pasted text and of the mouse).
   AccessKit with `egui_kittest`; no display is needed. They find widgets
   by their label, so a label is part of the test. A new pane or dialog
   gets a test that drives it.
+
+## Releases and packaging
+
+The README says how to make a release. What a change may have to touch:
+
+- `release-nix.sh` merges, checks, sets the version and builds the Linux,
+  Windows and macOS files, all from the flake's shells on Linux. It adds
+  a `<release>` to `crates/ffss-app/assets/linux/*.metainfo.xml` when it
+  sets the version; do not set versions by hand.
+- `release-flatpak.sh` and `packaging/flatpak` make the Flatpak. A new
+  permission in the manifest needs a reason in the README, since Flathub
+  asks for one.
+- The icon is drawn by `crates/ffss-app/assets/icon/draw.py`, and
+  `make.sh` there makes the files that are built in. Commit what both
+  wrote.
+- macOS's `Info.plist` and Windows's `ffss.rc` are in
+  `crates/ffss-app/assets`.
 
 ## Words
 
