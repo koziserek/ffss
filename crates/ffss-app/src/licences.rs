@@ -243,7 +243,8 @@ mod tests {
     /// lock file no longer has means the list was not written again.
     #[test]
     fn the_list_matches_the_lock_file() {
-        let lock = include_str!("../../../Cargo.lock");
+        // A checkout on Windows may end each line with a return too.
+        let lock = include_str!("../../../Cargo.lock").replace("\r\n", "\n");
         for c in &third_party().components {
             if FONTS.contains(&c.name.as_str()) {
                 continue;

@@ -764,6 +764,15 @@ fn vim_keys_find_a_name_with_a_slash() {
     assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
 }
 
+/// The Ctrl key itself. On a Mac the shortcuts are on Cmd, and Ctrl is
+/// left to vim keys and to the programs of a terminal.
+fn ctrl() -> Modifiers {
+    match cfg!(target_os = "macos") {
+        true => Modifiers::CTRL,
+        false => Modifiers::COMMAND,
+    }
+}
+
 #[test]
 fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
     let dir = sample();
@@ -772,12 +781,12 @@ fn vim_keys_take_ctrl_d_from_the_bookmarks_only_while_they_are_on() {
     wait_for(&mut h, "budget.csv");
     h.state_mut().run(Action::ToggleVim);
     type_keys(&mut h, "gg");
-    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    h.key_press_modifiers(ctrl(), Key::D);
     h.run_steps(3);
     assert!(h.state().state.bookmarks.is_empty());
     // Half a page is more than the four entries: the last one.
     assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::U);
+    h.key_press_modifiers(ctrl(), Key::U);
     h.run_steps(3);
     assert_eq!(h.state().state.targets, [at.join("letters")]);
     h.state_mut().run(Action::ToggleVim);
@@ -1121,7 +1130,7 @@ fn keys_are_the_shell_s_while_a_terminal_has_them_but_for_ctrl_and_shift() {
     h.run_steps(3);
     h.key_press(Key::Delete);
     h.run_steps(3);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    h.key_press_modifiers(ctrl(), Key::L);
     h.run_steps(3);
     type_keys(&mut h, "a");
     h.key_press(Key::ArrowLeft);
