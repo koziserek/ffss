@@ -19,7 +19,7 @@ cd "$(dirname "$0")"
 # The share of lines, in percent, that the tests have to run: a point or
 # so under what they reach, since a test that waits on a thread does not
 # run quite the same lines each time.
-FLOOR=82
+FLOOR=84
 
 # Counts left by an earlier run would be added to this one.
 cargo llvm-cov clean --workspace
