@@ -37,6 +37,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
+use ffss_core::by_kind::Table;
 use ffss_core::disks::{Disk, Space};
 use ffss_core::history::{History, Next, Way};
 use ffss_core::index::Index;
@@ -151,11 +152,15 @@ pub enum Action {
     /// Ask which program to open what the cursor is on with.
     AskOpenWith,
     /// Open `path` with the program `program` names, and keep the name
-    /// among those offered next time.
+    /// among those offered next time. With `always`, files of its kind
+    /// are opened with it from now on.
     OpenWith {
         path: PathBuf,
         program: String,
+        always: bool,
     },
+    /// Show the window with the programs and colours for kinds of file.
+    OpenKinds,
     /// Show what is known about what the cursor is on, and who may use it.
     AskProperties,
     /// Change what is selected in the Files pane.
@@ -1360,6 +1365,9 @@ pub struct AppState {
     pub kept: Vec<Usage>,
     /// The programs files were opened with lately, the last one first.
     pub programs: Vec<String>,
+    /// The programs and the colours the user has for kinds of file:
+    /// see `kinds`.
+    pub kinds: crate::kinds::Kinds,
     /// The patterns names were selected by lately, the last one first.
     pub patterns: Vec<String>,
     /// The clipboard of the system, for lists of files. It is kept for
@@ -1461,9 +1469,23 @@ impl Desktop {
         !self.no_actions.load(Relaxed)
     }
 
+    /// What it knows of the types of files, read anew. This reads the
+    /// disk.
+    pub fn types(&self) -> ffss_core::mime::Types {
+        let sources = self.sources.get_or_init(offers::Sources::of_system);
+        let dirs: Vec<PathBuf> = sources.data.iter().map(|d| d.join("mime")).collect();
+        ffss_core::mime::Types::read(&dirs)
+    }
+
     /// What it offers for `files`. This reads the disk.
     fn offers(&self, files: &[PathBuf]) -> Offers {
-        let catalog = {
+        self.catalog().offers(files)
+    }
+
+    /// All it has, as it was read a moment ago or is read now. This
+    /// reads the disk.
+    pub fn catalog(&self) -> Arc<Catalog> {
+        {
             // Held while they are read: a second menu waits for the
             // first one's reading and does not read them again.
             let mut kept = self.catalog.lock().unwrap_or_else(|e| e.into_inner());
@@ -1481,8 +1503,26 @@ impl Desktop {
                     catalog
                 }
             }
-        };
-        catalog.offers(files)
+        }
+    }
+}
+
+/// Opens `file` with the program that the table `openers` has for its
+/// kind, or with the system's usual one where no row is for it. The
+/// desktop is only read where a row needs it: one that names a type,
+/// or a program by its file. This asks the disk.
+fn open_as_asked(file: &Path, openers: &Table, desktop: &Desktop) -> Result<(), String> {
+    if openers.is_empty() {
+        return ffss_core::open::with_system(file);
+    }
+    let by_file = (openers.values()).any(ffss_core::open::is_desktop_file);
+    let catalog = match openers.asks_type() || by_file {
+        true => desktop.catalog(),
+        false => Arc::new(Catalog::default()),
+    };
+    match openers.of_file(file, catalog.types()) {
+        Some(found) => ffss_core::open::with(found.value, file, &catalog),
+        None => ffss_core::open::with_system(file),
     }
 }
 
@@ -1566,6 +1606,7 @@ impl Default for AppState {
             kept_limits: Limits::default(),
             kept: Vec::new(),
             programs: Vec::new(),
+            kinds: Default::default(),
             patterns: Vec::new(),
             clipboard: None,
             pasted: false,
@@ -2131,13 +2172,16 @@ impl AppState {
         )
     }
 
-    /// Opens the file at `path` with the program the system has for it.
-    /// A file in an archive is unpacked first, in the background, and
-    /// watched: see [`AppState::note_unpacked`].
+    /// Opens the file at `path`: with the program the user's table has
+    /// for its kind (`kinds`), or else with the one the system has for
+    /// it. A file in an archive is unpacked first, in the background,
+    /// and watched: see [`AppState::note_unpacked`].
     pub fn open(&mut self, path: PathBuf) {
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        let (openers, desktop) = (self.kinds.opener_table(), self.desktop.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
+            let open = |file: &Path| open_as_asked(file, &openers, &desktop);
             // A file on a server or in an archive is fetched first.
             let fetched = match remote::is_inside(&path) {
                 true => Some(remote::fetch(&path)),
@@ -2146,9 +2190,9 @@ impl AppState {
                 }
             };
             let opened = match fetched {
-                None => ffss_core::open::with_system(&path).map(|()| None),
+                None => open(&path).map(|()| None),
                 Some(fetched) => fetched.and_then(|temp| {
-                    ffss_core::open::with_system(&temp)?;
+                    open(&temp)?;
                     let seen = std::fs::metadata(&temp).and_then(|m| m.modified()).ok();
                     Ok(Some(Unpacked {
                         temp,
@@ -2425,7 +2469,7 @@ impl AppState {
         self.patterns.truncate(PATTERNS_KEPT);
     }
 
-    pub fn open_with(&mut self, path: &Path, program: String) {
+    pub fn open_with(&mut self, path: &Path, program: String, always: bool) {
         // A program of this machine cannot reach a file on a server.
         if remote::is_inside(path) {
             return self.error("Copy it to this computer first to open it with another program.");
@@ -2434,6 +2478,9 @@ impl AppState {
             return self.error(e);
         }
         let program = program.trim().to_owned();
+        if always {
+            self.kinds.always_open(path, &program);
+        }
         self.programs.retain(|p| *p != program);
         self.programs.insert(0, program);
         self.programs.truncate(PROGRAMS_KEPT);

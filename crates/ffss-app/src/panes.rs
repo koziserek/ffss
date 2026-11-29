@@ -1834,6 +1834,7 @@ fn search_pane(mut head: Head<'_>, tile: TileId, pane: &mut SearchPane, state: &
     let row = files::row_height(ui);
     let (size_width, date_width) = files::size_and_date_width(ui);
     let list_font = fonts::list_font(ui.style());
+    let tints = state.kinds.tints(ui, &state.desktop, &state.wake);
     let room = ui.available_width();
     // The name and the line start with a share of the pane and are made
     // wider by hand; the folder takes what is left.
@@ -1897,7 +1898,8 @@ fn search_pane(mut head: Head<'_>, tile: TileId, pane: &mut SearchPane, state: &
                     egui::Label::new(text).selectable(false).truncate()
                 };
                 row.col(|ui| {
-                    let color = ui.visuals().text_color();
+                    let color =
+                        (tints.of(&hit.name, hit.folder)).unwrap_or(ui.visuals().text_color());
                     let name = files::icon_and_name(ui, hit.icon(), &hit.name, color);
                     let name = egui::Label::new(name).selectable(false).truncate();
                     if ui.add(name.sense(egui::Sense::click())).clicked() {

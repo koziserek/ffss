@@ -1,4 +1,9 @@
-//! Opening a file with the program the system has for it.
+//! Opening a file with the program the system has for it, or with one
+//! the user names.
+//!
+//! The user names a program as a command (on macOS as the name of an
+//! application), or, on a Linux desktop, as the file that describes it
+//! there (`org.gimp.GIMP.desktop`): [`with`] takes either.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -70,4 +75,28 @@ pub fn with_program(program: &str, path: &Path) -> Result<(), String> {
                 program.trim()
             )
         })
+}
+
+/// Whether `program` names the file of a desktop that describes a
+/// program (`gimp.desktop`), not a command.
+pub fn is_desktop_file(program: &str) -> bool {
+    let program = program.trim();
+    program.ends_with(".desktop") && !program.contains(char::is_whitespace)
+}
+
+/// Opens `path` with what `program` names: a program of the desktop
+/// that `catalog` knows by the name of its file, or else a command as
+/// [`with_program`] takes it.
+pub fn with(program: &str, path: &Path, catalog: &crate::offers::Catalog) -> Result<(), String> {
+    if !is_desktop_file(program) {
+        return with_program(program, path);
+    }
+    match catalog.program(program.trim()) {
+        Some(run) => run.start(&[path.to_owned()]),
+        None => Err(format!(
+            "Could not open {}: the program {} is not installed. Choose another in Edit > File types",
+            path.display(),
+            program.trim()
+        )),
+    }
 }

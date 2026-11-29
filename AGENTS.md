@@ -60,7 +60,9 @@ the filter of a list and for selecting),
 in its raw file),
 `open.rs` (the system's usual program, or one the user names),
 `mime.rs` (the type of a file as the desktops of Linux name it, read
-from their tables), `desktop.rs` (a `.desktop` file, and the command it
+from their tables), `by_kind.rs` (a table of the user's that says
+something by the kind of a file: the program that opens it, the colour
+of its name), `desktop.rs` (a `.desktop` file, and the command it
 says to run with files), `offers.rs` (what the desktop offers for
 files: the programs that open their kind, and the actions of KDE
 Plasma's service menus),
@@ -149,7 +151,8 @@ moved, and how panes anchored to one another share that),
 parts lie, and drawing them),
 `files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
 pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
-list of components behind it), `vim.rs` (what the vim keys of the Files
+list of components behind it), `kinds.rs` (the programs and the colours the user has for kinds of
+file, and the File types window that changes them), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
 asked before files change, and the Properties), `terminal.rs` (the Terminal pane: the grid,
 its keys and its mouse, and the shells that run).
@@ -180,6 +183,10 @@ key, of pasted text and of the mouse).
   colours from `theme::colors(ctx)` and egui's visuals, never a literal
   in a pane. Names, sizes and dates of files are drawn in
   `fonts::list_font`, which is a font of its own in the IBM Plex choice. Check a new layout in dark, in light and in Terminus 16.
+- **A file is opened through `AppState::open`**, which asks the user's
+  table of programs first (`kinds.rs`). A name in a list gets its
+  colour from `Kinds::tints`, asked once for a list in a frame; it
+  never asks the disk.
 - **Long lists in menus** go through `long_list.rs`, which scrolls them
   and lets them be typed into.
 - **Folders on screen are watched** (`notify`, in `state.rs`) and read

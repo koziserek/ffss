@@ -68,6 +68,8 @@ pub enum Dialog {
     OpenWith {
         path: PathBuf,
         program: String,
+        /// Whether files of its kind are opened so from now on.
+        always: bool,
         fresh: bool,
     },
     /// What is known about `path`, once it was read, and the
@@ -326,6 +328,7 @@ impl Dialog {
         Dialog::OpenWith {
             path,
             program: last.cloned().unwrap_or_default(),
+            always: false,
             fresh: true,
         }
     }
@@ -454,8 +457,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 Dialog::OpenWith {
                     path,
                     program,
+                    always,
                     fresh,
-                } => open_with(ui, path, program, fresh, &state.programs),
+                } => open_with(ui, path, program, always, fresh, &state.programs),
                 Dialog::Properties {
                     path,
                     info,
@@ -925,6 +929,7 @@ fn open_with(
     ui: &mut Ui,
     path: &Path,
     program: &mut String,
+    always: &mut bool,
     fresh: &mut bool,
     lately: &[String],
 ) -> Answer {
@@ -944,6 +949,7 @@ fn open_with(
                     answer = Answer::Do(Action::OpenWith {
                         path: path.to_owned(),
                         program: used.clone(),
+                        always: *always,
                     });
                 }
             }
@@ -952,11 +958,22 @@ fn open_with(
     let ok = !program.trim().is_empty();
     let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     ui.add_space(4.0);
+    // What the row of the table will name: the end of the name.
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let kind = match name.as_deref().and_then(|n| n.rsplit_once('.')) {
+        Some((start, end)) if !start.is_empty() && !end.is_empty() => {
+            format!("files that end in .{}", end.to_lowercase())
+        }
+        _ => "files of this name".to_owned(),
+    };
+    ui.checkbox(always, format!("Always open {kind} with it"))
+        .on_hover_text("Adds a row to Edit > File types, where it can be changed and taken away");
     ui.horizontal(|ui| {
         if ui.add_enabled(ok, egui::Button::new("Open")).clicked() || (entered && ok) {
             answer = Answer::Do(Action::OpenWith {
                 path: path.to_owned(),
                 program: program.clone(),
+                always: *always,
             });
         }
         if ui.button("Cancel").clicked() {
