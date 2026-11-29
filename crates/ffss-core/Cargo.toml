@@ -28,6 +28,8 @@ jxl-oxide = { version = "0.12.6", features = ["image"] }
 lz4_flex = "0.14.2"
 lzma-rust2 = "0.26.0"
 memchr = "2.8.3"
+# What the system tells of files that change (see index/follow.rs).
+notify = "9.0.0"
 rar-rs = "0.17.0"
 # The AV1 decoder dav1d as Rust, for AVIF pictures. Without `asm` it
 # builds no assembly and no C.

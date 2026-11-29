@@ -341,7 +341,13 @@ enum Arrived {
         root: PathBuf,
         table: Result<Arc<Index>, String>,
         fresh: bool,
+        /// What was told of changes since before the disk was read, for
+        /// a table that is fresh: it is followed from there.
+        begun: Option<ffss_core::index::Begun>,
     },
+    /// What the thread that keeps the table of this root in step with
+    /// the disk has to say.
+    NamesSaid(PathBuf, ffss_core::index::Said),
     /// Something changed in or at this path, says the system.
     Changed(PathBuf),
     /// The entry of this name changed in this folder, came or went.
@@ -383,8 +389,12 @@ enum Arrived {
 /// The tables of the names of the user's files (`ffss_core::index`):
 /// what the search for a part of a name looks through, and what says
 /// how large a folder is and which other names a file has, without
-/// reading the disk for the answer. Each is read in the background, and
-/// read again after ffss changed files or when the user asks.
+/// reading the disk for the answer. Each is read in the background and
+/// kept in step with the disk from then on (`index::Follow`): a file
+/// that any program makes, renames or deletes is in the table a moment
+/// later. A table is read again when the user asks, when what follows
+/// it says it fell behind, and after ffss changed files where the system
+/// does not tell of every change.
 #[derive(Default)]
 pub struct Names {
     /// Whether tables are read at all: not in a test of something else.
@@ -399,6 +409,13 @@ pub struct Names {
     again: HashSet<PathBuf>,
     /// When each root was last read to its end.
     last: HashMap<PathBuf, Instant>,
+    /// What keeps the table of each root in step with the disk.
+    follows: HashMap<PathBuf, ffss_core::index::Follow>,
+    /// When each root was last read again because its table had fallen
+    /// behind.
+    caught_up: HashMap<PathBuf, Instant>,
+    /// Whether it was said that not every folder is watched.
+    said_partly: bool,
     /// Counts up each time a table arrives: what was worked out from
     /// the tables before is worked out again.
     stamp: u64,
@@ -419,6 +436,11 @@ pub struct Names {
 /// The shortest time between two readings of the names under a root.
 /// Several tasks one after the other are followed by one reading.
 const NAMES_PAUSE: Duration = Duration::from_secs(10);
+
+/// The shortest time between two readings of a root because its table
+/// fell behind. Where the system keeps losing track, the disk is not
+/// read over and over for it.
+const CATCH_UP_PAUSE: Duration = Duration::from_secs(300);
 
 impl Names {
     /// The tables there are, one for each root.
@@ -1366,7 +1388,12 @@ impl AppState {
                     // A file that is previewed may read differently now.
                     self.forget_preview(&path);
                 }
-                Arrived::Names { root, table, fresh } => {
+                Arrived::Names {
+                    root,
+                    table,
+                    fresh,
+                    begun,
+                } => {
                     if fresh {
                         self.names.reading.remove(&root);
                         self.names.last.insert(root.clone(), Instant::now());
@@ -1374,8 +1401,11 @@ impl AppState {
                     match table {
                         Ok(table) => {
                             self.names.tables.retain(|old| old.root() != root);
-                            self.names.tables.push(table);
+                            self.names.tables.push(table.clone());
                             self.names.stamp += 1;
+                            if let Some(begun) = begun {
+                                self.follow_names(root.clone(), table, begun);
+                            }
                         }
                         // The table from before stays.
                         Err(e) if fresh => self.info(format!(
@@ -1388,6 +1418,7 @@ impl AppState {
                         self.read_names(&root);
                     }
                 }
+                Arrived::NamesSaid(root, said) => self.names_said(root, said),
                 Arrived::Disks(roots) => {
                     self.names.listing = false;
                     for root in roots {
@@ -1914,7 +1945,7 @@ impl AppState {
         });
     }
 
-    /// Reads the names under every root again: files changed.
+    /// Reads the names under every root again: the user asked.
     pub fn read_names_again(&mut self) {
         let roots: HashSet<PathBuf> = (self.names.tables.iter())
             .map(|table| table.root().to_owned())
@@ -1922,6 +1953,58 @@ impl AppState {
             .collect();
         for root in roots {
             self.read_names(&root);
+        }
+    }
+
+    /// Reads the names again under the roots whose table does not see
+    /// every change by itself: files changed.
+    fn read_names_not_followed(&mut self) {
+        let sure = |root: &Path| (self.names.follows.get(root)).is_some_and(|follow| follow.sure());
+        let roots: HashSet<PathBuf> = (self.names.tables.iter())
+            .map(|table| table.root().to_owned())
+            .chain(self.names.reading.keys().cloned())
+            .filter(|root| !sure(root))
+            .collect();
+        for root in roots {
+            self.read_names(&root);
+        }
+    }
+
+    /// Keeps `table`, which was just read, in step with the disk from
+    /// now on, in the place of what followed the table before it.
+    fn follow_names(&mut self, root: PathBuf, table: Arc<Index>, begun: ffss_core::index::Begun) {
+        let old = self.names.follows.remove(&root);
+        let (tx, wake, of) = (self.folders.tx.clone(), self.wake.clone(), root.clone());
+        diagnostics::count_background();
+        let follow = begun.follow(table, old, move |said| {
+            let _ = tx.send(Arrived::NamesSaid(of.clone(), said));
+            wake.call();
+        });
+        self.names.follows.insert(root, follow);
+    }
+
+    /// Takes in what the thread that follows the table of `root` said.
+    fn names_said(&mut self, root: PathBuf, said: ffss_core::index::Said) {
+        use ffss_core::index::Said;
+        match said {
+            // What was worked out from the tables is worked out again.
+            Said::Changed => self.names.stamp += 1,
+            Said::Stale => {
+                let lately = (self.names.caught_up.get(&root))
+                    .is_some_and(|at| at.elapsed() < CATCH_UP_PAUSE);
+                if !lately {
+                    self.names.caught_up.insert(root.clone(), Instant::now());
+                    self.read_names(&root);
+                }
+            }
+            Said::Partly => {
+                if !std::mem::replace(&mut self.names.said_partly, true) {
+                    self.info(format!(
+                        "Not every folder under {} is watched for changes: the system lets                          only so many be watched. A new file in the others is found some                          seconds later. A higher fs.inotify.max_user_watches lets all be watched",
+                        root.display()
+                    ));
+                }
+            }
         }
     }
 
@@ -1957,10 +2040,14 @@ impl AppState {
                     root: root.clone(),
                     table: Ok(Arc::new(table)),
                     fresh: false,
+                    begun: None,
                 });
                 wake.call();
             }
             std::thread::sleep(wait);
+            // Asked before the disk is read: what changes while it is
+            // read is not missed.
+            let begun = ffss_core::index::Follow::begin(&root);
             let table = Index::build(&root, &building)
                 .map(Arc::new)
                 .map_err(|e| e.to_string());
@@ -1968,6 +2055,7 @@ impl AppState {
                 root,
                 table: table.clone(),
                 fresh: true,
+                begun: Some(begun),
             });
             wake.call();
             if let (Ok(table), Some(file)) = (table, file) {
@@ -2050,8 +2138,9 @@ impl AppState {
         let Some(at) = self.tasks.iter().position(|t| t.id == id) else {
             return;
         };
-        // The names are not what they were.
-        self.read_names_again();
+        // The names are not what they were. A table that is kept in step
+        // with the disk knows already.
+        self.read_names_not_followed();
         let said = outcome.summary(&self.tasks[at].job);
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();

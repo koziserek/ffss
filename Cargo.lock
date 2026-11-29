@@ -1824,6 +1824,7 @@ dependencies = [
  "lz4_flex",
  "lzma-rust2 0.26.0",
  "memchr",
+ "notify",
  "rar-rs",
  "rav1d",
  "roxmltree",
