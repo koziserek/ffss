@@ -4,9 +4,10 @@
 //! delete, rename, and the other names of a file with hard links. An
 //! archive is a folder to all of them: see [`archive`]. So is a folder on
 //! a server that a path names: see [`remote`]. Every name under a folder
-//! can be kept in memory and searched at once: see [`index`]. What is in
-//! the trash is listed by [`trashed`], a disk is asked for its room and
-//! ejected by [`disks`], and what a user may not do is done as the
+//! can be kept in memory and searched at once: see [`index`]. A text can
+//! be looked for inside the files that were found: see [`contents`]. What
+//! is in the trash is listed by [`trashed`], a disk is asked for its room
+//! and ejected by [`disks`], and what a user may not do is done as the
 //! administrator by [`admin`].
 //!
 //! The app only asks for these and shows the result, so that anything it
@@ -14,6 +15,7 @@
 
 pub mod admin;
 pub mod archive;
+pub mod contents;
 mod copy;
 pub mod disks;
 pub mod hardlinks;
@@ -23,6 +25,7 @@ pub mod info;
 pub mod list;
 pub mod open;
 pub mod ops;
+pub mod pattern;
 pub mod places;
 pub mod preview;
 pub mod remote;

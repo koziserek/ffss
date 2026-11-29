@@ -4,6 +4,8 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::pattern::Pattern;
+
 /// What an entry of a folder is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -362,7 +364,8 @@ pub struct Sort {
 
 /// The entries to list, in order: folders first, then the rest, each in
 /// the order `sort` asks for. Hidden entries only when `hidden` is set,
-/// and only names that contain `filter`, whatever the case.
+/// and only names that match `filter`: that contain it, whatever the
+/// case, or have its shape when it holds `*` or `?` (see [`Pattern`]).
 pub fn sorted<'a>(entries: &'a [Entry], sort: Sort, hidden: bool, filter: &str) -> Vec<&'a Entry> {
     (order(entries, sort, hidden, filter).into_iter())
         .map(|i| &entries[i])
@@ -415,10 +418,10 @@ pub fn order(entries: &[Entry], sort: Sort, hidden: bool, filter: &str) -> Vec<u
 /// The entries [`order`] would list, in the order they were read in:
 /// for a list that is shown while it is being ordered.
 pub fn unordered(entries: &[Entry], hidden: bool, filter: &str) -> Vec<usize> {
-    let filter = filter.trim().to_lowercase();
+    let filter = Pattern::new(filter);
     (0..entries.len())
         .filter(|i| hidden || !entries[*i].hidden)
-        .filter(|i| filter.is_empty() || entries[*i].name.to_lowercase().contains(&filter))
+        .filter(|i| filter.matches(&entries[*i].name))
         .collect()
 }
 
@@ -665,6 +668,20 @@ mod tests {
         ];
         let found = sorted(&entries, Sort::default(), false, " report ");
         assert_eq!(names(&found), ["reports", "Report.PDF"]);
+    }
+
+    #[test]
+    fn a_filter_with_a_star_keeps_the_names_of_that_shape() {
+        let entries = [
+            entry("Report.PDF", Kind::File, 1),
+            entry("notes.txt", Kind::File, 1),
+            entry("pdf", Kind::Folder, 0),
+            entry("todo.TXT", Kind::File, 1),
+        ];
+        let found = sorted(&entries, Sort::default(), false, "*.pdf");
+        assert_eq!(names(&found), ["Report.PDF"]);
+        let found = sorted(&entries, Sort::default(), false, "*.pdf;*.txt");
+        assert_eq!(names(&found), ["notes.txt", "Report.PDF", "todo.TXT"]);
     }
 
     #[test]

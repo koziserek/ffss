@@ -7,12 +7,17 @@
 //! bytes of the wanted ones to a [`Sink`] ([`each`]). A walk goes through
 //! the archive once, in its own order: many kinds are packed as one run,
 //! where a file can only be reached through the ones before it.
+//!
+//! ZIP, 7z and RAR archives can be locked with a password. A walk takes
+//! a [`Lock`] with the password that is known, and notes there when the
+//! archive wanted one, or another one.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::lock::Lock;
 use super::{Format, Item, Pack};
 use crate::list::Kind;
 
@@ -154,7 +159,7 @@ enum Walk<'a> {
     List(Listed),
     /// The second is set for the kinds where a file that cannot be read
     /// does not stand in the way of the ones after it.
-    Read(&'a mut dyn Sink, bool),
+    Read(&'a mut dyn Sink, bool, &'a Lock),
 }
 
 impl Walk<'_> {
@@ -172,13 +177,14 @@ impl Walk<'_> {
     ) -> Result<bool, String> {
         match self {
             Walk::List(listed) => listed.add(path, kind, link, size, modified),
-            Walk::Read(sink, apart) => {
+            Walk::Read(sink, apart, lock) => {
                 if let Some(path) = path
                     && kind == Kind::File
                     && !link
                     && sink.begin(&path).map_err(say)?
                     && let Err(why) = bytes(*sink)
-                    && !(*apart && sink.failed(&path, &why))
+                    // Without the password the next file fails the same.
+                    && (lock.refused() || !(*apart && sink.failed(&path, &why)))
                 {
                     return Err(why);
                 }
@@ -196,9 +202,9 @@ impl Walk<'_> {
 }
 
 /// Everything in the archive `file`.
-pub(super) fn items(file: &Path, format: Format) -> Result<Vec<Item>, String> {
+pub(super) fn items(file: &Path, format: Format, lock: &Lock) -> Result<Vec<Item>, String> {
     let mut walk = Walk::List(Listed(Vec::new()));
-    go(file, format, &mut walk)?;
+    go(file, format, &mut walk, lock)?;
     match walk {
         Walk::List(listed) => Ok(listed.0),
         Walk::Read(..) => unreachable!("a walk that lists"),
@@ -206,18 +212,66 @@ pub(super) fn items(file: &Path, format: Format) -> Result<Vec<Item>, String> {
 }
 
 /// Hands the files of the archive `file` that `sink` wants to it.
-pub(super) fn each(file: &Path, format: Format, sink: &mut dyn Sink) -> Result<(), String> {
+pub(super) fn each(
+    file: &Path,
+    format: Format,
+    sink: &mut dyn Sink,
+    lock: &Lock,
+) -> Result<(), String> {
     // In these each file is packed on its own, or found by its place.
     let apart = matches!(
         format,
         Format::Zip | Format::Rar | Format::Xar | Format::Iso | Format::Cab
     );
-    go(file, format, &mut Walk::Read(sink, apart))
+    go(file, format, &mut Walk::Read(sink, apart, lock), lock)
 }
 
-fn go(file: &Path, format: Format, walk: &mut Walk) -> Result<(), String> {
+/// Takes the first file that has bytes, and nothing of the others: what
+/// a password is tried on.
+#[derive(Default)]
+struct FirstFile {
+    bytes: bool,
+    over: bool,
+}
+
+impl Sink for FirstFile {
+    fn begin(&mut self, _path: &str) -> io::Result<bool> {
+        Ok(true)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.bytes |= !bytes.is_empty();
+        Ok(())
+    }
+
+    fn end(&mut self) -> io::Result<()> {
+        self.over = self.bytes;
+        Ok(())
+    }
+
+    fn done(&self) -> bool {
+        self.over
+    }
+}
+
+/// Tries the password of `lock` on the archive `file`: lists it, and
+/// reads a file of it that is locked, to the end. The lock has noted it
+/// when the password is not the right one.
+pub(super) fn try_password(file: &Path, format: Format, lock: &Lock) -> Result<(), String> {
+    let mut first = FirstFile::default();
+    let read = items(file, format, lock)
+        .and_then(|_| go(file, format, &mut Walk::Read(&mut first, false, lock), lock));
+    // What a wrong password unpacks to is not what was packed, and each
+    // kind says that in its own way. A ZIP archive tells the two apart.
+    if read.is_err() && format != Format::Zip {
+        lock.refuse();
+    }
+    read
+}
+
+fn go(file: &Path, format: Format, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
     match format {
-        Format::Zip => zip(file, walk),
+        Format::Zip => zip(file, walk, lock),
         Format::Tar(None) => tar(open(file)?, walk),
         Format::Tar(Some(pack)) => tar(unpacked(open(file)?, pack)?, walk),
         Format::Packed(pack) => {
@@ -227,8 +281,8 @@ fn go(file: &Path, format: Format, walk: &mut Walk) -> Result<(), String> {
             walk.item(Some(name), Kind::File, false, None, None, &mut bytes)?;
             Ok(())
         }
-        Format::SevenZ => seven_z(file, walk),
-        Format::Rar => rar(file, walk),
+        Format::SevenZ => seven_z(file, walk, lock),
+        Format::Rar => rar(file, walk, lock),
         Format::Xar => xar(file, walk),
         Format::Iso => iso(file, walk),
         Format::Cab => cab(file, walk),
@@ -238,11 +292,15 @@ fn go(file: &Path, format: Format, walk: &mut Walk) -> Result<(), String> {
     }
 }
 
-fn zip(file: &Path, walk: &mut Walk) -> Result<(), String> {
+fn zip(file: &Path, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
+    use ::zip::result::ZipError;
     let mut archive = ::zip::ZipArchive::new(open(file)?).map_err(say)?;
+    // A password is tried on the files it locks: the others say nothing
+    // about it.
+    let trying = lock.trying() && walk.reads();
     for i in 0..archive.len() {
         // What it is can be told without the password of a locked one.
-        let (path, kind, link, size, modified) = {
+        let (path, kind, link, size, modified, locked) = {
             let entry = archive.by_index_raw(i).map_err(say)?;
             let path = entry.name().ok().and_then(|n| clean(&n, false));
             let kind = match entry.is_dir() {
@@ -259,16 +317,35 @@ fn zip(file: &Path, walk: &mut Walk) -> Result<(), String> {
                     t.second().into(),
                 )
             });
-            (path, kind, entry.is_symlink(), entry.size(), modified)
+            let locked = entry.encrypted();
+            (
+                path,
+                kind,
+                entry.is_symlink(),
+                entry.size(),
+                modified,
+                locked,
+            )
         };
+        if trying && (!locked || size == 0) {
+            continue;
+        }
         let mut bytes = |sink: &mut dyn Sink| {
-            let mut entry = archive.by_index(i).map_err(|e| match e {
-                ::zip::result::ZipError::UnsupportedArchive(why) if why.contains("assword") => {
-                    "it is locked with a password, which ffss cannot ask for yet".to_owned()
-                }
-                e => say(e),
-            })?;
-            pour(&mut entry, sink).map_err(say)
+            let mut entry = match (locked, lock.password()) {
+                (false, _) => archive.by_index(i).map_err(say)?,
+                (true, None) => return Err(lock.refuse()),
+                (true, Some(password)) => (archive.by_index_decrypt(i, password.as_bytes()))
+                    .map_err(|e| match e {
+                        ZipError::InvalidPassword => lock.refuse(),
+                        e => say(e),
+                    })?,
+            };
+            pour(&mut entry, sink).map_err(|e| match trying {
+                // The older lock of ZIP lets one wrong password in 256
+                // through, and what it unpacks is not what was packed.
+                true => lock.refuse(),
+                false => say(e),
+            })
         };
         if !walk.item(path, kind, link, Some(size), modified, &mut bytes)? {
             break;
@@ -304,15 +381,29 @@ fn tar(from: impl Read, walk: &mut Walk) -> Result<(), String> {
     Ok(())
 }
 
-fn seven_z(file: &Path, walk: &mut Walk) -> Result<(), String> {
-    use sevenz_rust2::{ArchiveReader, Password};
-    let locked = |e: sevenz_rust2::Error| match e {
+/// What the 7z library says, with a note in `lock` when it is about the
+/// password.
+pub(super) fn seven_z_said(e: sevenz_rust2::Error, lock: &Lock) -> String {
+    match e {
         sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_) => {
-            "it is locked with a password, which ffss cannot ask for yet".to_owned()
+            lock.refuse()
         }
         e => say(e),
-    };
-    let mut archive = ArchiveReader::open(file, Password::empty()).map_err(locked)?;
+    }
+}
+
+/// The password of `lock` as the 7z library takes it.
+pub(super) fn seven_z_password(lock: &Lock) -> sevenz_rust2::Password {
+    match lock.password() {
+        Some(password) => password.into(),
+        None => sevenz_rust2::Password::empty(),
+    }
+}
+
+fn seven_z(file: &Path, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
+    use sevenz_rust2::ArchiveReader;
+    let locked = |e: sevenz_rust2::Error| seven_z_said(e, lock);
+    let mut archive = ArchiveReader::open(file, seven_z_password(lock)).map_err(locked)?;
     let describe = |entry: &sevenz_rust2::ArchiveEntry| {
         let kind = match entry.is_directory() {
             true => Kind::Folder,
@@ -348,8 +439,17 @@ fn seven_z(file: &Path, walk: &mut Walk) -> Result<(), String> {
     }
 }
 
-fn rar(file: &Path, walk: &mut Walk) -> Result<(), String> {
-    let mut archive = rar_rs::ArchiveReader::open(file).map_err(say)?;
+fn rar(file: &Path, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
+    use rar_rs::ErrorCode;
+    let mut options = rar_rs::OpenOptions::new();
+    if let Some(password) = lock.password() {
+        options = options.password(password);
+    }
+    let locked = |e: rar_rs::RarError| match e.code() {
+        ErrorCode::Encrypted | ErrorCode::WrongPassword => lock.refuse(),
+        _ => say(e),
+    };
+    let mut archive = rar_rs::ArchiveReader::open_with(file, options).map_err(locked)?;
     let all: Vec<_> = (archive.entries())
         .map(|entry| {
             let kind = match entry.is_dir() {
@@ -363,7 +463,7 @@ fn rar(file: &Path, walk: &mut Walk) -> Result<(), String> {
         .collect();
     for (id, path, kind, size, modified) in all {
         let mut bytes = |sink: &mut dyn Sink| {
-            (archive.copy_entry_to(id, &mut Into(sink))).map_err(say)?;
+            (archive.copy_entry_to(id, &mut Into(sink))).map_err(locked)?;
             sink.end().map_err(say)
         };
         if !walk.item(path, kind, false, Some(size), modified, &mut bytes)? {

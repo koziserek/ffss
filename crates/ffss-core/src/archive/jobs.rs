@@ -1,6 +1,6 @@
 //! The jobs on files when an archive is part of them: copying out of
 //! one, and into, renaming and deleting inside, and packing files into a
-//! new ZIP archive.
+//! new archive.
 //!
 //! [`run`] looks at the paths of a job and leaves the job to `ops` when
 //! none of them leads into an archive. Files that go from one archive
@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 
-use super::zip::Edit;
+use super::edit::Edit;
 use super::{Archive, Unpack, change, folder, folder_of, inside, join, name_of, temp_dir, unpack};
 use crate::list::Kind;
 use crate::ops::{self, Clash, Job, Outcome, Progress};
@@ -205,7 +205,8 @@ fn delete(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) -> Option<(
     Some(())
 }
 
-/// Makes the ZIP archive `to` and puts `from` into it.
+/// Makes the archive `to`, of the kind its name says, and puts `from`
+/// into it.
 fn pack(from: &[PathBuf], to: &Path, progress: &Progress, out: &mut Outcome) {
     let name = ops::name_of(to);
     if super::exists(to) {
@@ -214,7 +215,7 @@ fn pack(from: &[PathBuf], to: &Path, progress: &Progress, out: &mut Outcome) {
         ));
         return;
     }
-    if let Err(e) = super::create_zip(to) {
+    if let Err(e) = super::create(to) {
         out.errors.push(format!("Could not make {name}: {e}"));
         return;
     }

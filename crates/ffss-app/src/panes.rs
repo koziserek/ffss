@@ -111,14 +111,31 @@ pub struct TrashPane {
 /// What a Search pane looks for, and what it found.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SearchPane {
-    /// The text a name must contain: every word of it.
+    /// What is asked of a name: words, patterns and limits, as
+    /// `ffss_core::index::Query` reads them.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    /// The text a file must have inside it. Empty when files are not
+    /// read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub inside: String,
+    /// Whether both texts are regular expressions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub regex: bool,
+    /// The limits picked from the lists, each as it would be typed
+    /// (`type:picture`), or empty: the kind, the size and the date.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub size: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub date: String,
     /// Whether it looks through all disks, or only the home folder.
     /// None while it goes by the user's usual choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all: Option<bool>,
-    /// What was found for a text in the tables as they were then.
+    /// What was found for what was asked in the tables as they were
+    /// then.
     #[serde(skip)]
     found: Option<std::sync::Arc<SearchFound>>,
 }
@@ -138,18 +155,98 @@ impl SearchPane {
     }
 }
 
-/// The names a search found.
+/// The kinds a search can be limited to, as the list shows them and as
+/// they are typed.
+const SEARCH_KINDS: &[(&str, &str)] = &[
+    ("Any kind", ""),
+    ("Folders", "type:folder"),
+    ("Files", "type:file"),
+    ("Pictures", "type:picture"),
+    ("Videos", "type:video"),
+    ("Music and sound", "type:audio"),
+    ("Documents", "type:document"),
+    ("Archives", "type:archive"),
+    ("Code", "type:code"),
+];
+
+const SEARCH_SIZES: &[(&str, &str)] = &[
+    ("Any size", ""),
+    ("Empty", "size:empty"),
+    ("Under 100 kB", "size:<100kb"),
+    ("100 kB to 10 MB", "size:100kb..10mb"),
+    ("10 MB to 1 GB", "size:10mb..1gb"),
+    ("Over 1 GB", "size:>1gb"),
+];
+
+const SEARCH_DATES: &[(&str, &str)] = &[
+    ("Any time", ""),
+    ("Today", "date:today"),
+    ("Yesterday", "date:yesterday"),
+    ("Last 7 days", "date:7d"),
+    ("Last 30 days", "date:30d"),
+    ("Last 365 days", "date:365d"),
+    ("Older than a year", "date:<365d"),
+];
+
+/// What a search was asked: when any of it changes, it is searched
+/// again.
+#[derive(Debug, Clone, PartialEq)]
+struct SearchAsked {
+    text: String,
+    inside: String,
+    regex: bool,
+    limits: [String; 3],
+    /// Whether all disks are looked through.
+    all: bool,
+}
+
+/// What a search found.
 #[derive(Debug, PartialEq)]
 struct SearchFound {
-    text: String,
-    /// Whether all disks were looked through.
-    all: bool,
+    asked: SearchAsked,
     /// Which tables it was found in: see `Names::stamp`.
     stamp: u64,
+    /// Why nothing was searched: a part of what was asked that is not
+    /// understood.
+    error: Option<String>,
+    /// Whether nothing was asked for at all.
+    nothing: bool,
     hits: Vec<SearchHit>,
     /// How many there are in all: no more than [`SEARCH_SHOWN`] are
     /// listed.
     total: usize,
+    /// The files being read for the text inside them, when one was
+    /// asked for.
+    reading: Option<SearchReading>,
+}
+
+/// A search inside files that a pane started. It is stopped when the
+/// last pane that shows it lets go of it.
+#[derive(Clone)]
+struct SearchReading(std::sync::Arc<SearchRun>);
+
+struct SearchRun {
+    search: std::sync::Arc<ffss_core::contents::Search>,
+    /// The tables whose files are read: a file found says which.
+    tables: Vec<std::sync::Arc<ffss_core::index::Index>>,
+}
+
+impl Drop for SearchRun {
+    fn drop(&mut self) {
+        self.search.stop.store(true, Relaxed);
+    }
+}
+
+impl PartialEq for SearchReading {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for SearchReading {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SearchReading")
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -160,6 +257,23 @@ struct SearchHit {
     within: String,
     folder: bool,
     size: u64,
+    /// The first line that has the text that was looked for inside it,
+    /// after the number of the line.
+    line: Option<String>,
+}
+
+impl SearchHit {
+    fn of(table: &ffss_core::index::Index, row: u32, line: Option<String>) -> SearchHit {
+        let path = table.path(row);
+        SearchHit {
+            name: table.name(row),
+            within: (path.parent()).map_or(String::new(), |dir| dir.display().to_string()),
+            folder: table.is_folder(row),
+            size: table.size(row),
+            line,
+            path,
+        }
+    }
 }
 
 /// How many of the names that were found are listed.
@@ -231,6 +345,10 @@ pub struct FilesPane {
     /// pane is drawn next: only then is it known what is listed.
     #[serde(skip)]
     pub select: Option<Select>,
+    /// A pattern whose names are to be selected, or with `false` taken
+    /// out of the selection, when the pane is drawn next.
+    #[serde(skip)]
+    pub matching: Option<(String, bool)>,
     /// The vim keys pressed so far, where the user turned them on. In a
     /// box: most panes are of another kind and would carry its room.
     #[serde(skip)]
@@ -255,6 +373,7 @@ impl FilesPane {
             selected: BTreeSet::new(),
             anchor: None,
             select: None,
+            matching: None,
             keys: Box::default(),
             ask_filter: false,
         }
@@ -343,6 +462,7 @@ impl FilesPane {
         self.selected.clear();
         self.anchor = None;
         self.select = None;
+        self.matching = None;
         self.keys.arrive();
     }
 }
@@ -1223,9 +1343,98 @@ fn how_far(task: &Task) -> String {
     }
 }
 
-/// The Search pane: a text, and the names of the user's files that
-/// contain it, from the tables of names that are kept in memory. A
-/// click shows a file in its folder.
+/// One of the lists of limits in the bar of the Search pane.
+fn search_limit(
+    ui: &mut Ui,
+    salt: &str,
+    choices: &[(&str, &str)],
+    picked: &mut String,
+    hover: &str,
+) {
+    let shown = (choices.iter())
+        .find(|(_, word)| *word == picked.as_str())
+        .map_or(picked.as_str(), |(label, _)| *label)
+        .to_owned();
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(shown)
+        .width(0.0)
+        .show_ui(ui, |ui| {
+            for (label, word) in choices {
+                ui.selectable_value(picked, (*word).to_owned(), *label);
+            }
+        })
+        .response
+        .on_hover_text(hover);
+}
+
+/// Searches the tables for what a pane asks. A text to find inside
+/// files starts the reading of them, which goes on beside the window.
+fn search_tables(
+    asked: SearchAsked,
+    stamp: u64,
+    tables: &[std::sync::Arc<ffss_core::index::Index>],
+) -> SearchFound {
+    use ffss_core::{contents, index::Query};
+    let mut found = SearchFound {
+        asked,
+        stamp,
+        error: None,
+        nothing: false,
+        hits: Vec::new(),
+        total: 0,
+        reading: None,
+    };
+    let asked = &found.asked;
+    let query = Query::parse(&asked.text, asked.regex).and_then(|mut query| {
+        for limit in asked.limits.iter().filter(|limit| !limit.is_empty()) {
+            query.limit(limit)?;
+        }
+        Ok(query)
+    });
+    let inside = match asked.inside.is_empty() {
+        true => Ok(None),
+        false => contents::Text::new(&asked.inside, asked.regex).map(Some),
+    };
+    let (mut query, inside) = match (query, inside) {
+        (Ok(query), Ok(inside)) => (query, inside),
+        (Err(error), _) | (_, Err(error)) => {
+            found.error = Some(error);
+            return found;
+        }
+    };
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let Some(inside) = inside else {
+        found.nothing = query.is_empty();
+        for table in tables {
+            let some = table.matching(&query, SEARCH_SHOWN - found.hits.len(), &never);
+            found.total += some.total;
+            let hits = some.rows.into_iter();
+            found
+                .hits
+                .extend(hits.map(|row| SearchHit::of(table, row, None)));
+        }
+        return found;
+    };
+    // With nothing asked of the names, every file is read.
+    if query.is_empty() {
+        let _ = query.limit("type:file");
+    }
+    let files = (tables.iter())
+        .map(|table| {
+            let rows = table.matching(&query, usize::MAX, &never).rows;
+            (table.clone(), rows)
+        })
+        .collect();
+    found.reading = Some(SearchReading(std::sync::Arc::new(SearchRun {
+        search: contents::start(files, inside, SEARCH_SHOWN),
+        tables: tables.to_vec(),
+    })));
+    found
+}
+
+/// The Search pane: what is asked of a name and of what is in a file,
+/// and the user's files that it holds for, from the tables of names that
+/// are kept in memory. A click shows a file in its folder.
 fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) {
     let bar = head.bar();
     let edit = egui::TextEdit::singleline(&mut pane.text)
@@ -1233,11 +1442,53 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
         .desired_width(240.0);
     let edit = bar.add(edit).on_hover_text(
         "Lists the files and folders whose name contains this, whatever the case. \
-         Of several words, each has to be in the name",
+         Of several words, each has to be in the name.\n\
+         *.jpg or rome* is a pattern for the whole name: * is any run of characters, ? is one.\n\
+         \"two words\" in quotes is one text.\n\
+         Limits can be typed too: size:>10mb, size:1kb..2mb, date:today, date:7d, date:2026-11, \
+         date:<2026, ext:jpg;png, type:picture, type:folder.\n\
+         regex: makes the rest a regular expression",
     );
     if std::mem::take(&mut state.search_asked) {
         edit.request_focus();
     }
+    let inside = egui::TextEdit::singleline(&mut pane.inside)
+        .hint_text("Text inside files")
+        .desired_width(180.0);
+    bar.add(inside).on_hover_text(
+        "Reads the files that the rest asks for and lists those that have this text in them, \
+         whatever the case, each with the first line that has it. \
+         Files that are not text are left out: programs, pictures, films, archives, \
+         and also PDF and office documents, whose text is packed.\n\
+         Reading takes time: ask for a name, a kind or a size as well to read fewer files",
+    );
+    let limits = [
+        (
+            "search kind",
+            SEARCH_KINDS,
+            &mut pane.kind,
+            "Only this kind of file",
+        ),
+        (
+            "search size",
+            SEARCH_SIZES,
+            &mut pane.size,
+            "Only files of this size. Folders have none here",
+        ),
+        (
+            "search date",
+            SEARCH_DATES,
+            &mut pane.date,
+            "Only what was last changed then",
+        ),
+    ];
+    for (salt, choices, picked, hover) in limits {
+        search_limit(bar, salt, choices, picked, hover);
+    }
+    bar.checkbox(&mut pane.regex, "Regex").on_hover_text(
+        "Reads both texts as regular expressions: ^report.*\\.pdf$ for a name, \
+         TODO|FIXME for a text inside files",
+    );
     let mut all = pane.all(state.names.all);
     let key = state.keymap.text(Cmd::SearchNames);
     let switch = bar.checkbox(&mut all, "All disks").on_hover_text(format!(
@@ -1270,32 +1521,42 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
         });
         return;
     }
-    let text = pane.text.trim().to_owned();
+    let asked = SearchAsked {
+        text: pane.text.trim().to_owned(),
+        inside: pane.inside.clone(),
+        regex: pane.regex,
+        limits: [pane.kind.clone(), pane.size.clone(), pane.date.clone()],
+        all,
+    };
     let stamp = state.names.stamp();
-    let same = |f: &std::sync::Arc<SearchFound>| (&f.text, f.all, f.stamp) == (&text, all, stamp);
+    // Files are not read again for each change of the tables: reading
+    // them is the long part, and what was found stays until what is
+    // asked changes.
+    let same = |f: &std::sync::Arc<SearchFound>| {
+        f.asked == asked && (f.stamp == stamp || f.reading.is_some())
+    };
     if !pane.found.as_ref().is_some_and(same) {
-        let never = std::sync::atomic::AtomicBool::new(false);
-        let (mut hits, mut total) = (Vec::new(), 0);
-        for table in &tables {
-            let found = table.search(&text, SEARCH_SHOWN - hits.len(), &never);
-            total += found.total;
-            hits.extend(found.rows.into_iter().map(|row| {
-                let path = table.path(row);
-                SearchHit {
-                    name: table.name(row),
-                    within: (path.parent()).map_or(String::new(), |dir| dir.display().to_string()),
-                    folder: table.is_folder(row),
-                    size: table.size(row),
-                    path,
-                }
-            }));
-        }
+        pane.found = Some(std::sync::Arc::new(search_tables(asked, stamp, &tables)));
+    }
+    // The files found inside so far, when there are more than listed.
+    if let Some(found) = &pane.found
+        && let Some(run) = &found.reading
+        && run.0.search.count() != found.hits.len()
+    {
+        let hits: Vec<SearchHit> = (run.0.search.found().into_iter())
+            .map(|hit| {
+                let line = format!("{}: {}", hit.line.number, hit.line.text);
+                SearchHit::of(&run.0.tables[hit.table], hit.row, Some(line))
+            })
+            .collect();
         pane.found = Some(std::sync::Arc::new(SearchFound {
-            text: text.clone(),
-            all,
-            stamp,
+            asked: found.asked.clone(),
+            stamp: found.stamp,
+            error: None,
+            nothing: false,
+            total: hits.len(),
             hits,
-            total,
+            reading: found.reading.clone(),
         }));
     }
     let Some(found) = pane.found.clone() else {
@@ -1308,7 +1569,11 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
             size::thousands(reading.unwrap_or(0))
         ));
     }
-    if text.is_empty() {
+    if let Some(error) = &found.error {
+        ui.colored_label(ui.visuals().error_fg_color, error);
+        return;
+    }
+    if found.nothing {
         let known: usize = tables.iter().map(|table| table.len()).sum();
         let roots: Vec<String> = (tables.iter())
             .map(|table| table.root().display().to_string())
@@ -1320,15 +1585,67 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
         ));
         return;
     }
-    ui.weak(match (found.total, found.hits.len()) {
-        (0, _) => "No name contains this.".to_owned(),
-        (total, shown) if total > shown => format!(
-            "{} found, the first {} listed",
-            size::thousands(total as u64),
-            size::thousands(shown as u64)
-        ),
-        (total, _) => format!("{} found", size::thousands(total as u64)),
-    });
+    match &found.reading {
+        None => {
+            ui.weak(match (found.total, found.hits.len()) {
+                (0, _) => "Nothing was found.".to_owned(),
+                (total, shown) if total > shown => format!(
+                    "{} found, the first {} listed",
+                    size::thousands(total as u64),
+                    size::thousands(shown as u64)
+                ),
+                (total, _) => format!("{} found", size::thousands(total as u64)),
+            });
+        }
+        Some(run) => {
+            let search = &run.0.search;
+            let (files, read) = (search.files, search.read.load(Relaxed));
+            let count = size::thousands(found.hits.len() as u64);
+            let of = match files {
+                1 => "1 file".to_owned(),
+                files => format!("{} files", size::thousands(files)),
+            };
+            if !search.is_done() {
+                // It moves on without anything else asking for a frame.
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Stop reading")
+                        .on_hover_text("What was found so far stays listed")
+                        .clicked()
+                    {
+                        search.stop.store(true, Relaxed);
+                    }
+                    ui.weak(format!(
+                        "Reading {of}: {} read, {count} found…",
+                        size::thousands(read)
+                    ));
+                });
+            } else {
+                let mut said = match () {
+                    _ if search.is_full() => format!(
+                        "The first {count} files found with this text are listed. \
+                         There may be more: ask for less to find them."
+                    ),
+                    _ if read < files => format!(
+                        "Stopped after {} of {of}: {count} found",
+                        size::thousands(read)
+                    ),
+                    _ if found.hits.is_empty() => format!("None of {of} has this text."),
+                    _ => format!("{count} found in {of}"),
+                };
+                match search.unreadable.load(Relaxed) {
+                    0 => {}
+                    unreadable => said.push_str(&format!(
+                        " {} could not be read.",
+                        size::thousands(unreadable)
+                    )),
+                }
+                ui.weak(said);
+            }
+        }
+    }
     let font = fonts::list_font(ui.style());
     let height = ui.fonts_mut(|f| f.row_height(&font)) + ui.spacing().item_spacing.y;
     let mut go = None;
@@ -1345,7 +1662,10 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
                     if row.clicked() {
                         go = Some(hit.path.clone());
                     }
-                    let about = format!("{} · {}", size::human(hit.size), hit.within);
+                    let about = match &hit.line {
+                        Some(line) => format!("{line} · {}", hit.within),
+                        None => format!("{} · {}", size::human(hit.size), hit.within),
+                    };
                     let about = RichText::new(about).weak().font(font.clone());
                     ui.add(egui::Label::new(about).truncate().selectable(false));
                 });

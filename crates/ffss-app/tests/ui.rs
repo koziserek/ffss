@@ -1091,8 +1091,11 @@ fn enter_goes_into_an_archive_as_into_a_folder() {
     h.run_steps(2);
     wait_for(&mut h, "Dear Anna,");
     // Backspace goes up, out of the archive in the end.
+    // The archive is listed again before the next key: a key pressed
+    // while a folder is still being read is not taken.
     h.key_press(Key::Backspace);
-    wait_until(&mut h, "going up", || true);
+    wait_for(&mut h, "· archive");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(zip.as_path()));
     h.key_press(Key::Backspace);
     wait_for(&mut h, "budget.csv");
     assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
@@ -1141,7 +1144,7 @@ fn a_file_is_pasted_into_a_zip_archive_and_deleted_from_it() {
 }
 
 #[test]
-fn what_is_selected_is_packed_into_a_new_zip_archive() {
+fn what_is_selected_is_packed_into_a_new_archive() {
     let dir = sample();
     let at = dir.path().to_owned();
     let mut h = harness(&at);
@@ -1163,12 +1166,12 @@ fn an_archive_that_can_only_be_read_says_so() {
     let at = dir.path().to_owned();
     let made = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../ffss-core/tests/archives/sample.7z"
+        "/../ffss-core/tests/archives/sample.rar"
     );
-    std::fs::copy(made, at.join("box.7z")).unwrap();
-    let before = std::fs::read(at.join("box.7z")).unwrap();
+    std::fs::copy(made, at.join("box.rar")).unwrap();
+    let before = std::fs::read(at.join("box.rar")).unwrap();
     let mut h = harness(&at);
-    wait_for(&mut h, "box.7z");
+    wait_for(&mut h, "box.rar");
     for _ in 0..3 {
         h.key_press(Key::ArrowDown);
         h.run_steps(2);
@@ -1184,8 +1187,82 @@ fn an_archive_that_can_only_be_read_says_so() {
     h.get_by_label("Name").type_text("bye");
     h.run_steps(2);
     h.key_press(Key::Enter);
-    wait_for(&mut h, "box.7z can only be read");
-    assert_eq!(std::fs::read(at.join("box.7z")).unwrap(), before);
+    wait_for(&mut h, "box.rar can only be read");
+    assert_eq!(std::fs::read(at.join("box.rar")).unwrap(), before);
+}
+
+#[test]
+fn what_is_selected_is_packed_into_the_kind_of_archive_that_is_chosen() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.state_mut().run(Action::AskPack);
+    wait_for(&mut h, "Name of the archive for letters:");
+    // The kind that is chosen is the ending of the name.
+    h.get_by_label("tar.gz").click();
+    h.run_steps(2);
+    let Some(ffss_app::dialogs::Dialog::Pack { name, .. }) = &h.state().state.dialog else {
+        panic!("asks for the name");
+    };
+    assert_eq!(name, "letters.tar.gz");
+    h.get_by_label("7z").click();
+    h.run_steps(2);
+    h.get_by_label("tar.xz").click();
+    h.run_steps(2);
+    h.get_by_label("Pack").click();
+    wait_for(&mut h, "Packed 1 item into letters.tar.xz");
+    assert_eq!(names(&at.join("letters.tar.xz/letters")), ["to-anna.txt"]);
+    // It is what its name says, and changed like a folder.
+    let start = std::fs::read(at.join("letters.tar.xz")).unwrap();
+    assert_eq!(&start[..6], b"\xfd7zXZ\0");
+    wait_for(&mut h, "letters.tar.xz");
+}
+
+#[test]
+fn a_locked_archive_asks_for_its_password() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let made = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../ffss-core/tests/archives/locked.zip"
+    );
+    let zip = at.join("box.zip");
+    std::fs::copy(made, &zip).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.zip");
+    // The cursor goes to the archive, and Enter into it.
+    h.state_mut().run(Action::GoToPath(zip.clone()));
+    wait_for(&mut h, "hello.txt");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive");
+    // The names show. The file under the cursor is read for its preview,
+    // and that asks.
+    h.key_press(Key::End);
+    wait_for(&mut h, "The password of box.zip:");
+    // Closed without an answer, it is not asked again by itself.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.key_press(Key::Home);
+    h.run_steps(3);
+    h.key_press(Key::End);
+    wait_for(&mut h, "it is locked with a password");
+    assert!(h.state().state.dialog.is_none());
+    // It is asked for again from the menu.
+    h.state_mut().run(Action::AskUnlock);
+    wait_for(&mut h, "The password of box.zip:");
+    h.get_by_label("Password").type_text("open says me");
+    h.run_steps(2);
+    h.get_by_label("Unlock").click();
+    wait_for(&mut h, "That password was not taken.");
+    h.get_by_label("Password").type_text("open sesame");
+    h.run_steps(2);
+    h.get_by_label("Unlock").click();
+    wait_for(&mut h, "box.zip is unlocked");
+    wait_for(&mut h, "Hello from the archive");
+    ffss_core::archive::forget(&zip);
 }
 
 /// Opens a Terminal pane that runs `program`, and waits for it to take
@@ -1440,6 +1517,95 @@ fn a_part_of_a_name_is_searched_in_every_folder_and_gone_to() {
     assert_eq!(picked, Some(at.join("letters/to-anna.txt")));
 }
 
+/// Takes what is typed out of the text box that has the keys.
+fn clear_text(h: &mut Harness<'static, FfssApp>, letters: usize) {
+    for _ in 0..letters {
+        h.key_press(Key::Backspace);
+        h.run_steps(2);
+    }
+}
+
+#[test]
+fn a_search_takes_patterns_limits_and_a_regular_expression() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("photos/rome.jpg"), vec![1; 2000]).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    // A pattern for the whole name.
+    type_keys(&mut h, "*.txt");
+    wait_for(&mut h, "2 found");
+    clear_text(&mut h, 5);
+    // A limit that is typed, with a word.
+    type_keys(&mut h, "o size:>1kb");
+    wait_for(&mut h, "1 found");
+    assert!(shown(&h, "rome.jpg"));
+    clear_text(&mut h, 11);
+    // One that is not understood says so, and how it is written.
+    type_keys(&mut h, "size:big");
+    wait_for(&mut h, "size:big is not a size");
+    clear_text(&mut h, 8);
+    wait_for(&mut h, "names under");
+    // A limit from the lists needs no text.
+    h.get_by_value("Any kind").click();
+    h.run_steps(3);
+    h.get_by_label("Folders").click();
+    wait_for(&mut h, "2 found");
+    assert!(shown(&h, "letters") && shown(&h, "photos"));
+    h.get_by_value("Folders").click();
+    h.run_steps(3);
+    h.get_by_label("Any kind").click();
+    wait_for(&mut h, "names under");
+    // Both texts as regular expressions.
+    h.get_by_label("Regex").click();
+    h.run_steps(2);
+    // The keys go back to the box for the name.
+    h.state_mut().state.search_asked = true;
+    h.run_steps(2);
+    type_keys(&mut h, "^(notes|budget)\\.");
+    wait_for(&mut h, "2 found");
+    type_keys(&mut h, "(");
+    wait_for(&mut h, "is not a regular expression");
+}
+
+#[test]
+fn a_text_is_searched_inside_the_files_that_were_found() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/to-ben.txt"), "Hello Ben,\nhow is ANNA?\n").unwrap();
+    std::fs::write(at.join("photos/anna.bin"), b"\0\0anna").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    // From the box for the name, Tab leads to the one for the text.
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    type_keys(&mut h, "anna");
+    // Every file is read: two letters have it, and a file that is not
+    // text is left out.
+    wait_for(&mut h, "2 found in 5 files");
+    assert!(shown(&h, "to-anna.txt") && shown(&h, "1: Dear Anna,"));
+    assert!(shown(&h, "to-ben.txt") && shown(&h, "2: how is ANNA?"));
+    assert!(!shown(&h, "anna.bin"));
+    // What is asked of the name says which files are read.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.run_steps(2);
+    type_keys(&mut h, "*ben*");
+    wait_for(&mut h, "1 found in 1 file");
+    assert!(!shown(&h, "to-anna.txt"));
+    h.get_by_label_contains("to-ben.txt").click();
+    wait_for(&mut h, "Hello Ben");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("letters").as_path())
+    );
+}
+
 #[test]
 fn a_search_is_switched_between_the_home_folder_and_all_disks() {
     let dir = sample();
@@ -1548,6 +1714,64 @@ fn use_pane(h: &mut Harness<'static, FfssApp>, tile: egui_tiles::TileId) {
     h.state_mut().state.shell.focused_pane = Some(tile);
     h.run_steps(3);
     assert_eq!(h.state().state.active_files, Some(tile));
+}
+
+/// The bars drawn in the colour of the selection in the last frame.
+fn bars(h: &Harness<'static, FfssApp>) -> Vec<egui::Rect> {
+    fn walk(shape: &egui::Shape, fill: egui::Color32, out: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Rect(r) if r.fill == fill => out.push(r.rect),
+            egui::Shape::Vec(all) => all.iter().for_each(|s| walk(s, fill, out)),
+            _ => {}
+        }
+    }
+    let fill = ffss_ui::theme::dark().selection.bg_fill;
+    let mut out = Vec::new();
+    for clipped in &h.output().shapes {
+        walk(&clipped.shape, fill, &mut out);
+    }
+    out
+}
+
+#[test]
+fn only_the_files_pane_that_is_used_shows_its_cursor() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let (first, second) = two_files_panes(&mut h);
+    // Each pane gets a cursor of its own, on notes.txt.
+    for tile in [second, first] {
+        use_pane(&mut h, tile);
+        type_keys(&mut h, "n");
+        h.run_steps(3);
+    }
+    // Where notes.txt is in each pane, the first one first.
+    let names = |h: &Harness<'static, FfssApp>| {
+        let mut at: Vec<egui::Pos2> = (h.query_all_by_label_contains("notes.txt"))
+            .map(|n| n.rect().center())
+            .collect();
+        // The Preview, on the right, says the name too.
+        at.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert!(at.len() >= 2, "{at:?}");
+        (at[0], at[1])
+    };
+    let on = |bars: &[egui::Rect], at: egui::Pos2| bars.iter().any(|b| b.contains(at));
+    // The first is used: its bar is drawn, and not the other's.
+    let (left, right) = names(&h);
+    let drawn = bars(&h);
+    assert!(
+        on(&drawn, left),
+        "no bar in the pane that is used: {drawn:?}"
+    );
+    assert!(!on(&drawn, right), "a bar in the other pane: {drawn:?}");
+    // The bar moves with the pane that is used.
+    use_pane(&mut h, second);
+    let drawn = bars(&h);
+    assert!(
+        on(&drawn, right),
+        "no bar in the pane that is used: {drawn:?}"
+    );
+    assert!(!on(&drawn, left), "a bar in the other pane: {drawn:?}");
 }
 
 #[test]
@@ -1788,6 +2012,109 @@ fn vim_keys_filter_the_list_in_focus_mode() {
     h.run_steps(3);
     assert!(shown(&h, "notes.txt"));
     assert!(!shown(&h, "budget.csv"), "the list is not filtered");
+}
+
+#[test]
+fn plus_selects_the_names_that_match_a_pattern_and_minus_takes_them_out() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("todo.TXT"), "call Anna\n").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The cursor is on notes.txt, so the question starts with its ending.
+    h.event(egui::Event::Text("n".into()));
+    h.run_steps(2);
+    std::thread::sleep(Duration::from_millis(1100));
+    // The key arrives with the character it types, as from a keyboard.
+    h.event(egui::Event::Key {
+        key: Key::Plus,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.event(egui::Event::Text("+".into()));
+    wait_for(&mut h, "Select the names that match:");
+    // The + opened the question, and was not typed as the start of a
+    // name, nor into the question.
+    assert!(!shown(&h, "typed: +"));
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    wait_for(&mut h, "2 names match *.txt and are selected");
+    assert_eq!(
+        h.state().state.targets,
+        [at.join("notes.txt"), at.join("todo.TXT")]
+    );
+
+    // All of the pattern is selected, so typing replaces it. Several
+    // patterns add to what is selected, and so does a text without a
+    // star, which is looked for anywhere in a name.
+    h.key_press(Key::Plus);
+    wait_for(&mut h, "Select the names that match:");
+    h.get_by_label("Pattern").type_text("*.csv;ett");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(
+        h.state().state.targets,
+        [
+            at.join("letters"),
+            at.join("budget.csv"),
+            at.join("notes.txt"),
+            at.join("todo.TXT")
+        ]
+    );
+
+    // Minus takes the names that match out again, and offers the
+    // patterns that were used before.
+    h.key_press(Key::Minus);
+    wait_for(&mut h, "Take the names out of the selection that match:");
+    assert!(shown(&h, "Used lately:"));
+    h.get_by_label("Pattern").type_text("*.t?t");
+    h.run_steps(2);
+    h.get_by_label("Deselect").click();
+    h.run_steps(3);
+    wait_for(&mut h, "2 names that match *.t?t are no longer selected");
+    assert_eq!(
+        h.state().state.targets,
+        [at.join("letters"), at.join("budget.csv")]
+    );
+
+    // A pattern that no name matches selects nothing more, and says so.
+    h.key_press(Key::Plus);
+    wait_for(&mut h, "Select the names that match:");
+    h.get_by_label("Pattern").type_text("*.jpg");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    wait_for(&mut h, "No name in this folder matches *.jpg");
+    assert_eq!(h.state().state.targets.len(), 2);
+}
+
+#[test]
+fn the_filter_opens_with_its_keys_without_the_vim_keys_and_takes_a_pattern() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    assert!(!h.state().state.vim);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::I);
+    h.run_steps(3);
+    // The box has the keys: what is typed narrows the list, and is not
+    // the start of a name to jump to.
+    type_keys(&mut h, "*.csv");
+    h.run_steps(3);
+    assert!(shown(&h, "budget.csv"));
+    assert!(!shown(&h, "notes.txt"), "the list is not filtered");
+    assert!(!shown(&h, "letters"));
+    assert!(shown(&h, "3 not matching") || shown(&h, "3 hidden or not matching"));
+    // Select by pattern only takes what the filter lists.
+    h.state_mut().run(Action::SelectMatching {
+        pattern: "*".to_owned(),
+        add: true,
+    });
+    h.run_steps(3);
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
 }
 
 #[test]

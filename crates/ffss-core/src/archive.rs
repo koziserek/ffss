@@ -10,21 +10,31 @@
 //! unpacked into a folder for temporary files, and read from there; a
 //! change to it is put back into the outer one.
 //!
-//! ZIP archives can be changed: files can be added, replaced, renamed and
-//! taken out. A change writes the archive anew beside the old one and
-//! then takes its place, so that a change that is stopped, or fails,
-//! leaves the archive as it was. Every other kind is only read: 7z, RAR,
-//! TAR (also packed with gzip, bzip2, xz, zstd, lz4, lzip), ISO disc
-//! images, CAB, LZH, XAR, `ar` (with `.deb` and `.a`), cpio, and single
-//! packed files such as `notes.txt.gz`.
+//! ZIP, 7z and TAR archives (also packed with gzip, bzip2, xz, zstd, lz4
+//! or lzip) can be made and changed: files can be added, replaced,
+//! renamed and taken out. A change writes the archive anew beside the old
+//! one and then takes its place, so that a change that is stopped, or
+//! fails, leaves the archive as it was. Every other kind is only read:
+//! RAR, ISO disc images, CAB, LZH, XAR, `ar` (with `.deb` and `.a`),
+//! cpio, a TAR packed with the old `.lzma`, and single packed files such
+//! as `notes.txt.gz`.
+//!
+//! ZIP, 7z and RAR archives can be locked with a password. One that is
+//! read without its password says so, and is noted for whoever can ask
+//! the user ([`asked_since`]); the password that was typed is tried and kept
+//! by [`unlock`].
 //!
 //! What an archive holds is kept after the first look, for as long as
 //! the archive stays the same: many kinds can only be listed by reading
 //! them from start to end.
 
+mod edit;
 mod iso;
 mod jobs;
+mod lock;
 mod read;
+mod seven;
+mod tar;
 mod xar;
 mod zip;
 
@@ -39,8 +49,10 @@ use std::time::SystemTime;
 use crate::list::{Entry, Kind, Listing};
 use crate::ops::Progress;
 
+use edit::Edit;
 pub(crate) use jobs::run;
-pub use zip::create as create_zip;
+use lock::Lock;
+pub use lock::{Locked, asked_since, forget, unlock};
 
 /// How a single run of bytes is packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -190,9 +202,34 @@ impl Format {
         matches!(self, Zip | SevenZ | Rar | Xar | Iso | Cab)
     }
 
-    /// Whether ffss can change an archive of this kind.
+    /// Whether ffss can make and change an archive of this kind.
     pub fn writable(self) -> bool {
-        self == Format::Zip
+        match self {
+            Format::Zip | Format::SevenZ => true,
+            Format::Tar(pack) => tar::packs(pack),
+            _ => false,
+        }
+    }
+}
+
+/// The endings of the kinds of archive ffss can make, the usual one
+/// first.
+pub const MAKES: [&str; 7] = [
+    ".zip", ".7z", ".tar", ".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2",
+];
+
+/// Makes an archive with nothing in it at `file`, of the kind its name
+/// says.
+pub fn create(file: &Path) -> Result<(), String> {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+    match Format::of_name(&name.unwrap_or_default()) {
+        Some(Format::Zip) => zip::create(file),
+        Some(Format::SevenZ) => seven::create(file),
+        Some(Format::Tar(pack)) if tar::packs(pack) => tar::create(file, pack),
+        _ => Err(format!(
+            "ffss cannot make that kind of archive. End its name with one of {}",
+            MAKES.join(", ")
+        )),
     }
 }
 
@@ -414,7 +451,7 @@ impl Archive {
     pub fn read_only(&self) -> Option<String> {
         if !self.format.writable() {
             return Some(format!(
-                "{} can only be read: ffss changes ZIP archives only. Copy the files out of it to change them",
+                "{} can only be read: ffss changes ZIP, 7z and TAR archives only. Copy the files out of it to change them",
                 self.name()
             ));
         }
@@ -450,10 +487,28 @@ impl Archive {
         {
             return Ok(index.clone());
         }
-        let items = read::items(&self.file, self.format).map_err(|e| failed(&e))?;
+        let items = self.items().map_err(|e| failed(&e))?;
         let index = Arc::new(Index::of(items));
         *kept = Some((stamp, index.clone()));
         Ok(index)
+    }
+
+    /// Everything in it, read anew, with the password that is known for
+    /// it.
+    fn items(&self) -> Result<Vec<Item>, String> {
+        let lock = Lock::of(&self.at);
+        let items = read::items(&self.file, self.format, &lock);
+        lock.settle(&self.at);
+        items
+    }
+
+    /// Hands the files of it that `sink` wants to it, with the password
+    /// that is known for it.
+    fn each(&self, sink: &mut dyn read::Sink) -> Result<(), String> {
+        let lock = Lock::of(&self.at);
+        let read = read::each(&self.file, self.format, sink, &lock);
+        lock.settle(&self.at);
+        read
     }
 
     /// The archive that is the file `inner` of this one.
@@ -477,7 +532,7 @@ impl Archive {
             None => {
                 let file = temp_dir()?.join(name_of(inner));
                 let mut sink = ToFile::new(inner, &file);
-                read::each(&self.file, self.format, &mut sink)
+                (self.each(&mut sink))
                     .map_err(|e| format!("Could not read {}: {e}", self.name()))?;
                 if !sink.found {
                     return Err(format!(
@@ -779,7 +834,7 @@ pub fn head(path: &Path, most: usize) -> Result<Option<Vec<u8>>, String> {
         found: false,
         over: false,
     };
-    let read = read::each(&archive.file, archive.format, &mut sink);
+    let read = archive.each(&mut sink);
     match (read, sink.over) {
         (_, true) => Ok(Some(sink.head)),
         (Err(e), false) => Err(failed(e)),
@@ -794,8 +849,7 @@ pub fn fetch(path: &Path) -> Result<PathBuf, String> {
     let (archive, inner) = inside(path)?.ok_or_else(gone)?;
     let to = temp_dir()?.join(name_of(&inner));
     let mut sink = ToFile::new(&inner, &to);
-    read::each(&archive.file, archive.format, &mut sink)
-        .map_err(|e| format!("Could not unpack {}: {e}", name_of(&inner)))?;
+    (archive.each(&mut sink)).map_err(|e| format!("Could not unpack {}: {e}", name_of(&inner)))?;
     match sink.found {
         true => Ok(to),
         false => Err(format!("{} is not there any more", path.display())),
@@ -971,7 +1025,7 @@ pub(crate) fn unpack(
     if sink.left == 0 {
         return Ok(true);
     }
-    let read = read::each(&archive.file, archive.format, &mut sink);
+    let read = archive.each(&mut sink);
     sink.give_up();
     if sink.stopped {
         return Ok(false);
@@ -988,17 +1042,36 @@ pub(crate) fn unpack(
     Ok(true)
 }
 
-/// Changes a ZIP archive, and puts it back into the archive it is in, if
-/// it is in one. False when it was asked to stop, with nothing changed.
-pub(crate) fn change(
-    archive: &Archive,
-    edit: &zip::Edit,
-    progress: &Progress,
-) -> Result<bool, String> {
+/// Writes `archive` anew with `edit` carried out, as its kind is
+/// written. False when it was asked to stop, with nothing changed.
+fn write(archive: &Archive, edit: &Edit, progress: &Progress) -> Result<bool, String> {
+    let lock = Lock::of(&archive.at);
+    let file = &archive.file;
+    let went = match archive.format {
+        Format::Zip => zip::edit(file, edit, &lock, progress),
+        Format::SevenZ => seven::edit(file, edit, &lock, progress),
+        Format::Tar(pack) if tar::packs(pack) => tar::edit(file, pack, edit, progress),
+        _ => Err("it can only be read".to_owned()),
+    };
+    lock.settle(&archive.at);
+    // What was listed is of the old archive. The new one can be as long
+    // and, written within the same tick of the clock, as old.
+    if let (Ok(true), Ok(mut listed)) = (&went, LISTED.lock()) {
+        listed.retain(|l| l.0 != archive.file);
+    }
+    if let (Ok(true), Ok(mut unpacked)) = (&went, UNPACKED.lock()) {
+        unpacked.retain(|u| u.0.0 != archive.file);
+    }
+    went
+}
+
+/// Changes an archive, and puts it back into the archive it is in, if it
+/// is in one. False when it was asked to stop, with nothing changed.
+pub(crate) fn change(archive: &Archive, edit: &Edit, progress: &Progress) -> Result<bool, String> {
     if let Some(why) = archive.read_only() {
         return Err(why);
     }
-    if !zip::edit(&archive.file, edit, progress)
+    if !write(archive, edit, progress)
         .map_err(|e| format!("Could not change {}: {e}", archive.name()))?
     {
         return Ok(false);
@@ -1008,11 +1081,11 @@ pub(crate) fn change(
     let mut inner = archive;
     while let Some(parent) = &inner.parent {
         let (outer, path) = (&parent.0, &parent.1);
-        let put_back = zip::Edit {
+        let put_back = Edit {
             add: vec![(inner.file.clone(), path.clone())],
             ..Default::default()
         };
-        zip::edit(&outer.file, &put_back, &Progress::default()).map_err(|e| {
+        write(outer, &put_back, &Progress::default()).map_err(|e| {
             format!(
                 "Could not put {} back into {}: {e}",
                 inner.name(),

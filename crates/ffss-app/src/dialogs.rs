@@ -2,12 +2,12 @@
 //! names for many files at once, the name of a new folder or file,
 //! whether to delete for good, and what to do about names that are
 //! already where a copy or a move goes. The box that takes a path to go
-//! to, the one that takes a program to open a file with, and the
-//! Properties of a file are here as well: they show what is known about
-//! it, and change who may use it, its dates, and who it belongs to.
-//! So are the questions before something leaves the trash for good, and
-//! the one that offers to do as the administrator what the system
-//! refused this user.
+//! to, the one that takes a program to open a file with, the one that
+//! takes a pattern to select names by, and the Properties of a file are
+//! here as well: they show what is known about it, and change who may
+//! use it, its dates, and who it belongs to. So are the questions before
+//! something leaves the trash for good, and the one that offers to do as
+//! the administrator what the system refused this user.
 //!
 //! One is open at a time and has the keys while it is. Enter answers a
 //! question about a name, Esc closes any of them without doing anything.
@@ -102,10 +102,27 @@ pub enum Dialog {
         text: Secret,
         fresh: bool,
     },
+    /// Which names to select, or with `add` unset to take out of the
+    /// selection: those that match `pattern`.
+    Select {
+        pattern: String,
+        add: bool,
+        fresh: bool,
+    },
     /// Delete these for good?
     Delete(Vec<PathBuf>),
-    /// The name of a new ZIP archive in `dir` that `from` is packed
-    /// into.
+    /// The password of the archive at this path, which is locked with
+    /// one.
+    Unlock {
+        archive: PathBuf,
+        /// The password that was typed before was not its own.
+        wrong: bool,
+        /// The password as it is typed.
+        text: Secret,
+        fresh: bool,
+    },
+    /// The name of a new archive in `dir` that `from` is packed into.
+    /// Its ending says which kind it is.
     Pack {
         dir: PathBuf,
         from: Vec<PathBuf>,
@@ -219,6 +236,15 @@ impl Dialog {
         }
     }
 
+    pub fn unlock(archive: PathBuf, wrong: bool) -> Dialog {
+        Dialog::Unlock {
+            archive,
+            wrong,
+            text: Secret::default(),
+            fresh: true,
+        }
+    }
+
     pub fn go_to(from: PathBuf) -> Dialog {
         // It starts as the folder that shows, ready to be typed on to.
         let mut text = from.display().to_string();
@@ -277,6 +303,21 @@ impl Dialog {
         }
     }
 
+    /// Asks for a pattern to select by. It starts as the names that end
+    /// like the file `under` the cursor, as in `*.jpg`; else as the
+    /// pattern used `last`; else as every name.
+    pub fn select(add: bool, under: Option<&ffss_core::Entry>, last: Option<&String>) -> Dialog {
+        let ending = under
+            .filter(|entry| !entry.is_folder())
+            .and_then(|entry| entry.extension())
+            .map(|ending| format!("*.{ending}"));
+        Dialog::Select {
+            pattern: (ending.or(last.cloned())).unwrap_or_else(|| "*".to_owned()),
+            add,
+            fresh: true,
+        }
+    }
+
     pub fn new_file(dir: PathBuf) -> Dialog {
         let name = ops::free_name(&dir, "New file.txt");
         Dialog::NewFile {
@@ -321,10 +362,13 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::Properties { .. } => "Properties",
         Dialog::GoTo { .. } => "Go to a folder",
         Dialog::SignIn { .. } => "Sign in",
+        Dialog::Select { add: true, .. } => "Select by pattern",
+        Dialog::Select { add: false, .. } => "Deselect by pattern",
         Dialog::Delete(_) | Dialog::Purge(_) => "Delete for good",
         Dialog::EmptyTrash => "Empty the trash",
         Dialog::AsAdmin { .. } => "As the administrator",
-        Dialog::Pack { .. } => "Pack into a ZIP archive",
+        Dialog::Unlock { .. } => "Locked archive",
+        Dialog::Pack { .. } => "Pack into an archive",
         Dialog::PutBack { to, .. } if remote::is_inside(to) => "Changed on this computer",
         Dialog::PutBack { .. } => "Changed outside the archive",
         Dialog::Clash { moving: false, .. } => "Copy: names already there",
@@ -399,6 +443,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     fresh,
                     wrong,
                 } => go_to(ui, from, text, fresh, wrong),
+                Dialog::Select {
+                    pattern,
+                    add,
+                    fresh,
+                } => select(ui, pattern, *add, fresh, &state.patterns),
                 Dialog::Delete(paths) => delete(ui, paths, state.active_archive.is_some()),
                 Dialog::Pack {
                     dir,
@@ -410,12 +459,14 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         [one] => format!("Name of the archive for {}:", folder_name(one)),
                         many => format!("Name of the archive for these {} items:", many.len()),
                     });
+                    kinds(ui, name);
                     match name_box(ui, name, fresh, "Pack", true) {
                         Answer::Do(_) => {
-                            // A ZIP archive is known by its ending.
-                            let name = match name.to_lowercase().ends_with(".zip") {
-                                true => name.clone(),
-                                false => format!("{name}.zip"),
+                            // An archive is known by its ending: one
+                            // without is a ZIP archive.
+                            let name = match made_ending(name) {
+                                Some(_) => name.clone(),
+                                None => format!("{name}.zip"),
                             };
                             Answer::Do(Action::Start(Job::Pack {
                                 from: from.clone(),
@@ -433,6 +484,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     text,
                     fresh,
                 } => sign_in(ui, server, ask, answers, &mut text.0, fresh),
+                Dialog::Unlock {
+                    archive,
+                    wrong,
+                    text,
+                    fresh,
+                } => unlock(ui, archive, *wrong, &mut text.0, fresh),
                 Dialog::Clash {
                     from,
                     to,
@@ -444,9 +501,75 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
     match answer {
         Answer::Open if open && !esc => state.dialog = Some(dialog),
-        Answer::Open | Answer::Cancel => {}
+        // An archive whose password was not typed stays locked, and
+        // does not ask again by itself.
+        Answer::Open | Answer::Cancel => {
+            if let Dialog::Unlock { archive, .. } = dialog {
+                state.leave_locked(archive);
+            }
+        }
         Answer::Do(action) => state.request(action),
     }
+}
+
+/// The ending of `name` that says which kind of archive it is, if it is
+/// one ffss makes.
+fn made_ending(name: &str) -> Option<&'static str> {
+    let lower = name.to_lowercase();
+    // The longest that fits: `.tar.gz` before any shorter one.
+    (ffss_core::archive::MAKES.iter().copied())
+        .filter(|ending| lower.ends_with(ending) && lower.len() > ending.len())
+        .max_by_key(|ending| ending.len())
+}
+
+/// The kinds of archive to choose from. Choosing one gives the name its
+/// ending.
+fn kinds(ui: &mut Ui, name: &mut String) {
+    let now = made_ending(name);
+    ui.horizontal_wrapped(|ui| {
+        ui.weak("Kind:");
+        for ending in ffss_core::archive::MAKES {
+            let label = &ending[1..];
+            if ui.selectable_label(now == Some(ending), label).clicked() {
+                let stem = name.len() - now.map_or(0, str::len);
+                name.truncate(stem);
+                name.push_str(ending);
+            }
+        }
+    });
+    ui.add_space(2.0);
+}
+
+/// The password of an archive that is locked with one.
+fn unlock(ui: &mut Ui, archive: &Path, wrong: bool, text: &mut String, fresh: &mut bool) -> Answer {
+    ui.label(format!("The password of {}:", folder_name(archive)));
+    let r = ui.add(
+        egui::TextEdit::singleline(text)
+            .password(true)
+            .desired_width(f32::INFINITY),
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Password"));
+    if std::mem::take(fresh) {
+        r.request_focus();
+    }
+    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    if wrong {
+        ui.colored_label(ui.visuals().error_fg_color, "That password was not taken.");
+    }
+    ui.weak("It is kept until ffss is closed, and written nowhere.");
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        let ok = !text.is_empty();
+        if ui.add_enabled(ok, egui::Button::new("Unlock")).clicked() || (entered && ok) {
+            let password = Secret(std::mem::take(text));
+            answer = Answer::Do(Action::Unlock(archive.to_owned(), password));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
 }
 
 /// The text box for a name, what is wrong with the name if something is,
@@ -631,6 +754,76 @@ fn rename_many(
         let go = format!("Rename {changed}");
         if ui.add_enabled(ok, egui::Button::new(go)).clicked() || (entered && ok) {
             answer = Answer::Do(Action::Start(Job::RenameMany(names.clone())));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+/// The question which names to select: a pattern, what one may hold,
+/// and the patterns used before.
+fn select(
+    ui: &mut Ui,
+    pattern: &mut String,
+    add: bool,
+    fresh: &mut bool,
+    lately: &[String],
+) -> Answer {
+    ui.label(match add {
+        true => "Select the names that match:",
+        false => "Take the names out of the selection that match:",
+    });
+    let id = ui.scope_id().with("pattern");
+    let r = ui.add(
+        egui::TextEdit::singleline(pattern)
+            .id(id)
+            .desired_width(f32::INFINITY),
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Pattern"));
+    if std::mem::take(fresh) {
+        r.request_focus();
+        // All of it is selected, so that typing replaces it.
+        let mut edit = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let end = CCursor::new(pattern.chars().count());
+        let range = CCursorRange::two(CCursor::new(0), end);
+        edit.cursor.set_char_range(Some(range));
+        egui::TextEdit::store_state(ui.ctx(), id, edit);
+    }
+    ui.weak(
+        "* is any run of characters and ? is one, as in *.jpg or img_????.*. \
+         A text without them is looked for anywhere in a name. \
+         Put ; between several, as in *.jpg;*.png.",
+    );
+    let asks = |pattern: &str| {
+        Answer::Do(Action::SelectMatching {
+            pattern: pattern.to_owned(),
+            add,
+        })
+    };
+    let mut answer = Answer::Open;
+    if !lately.is_empty() {
+        ui.add_space(4.0);
+        ui.label("Used lately:");
+        ui.horizontal_wrapped(|ui| {
+            for used in lately {
+                if ui.button(used).clicked() {
+                    answer = asks(used);
+                }
+            }
+        });
+    }
+    let ok = !ffss_core::pattern::Pattern::new(pattern).is_empty();
+    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let go = match add {
+            true => "Select",
+            false => "Deselect",
+        };
+        if ui.add_enabled(ok, egui::Button::new(go)).clicked() || (entered && ok) {
+            answer = asks(pattern);
         }
         if ui.button("Cancel").clicked() {
             answer = Answer::Cancel;
