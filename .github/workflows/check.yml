@@ -1,5 +1,6 @@
 # The gate of check.sh, on each system ffss is made for: formatting,
-# clippy with warnings as errors, and every test.
+# clippy with warnings as errors, and every test. And on Linux, how much
+# of the code the tests run, which may not fall (coverage.sh).
 name: Check
 
 on:
@@ -34,3 +35,16 @@ jobs:
       - name: The list of components follows Cargo.lock
         if: runner.os == 'Linux'
         run: python3 tools/third-party.py --check
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: The tests run at least the floor's share of the lines
+        run: ./coverage.sh
