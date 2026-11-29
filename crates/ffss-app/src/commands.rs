@@ -60,8 +60,10 @@ pub enum Cmd {
     /// Show the file under the cursor as a folder: an archive, whatever
     /// its name says it is.
     OpenAsFolder,
-    /// Pack what is selected into a new ZIP archive.
+    /// Pack what is selected into a new archive.
     Pack,
+    /// Type the password of an archive that is locked with one.
+    Unlock,
     Select(Select),
     /// Select the names that match a pattern, such as `*.jpg`, after
     /// asking for it.
@@ -162,6 +164,7 @@ impl Command for Cmd {
             Cmd::OpenWith,
             Cmd::Properties,
             Cmd::Pack,
+            Cmd::Unlock,
             Cmd::OpenAsFolder,
             Cmd::Trash,
             Cmd::Delete,
@@ -229,6 +232,7 @@ impl Command for Cmd {
             Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
             Cmd::Pack => "pack".into(),
+            Cmd::Unlock => "unlock".into(),
             Cmd::Select(Select::All) => "select.all".into(),
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
@@ -299,7 +303,8 @@ impl Command for Cmd {
             Cmd::OpenWith => "Open with a program…".into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
-            Cmd::Pack => "Pack the selected files into a ZIP archive…".into(),
+            Cmd::Pack => "Pack the selected files into an archive…".into(),
+            Cmd::Unlock => "Unlock the archive with its password…".into(),
             Cmd::Select(Select::All) => "Select all".into(),
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
@@ -454,6 +459,7 @@ impl Cmd {
             Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,
             Cmd::Pack => Action::AskPack,
+            Cmd::Unlock => Action::AskUnlock,
             Cmd::Select(change) => Action::Select(change),
             Cmd::SelectPattern => Action::AskSelect { add: true },
             Cmd::DeselectPattern => Action::AskSelect { add: false },

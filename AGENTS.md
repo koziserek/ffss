@@ -80,8 +80,12 @@ Also there, `archive.rs` and `archive/`: archives as folders. A path
 may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
 `list.rs`, `preview.rs` and `ops.rs` ask `archive` about a path that is
 not on the disk. `read.rs` reads each kind, `iso.rs` and `xar.rs` the
-two that no library reads well, `zip.rs` changes a ZIP archive, and
-`jobs.rs` carries out the jobs that an archive is part of. The archives
+two that no library reads well. `edit.rs` has what a change to an
+archive is (`Edit`) and what is the same for every kind that can be
+changed; `zip.rs`, `tar.rs` and `seven.rs` write each of those kinds.
+`lock.rs` keeps the passwords of locked archives and notes which
+archive asked for one, and `jobs.rs` carries out the jobs that an
+archive is part of. The archives
 the tests read are in `ffss-core/tests/archives`, made by the usual
 program for each kind.
 
@@ -187,9 +191,17 @@ key, of pasted text and of the mouse).
   the trash of whoever runs them: try that by hand after a change to it.
 - **A path can lead into an archive.** Ask `ffss_core::archive` whether
   something is there (`exists`, `is_folder`), not `Path::exists` or
-  `is_dir`, wherever the path may be one the user went to. Only a ZIP
-  archive can be changed; `Listing::archive` says so for a folder that
-  is shown.
+  `is_dir`, wherever the path may be one the user went to. ZIP, 7z
+  and TAR archives can be changed (`Format::writable`), the other kinds
+  not; `Listing::archive` says so for a folder that is shown. A new
+  kind that can be changed gets a file beside `zip.rs` that goes
+  through the old archive, asks `edit::Plan` what stays, and writes
+  the rest with `edit::bring_in`.
+- **An archive can be locked with a password.** Whatever reads one
+  takes a `lock::Lock` along, and says `Lock::refuse` when the archive
+  wants a password or another one. The app asks the user
+  (`archive::asked_since`, `archive::unlock`); a password is kept in memory
+  only, and never written into an error or a log.
 - **A path can name a server.** Ask `ffss_core::remote::is_inside`
   before handing a path to the system or to another program, and use
   `places::parent`, not `Path::parent`, to go up. Nothing is asked of a

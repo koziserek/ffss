@@ -100,8 +100,18 @@ pub enum Dialog {
     },
     /// Delete these for good?
     Delete(Vec<PathBuf>),
-    /// The name of a new ZIP archive in `dir` that `from` is packed
-    /// into.
+    /// The password of the archive at this path, which is locked with
+    /// one.
+    Unlock {
+        archive: PathBuf,
+        /// The password that was typed before was not its own.
+        wrong: bool,
+        /// The password as it is typed.
+        text: Secret,
+        fresh: bool,
+    },
+    /// The name of a new archive in `dir` that `from` is packed into.
+    /// Its ending says which kind it is.
     Pack {
         dir: PathBuf,
         from: Vec<PathBuf>,
@@ -149,6 +159,15 @@ impl Dialog {
             server,
             ask,
             answers,
+            text: Secret::default(),
+            fresh: true,
+        }
+    }
+
+    pub fn unlock(archive: PathBuf, wrong: bool) -> Dialog {
+        Dialog::Unlock {
+            archive,
+            wrong,
             text: Secret::default(),
             fresh: true,
         }
@@ -274,7 +293,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::Select { add: true, .. } => "Select by pattern",
         Dialog::Select { add: false, .. } => "Deselect by pattern",
         Dialog::Delete(_) => "Delete for good",
-        Dialog::Pack { .. } => "Pack into a ZIP archive",
+        Dialog::Unlock { .. } => "Locked archive",
+        Dialog::Pack { .. } => "Pack into an archive",
         Dialog::PutBack { to, .. } if remote::is_inside(to) => "Changed on this computer",
         Dialog::PutBack { .. } => "Changed outside the archive",
         Dialog::Clash { moving: false, .. } => "Copy: names already there",
@@ -357,12 +377,14 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         [one] => format!("Name of the archive for {}:", folder_name(one)),
                         many => format!("Name of the archive for these {} items:", many.len()),
                     });
+                    kinds(ui, name);
                     match name_box(ui, name, fresh, "Pack", true) {
                         Answer::Do(_) => {
-                            // A ZIP archive is known by its ending.
-                            let name = match name.to_lowercase().ends_with(".zip") {
-                                true => name.clone(),
-                                false => format!("{name}.zip"),
+                            // An archive is known by its ending: one
+                            // without is a ZIP archive.
+                            let name = match made_ending(name) {
+                                Some(_) => name.clone(),
+                                None => format!("{name}.zip"),
                             };
                             Answer::Do(Action::Start(Job::Pack {
                                 from: from.clone(),
@@ -380,6 +402,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     text,
                     fresh,
                 } => sign_in(ui, server, ask, answers, &mut text.0, fresh),
+                Dialog::Unlock {
+                    archive,
+                    wrong,
+                    text,
+                    fresh,
+                } => unlock(ui, archive, *wrong, &mut text.0, fresh),
                 Dialog::Clash {
                     from,
                     to,
@@ -391,9 +419,75 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
     match answer {
         Answer::Open if open && !esc => state.dialog = Some(dialog),
-        Answer::Open | Answer::Cancel => {}
+        // An archive whose password was not typed stays locked, and
+        // does not ask again by itself.
+        Answer::Open | Answer::Cancel => {
+            if let Dialog::Unlock { archive, .. } = dialog {
+                state.leave_locked(archive);
+            }
+        }
         Answer::Do(action) => state.request(action),
     }
+}
+
+/// The ending of `name` that says which kind of archive it is, if it is
+/// one ffss makes.
+fn made_ending(name: &str) -> Option<&'static str> {
+    let lower = name.to_lowercase();
+    // The longest that fits: `.tar.gz` before any shorter one.
+    (ffss_core::archive::MAKES.iter().copied())
+        .filter(|ending| lower.ends_with(ending) && lower.len() > ending.len())
+        .max_by_key(|ending| ending.len())
+}
+
+/// The kinds of archive to choose from. Choosing one gives the name its
+/// ending.
+fn kinds(ui: &mut Ui, name: &mut String) {
+    let now = made_ending(name);
+    ui.horizontal_wrapped(|ui| {
+        ui.weak("Kind:");
+        for ending in ffss_core::archive::MAKES {
+            let label = &ending[1..];
+            if ui.selectable_label(now == Some(ending), label).clicked() {
+                let stem = name.len() - now.map_or(0, str::len);
+                name.truncate(stem);
+                name.push_str(ending);
+            }
+        }
+    });
+    ui.add_space(2.0);
+}
+
+/// The password of an archive that is locked with one.
+fn unlock(ui: &mut Ui, archive: &Path, wrong: bool, text: &mut String, fresh: &mut bool) -> Answer {
+    ui.label(format!("The password of {}:", folder_name(archive)));
+    let r = ui.add(
+        egui::TextEdit::singleline(text)
+            .password(true)
+            .desired_width(f32::INFINITY),
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Password"));
+    if std::mem::take(fresh) {
+        r.request_focus();
+    }
+    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    if wrong {
+        ui.colored_label(ui.visuals().error_fg_color, "That password was not taken.");
+    }
+    ui.weak("It is kept until ffss is closed, and written nowhere.");
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        let ok = !text.is_empty();
+        if ui.add_enabled(ok, egui::Button::new("Unlock")).clicked() || (entered && ok) {
+            let password = Secret(std::mem::take(text));
+            answer = Answer::Do(Action::Unlock(archive.to_owned(), password));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
 }
 
 /// The text box for a name, what is wrong with the name if something is,

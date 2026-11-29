@@ -32,8 +32,9 @@
 //! pane they are dropped on.
 //!
 //! An archive is a folder: Enter goes into one, and into an archive
-//! that is in it. What is done to files is done the same in a ZIP
-//! archive; the other kinds are read only, and say so above the list.
+//! that is in it. What is done to files is done the same in a ZIP, 7z
+//! or TAR archive; the other kinds are read only, and say so above the
+//! list.
 //!
 //! Space selects the entry under the cursor and goes to the next, Shift
 //! with an arrow or a click selects a range, Ctrl with a click one more,
@@ -786,9 +787,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 if r.drag_started() {
                     drag_from = Some(i);
                 }
-                // Files are dropped into a ZIP archive as into a folder.
-                let zip = archive::Format::of_name(&entry.name) == Some(archive::Format::Zip);
-                if entry.is_folder() || (zip && entry.kind == ffss_core::Kind::File) {
+                // Files are dropped into an archive that can be changed
+                // as into a folder.
+                let takes =
+                    (archive::Format::of_name(&entry.name)).is_some_and(archive::Format::writable);
+                if entry.is_folder() || (takes && entry.kind == ffss_core::Kind::File) {
                     asked.extend(drop_on(&r, &path, air.as_ref(), &mut drop_hint));
                 }
                 if r.middle_clicked() && entry.is_folder() {
@@ -861,7 +864,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     ui.separator();
                     item(ui, "New folder…", Cmd::NewFolder);
                     item(ui, "New file…", Cmd::NewFile);
-                    item(ui, "Pack into a ZIP archive…", Cmd::Pack);
+                    item(ui, "Pack into an archive…", Cmd::Pack);
                     ui.separator();
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(path.display().to_string());
