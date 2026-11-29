@@ -302,6 +302,27 @@ impl Catalog {
         !self.menus.is_empty()
     }
 
+    /// What it knows of the types of files.
+    pub fn types(&self) -> &Types {
+        &self.types
+    }
+
+    /// Every program it has, as the name of its file (`gimp.desktop`)
+    /// and what a menu calls it, in the order of those.
+    pub fn programs(&self) -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> = (self.programs.iter())
+            .map(|program| (program.id.clone(), program.run.name.clone()))
+            .collect();
+        all.sort_by_cached_key(|(id, name)| (name.to_lowercase(), id.clone()));
+        all
+    }
+
+    /// The program whose file is called `id` (`gimp.desktop`).
+    pub fn program(&self, id: &str) -> Option<&Run> {
+        let found = self.programs.iter().find(|program| program.id == id);
+        found.map(|program| &program.run)
+    }
+
     /// The type of the file at `path`. This asks the disk.
     pub fn type_of(&self, path: &Path) -> String {
         self.types.of(path)

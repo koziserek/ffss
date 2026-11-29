@@ -340,7 +340,24 @@ be pasted in any other, also in another workspace or window.
   is replaced, or the whole name but its ending, and `{n}` numbers them.
   Names may change places.
 - Open with (File menu, or the menu of a row) opens a file with a
-  program you name; the last ones are offered again.
+  program you name; the last ones are offered again. Tick "Always
+  open … with it" there to open every file of that kind so from then
+  on.
+- **Edit > File types…** has two tables, each a row for some kinds of
+  file. **Programs** says which program opens them in place of the
+  system's usual one. **Colours** says which colour their names have in
+  the lists of files. A row names files by a pattern (`*.jpg`), by the
+  end of their names (`jpg`) or by their type (`image/*`, `text/plain`,
+  `inode/directory` for folders), with `;` between several. The first
+  row that names a file counts, and a row is moved by its grip. A
+  program is a command, as in Open with; on Linux, Choose… lists the
+  programs of the desktop. A colour is one of the theme's own by name,
+  which changes with the theme, or one you pick; a colour too near the
+  background of a theme is shown lighter or darker there, so that names
+  are read in every theme. Try a name at the bottom to see what a
+  table says about it. Types are known best on a Linux desktop; on
+  macOS and Windows they come from the end of a name, for the common
+  kinds of file.
 - On Linux the menu of a row also has what the desktop offers for the
   file, or for all the files that are selected. **Open with** lists the
   programs that open that kind of file, the one the desktop opens it
@@ -743,7 +760,10 @@ file, `ffss-setup.json`, to keep it or to take it to another machine:
 - the theme in use, your own themes, the font and the zoom;
 - the settings: vim keys, where a search starts, what a swipe does,
   whether copies wait for one another and are checked, and how much room
-  the kept files may take.
+  the kept files may take;
+- the rows of Edit > File types: the program that opens a kind of file,
+  and the colour of its name. A program is named as this machine has
+  it, so leave the part unticked on a machine that has other programs.
 
 Left out is what belongs to one machine or one run: the folders shown
 lately, the programs files were opened with, the history of changes and

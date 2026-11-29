@@ -16,7 +16,9 @@
 //! - `look`: the theme in use, the user's own themes, the font and the
 //!   zoom;
 //! - `settings`: the switches under Edit and of the copies, and how much
-//!   room the kept files may take.
+//!   room the kept files may take;
+//! - `file_types`: the rows of Edit > File types, which say the program
+//!   that opens a kind of file and the colour of its name.
 //!
 //! What belongs to one machine or one run is not in it: the folders
 //! shown lately, the programs files were opened with, the history of
@@ -39,6 +41,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use ffss_core::by_kind::Rule;
 use ffss_core::kept::Limits;
 use ffss_ui::desk::Desk;
 use ffss_ui::fonts::FontChoice;
@@ -81,16 +84,18 @@ pub enum Part {
     Shortcuts,
     Look,
     Settings,
+    FileTypes,
 }
 
 impl Part {
-    pub const ALL: [Part; 6] = [
+    pub const ALL: [Part; 7] = [
         Part::Layout,
         Part::View,
         Part::Bookmarks,
         Part::Shortcuts,
         Part::Look,
         Part::Settings,
+        Part::FileTypes,
     ];
 
     /// The name of the part's section in the file.
@@ -102,6 +107,7 @@ impl Part {
             Part::Shortcuts => "shortcuts",
             Part::Look => "look",
             Part::Settings => "settings",
+            Part::FileTypes => "file_types",
         }
     }
 
@@ -114,6 +120,7 @@ impl Part {
             Part::Shortcuts => "Keyboard shortcuts",
             Part::Look => "Themes, font and zoom",
             Part::Settings => "Settings",
+            Part::FileTypes => "File types",
         }
     }
 
@@ -126,6 +133,7 @@ impl Part {
             Part::Shortcuts => "the keys you gave to commands",
             Part::Look => "the theme in use and your own themes",
             Part::Settings => "vim keys, the search, swipes, copies, the room of kept files",
+            Part::FileTypes => "the program that opens a kind of file, the colour of its name",
         }
     }
 }
@@ -173,6 +181,16 @@ impl Settings {
         ];
         switches.iter().flatten().count() + usize::from(self.kept_files.is_some())
     }
+}
+
+/// The `file_types` section: the rows of the two tables of Edit > File
+/// types, as the user wrote them. A table the file does not have stays
+/// as it is in the app.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct FileTypes {
+    programs: Option<Vec<Rule>>,
+    colours: Option<Vec<Rule>>,
 }
 
 /// A setup as text for a file, and the parts that could not be written
@@ -300,6 +318,20 @@ impl Read {
                     n => many(n, "setting", "settings"),
                 }
             }
+            Part::FileTypes => {
+                let types: FileTypes = self.section(part)?;
+                let mut said = Vec::new();
+                if let Some(programs) = &types.programs {
+                    said.push(many(programs.len(), "row of programs", "rows of programs"));
+                }
+                if let Some(colours) = &types.colours {
+                    said.push(many(colours.len(), "row of colours", "rows of colours"));
+                }
+                match said.is_empty() {
+                    true => return Err("It is empty".into()),
+                    false => said.join(", "),
+                }
+            }
         })
     }
 }
@@ -394,6 +426,10 @@ impl FfssApp {
             verify_copies: Some(state.verify),
             kept_files: Some(state.kept_limits),
         };
+        let types = FileTypes {
+            programs: Some(state.kinds.openers().to_vec()),
+            colours: Some(state.kinds.colors().to_vec()),
+        };
         let sections = [
             (Part::Layout, serde_json::to_value(&self.desk)),
             (Part::View, serde_json::to_value(view)),
@@ -401,6 +437,7 @@ impl FfssApp {
             (Part::Shortcuts, serde_json::to_value(&state.keymap)),
             (Part::Look, serde_json::to_value(look)),
             (Part::Settings, serde_json::to_value(settings)),
+            (Part::FileTypes, serde_json::to_value(types)),
         ];
         for (part, section) in sections {
             match section {
@@ -511,6 +548,13 @@ impl FfssApp {
                 {
                     state.set_kept_limits(limits);
                 }
+            }
+            Part::FileTypes => {
+                let types: FileTypes = file.section(part)?;
+                let kinds = &mut self.state.kinds;
+                let programs = types.programs.unwrap_or_else(|| kinds.openers().to_vec());
+                let colours = types.colours.unwrap_or_else(|| kinds.colors().to_vec());
+                kinds.set(programs, colours);
             }
         }
         Ok(())
@@ -1021,6 +1065,10 @@ mod tests {
         };
         app.state.recent = vec!["/srv/shown-lately".into()];
         app.state.programs = vec!["some-editor".into()];
+        app.state.kinds.set(
+            vec![Rule::new("*.csv", "a-table-editor")],
+            vec![Rule::new("image/*", "magenta"), Rule::new("zip", "#e0a040")],
+        );
         (app, ctx)
     }
 
@@ -1040,6 +1088,24 @@ mod tests {
         assert!(to.state.shell.hidden.is(Bar::Status));
         assert_eq!(to.themes.current(), from.themes.current());
         assert!(to.state.vim && to.state.verify);
+        assert_eq!(to.state.kinds.openers(), from.state.kinds.openers());
+        assert_eq!(to.state.kinds.colors(), from.state.kinds.colors());
+    }
+
+    #[test]
+    fn a_table_of_file_types_the_file_lacks_stays_as_it_is() {
+        let text =
+            r#"{"ffss_setup": 1, "file_types": {"colours": [{"kinds": "jpg", "value": "red"}]}}"#;
+        let file = read(text).unwrap();
+        assert_eq!(file.usable(), [Part::FileTypes]);
+        assert_eq!(file.parts[0].1.as_deref(), Ok("1 row of colours"));
+        let (mut to, ctx) = changed();
+        assert_eq!(to.apply_setup(&ctx, &file, &[Part::FileTypes], false), []);
+        assert_eq!(
+            to.state.kinds.openers(),
+            [Rule::new("*.csv", "a-table-editor")]
+        );
+        assert_eq!(to.state.kinds.colors(), [Rule::new("jpg", "red")]);
     }
 
     #[test]

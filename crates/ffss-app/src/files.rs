@@ -721,6 +721,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let with_tags = pane.tags && room >= NAME_BESIDE_TAGS;
     let (tags_of, wake) = (&state.tags, &state.wake);
     let colors = ffss_ui::theme::colors(ui.ctx());
+    // The colours the user gave to kinds of file.
+    let tints = state.kinds.tints(ui, &state.desktop, &state.wake);
     let list_font = fonts::list_font(ui.style());
     let mut table = TableBuilder::new(ui)
         .id_salt(("files", tile))
@@ -778,7 +780,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     let color = match (selected, entry.hidden) {
                         (true, _) => marked,
                         (false, true) => weak(ui),
-                        (false, false) => ui.visuals().text_color(),
+                        // A colour of the user's is chosen to show on
+                        // a pane, not on the bar.
+                        (false, false) => (tints.of(&entry.name, entry.is_folder()))
+                            .filter(|_| !on_bar)
+                            .unwrap_or(ui.visuals().text_color()),
                     };
                     let name = icon_and_name(ui, icon, &entry.name, color);
                     let r = ui.add(egui::Label::new(name).selectable(false).truncate());
@@ -1157,6 +1163,7 @@ fn peek(
             (pane.sort, pane.hidden, String::new()),
         );
         let font = fonts::list_font(ui.style());
+        let tints = state.kinds.tints(ui, &state.desktop, &state.wake);
         let mut y = top.bottom() + 2.0;
         for entry in order.iter().map(|i| &listing.entries[*i]) {
             if y > rect.bottom() {
@@ -1164,7 +1171,7 @@ fn peek(
             }
             let color = match entry.hidden {
                 true => v.weak_text_color(),
-                false => v.text_color(),
+                false => (tints.of(&entry.name, entry.is_folder())).unwrap_or(v.text_color()),
             };
             painter.text(
                 egui::pos2(left, y + row / 2.0),

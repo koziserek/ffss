@@ -157,6 +157,8 @@ pub enum Cmd {
     FocusMode,
     /// The Themes window.
     Themes,
+    /// The window with the programs and colours for kinds of file.
+    FileTypes,
     /// Write the whole setup to a file, and take one from a file.
     ExportSetup,
     ImportSetup,
@@ -284,6 +286,7 @@ impl Command for Cmd {
             Cmd::SearchAll,
             Cmd::SwipeHistory,
             Cmd::Themes,
+            Cmd::FileTypes,
             Cmd::ExportSetup,
             Cmd::ImportSetup,
             Cmd::Licences,
@@ -378,6 +381,7 @@ impl Command for Cmd {
             Cmd::SearchAll => "search.all".into(),
             Cmd::SwipeHistory => "swipe_history".into(),
             Cmd::Themes => "themes".into(),
+            Cmd::FileTypes => "file_types".into(),
             Cmd::ExportSetup => "setup.export".into(),
             Cmd::ImportSetup => "setup.import".into(),
             Cmd::Licences => "licences".into(),
@@ -493,6 +497,7 @@ impl Command for Cmd {
                 "Swipe: two fingers go back and forward, or up and down the folders".into()
             }
             Cmd::Themes => "Themes…".into(),
+            Cmd::FileTypes => "File types: programs and colours…".into(),
             Cmd::ExportSetup => "Setup: export the layout and all settings to a file…".into(),
             Cmd::ImportSetup => "Setup: import the layout and settings from a file…".into(),
             Cmd::Licences => "Licences…".into(),
@@ -680,6 +685,7 @@ impl Cmd {
             Cmd::SearchAll => Action::ToggleSearchAll,
             Cmd::SwipeHistory => Action::ToggleSwipe,
             Cmd::Themes => Action::OpenThemes,
+            Cmd::FileTypes => Action::OpenKinds,
             Cmd::ExportSetup => Action::AskExportSetup,
             Cmd::ImportSetup => Action::AskImportSetup,
             Cmd::Licences => Action::OpenLicences,
