@@ -32,6 +32,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
+
 use crate::kept;
 use crate::ops::Job;
 
@@ -44,7 +46,7 @@ pub enum Way {
 
 /// One change to files, where it is in the tree, and how it is taken
 /// back or done again.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Step {
     /// What it did: `Move 3 items to docs`.
     pub title: String,
@@ -121,8 +123,30 @@ pub enum Next {
     Stuck(usize),
 }
 
+/// One line of the tree as it is drawn: a step, the newest first, and
+/// the lines of the branches beside it. Each branch runs down a lane
+/// of its own, lane 0 the leftmost, until it reaches the step it
+/// started from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub step: usize,
+    /// The lane the step is in.
+    pub lane: usize,
+    /// Whether a line comes down to it in its lane, from a step made
+    /// after it.
+    pub above: bool,
+    /// Whether a line goes on down from it, to the step it was made
+    /// after.
+    pub below: bool,
+    /// The other lanes whose lines end at this step: branches that
+    /// started from it.
+    pub joins: Vec<usize>,
+    /// The lanes whose lines pass this line by.
+    pub through: Vec<usize>,
+}
+
 /// The tree of the changes, and the step the files are at.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct History {
     /// In the order they were made. The first is the start, before any
     /// change.
@@ -162,6 +186,146 @@ impl History {
     /// is named by its place in this list.
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    /// The tree as lines to draw, the step made last first.
+    pub fn rows(&self) -> Vec<Row> {
+        // The step that the line in each lane leads down to.
+        let mut lanes: Vec<Option<usize>> = Vec::new();
+        let mut rows = Vec::with_capacity(self.steps.len());
+        // A step is made after the one it is under, so going back
+        // through them meets every branch before the step it is from.
+        for step in (0..self.steps.len()).rev() {
+            let mut mine = (0..lanes.len()).filter(|lane| lanes[*lane] == Some(step));
+            let (lane, above) = match mine.next() {
+                Some(lane) => (lane, true),
+                None => {
+                    let free = lanes.iter().position(Option::is_none);
+                    (free.unwrap_or(lanes.len()), false)
+                }
+            };
+            let joins: Vec<usize> = mine.collect();
+            for join in &joins {
+                lanes[*join] = None;
+            }
+            if lane == lanes.len() {
+                lanes.push(None);
+            }
+            let parent = self.steps[step].parent;
+            lanes[lane] = parent;
+            let through = (0..lanes.len())
+                .filter(|other| *other != lane && lanes[*other].is_some())
+                .collect();
+            while lanes.last() == Some(&None) {
+                lanes.pop();
+            }
+            rows.push(Row {
+                step,
+                lane,
+                above,
+                below: parent.is_some(),
+                joins,
+                through,
+            });
+        }
+        rows
+    }
+
+    /// Whether it is a tree as [`History::record`] builds one: what is
+    /// read from a file may be anything.
+    pub fn is_sound(&self) -> bool {
+        let n = self.steps.len();
+        let step_is_sound = |(id, step): (usize, &Step)| {
+            let under = match step.parent {
+                None => id == 0,
+                Some(parent) => parent < id && self.steps[parent].children.contains(&id),
+            };
+            let over = |child: &usize| *child < n && self.steps[*child].parent == Some(id);
+            under && step.children.iter().all(over) && step.last.is_none_or(|l| over(&l))
+        };
+        n > 0 && self.at < n && self.steps.iter().enumerate().all(step_is_sound)
+    }
+
+    /// Forgets the steps made before `before`, and says which kept
+    /// things nothing needs any more. The steps that stay and were made
+    /// after a forgotten one start from the start. An undone step
+    /// whose own start is forgotten goes too, with all made after it:
+    /// what the files were like when it was done is not known any more.
+    pub fn forget(&mut self, before: SystemTime) -> Vec<PathBuf> {
+        let n = self.steps.len();
+        let mut gone = vec![false; n];
+        for id in 1..n {
+            let step = &self.steps[id];
+            let parent = step.parent.unwrap_or(0);
+            let cut_off = gone[parent] && (step.undone || self.steps[parent].undone);
+            gone[id] = step.when < before || cut_off;
+        }
+        if !gone.contains(&true) {
+            return Vec::new();
+        }
+        let mut new_id = vec![0; n];
+        let mut next = 0;
+        for id in 0..n {
+            new_id[id] = next;
+            next += usize::from(!gone[id]);
+        }
+        let stays = |id: &usize| !gone[*id];
+        let mut free = Vec::new();
+        let mut steps: Vec<Step> = Vec::with_capacity(next);
+        for (id, mut step) in std::mem::take(&mut self.steps).into_iter().enumerate() {
+            if gone[id] {
+                free.extend(step.held());
+                continue;
+            }
+            // What it was made after is forgotten: it starts from the start.
+            let moved = step.parent.is_some_and(|parent| gone[parent]);
+            step.parent = step.parent.map(|parent| match moved {
+                true => 0,
+                false => new_id[parent],
+            });
+            if moved {
+                steps[0].children.push(new_id[id]);
+            }
+            step.children = (step.children.iter().filter(|c| stays(c)))
+                .map(|child| new_id[*child])
+                .collect();
+            step.last = step.last.filter(stays).map(|last| new_id[last]);
+            steps.push(step);
+        }
+        steps[0].children.sort_unstable();
+        self.at = match gone[self.at] {
+            true => 0,
+            false => new_id[self.at],
+        };
+        self.steps = steps;
+        // A kept thing that a step which stays needs too is not free.
+        let needed: HashSet<PathBuf> = self.steps.iter().flat_map(Step::held).collect();
+        free.retain(|slot| !needed.contains(slot));
+        free
+    }
+
+    /// How many steps are undone and how many are done again on the
+    /// way from the cursor to the step `to`.
+    pub fn way_to(&self, to: usize) -> (usize, usize) {
+        let line = |mut id: usize| {
+            let mut line = vec![id];
+            while let Some(parent) = self.steps.get(id).and_then(|step| step.parent) {
+                line.push(parent);
+                id = parent;
+            }
+            line
+        };
+        let (up, down) = (line(self.at), line(to));
+        let moves = |step: &usize, undone: bool| {
+            let step = &self.steps[*step];
+            step.undone == undone && step.other_way.is_some()
+        };
+        let undo = up.iter().filter(|id| !down.contains(id));
+        let redo = down.iter().filter(|id| !up.contains(id));
+        (
+            undo.filter(|id| moves(id, false)).count(),
+            redo.filter(|id| moves(id, true)).count(),
+        )
     }
 
     /// Notes a change that was just made, as a new step under the
@@ -696,6 +860,106 @@ mod tests {
             fs::read_to_string(at.join("to/b")).unwrap(),
             "o".repeat(100)
         );
+    }
+
+    #[test]
+    fn the_tree_is_laid_out_in_lanes_the_newest_step_first() {
+        let mut m = Model::new();
+        // 1 - 2 - 3, then from 1: 4 - 5, then from the start: 6.
+        let (a, _b, c) = (m.record(), m.record(), m.record());
+        m.go(a);
+        let (_d, e) = (m.record(), m.record());
+        m.go(0);
+        let f = m.record();
+        let rows = m.history.rows();
+        assert_eq!(
+            rows.iter().map(|row| row.step).collect::<Vec<_>>(),
+            [6, 5, 4, 3, 2, 1, 0]
+        );
+        let row = |step: usize| rows.iter().find(|row| row.step == step).unwrap();
+        // The newest branch is leftmost; the others run beside it.
+        assert_eq!((row(f).lane, row(f).above, row(f).below), (0, false, true));
+        assert_eq!((row(e).lane, row(e).above), (1, false));
+        assert_eq!(row(e).through, [0]);
+        assert_eq!((row(c).lane, row(c).through.clone()), (2, vec![0, 1]));
+        // Where two branches started from one step, one line ends there.
+        assert_eq!((row(a).lane, row(a).joins.clone()), (1, vec![2]));
+        assert_eq!(row(a).through, [0]);
+        // All end at the start.
+        let start = row(0);
+        assert_eq!((start.lane, start.above, start.below), (0, true, false));
+        assert_eq!(start.joins, [1]);
+        assert!(start.through.is_empty());
+    }
+
+    #[test]
+    fn the_way_to_a_step_is_counted_before_it_is_gone() {
+        let mut m = Model::new();
+        let (a, _b, c) = (m.record(), m.record(), m.record());
+        m.go(a);
+        let (_d, e) = (m.record(), m.record());
+        assert_eq!(m.history.way_to(e), (0, 0));
+        assert_eq!(m.history.way_to(a), (2, 0));
+        assert_eq!(m.history.way_to(c), (2, 2));
+        assert_eq!(m.history.way_to(0), (3, 0));
+        // A step that cannot be undone is not counted: it is gone past.
+        let gone = m.history.record("Delete".into(), None);
+        assert_eq!(m.history.way_to(a), (2, 0));
+        assert_eq!(m.history.way_to(gone), (0, 0));
+    }
+
+    #[test]
+    fn old_steps_are_forgotten_and_what_was_made_after_them_stays() {
+        use std::time::Duration;
+        let mut m = Model::new();
+        let (a, _b, _c) = (m.record(), m.record(), m.record());
+        m.go(a);
+        let (_d, e) = (m.record(), m.record());
+        // One made each second, and the first two are too old.
+        let start = SystemTime::UNIX_EPOCH;
+        for (id, step) in m.history.steps.iter_mut().enumerate() {
+            step.when = start + Duration::from_secs(id as u64);
+        }
+        assert!(m.history.forget(start).is_empty());
+        assert_eq!(m.history.steps().len(), 6);
+        m.history.forget(start + Duration::from_millis(2500));
+        // The third was undone and what it was made after is gone: it
+        // goes too. The line the files are on starts from the start.
+        let titles: Vec<&str> = (m.history.steps().iter())
+            .map(|step| step.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Start", "step 4", "step 5"]);
+        assert!(m.history.is_sound());
+        assert_eq!(m.history.at(), 2);
+        assert_eq!(m.history.steps()[1].parent, Some(0));
+        assert_eq!(m.history.steps()[0].children, [1]);
+        assert_eq!(m.history.way_to(0), (2, 0));
+        assert_eq!(e, 5);
+        // All of them are forgotten in the end, and the start stays.
+        m.history.forget(start + Duration::from_secs(60));
+        assert_eq!(m.history.steps().len(), 1);
+        assert_eq!(m.history.at(), 0);
+        assert!(m.history.is_sound());
+    }
+
+    #[test]
+    fn a_history_is_written_and_read_again_as_it_was() {
+        let mut m = Model::new();
+        let (a, _b) = (m.record(), m.record());
+        m.go(a);
+        m.record();
+        let text = serde_json::to_string(&m.history).unwrap();
+        let mut read: History = serde_json::from_str(&text).unwrap();
+        assert!(read.is_sound());
+        assert_eq!(read.at(), m.history.at());
+        assert_eq!(read.rows(), m.history.rows());
+        assert_eq!(read.way_to(2), m.history.way_to(2));
+        // One that leads nowhere is not taken for a tree.
+        read.at = 9;
+        assert!(!read.is_sound());
+        read.at = 0;
+        read.steps[1].parent = Some(2);
+        assert!(!read.is_sound());
     }
 
     #[test]

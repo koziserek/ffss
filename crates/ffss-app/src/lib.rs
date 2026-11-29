@@ -22,10 +22,12 @@ pub mod clipboard;
 pub mod commands;
 pub mod dialogs;
 pub mod files;
+pub mod history;
 pub mod licences;
 pub mod panes;
 pub mod picture;
 pub mod rich;
+pub mod setup;
 pub mod space;
 pub mod state;
 pub mod tags;
@@ -72,6 +74,13 @@ It is done for copies and for moves to another disk or a server, not for what go
 comes out of an archive";
 
 /// What Copy one at a time says when pointed at.
+pub const KEEP_HINT: &str = "The changes to files and the files kept for them stay when ffss \
+     closes, so that they can be undone the next time too";
+
+fn days_kept() -> Option<u32> {
+    state::DAYS_KEPT
+}
+
 pub const QUEUE_HINT: &str = "A copy or a move waits until the ones before it are done, \
 so that one runs at a time: on a disk that turns, or over a slow connection, that is faster \
 than several at once. The Tasks pane lists what waits, and starts one at once when asked";
@@ -225,6 +234,12 @@ struct Saved {
     /// How much room the files kept for Undo may take on a disk.
     #[serde(default)]
     kept_limits: ffss_core::kept::Limits,
+    /// Whether the history of changes is kept when ffss closes.
+    #[serde(default)]
+    keep_history: bool,
+    /// How many days a change stays in a history that is kept.
+    #[serde(default = "days_kept")]
+    history_days: Option<u32>,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
@@ -262,6 +277,7 @@ pub struct FfssApp {
     pub shortcuts_window: ShortcutsWindow<Cmd>,
     pub themes_window: ThemesWindow,
     pub licences_window: LicencesWindow,
+    pub setup_window: setup::SetupWindow,
     pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
     wayland: Option<ffss_ui::wl_dnd::Dnd>,
@@ -310,6 +326,7 @@ impl FfssApp {
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
             licences_window: LicencesWindow::default(),
+            setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
             let_go: false,
@@ -347,6 +364,8 @@ impl FfssApp {
             state.queue = s.queue;
             state.verify = s.verify;
             state.kept_limits = s.kept_limits;
+            state.keep_history = s.keep_history;
+            state.history_days = s.history_days;
             state.programs = s.programs;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
@@ -369,6 +388,10 @@ impl FfssApp {
         // when they are done.
         let ctx = cc.egui_ctx.clone();
         app.state.wake = Wake::new(move || ctx.request_repaint());
+        // The history of last time, when the user has it kept.
+        if app.state.keep_history {
+            app.state.load_history();
+        }
         let ctx = cc.egui_ctx.clone();
         app.wayland = ffss_ui::wl_dnd::Dnd::connect(cc, move || ctx.request_repaint());
         app.state.clipboard = clipboard::Clipboard::new();
@@ -1005,6 +1028,8 @@ impl FfssApp {
             }
             Action::OpenThemes => self.themes_window.toggle(),
             Action::OpenLicences => self.licences_window.toggle(),
+            Action::AskExportSetup => self.ask_export_setup(),
+            Action::AskImportSetup => self.ask_import_setup(),
             Action::OpenReport => self.report_window.toggle(),
             Action::Zoom(step) => self.zoom_steps.push(step),
             Action::ToggleFocus => {
@@ -1342,11 +1367,25 @@ impl FfssApp {
             Action::Redo => self.state.redo(),
             Action::HistoryEarlier => self.state.history_earlier(),
             Action::HistoryLater => self.state.history_later(),
+            Action::HistoryGo(to) => self.state.history_go(to),
+            Action::ShowHistory => {
+                let is = |p: &Pane| matches!(p, Pane::History).then_some(0);
+                (self.desk).show_pane(&mut self.state.shell, is, || Pane::History);
+            }
             Action::AskKept => {
                 self.state.measure_kept(None);
-                self.state.dialog = Some(Dialog::kept(self.state.kept_limits));
+                let s = &self.state;
+                let dialog = Dialog::kept(s.kept_limits, s.keep_history, s.history_days);
+                self.state.dialog = Some(dialog);
             }
-            Action::SetKeptLimits(limits) => self.state.set_kept_limits(limits),
+            Action::SetKept { limits, keep, days } => {
+                self.state.set_keep_history(keep, days);
+                self.state.set_kept_limits(limits);
+            }
+            Action::ToggleKeepHistory => {
+                let (keep, days) = (!self.state.keep_history, self.state.history_days);
+                self.state.set_keep_history(keep, days);
+            }
             Action::FreeKept => self.state.free_kept(),
             Action::AskOpenWith => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
@@ -1572,6 +1611,13 @@ impl FfssApp {
                     s.request(Action::ToggleQueue);
                 }
                 menu_item(ui, s, Cmd::PauseTasks, "Pause or resume the tasks");
+                let mut on = s.keep_history;
+                let r = ui
+                    .checkbox(&mut on, "Keep history across restarts")
+                    .on_hover_text(KEEP_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleKeepHistory);
+                }
                 ui.separator();
                 menu_item(ui, s, Cmd::Select(Select::All), "Select all");
                 menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
@@ -1580,6 +1626,9 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::DeselectPattern, "Deselect by pattern…");
                 ui.separator();
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
+                ui.separator();
+                menu_item(ui, s, Cmd::ExportSetup, "Export setup…");
+                menu_item(ui, s, Cmd::ImportSetup, "Import setup…");
                 ui.separator();
                 menu_item(ui, s, Cmd::Shortcuts, "Keyboard shortcuts…");
                 let mut on = s.vim;
@@ -1671,6 +1720,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::SearchNames, "Search names…");
                 menu_item(ui, s, Cmd::ShowTasks, "Tasks");
                 menu_item(ui, s, Cmd::ShowMessages, "Messages");
+                menu_item(ui, s, Cmd::ShowHistory, "History");
                 let mut on = s.diagnostics.is_on();
                 let hint = "Shows over the window what takes time, frame by frame, and writes \
                             the same to a log file once a second. For finding what makes the \
@@ -1849,6 +1899,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
+            || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
         if dialog && !self.raised_for_dialog && !self.desk.windows.is_empty() {
@@ -2015,6 +2066,7 @@ impl eframe::App for FfssApp {
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
+            || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
         // A shortcut being recorded takes the key press first.
@@ -2138,6 +2190,9 @@ impl eframe::App for FfssApp {
             theme::apply(&ctx, self.themes.current());
         }
         self.licences_window.show(&ctx);
+        if let Some(asked) = self.setup_window.show(&ctx, &self.state.wake) {
+            self.setup_asked(&ctx, asked);
+        }
         match self.report_window.show(&ctx, ISSUES) {
             Some(report::Said::Info(said)) => self.state.info(said),
             Some(report::Said::Error(said)) => self.state.error(said),
@@ -2198,6 +2253,8 @@ impl eframe::App for FfssApp {
             queue: self.state.queue,
             verify: self.state.verify,
             kept_limits: self.state.kept_limits,
+            keep_history: self.state.keep_history,
+            history_days: self.state.history_days,
             programs: self.state.programs.clone(),
             focus: self.state.shell.only_panes,
             hidden: self.state.shell.hidden,

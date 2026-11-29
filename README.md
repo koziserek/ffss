@@ -329,7 +329,8 @@ be pasted in any other, also in another workspace or window.
   copy in its place, so Redo is as quick. The kept files are in
   `ffss/kept` in the folder of your data (`~/.local/share` on Linux),
   and for another disk in `.ffss-kept-<user>` at the top of it, beside
-  its trash. They are taken away the next time ffss starts. On a disk of
+  its trash. They are taken away the next time ffss starts, unless the
+  history is kept (see below). On a disk of
   another machine, and on a disk where that folder cannot be made,
   nothing is kept: what is replaced there is gone, and the change shows
   in the history as one that cannot be undone. So does a folder moved
@@ -348,6 +349,24 @@ be pasted in any other, also in another workspace or window.
   branches, so every one of them can be gone back to. Undo passes over
   a change that cannot be undone and takes back the one before it. The
   history starts empty each time ffss starts.
+- Unless you have it kept: Edit > Keep history across restarts (also a
+  checkbox in the History pane and in Edit > Kept files…) writes the
+  history down after each change, and leaves the kept files where they
+  are, so that the next time ffss starts everything can still be
+  undone and done again. A change is forgotten after 30 days, or after
+  as many as you say in Kept files…; leave the days empty to forget
+  none. ffss does not look whether the files were changed by something
+  else in between: an undo that no longer fits fails and says so, and
+  replaces nothing. With two ffss open at once, the history of the one
+  that changed files last is the one that is kept.
+- The History pane (View > History, or the kind of any pane) draws all
+  of that as a tree, the newest change first: each branch has a line of
+  its own that runs down to the change it started from. The dot of the
+  change the files are at is filled, and a change that is undone has a
+  hollow one and says so, as does one that cannot be undone. Click a
+  change and the bar says how many changes are undone and done again
+  on the way to it; "Go there", or a double click, takes the files
+  there. The bar also says how much room the kept files take.
 - With many files selected, F2 renames them at once: a text in each name
   is replaced, or the whole name but its ending, and `{n}` numbers them.
   Names may change places.
@@ -741,6 +760,37 @@ a picture there is not previewed as a picture; nothing is copied straight
 between an archive and a server; a server that asks more than a password
 when signing in, or whose key is signed by a certificate, cannot be
 signed in to. WebDAV is to come.
+
+## The setup in a file
+
+Edit > Export setup… writes everything you arranged and chose to one
+file, `ffss-setup.json`, to keep it or to take it to another machine:
+
+- the workspaces, the windows beside the main one and the drawers, with
+  every pane and what it shows;
+- which bars show, and which kinds of pane are offered;
+- the bookmarks;
+- the keys you gave to commands;
+- the theme in use, your own themes, the font and the zoom;
+- the settings: vim keys, where a search starts, what a swipe does,
+  whether copies wait for one another and are checked, and how much room
+  the kept files may take.
+
+Left out is what belongs to one machine or one run: the folders shown
+lately, the programs files were opened with, the history of changes and
+the files kept for Undo. Passwords are never written anywhere.
+
+Edit > Import setup… reads such a file and lists what each part of it
+holds. Tick the parts to take: each takes the place of what is here
+now, except that your own themes stay beside the ones of the file. With
+the cursor on a `.json` file, that file is read at once. "Put back what
+was before" undoes what the file changed, until ffss is closed.
+
+A file from an older ffss lacks parts and settings, which then stay as
+they are. A file from a later ffss may have parts this version does not
+know: they are named and left in the file, and the rest is offered. A
+file that is there already is replaced only after a question. Both
+commands are in the command search (F3) too.
 
 ## What is not there yet
 

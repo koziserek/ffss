@@ -572,6 +572,22 @@ impl Themes {
         self.chosen.clone()
     }
 
+    /// Puts `theme` among the user's own as it is, in place of the one
+    /// of theirs that has its name. One with the name of a theme the app
+    /// comes with gets a name that is free. The theme in use stays the
+    /// one it is. Gives the name `theme` has now.
+    pub fn put(&mut self, mut theme: ThemeSpec) -> String {
+        let name = theme.name.trim().to_owned();
+        if let Some(at) = self.custom.iter().position(|t| t.name == name) {
+            theme.name = name.clone();
+            self.custom[at] = theme;
+            return name;
+        }
+        theme.name = self.free(&name);
+        self.custom.push(theme.clone());
+        theme.name
+    }
+
     /// A copy of the theme in use among the user's own, which is used
     /// from now on. Gives its name.
     pub fn duplicate(&mut self) -> String {
