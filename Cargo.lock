@@ -5064,13 +5064,17 @@ version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e668242e054ba8b7360918104c30c6685bdedf847909a784cf267d002f40a6a"
 dependencies = [
+ "aes",
  "bzip2",
+ "cbc",
  "crc32fast",
  "flate2",
+ "getrandom 0.4.3",
  "js-sys",
  "lz4_flex",
  "lzma-rust2 0.26.0",
  "ppmd-rust",
+ "sha2",
  "wasm-bindgen",
 ]
 
@@ -7088,18 +7092,22 @@ version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
+ "aes",
  "bzip2",
  "constant_time_eq",
  "crc32fast",
  "deflate64",
  "flate2",
  "getrandom 0.4.3",
+ "hmac",
  "indexmap",
  "libc",
  "lzma-rust2 0.25.0",
  "memchr",
  "nix 0.32.0",
+ "pbkdf2",
  "ppmd-rust",
+ "sha1",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

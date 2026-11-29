@@ -1193,6 +1193,8 @@ impl FfssApp {
                 self.state.dialog = Some(Dialog::connect(from));
             }
             Action::SignIn(server, answers) => self.state.sign_in(server, answers),
+            Action::AskUnlock => self.state.ask_unlock(),
+            Action::Unlock(archive, password) => self.state.unlock(archive, password.0),
             Action::AskNewFolder => match self.state.active_dir.clone() {
                 Some(dir) => self.state.dialog = Some(Dialog::new_folder(dir)),
                 None => self.state.info("No folder is shown to make one in"),
@@ -1343,7 +1345,8 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Rename, "Rename…");
                 menu_item(ui, s, Cmd::NewFolder, "New folder…");
                 menu_item(ui, s, Cmd::NewFile, "New file…");
-                menu_item(ui, s, Cmd::Pack, "Pack into a ZIP archive…");
+                menu_item(ui, s, Cmd::Pack, "Pack into an archive…");
+                menu_item(ui, s, Cmd::Unlock, "Unlock the archive…");
                 menu_item(ui, s, Cmd::Trash, "Move to the trash");
                 menu_item(ui, s, Cmd::Delete, "Delete for good…");
                 ui.separator();

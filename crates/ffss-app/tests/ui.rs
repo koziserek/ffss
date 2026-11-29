@@ -1141,7 +1141,7 @@ fn a_file_is_pasted_into_a_zip_archive_and_deleted_from_it() {
 }
 
 #[test]
-fn what_is_selected_is_packed_into_a_new_zip_archive() {
+fn what_is_selected_is_packed_into_a_new_archive() {
     let dir = sample();
     let at = dir.path().to_owned();
     let mut h = harness(&at);
@@ -1163,12 +1163,12 @@ fn an_archive_that_can_only_be_read_says_so() {
     let at = dir.path().to_owned();
     let made = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../ffss-core/tests/archives/sample.7z"
+        "/../ffss-core/tests/archives/sample.rar"
     );
-    std::fs::copy(made, at.join("box.7z")).unwrap();
-    let before = std::fs::read(at.join("box.7z")).unwrap();
+    std::fs::copy(made, at.join("box.rar")).unwrap();
+    let before = std::fs::read(at.join("box.rar")).unwrap();
     let mut h = harness(&at);
-    wait_for(&mut h, "box.7z");
+    wait_for(&mut h, "box.rar");
     for _ in 0..3 {
         h.key_press(Key::ArrowDown);
         h.run_steps(2);
@@ -1184,8 +1184,82 @@ fn an_archive_that_can_only_be_read_says_so() {
     h.get_by_label("Name").type_text("bye");
     h.run_steps(2);
     h.key_press(Key::Enter);
-    wait_for(&mut h, "box.7z can only be read");
-    assert_eq!(std::fs::read(at.join("box.7z")).unwrap(), before);
+    wait_for(&mut h, "box.rar can only be read");
+    assert_eq!(std::fs::read(at.join("box.rar")).unwrap(), before);
+}
+
+#[test]
+fn what_is_selected_is_packed_into_the_kind_of_archive_that_is_chosen() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.state_mut().run(Action::AskPack);
+    wait_for(&mut h, "Name of the archive for letters:");
+    // The kind that is chosen is the ending of the name.
+    h.get_by_label("tar.gz").click();
+    h.run_steps(2);
+    let Some(ffss_app::dialogs::Dialog::Pack { name, .. }) = &h.state().state.dialog else {
+        panic!("asks for the name");
+    };
+    assert_eq!(name, "letters.tar.gz");
+    h.get_by_label("7z").click();
+    h.run_steps(2);
+    h.get_by_label("tar.xz").click();
+    h.run_steps(2);
+    h.get_by_label("Pack").click();
+    wait_for(&mut h, "Packed 1 item into letters.tar.xz");
+    assert_eq!(names(&at.join("letters.tar.xz/letters")), ["to-anna.txt"]);
+    // It is what its name says, and changed like a folder.
+    let start = std::fs::read(at.join("letters.tar.xz")).unwrap();
+    assert_eq!(&start[..6], b"\xfd7zXZ\0");
+    wait_for(&mut h, "letters.tar.xz");
+}
+
+#[test]
+fn a_locked_archive_asks_for_its_password() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let made = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../ffss-core/tests/archives/locked.zip"
+    );
+    let zip = at.join("box.zip");
+    std::fs::copy(made, &zip).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.zip");
+    // The cursor goes to the archive, and Enter into it.
+    h.state_mut().run(Action::GoToPath(zip.clone()));
+    wait_for(&mut h, "hello.txt");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive");
+    // The names show. The file under the cursor is read for its preview,
+    // and that asks.
+    h.key_press(Key::End);
+    wait_for(&mut h, "The password of box.zip:");
+    // Closed without an answer, it is not asked again by itself.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.key_press(Key::Home);
+    h.run_steps(3);
+    h.key_press(Key::End);
+    wait_for(&mut h, "it is locked with a password");
+    assert!(h.state().state.dialog.is_none());
+    // It is asked for again from the menu.
+    h.state_mut().run(Action::AskUnlock);
+    wait_for(&mut h, "The password of box.zip:");
+    h.get_by_label("Password").type_text("open says me");
+    h.run_steps(2);
+    h.get_by_label("Unlock").click();
+    wait_for(&mut h, "That password was not taken.");
+    h.get_by_label("Password").type_text("open sesame");
+    h.run_steps(2);
+    h.get_by_label("Unlock").click();
+    wait_for(&mut h, "box.zip is unlocked");
+    wait_for(&mut h, "Hello from the archive");
+    ffss_core::archive::forget(&zip);
 }
 
 /// Opens a Terminal pane that runs `program`, and waits for it to take

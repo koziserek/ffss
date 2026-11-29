@@ -245,18 +245,34 @@ archive opens the same way, as deep as they go.
 
 | Kind | What ffss does with it |
 | --- | --- |
-| ZIP, and what is one inside: `.jar`, `.apk`, `.cbz`, `.whl`, … | Reads and changes |
-| 7z, RAR, TAR (alone or packed with gzip, bzip2, xz, zstd, lz4, lzip, lzma) | Reads |
+| ZIP, and what is one inside: `.jar`, `.apk`, `.cbz`, `.whl`, … | Reads, makes and changes |
+| 7z | Reads, makes and changes |
+| TAR, alone or packed with gzip, bzip2, xz, zstd, lz4, lzip | Reads, makes and changes |
+| RAR, and TAR packed with the old `.lzma` | Reads |
 | ISO disc images, CAB, LZH, XAR and `.pkg`, cpio, `ar` with `.deb` and `.a` | Reads |
 | One packed file, such as `notes.txt.gz` | Reads, as a folder of one file |
 
-- **In a ZIP archive** files are pasted and dropped in, renamed, moved,
-  deleted, and folders made, as in a folder. Edit > Pack into a ZIP
-  archive… makes a new one of what is selected. A change writes the
-  archive anew beside the old one and then takes its place, so one that
-  fails or is stopped leaves the archive as it was. That also holds for
-  a ZIP archive inside ZIP archives: the change is put back into each
-  one around it.
+- **In a ZIP, 7z or TAR archive** files are pasted and dropped in,
+  renamed, moved, deleted, and folders made, as in a folder. A change
+  writes the archive anew beside the old one and then takes its place,
+  so one that fails or is stopped leaves the archive as it was. That
+  also holds for an archive inside other archives: the change is put
+  back into each one around it.
+- **Edit > Pack into an archive…** makes a new one of what is selected.
+  The ending of its name says which kind: `.zip`, `.7z`, `.tar`,
+  `.tar.gz`, `.tar.xz`, `.tar.zst` or `.tar.bz2`, to be chosen there.
+- **A change to a ZIP archive is quick**: what stays is copied as it is
+  packed. A 7z archive and a packed TAR archive are unpacked and packed
+  again whole, so a change to a large one takes as long as packing it
+  did. A `.tar.zst` that ffss writes is packed fast and less tightly
+  than the `zstd` program packs.
+- **An archive locked with a password** asks for it when a file of it is
+  read: ZIP (the old lock and AES), 7z and RAR, also where the names are
+  locked too. The password is kept until ffss is closed, and written
+  nowhere. Closed without an answer, the question comes back with
+  Edit > Unlock the archive…. What comes into a locked ZIP or 7z
+  archive is locked with the same password; in a ZIP archive that is
+  AES, which Windows' own unpacker does not open.
 - **An archive has no trash.** Delete asks there, and then deletes for
   good.
 - **A file opened from an archive** is unpacked for its program. When
@@ -271,8 +287,8 @@ archive opens the same way, as deep as they go.
 All of it is read by libraries written in Rust: nothing has to be
 installed for any kind. What is not there yet:
 
-- An archive locked with a password is listed, where its names are not
-  locked too, but its files cannot be read.
+- A new archive cannot be given a password: files are locked only when
+  they come into an archive that is locked already.
 - Links inside an archive are listed and left where they are.
 - 7z archives packed with zstd, which only a variant of 7-Zip writes.
 

@@ -24,6 +24,7 @@ empty/               a folder with nothing in it
 | `sample.a` | `ar rc` (flat: three of the files) |
 | `sample.deb` | `ar rc` of `debian-binary` and a `data.tar.gz`, as a Debian package is |
 | `hello.txt.gz` | `gzip` |
+| `locked.zip` | Info-ZIP: `zip -r -e`, with the password `open sesame`. It holds `hello.txt` and `docs/letter.txt` only. The archives locked in the other ways (ZIP with AES, 7z, RAR) are made by the tests themselves, with the libraries: none of the programs that make them was at hand. |
 | `sample.rar` | the `rar-rs` library, since the RAR program may not be passed on. libarchive's `bsdtar` reads it the same. |
 | `stored.lzh` | by hand, two files stored without packing: no program that writes LZH is free to pass on |
 
