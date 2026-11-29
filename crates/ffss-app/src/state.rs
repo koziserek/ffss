@@ -94,7 +94,7 @@ pub enum Action {
     /// Show what the cursor is on as a folder: an archive, whatever its
     /// name says it is.
     OpenAsFolder,
-    /// Ask for the name of a new ZIP archive to pack what is selected
+    /// Ask for the name of a new archive to pack what is selected
     /// into.
     AskPack,
     /// Note what is selected, to paste a copy of it somewhere.
@@ -127,6 +127,19 @@ pub enum Action {
     AskProperties,
     /// Change what is selected in the Files pane.
     Select(Select),
+    /// Ask for a pattern, such as `*.jpg`: the names that match it are
+    /// selected with `add`, and taken out of the selection without.
+    AskSelect {
+        add: bool,
+    },
+    /// Select the names of the Files pane that match `pattern`, or take
+    /// them out of the selection.
+    SelectMatching {
+        pattern: String,
+        add: bool,
+    },
+    /// Open the box of the Files pane's filter, to type into.
+    AskFilter,
     /// Carry out a job on files, in the background.
     Start(Job),
     /// Copy or move `from` into the folder `to`, after asking what to do
@@ -155,6 +168,10 @@ pub enum Action {
     AskConnect,
     /// Sign in to a server with what the user said.
     SignIn(Server, Answers),
+    /// Ask for the password of the locked archive that is shown.
+    AskUnlock,
+    /// Try this password on the archive at this path.
+    Unlock(PathBuf, crate::dialogs::Secret),
     /// Show the folder at this path, or the folder a file is in with the
     /// cursor on the file.
     GoToPath(PathBuf),
@@ -337,6 +354,9 @@ const TASKS_KEPT: usize = 50;
 /// How many programs Open with offers that files were opened with.
 const PROGRAMS_KEPT: usize = 10;
 
+/// How many patterns Select by pattern offers that were used before.
+const PATTERNS_KEPT: usize = 8;
+
 /// A folder as far as it was read.
 #[derive(Debug, Clone)]
 pub enum Folder {
@@ -391,6 +411,8 @@ enum Arrived {
     SignIn(Server, RemoteAsk),
     /// How signing in to a server went, with what the user had said.
     SignedIn(Server, Answers, Result<(), Need>),
+    /// Whether the password that was typed for this archive is its own.
+    Unlocked(PathBuf, Result<bool, String>),
     /// A task ended.
     Done(u64, Outcome),
     /// A file was handed to its program: one that was unpacked out of
@@ -1172,6 +1194,16 @@ pub struct AppState {
     places_looking: bool,
     /// The servers that are being signed in to with what the user said.
     signing_in: HashSet<Server>,
+    /// The archives that were read without the password they need, the
+    /// one that asked last at the end.
+    locked: Vec<PathBuf>,
+    /// The number of the last asking for a password that was looked at
+    /// (`archive::asked_since`).
+    asked_seen: u64,
+    /// Those of them whose question the user closed without an answer.
+    left_locked: HashSet<PathBuf>,
+    /// Those a typed password is being tried on.
+    unlocking: HashSet<PathBuf>,
     /// What commands on files act on: the entries selected in that pane,
     /// or the one its cursor is on when none is.
     pub targets: Vec<PathBuf>,
@@ -1191,6 +1223,8 @@ pub struct AppState {
     undoing: HashSet<u64>,
     /// The programs files were opened with lately, the last one first.
     pub programs: Vec<String>,
+    /// The patterns names were selected by lately, the last one first.
+    pub patterns: Vec<String>,
     /// The clipboard of the system, for lists of files. It is kept for
     /// as long as ffss runs: on X11 what was copied goes when it goes.
     /// None where there is none, as in the tests.
@@ -1286,6 +1320,10 @@ impl Default for AppState {
             places: None,
             places_looking: false,
             signing_in: HashSet::new(),
+            locked: Vec::new(),
+            asked_seen: 0,
+            left_locked: HashSet::new(),
+            unlocking: HashSet::new(),
             targets: Vec::new(),
             bookmarks: Vec::new(),
             recent: Vec::new(),
@@ -1295,6 +1333,7 @@ impl Default for AppState {
             undo: None,
             undoing: HashSet::new(),
             programs: Vec::new(),
+            patterns: Vec::new(),
             clipboard: None,
             pasted: false,
             next_task: 1,
@@ -1360,6 +1399,7 @@ impl AppState {
     /// before the panes are drawn.
     pub fn poll(&mut self) {
         self.folders.end_frame();
+        self.ask_passwords();
         // The start of a file no Preview pane asked for is not kept.
         let previewed = std::mem::take(&mut self.previewed);
         self.previews.retain(|path, _| previewed.contains(path));
@@ -1516,6 +1556,28 @@ impl AppState {
                         Err(Need::Failed(why)) => self.error(why),
                     }
                 }
+                Arrived::Unlocked(archive, went) => {
+                    self.unlocking.remove(&archive);
+                    let name = (archive.file_name())
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    match went {
+                        Ok(true) => {
+                            self.locked.retain(|l| *l != archive);
+                            self.left_locked.remove(&archive);
+                            self.info(format!("{name} is unlocked"));
+                            // What could not be read is read now.
+                            self.folders.reload(&self.wake);
+                            self.previews.clear();
+                            self.closer.clear();
+                        }
+                        Ok(false) if self.dialog.is_none() => {
+                            self.dialog = Some(Dialog::unlock(archive, true));
+                        }
+                        Ok(false) => self.error(format!("That is not the password of {name}")),
+                        Err(why) => self.error(why),
+                    }
+                }
                 Arrived::Done(id, outcome) => self.finished(id, outcome),
                 // Unless it was given up since.
                 Arrived::Watched(dir) => {
@@ -1598,6 +1660,62 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// Asks for the password of each archive that was read without it
+    /// since this was last called: once, and again only when the user
+    /// asks ([`AppState::ask_unlock`]) after closing the question. Only
+    /// an archive that shows is asked about: one a pane is in, or one
+    /// in a folder that a pane shows.
+    fn ask_passwords(&mut self) {
+        let (asked, seen) = ffss_core::archive::asked_since(self.asked_seen);
+        self.asked_seen = seen;
+        for ask in asked {
+            let shows = (self.folders.read.keys())
+                .any(|dir| dir.starts_with(&ask.archive) || ask.archive.parent() == Some(dir));
+            if !shows {
+                continue;
+            }
+            self.locked.retain(|l| *l != ask.archive);
+            self.locked.push(ask.archive.clone());
+            let left = self.left_locked.contains(&ask.archive) && !ask.wrong;
+            if self.dialog.is_none() && !left && !self.unlocking.contains(&ask.archive) {
+                self.dialog = Some(Dialog::unlock(ask.archive, ask.wrong));
+            }
+        }
+    }
+
+    /// Asks for the password of a locked archive: the one that the
+    /// folder or the file that shows is in, else the one that asked
+    /// last.
+    pub fn ask_unlock(&mut self) {
+        let here = [self.picked.as_ref().map(|p| &p.0), self.active_dir.as_ref()];
+        let shown = (self.locked.iter())
+            .filter(|l| here.iter().flatten().any(|path| path.starts_with(l)))
+            .max_by_key(|l| l.as_os_str().len());
+        match shown.or(self.locked.last()).cloned() {
+            Some(archive) => self.dialog = Some(Dialog::unlock(archive, false)),
+            None => self.info("No archive that is shown asked for a password"),
+        }
+    }
+
+    /// Notes that the question for the password of `archive` was closed
+    /// without an answer: it is not asked again by itself.
+    pub fn leave_locked(&mut self, archive: PathBuf) {
+        self.left_locked.insert(archive);
+    }
+
+    /// Tries `password` on the archive at `archive`, in the background.
+    /// What shows of it is read again once it is unlocked.
+    pub fn unlock(&mut self, archive: PathBuf, password: String) {
+        self.unlocking.insert(archive.clone());
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let went = ffss_core::archive::unlock(&archive, &password);
+            let _ = tx.send(Arrived::Unlocked(archive, went));
+            wake.call();
+        });
     }
 
     /// The folder `dir`, as far as it was read.
@@ -1889,6 +2007,15 @@ impl AppState {
     }
 
     /// Opens `path` with `program`, which is then offered first.
+    /// Keeps `pattern` among those Select by pattern offers next time,
+    /// as the first of them.
+    pub fn note_pattern(&mut self, pattern: &str) {
+        let pattern = pattern.trim();
+        self.patterns.retain(|p| p != pattern);
+        self.patterns.insert(0, pattern.to_owned());
+        self.patterns.truncate(PATTERNS_KEPT);
+    }
+
     pub fn open_with(&mut self, path: &Path, program: String) {
         // A program of this machine cannot reach a file on a server.
         if remote::is_inside(path) {

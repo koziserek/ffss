@@ -4,6 +4,8 @@
 //! one for each folder on the way. A click on a column's heading orders
 //! the list by it. The arrow keys move the cursor, Enter goes into a
 //! folder or opens a file, and Backspace goes up.
+//! The cursor's bar is drawn only in the Files pane that is used, the
+//! one the keys go to; the others keep their cursor without it.
 //!
 //! A mouse's back and forward buttons go back and forward in the pane
 //! under the pointer.
@@ -30,12 +32,16 @@
 //! pane they are dropped on.
 //!
 //! An archive is a folder: Enter goes into one, and into an archive
-//! that is in it. What is done to files is done the same in a ZIP
-//! archive; the other kinds are read only, and say so above the list.
+//! that is in it. What is done to files is done the same in a ZIP, 7z
+//! or TAR archive; the other kinds are read only, and say so above the
+//! list.
 //!
 //! Space selects the entry under the cursor and goes to the next, Shift
 //! with an arrow or a click selects a range, Ctrl with a click one more,
-//! and Esc none. What is selected is what Copy, Cut, the trash and Delete
+//! and Esc none. `+` asks for a pattern such as `*.jpg` and selects the
+//! names that match it, and `-` takes them out of the selection (see
+//! `ffss_core::pattern`). The filter keeps the names that match such a
+//! pattern, or that contain a text: Ctrl+I opens its box. What is selected is what Copy, Cut, the trash and Delete
 //! act on; with nothing selected they act on the entry under the cursor.
 //!
 //! A file with hard links, that is with names in other folders too, has
@@ -51,6 +57,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use egui::{Key, Modifiers, PointerButton, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
+use ffss_core::pattern::Pattern;
 use ffss_core::{Entry, Listing, Sort, SortBy, archive, hardlinks, list, places, size};
 use ffss_ui::shell::Head;
 use ffss_ui::swipe::{self, Slide, Ways, Went};
@@ -349,6 +356,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         }
         None => {}
     }
+    if let Some((text, add)) = pane.matching.take() {
+        let said = select_matching(pane, &entries, &text, add);
+        state.info(said);
+    }
     // What a task made in this folder gets the cursor: the copy that was
     // pasted, the file under its new name, the new folder.
     if active
@@ -393,7 +404,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         }
         let left_out = listing.entries.len() - entries.len();
         if left_out > 0 {
-            let why = match (pane.filter.trim().is_empty(), pane.hidden) {
+            let why = match (Pattern::new(&pane.filter).is_empty(), pane.hidden) {
                 (true, _) => "hidden",
                 (false, true) => "not matching",
                 (false, false) => "hidden or not matching",
@@ -717,7 +728,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             body.rows(row, entries.len(), |mut row| {
                 let i = row.index();
                 let entry = entries[i];
-                row.set_selected(at == Some(i));
+                // The bar is drawn in the pane that is used only, so that it
+                // shows which one the keys go to.
+                row.set_selected(active && at == Some(i));
                 row.col(|ui| {
                     let selected = pane.selected.contains(&entry.name);
                     let icon = if selected { "✔" } else { entry_icon(entry) };
@@ -774,9 +787,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 if r.drag_started() {
                     drag_from = Some(i);
                 }
-                // Files are dropped into a ZIP archive as into a folder.
-                let zip = archive::Format::of_name(&entry.name) == Some(archive::Format::Zip);
-                if entry.is_folder() || (zip && entry.kind == ffss_core::Kind::File) {
+                // Files are dropped into an archive that can be changed
+                // as into a folder.
+                let takes =
+                    (archive::Format::of_name(&entry.name)).is_some_and(archive::Format::writable);
+                if entry.is_folder() || (takes && entry.kind == ffss_core::Kind::File) {
                     asked.extend(drop_on(&r, &path, air.as_ref(), &mut drop_hint));
                 }
                 if r.middle_clicked() && entry.is_folder() {
@@ -849,7 +864,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     ui.separator();
                     item(ui, "New folder…", Cmd::NewFolder);
                     item(ui, "New file…", Cmd::NewFile);
-                    item(ui, "Pack into a ZIP archive…", Cmd::Pack);
+                    item(ui, "Pack into an archive…", Cmd::Pack);
                     ui.separator();
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(path.display().to_string());
@@ -1186,6 +1201,36 @@ pub fn opens_as_folder(entry: &Entry, dir: &std::path::Path) -> bool {
     entry.is_folder() || (is_archive(entry) && !ffss_core::remote::is_inside(dir))
 }
 
+/// Selects the names of `entries` that match the pattern `text`, or with
+/// `add` unset takes them out of the selection, and says how many they
+/// were. Only what is listed counts: not what a filter leaves out.
+fn select_matching(pane: &mut FilesPane, entries: &[&Entry], text: &str, add: bool) -> String {
+    let pattern = Pattern::new(text);
+    let text = text.trim();
+    let mut changed = 0u64;
+    for entry in entries.iter().filter(|e| pattern.matches(&e.name)) {
+        changed += match add {
+            true => {
+                pane.selected.insert(entry.name.clone());
+                1
+            }
+            false => pane.selected.remove(&entry.name) as u64,
+        };
+    }
+    pane.anchor = None;
+    match (add, changed) {
+        (true, 0) => format!("No name in this folder matches {text}"),
+        (true, 1) => format!("1 name matches {text} and is selected"),
+        (true, n) => format!("{} names match {text} and are selected", size::thousands(n)),
+        (false, 0) => format!("Nothing that is selected matches {text}"),
+        (false, 1) => format!("1 name that matches {text} is no longer selected"),
+        (false, n) => format!(
+            "{} names that match {text} are no longer selected",
+            size::thousands(n)
+        ),
+    }
+}
+
 /// The box a name to find is typed into, after `/` with the vim keys on.
 /// The cursor goes to the first name that contains the text, as it is
 /// typed. Enter leaves it there, and Esc puts it back where it was.
@@ -1430,7 +1475,10 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
         ui,
         id,
         &mut pane.filter,
-        "List only the names that contain a text",
+        &hint(
+            "List only the names that contain a text, or match a pattern such as *.jpg",
+            Cmd::Filter,
+        ),
     );
     if shown.open {
         widgets::filter_box(ui, &mut pane.filter, 110.0, shown.focus || asked);

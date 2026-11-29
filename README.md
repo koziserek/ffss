@@ -23,7 +23,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be paused, resumed and stopped, and copies can be made to run one at a time. |
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
-| Search | The files and folders whose name contains what you type, in every folder under your home folder. |
+| Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
 
 With several Files panes open, the Parent, Preview and Places panes go
 by the one that was used last. The 🔗 button in the header of each locks
@@ -94,6 +94,7 @@ its own".
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
 | Ctrl+A, Esc | Select all, select nothing |
+| `+`, `-` | Select the names that match a pattern such as `*.jpg`, or take them out of the selection |
 | Ctrl+C, Ctrl+X | Note the selected files, to copy or to move them |
 | Ctrl+V | Copy or move them into this folder |
 | F2 | Rename; with many selected, rename them all at once |
@@ -105,6 +106,7 @@ its own".
 | Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
+| Ctrl+I | Filter: list only the names that contain a text or match a pattern |
 | F3 | Search the commands and places |
 | Ctrl+F | Search the names of all your files; once more, in all disks or in your home folder |
 | Ctrl+S | Go to a workspace or a pane |
@@ -112,6 +114,12 @@ its own".
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
+
+In a pattern `*` stands for any run of characters and `?` for one, and
+the case of letters does not count: `*.jpg` is every name that ends in
+`.jpg`. A text without them is looked for anywhere in a name. Put `;`
+between several patterns to match any of them, as in `*.jpg;*.png`. The
+filter of a list takes the same patterns.
 
 Two fingers moved sideways on a touchpad turn the page in a Files pane.
 To the right they go up to the folder this one is in, as far as the
@@ -277,18 +285,34 @@ archive opens the same way, as deep as they go.
 
 | Kind | What ffss does with it |
 | --- | --- |
-| ZIP, and what is one inside: `.jar`, `.apk`, `.cbz`, `.whl`, … | Reads and changes |
-| 7z, RAR, TAR (alone or packed with gzip, bzip2, xz, zstd, lz4, lzip, lzma) | Reads |
+| ZIP, and what is one inside: `.jar`, `.apk`, `.cbz`, `.whl`, … | Reads, makes and changes |
+| 7z | Reads, makes and changes |
+| TAR, alone or packed with gzip, bzip2, xz, zstd, lz4, lzip | Reads, makes and changes |
+| RAR, and TAR packed with the old `.lzma` | Reads |
 | ISO disc images, CAB, LZH, XAR and `.pkg`, cpio, `ar` with `.deb` and `.a` | Reads |
 | One packed file, such as `notes.txt.gz` | Reads, as a folder of one file |
 
-- **In a ZIP archive** files are pasted and dropped in, renamed, moved,
-  deleted, and folders made, as in a folder. Edit > Pack into a ZIP
-  archive… makes a new one of what is selected. A change writes the
-  archive anew beside the old one and then takes its place, so one that
-  fails or is stopped leaves the archive as it was. That also holds for
-  a ZIP archive inside ZIP archives: the change is put back into each
-  one around it.
+- **In a ZIP, 7z or TAR archive** files are pasted and dropped in,
+  renamed, moved, deleted, and folders made, as in a folder. A change
+  writes the archive anew beside the old one and then takes its place,
+  so one that fails or is stopped leaves the archive as it was. That
+  also holds for an archive inside other archives: the change is put
+  back into each one around it.
+- **Edit > Pack into an archive…** makes a new one of what is selected.
+  The ending of its name says which kind: `.zip`, `.7z`, `.tar`,
+  `.tar.gz`, `.tar.xz`, `.tar.zst` or `.tar.bz2`, to be chosen there.
+- **A change to a ZIP archive is quick**: what stays is copied as it is
+  packed. A 7z archive and a packed TAR archive are unpacked and packed
+  again whole, so a change to a large one takes as long as packing it
+  did. A `.tar.zst` that ffss writes is packed fast and less tightly
+  than the `zstd` program packs.
+- **An archive locked with a password** asks for it when a file of it is
+  read: ZIP (the old lock and AES), 7z and RAR, also where the names are
+  locked too. The password is kept until ffss is closed, and written
+  nowhere. Closed without an answer, the question comes back with
+  Edit > Unlock the archive…. What comes into a locked ZIP or 7z
+  archive is locked with the same password; in a ZIP archive that is
+  AES, which Windows' own unpacker does not open.
 - **An archive has no trash.** Delete asks there, and then deletes for
   good.
 - **A file opened from an archive** is unpacked for its program. When
@@ -303,8 +327,8 @@ archive opens the same way, as deep as they go.
 All of it is read by libraries written in Rust: nothing has to be
 installed for any kind. What is not there yet:
 
-- An archive locked with a password is listed, where its names are not
-  locked too, but its files cannot be read.
+- A new archive cannot be given a password: files are locked only when
+  they come into an archive that is locked already.
 - Links inside an archive are listed and left where they are.
 - 7z archives packed with zstd, which only a variant of 7-Zip writes.
 
@@ -392,6 +416,33 @@ that, each without reading the disk for the answer:
   name, and every file and folder whose name contains it is listed as
   you type, whatever the case. Of several words, each has to be in the
   name. A click shows the file in its folder.
+  The text can ask for more than a part of a name:
+
+  | Typed | Finds |
+  | --- | --- |
+  | `rome anna` | Names with both words in them, whatever the case |
+  | `"to anna"` | Names with this text, spaces and all |
+  | `*.jpg`, `rome*`, `a?.txt` | Names that fit the pattern as a whole: `*` is any run of characters, `?` is one |
+  | `regex:^img_\d+` | Names in which the regular expression is found. The **Regex** box makes the whole text one |
+  | `size:>10mb`, `size:<1kb`, `size:1mb..2gb`, `size:empty` | Files of that size |
+  | `date:today`, `date:yesterday`, `date:7d`, `date:2026-11`, `date:<2026`, `date:2025..2026-03` | What was last changed then: `7d` is the last seven days |
+  | `ext:jpg;png` | Files whose name ends so |
+  | `type:picture` | Files of a kind: `picture`, `video`, `audio`, `document`, `archive`, `code`, or `folder` and `file` |
+
+  All that is typed has to hold: `*.pdf size:>1mb date:2026` is this
+  year's large PDF files. The three lists in the pane set a kind, a size
+  and a date without typing.
+
+  **Text inside files** lists the files that have a text in them, with
+  the first line that has it. Nothing is kept of what is in your files:
+  they are read from the disk when you ask, and only the files that the
+  name, the size, the date and the kind ask for. So ask for those as
+  well, since reading every file of a home folder takes a while. The
+  pane says how far it is, and **Stop reading** ends it. Files that are
+  not text are left out: programs, pictures, films, archives, and PDF
+  and office documents too, whose text is packed. The first 2000 files
+  found are listed.
+
   A search looks through your home folder. Tick **All disks** in the
   pane, or press Ctrl+F once more while the search has the keys, and it
   looks through every disk of this machine. Edit > Search names in all

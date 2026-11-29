@@ -97,7 +97,11 @@ fn every_kind_of_archive_reads_as_a_folder() {
         assert!(off < Duration::from_secs(2 * 24 * 3600), "{name}: {off:?}");
         let within = listing.archive.expect(name);
         assert_eq!(within.file, at, "{name}");
-        assert_eq!(within.read_only.is_none(), name == "sample.zip", "{name}");
+        let changes = Format::of_name(name).is_some_and(Format::writable);
+        assert_eq!(within.read_only.is_none(), changes, "{name}");
+        let kept = ["zip", "7z", "tar", "gz", "bz2", "xz", "zst", "lz4", "lz"];
+        let ending = name.rsplit('.').next().unwrap();
+        assert_eq!(changes, kept.contains(&ending), "{name}");
 
         // A folder is copied out with all that is in it.
         let to = out.path().join(name);
@@ -171,7 +175,7 @@ fn an_archive_in_an_archive_opens_the_same_way() {
     // It cannot be changed, and says which archive is in the way.
     let said = done(Job::Delete(vec![data.join("hello.txt")]));
     assert!(
-        said.errors[0].contains("data.tar.gz can only be read"),
+        (said.errors[0]).contains("data.tar.gz is inside sample.deb, which can only be read"),
         "{said:?}"
     );
 }
@@ -237,16 +241,112 @@ fn work() -> tempfile::TempDir {
 
 /// Packs `a.txt` and `docs` of [`work`] into `new.zip`.
 fn packed(at: &Path) -> PathBuf {
-    let zip = at.join("new.zip");
+    packed_as(at, "new.zip")
+}
+
+/// Packs `a.txt` and `docs` of [`work`] into an archive of this name.
+fn packed_as(at: &Path, name: &str) -> PathBuf {
+    let archive = at.join(name);
     let job = Job::Pack {
         from: vec![at.join("a.txt"), at.join("docs")],
-        to: zip.clone(),
+        to: archive.clone(),
     };
-    assert_eq!(job.title(), "Pack 2 items into new.zip");
+    assert_eq!(job.title(), format!("Pack 2 items into {name}"));
     let out = clean(job.clone());
-    assert_eq!(out.summary(&job), "Packed 2 items into new.zip");
-    assert_eq!(out.made, std::slice::from_ref(&zip));
-    zip
+    assert_eq!(out.summary(&job), format!("Packed 2 items into {name}"));
+    assert_eq!(out.made, std::slice::from_ref(&archive));
+    archive
+}
+
+/// The kinds of archive that are made and changed, by a name of each.
+const MADE: [&str; 11] = [
+    "new.zip",
+    "new.7z",
+    "new.tar",
+    "new.tar.gz",
+    "new.tgz",
+    "new.tar.xz",
+    "new.tar.zst",
+    "new.tar.bz2",
+    "new.tar.lz4",
+    "new.tar.lz",
+    "new.cb7",
+];
+
+/// What the system's `tar` lists in the archive `file`, in order, where
+/// there is one that reads it. The test is of what other programs make
+/// of an archive ffss wrote.
+#[cfg(unix)]
+fn tar_lists(file: &Path) -> Option<Vec<String>> {
+    let out = std::process::Command::new("tar")
+        .arg("-tf")
+        .arg(file)
+        .output()
+        .ok()?;
+    out.status.success().then(|| {
+        let mut names: Vec<String> = (String::from_utf8_lossy(&out.stdout).lines())
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        names
+    })
+}
+
+#[test]
+fn files_are_packed_into_every_kind_that_is_made() {
+    let dir = work();
+    let at = dir.path();
+    for ending in MAKES {
+        assert!(
+            MADE.contains(&format!("new{ending}").as_str()),
+            "{ending} is not tried"
+        );
+    }
+    for name in MADE {
+        let archive = packed_as(at, name);
+        assert_eq!(names(&archive), ["docs", "a.txt"], "{name}");
+        assert_eq!(names(&archive.join("docs")), ["tax", "letter.txt"]);
+        assert_eq!(text(&archive.join("docs/tax/2026.csv")), "1,2,3", "{name}");
+        // It is the kind its name says, not a ZIP archive by that name.
+        let by_start = fs::read(&archive).unwrap();
+        assert_eq!(
+            Format::of_start(&by_start).map(|f| matches!(f, Format::Zip)),
+            Some(name.ends_with(".zip")),
+            "{name}"
+        );
+        // A file keeps the time it was changed at.
+        let listing = list::read(&archive).unwrap();
+        let a = listing.entries.iter().find(|e| e.name == "a.txt").unwrap();
+        let on_disk = fs::metadata(at.join("a.txt")).unwrap().modified().unwrap();
+        let off = match a.modified.expect(name).duration_since(on_disk) {
+            Ok(later) => later,
+            Err(earlier) => earlier.duration(),
+        };
+        assert!(off < Duration::from_secs(3), "{name}: {off:?}");
+        #[cfg(unix)]
+        if name.contains(".tar")
+            && let Some(listed) = tar_lists(&archive)
+        {
+            let all = [
+                "a.txt",
+                "docs/",
+                "docs/letter.txt",
+                "docs/tax/",
+                "docs/tax/2026.csv",
+            ];
+            assert_eq!(listed, all, "{name}");
+        }
+    }
+    // A name that says no kind ffss makes is not packed into.
+    let said = done(Job::Pack {
+        from: vec![at.join("a.txt")],
+        to: at.join("new.rar"),
+    });
+    assert!(
+        said.errors[0].contains("cannot make that kind of archive"),
+        "{said:?}"
+    );
+    assert!(!at.join("new.rar").exists());
 }
 
 #[test]
@@ -269,10 +369,15 @@ fn files_are_packed_into_a_new_zip_archive() {
 }
 
 #[test]
-fn a_zip_archive_is_changed_like_a_folder() {
-    let dir = work();
-    let at = dir.path();
-    let zip = packed(at);
+fn an_archive_is_changed_like_a_folder() {
+    for name in MADE {
+        let dir = work();
+        changed_like_a_folder(dir.path(), name);
+    }
+}
+
+fn changed_like_a_folder(at: &Path, name: &str) {
+    let zip = packed_as(at, name);
 
     // A new folder, and a file copied into it.
     let made = clean(Job::NewFolder {
@@ -353,6 +458,15 @@ fn a_zip_archive_is_changed_like_a_folder() {
         .filter(|n| n.contains("ffss"))
         .collect();
     assert!(beside.is_empty(), "{beside:?}");
+    #[cfg(unix)]
+    if name.contains(".tar")
+        && let Some(listed) = tar_lists(&zip)
+    {
+        assert_eq!(listed, ["new/", "new/b.txt"], "{name}");
+    }
+    if !name.ends_with(".zip") {
+        return;
+    }
     let read = ::zip::ZipArchive::new(fs::File::open(&zip).unwrap()).unwrap();
     let mut inside: Vec<_> = read.file_names().map(|n| n.unwrap().into_owned()).collect();
     inside.sort();
@@ -525,7 +639,12 @@ fn a_zip_archive_in_a_zip_archive_is_changed_and_put_back() {
 fn an_archive_that_can_only_be_read_is_left_as_it_is() {
     let dir = work();
     let at = dir.path();
-    for name in ["sample.rar", "sample.7z", "sample.tar.gz", "rockridge.iso"] {
+    for name in [
+        "sample.rar",
+        "sample.tar.lzma",
+        "sample.cab",
+        "rockridge.iso",
+    ] {
         let archive = at.join(name);
         fs::copy(sample(name), &archive).unwrap();
         let before = fs::read(&archive).unwrap();
@@ -639,4 +758,362 @@ fn a_file_is_unpacked_to_be_opened_by_another_program() {
     assert!(!is_inside(&sample("sample.7z")));
     let said = fetch(&sample("sample.7z").join("nowhere.txt")).unwrap_err();
     assert!(said.contains("is not there any more"), "{said}");
+}
+
+#[test]
+fn an_archive_another_program_made_is_changed_and_keeps_the_rest() {
+    let dir = work();
+    let at = dir.path();
+    for name in ["sample.tar", "sample.tar.gz", "sample.tar.zst", "sample.7z"] {
+        let archive = at.join(name);
+        fs::copy(sample(name), &archive).unwrap();
+        clean(Job::Rename {
+            path: archive.join("docs"),
+            name: "papers".into(),
+        });
+        clean(Job::Delete(vec![archive.join("hello.txt")]));
+        clean(Job::Copy {
+            from: vec![at.join("a.txt")],
+            to: archive.join("papers/tax"),
+            how: Clash::Skip.into(),
+        });
+        assert_eq!(names(&archive), ["empty", "papers"], "{name}");
+        assert_eq!(names(&archive.join("papers/tax")), ["2026.csv", "a.txt"]);
+        assert_eq!(text(&archive.join("papers/tax/a.txt")), "alpha", "{name}");
+        // What stayed is what it was, and as old as it was.
+        let out = at.join("out").join(name);
+        fs::create_dir(&out).unwrap();
+        clean(Job::Copy {
+            from: vec![archive.join("papers")],
+            to: out.clone(),
+            how: Clash::Skip.into(),
+        });
+        let long = out.join("papers/long.txt");
+        assert_eq!(fs::read_to_string(&long).unwrap(), long_text(), "{name}");
+        let day = UNIX_EPOCH + Duration::from_secs(1_772_600_000);
+        let modified = fs::metadata(&long).unwrap().modified().unwrap();
+        let off = match modified.duration_since(day) {
+            Ok(later) => later,
+            Err(earlier) => earlier.duration(),
+        };
+        assert!(off < Duration::from_secs(2 * 24 * 3600), "{name}: {off:?}");
+    }
+}
+
+#[test]
+fn a_link_in_a_tape_archive_stays_a_link_when_the_archive_changes() {
+    let dir = work();
+    let at = dir.path();
+    let archive = at.join("links.tar");
+    let mut new = ::tar::Builder::new(fs::File::create(&archive).unwrap());
+    new.append_path_with_name(at.join("a.txt"), "data/a.txt")
+        .unwrap();
+    let mut link = ::tar::Header::new_gnu();
+    link.set_entry_type(::tar::EntryType::Symlink);
+    link.set_size(0);
+    new.append_link(&mut link.clone(), "data/soft", "a.txt")
+        .unwrap();
+    link.set_entry_type(::tar::EntryType::Link);
+    new.append_link(&mut link, "data/hard", "data/a.txt")
+        .unwrap();
+    new.into_inner().unwrap();
+
+    clean(Job::Rename {
+        path: archive.join("data"),
+        name: "kept".into(),
+    });
+    clean(Job::Copy {
+        from: vec![at.join("b.txt")],
+        to: archive.clone(),
+        how: Clash::Skip.into(),
+    });
+    let mut read = ::tar::Archive::new(fs::File::open(&archive).unwrap());
+    let found: Vec<_> = (read.entries().unwrap())
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let path = entry.path().unwrap().to_string_lossy().into_owned();
+            let to = entry.link_name().unwrap();
+            let to = to.map(|to| to.to_string_lossy().into_owned());
+            (path, entry.header().entry_type(), to)
+        })
+        .collect();
+    let (soft, hard) = (::tar::EntryType::Symlink, ::tar::EntryType::Link);
+    assert_eq!(
+        found,
+        [
+            ("kept/a.txt".to_owned(), ::tar::EntryType::Regular, None),
+            ("kept/soft".to_owned(), soft, Some("a.txt".to_owned())),
+            // The other name of a file follows the file to its new path.
+            ("kept/hard".to_owned(), hard, Some("kept/a.txt".to_owned())),
+            ("b.txt".to_owned(), ::tar::EntryType::Regular, None),
+        ]
+    );
+}
+
+#[test]
+fn an_archive_in_an_archive_of_another_kind_is_changed_and_put_back() {
+    let dir = work();
+    let at = dir.path();
+    // A packed tape archive in a 7z archive in a ZIP archive.
+    let inner = packed_as(at, "inner.tar.gz");
+    clean(Job::Pack {
+        from: vec![inner],
+        to: at.join("middle.7z"),
+    });
+    clean(Job::Pack {
+        from: vec![at.join("middle.7z")],
+        to: at.join("outer.zip"),
+    });
+    fs::remove_file(at.join("middle.7z")).unwrap();
+    fs::remove_file(at.join("inner.tar.gz")).unwrap();
+    let deep = at.join("outer.zip/middle.7z/inner.tar.gz");
+    assert_eq!(names(&deep), ["docs", "a.txt"]);
+    clean(Job::Copy {
+        from: vec![at.join("b.txt")],
+        to: deep.join("docs"),
+        how: Clash::Skip.into(),
+    });
+    clean(Job::Delete(vec![deep.join("a.txt")]));
+    assert_eq!(names(&deep), ["docs"]);
+    assert_eq!(text(&deep.join("docs/b.txt")), "beta");
+    // The file on the disk holds it, read as if for the first time.
+    fs::rename(at.join("outer.zip"), at.join("again.zip")).unwrap();
+    let deep = at.join("again.zip/middle.7z/inner.tar.gz");
+    assert_eq!(names(&deep.join("docs")), ["tax", "b.txt", "letter.txt"]);
+}
+
+#[test]
+fn a_change_that_is_stopped_leaves_any_kind_of_archive_as_it_was() {
+    let dir = work();
+    let at = dir.path();
+    for name in ["new.7z", "new.tar", "new.tar.zst", "new.tar.xz"] {
+        let archive = packed_as(at, name);
+        let before = fs::read(&archive).unwrap();
+        let progress = Progress::default();
+        progress.stop.store(true, Relaxed);
+        let out = ops::run(
+            &Job::Copy {
+                from: vec![at.join("b.txt")],
+                to: archive.clone(),
+                how: Clash::Skip.into(),
+            },
+            &progress,
+        );
+        assert!(out.stopped, "{name}: {out:?}");
+        assert_eq!(fs::read(&archive).unwrap(), before, "{name}");
+        // One that fails does too: a folder cannot take the place of a
+        // file.
+        fs::create_dir(at.join("in")).unwrap();
+        fs::create_dir(at.join("in/a.txt")).unwrap();
+        let out = done(Job::Copy {
+            from: vec![at.join("in/a.txt")],
+            to: archive.clone(),
+            how: Clash::Replace.into(),
+        });
+        assert_eq!(out.done, 0, "{name}: {out:?}");
+        assert_eq!(fs::read(&archive).unwrap(), before, "{name}");
+        fs::remove_dir_all(at.join("in")).unwrap();
+        let left: Vec<_> = (fs::read_dir(at).unwrap())
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains("ffss"))
+            .collect();
+        assert!(left.is_empty(), "{name}: {left:?}");
+    }
+}
+
+/// The password of the locked archives the tests make and read.
+const PASSWORD: &str = "open sesame";
+
+/// Whether `archive` asked for its password since this was last asked,
+/// and whether it said the one it had was wrong.
+fn asked_for(archive: &Path) -> Option<bool> {
+    let (all, _) = asked_since(0);
+    let mine = all.iter().find(|ask| ask.archive == archive)?;
+    lock::answered(archive);
+    Some(mine.wrong)
+}
+
+/// A ZIP archive locked with AES, a 7z archive with locked files, one
+/// with its names locked too, and the same two of RAR: each holds
+/// `hello.txt` and `docs/letter.txt`.
+fn locked_archives(at: &Path) -> Vec<PathBuf> {
+    use std::io::Write as _;
+    let files = [
+        ("hello.txt", "Hello from the archive\n"),
+        ("docs/letter.txt", "Dear Anna\n"),
+    ];
+    let zip = at.join("aes.zip");
+    let mut new = ::zip::ZipWriter::new(fs::File::create(&zip).unwrap());
+    let options = ::zip::write::SimpleFileOptions::default()
+        .with_aes_encryption(::zip::AesMode::Aes256, PASSWORD);
+    for (name, text) in files {
+        new.start_file(name, options).unwrap();
+        new.write_all(text.as_bytes()).unwrap();
+    }
+    new.finish().unwrap();
+    let mut all = vec![zip];
+
+    for (name, names_too) in [("files.7z", false), ("names.7z", true)] {
+        use sevenz_rust2::encoder_options::AesEncoderOptions;
+        let archive = at.join(name);
+        let mut new = sevenz_rust2::ArchiveWriter::create(&archive).unwrap();
+        new.set_content_methods(vec![
+            AesEncoderOptions::new(PASSWORD.into()).into(),
+            sevenz_rust2::EncoderMethod::LZMA2.into(),
+        ]);
+        new.set_encrypt_header(names_too);
+        for (name, text) in files {
+            let entry = sevenz_rust2::ArchiveEntry::new_file(name);
+            new.push_archive_entry(entry, Some(text.as_bytes()))
+                .unwrap();
+        }
+        new.finish().unwrap();
+        all.push(archive);
+    }
+
+    for (name, names_too) in [("files.rar", false), ("names.rar", true)] {
+        let archive = at.join(name);
+        let options = rar_rs::WriterOptions::new()
+            .password(PASSWORD)
+            .encrypt_headers(names_too);
+        let mut new = rar_rs::ArchiveWriter::create_with(&archive, options).unwrap();
+        for (name, text) in files {
+            new.add_bytes(name, text.as_bytes(), Default::default())
+                .unwrap();
+        }
+        new.finish().unwrap();
+        all.push(archive);
+    }
+    all
+}
+
+#[test]
+fn a_locked_archive_opens_once_its_password_is_typed() {
+    let dir = work();
+    let at = dir.path();
+    let mut all = locked_archives(at);
+    // The one Info-ZIP locked, the old way of ZIP.
+    fs::copy(sample("locked.zip"), at.join("locked.zip")).unwrap();
+    all.push(at.join("locked.zip"));
+    for archive in all {
+        let name = archive.file_name().unwrap().to_string_lossy().into_owned();
+        let hello = archive.join("hello.txt");
+        // Where the names are locked too, nothing shows; elsewhere the
+        // names do, and the files do not open.
+        let said = match name.starts_with("names.") {
+            true => list::read(&archive).unwrap_err(),
+            false => {
+                assert_eq!(names(&archive), ["docs", "hello.txt"], "{name}");
+                preview::read(&hello).unwrap_err()
+            }
+        };
+        assert!(
+            said.contains("it is locked with a password"),
+            "{name}: {said}"
+        );
+        assert_eq!(asked_for(&archive), Some(false), "{name}");
+        // Asked once for each time it was read.
+        assert_eq!(asked_for(&archive), None, "{name}");
+        let copy = Job::Copy {
+            from: vec![archive.join("docs")],
+            to: at.join("out"),
+            how: Clash::Replace.into(),
+        };
+        if !name.starts_with("names.") {
+            let out = done(copy.clone());
+            assert_eq!(out.errors.len(), 1, "{name}: {out:?}");
+            assert!(out.errors[0].contains("locked with a password"), "{out:?}");
+            assert!(!at.join("out/docs/letter.txt").exists(), "{name}");
+            assert_eq!(asked_for(&archive), Some(false), "{name}");
+        }
+
+        // A password that is not the right one is not kept.
+        assert_eq!(unlock(&archive, "open says me"), Ok(false), "{name}");
+        assert_eq!(unlock(&archive, ""), Ok(false), "{name}");
+        assert!(preview::read(&hello).is_err(), "{name}");
+        asked_for(&archive);
+
+        assert_eq!(unlock(&archive, PASSWORD), Ok(true), "{name}");
+        assert_eq!(names(&archive), ["docs", "hello.txt"], "{name}");
+        assert_eq!(text(&hello), "Hello from the archive\n", "{name}");
+        clean(copy);
+        assert_eq!(
+            fs::read_to_string(at.join("out/docs/letter.txt")).unwrap(),
+            "Dear Anna\n",
+            "{name}"
+        );
+        assert_eq!(asked_for(&archive), None, "{name}");
+        fs::remove_dir_all(at.join("out/docs")).unwrap();
+
+        // Forgotten, it is locked again.
+        forget(&archive);
+        assert!(preview::read(&hello).is_err(), "{name}");
+        asked_for(&archive);
+    }
+}
+
+#[test]
+fn what_comes_into_a_locked_archive_is_locked_with_its_password() {
+    let dir = work();
+    let at = dir.path();
+    for archive in locked_archives(at) {
+        let name = archive.file_name().unwrap().to_string_lossy().into_owned();
+        if name.ends_with(".rar") {
+            continue;
+        }
+        let before = fs::read(&archive).unwrap();
+        let copy = Job::Copy {
+            from: vec![at.join("a.txt")],
+            to: archive.join("docs"),
+            how: Clash::Skip.into(),
+        };
+        // Without the password nothing comes in.
+        if !name.starts_with("names.") {
+            let out = done(copy.clone());
+            assert!(
+                out.errors[0].contains("it is locked with a password"),
+                "{name}: {out:?}"
+            );
+            assert_eq!(asked_for(&archive), Some(false), "{name}");
+            assert_eq!(fs::read(&archive).unwrap(), before, "{name}");
+        }
+        assert_eq!(unlock(&archive, PASSWORD), Ok(true), "{name}");
+        clean(copy);
+        clean(Job::Rename {
+            path: archive.join("hello.txt"),
+            name: "hi.txt".into(),
+        });
+        assert_eq!(names(&archive), ["docs", "hi.txt"], "{name}");
+        assert_eq!(text(&archive.join("docs/a.txt")), "alpha", "{name}");
+        assert_eq!(text(&archive.join("hi.txt")), "Hello from the archive\n");
+
+        // Read without the password, the new file is as locked as the
+        // old ones.
+        forget(&archive);
+        if name.ends_with(".zip") {
+            let mut zip = ::zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
+            for i in 0..zip.len() {
+                let entry = zip.by_index_raw(i).unwrap();
+                assert!(
+                    entry.encrypted() || entry.is_dir(),
+                    "{}",
+                    entry.name().unwrap()
+                );
+            }
+        }
+        if name.ends_with(".7z") {
+            let read = sevenz_rust2::ArchiveReader::open(&archive, Default::default());
+            // The names are locked if they were.
+            assert_eq!(read.is_err(), name.starts_with("names."), "{name}");
+            if let Ok(mut read) = read {
+                assert!(read.read_file("docs/a.txt").is_err(), "{name}");
+            }
+        }
+        let said = preview::read(&archive.join("docs/a.txt")).unwrap_err();
+        assert!(
+            said.contains("it is locked with a password"),
+            "{name}: {said}"
+        );
+        asked_for(&archive);
+    }
 }

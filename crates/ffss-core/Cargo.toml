@@ -32,16 +32,20 @@ rar-rs = "0.17.0"
 # The AV1 decoder dav1d as Rust, for AVIF pictures. Without `asm` it
 # builds no assembly and no C.
 rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+# Regular expressions, for the search of names and of what is in files.
+regex = "1"
 roxmltree = "0.21.2"
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "4"
 ruzstd = "0.9.1"
 serde = { version = "1.0.229", features = ["derive"] }
-sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["bzip2", "ppmd", "deflate", "lz4", "util"] }
+# `aes256` opens archives locked with a password, `compress` writes them.
+sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "bzip2", "compress", "ppmd", "deflate", "lz4", "util"] }
 tar = { version = "0.4.46", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync"] }
 trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "deflate64", "lzma", "xz", "ppmd"] }
+# `aes-crypto` opens and writes files locked with AES.
+zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "bzip2", "deflate64", "lzma", "xz", "ppmd"] }
 
 # What the system has to copy a file fast, and to make a disk take what
 # was written to it (see copy.rs).

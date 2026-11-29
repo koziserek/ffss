@@ -51,6 +51,8 @@ Each module starts with a `//!` comment that says what it does and why.
 Read it before changing the module, and keep it true.
 
 In `ffss-core/src`: `list.rs` (a folder's entries and their order),
+`pattern.rs` (a pattern such as `*.jpg` that names are held against, for
+the filter of a list and for selecting),
 `places.rs` (home, its folders, the disks, the parts of a path),
 `preview.rs` (the start of a file as text, a picture, or bytes; in
 `preview/`, `decode.rs` tells the kinds of picture apart and reads them,
@@ -70,14 +72,22 @@ bytes (extended attributes, holes, hard links), and reading a copy
 again to check it), `hardlinks.rs` (how many names a file
 has, and where the others are), `index.rs` (every name under a folder
 in one table in memory: the search for a part of a name, the size of a
-folder, the other names of a file).
+folder, the other names of a file), and in `index/query.rs` what a search
+can ask of a name beyond a part of it: patterns, a regular expression,
+and limits on size, date and kind), `contents.rs` (looking for a text
+inside the files a search found, read from the disk when it is asked
+for).
 
 Also there, `archive.rs` and `archive/`: archives as folders. A path
 may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
 `list.rs`, `preview.rs` and `ops.rs` ask `archive` about a path that is
 not on the disk. `read.rs` reads each kind, `iso.rs` and `xar.rs` the
-two that no library reads well, `zip.rs` changes a ZIP archive, and
-`jobs.rs` carries out the jobs that an archive is part of. The archives
+two that no library reads well. `edit.rs` has what a change to an
+archive is (`Edit`) and what is the same for every kind that can be
+changed; `zip.rs`, `tar.rs` and `seven.rs` write each of those kinds.
+`lock.rs` keeps the passwords of locked archives and notes which
+archive asked for one, and `jobs.rs` carries out the jobs that an
+archive is part of. The archives
 the tests read are in `ffss-core/tests/archives`, made by the usual
 program for each kind.
 
@@ -160,8 +170,10 @@ key, of pasted text and of the mouse).
   the home folder, read in the background and again after each task.
   Show what it says (a search, a folder's size, a file's other names),
   and ask the disk about a path before acting on it: the table can be
-  behind. A search is one pass over all names (`Index::search`); do not
-  add a second structure that has to be kept in step with them.
+  behind. A search is one pass over all names (`Index::search`, and
+  `Index::matching` for patterns and limits); do not add a second
+  structure that has to be kept in step with them. What is in files is
+  never kept: `contents.rs` reads the files when a search asks.
 - **A flush costs more than a copy.** `copy.rs` makes a file reach the
   disk only where it is lost otherwise: before it replaces another, and
   before a move takes away where it came from. Keep that when adding a
@@ -183,9 +195,17 @@ key, of pasted text and of the mouse).
   the trash of whoever runs them: try that by hand after a change to it.
 - **A path can lead into an archive.** Ask `ffss_core::archive` whether
   something is there (`exists`, `is_folder`), not `Path::exists` or
-  `is_dir`, wherever the path may be one the user went to. Only a ZIP
-  archive can be changed; `Listing::archive` says so for a folder that
-  is shown.
+  `is_dir`, wherever the path may be one the user went to. ZIP, 7z
+  and TAR archives can be changed (`Format::writable`), the other kinds
+  not; `Listing::archive` says so for a folder that is shown. A new
+  kind that can be changed gets a file beside `zip.rs` that goes
+  through the old archive, asks `edit::Plan` what stays, and writes
+  the rest with `edit::bring_in`.
+- **An archive can be locked with a password.** Whatever reads one
+  takes a `lock::Lock` along, and says `Lock::refuse` when the archive
+  wants a password or another one. The app asks the user
+  (`archive::asked_since`, `archive::unlock`); a password is kept in memory
+  only, and never written into an error or a log.
 - **A path can name a server.** Ask `ffss_core::remote::is_inside`
   before handing a path to the system or to another program, and use
   `places::parent`, not `Path::parent`, to go up. Nothing is asked of a

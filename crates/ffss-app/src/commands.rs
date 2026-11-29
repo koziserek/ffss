@@ -60,9 +60,19 @@ pub enum Cmd {
     /// Show the file under the cursor as a folder: an archive, whatever
     /// its name says it is.
     OpenAsFolder,
-    /// Pack what is selected into a new ZIP archive.
+    /// Pack what is selected into a new archive.
     Pack,
+    /// Type the password of an archive that is locked with one.
+    Unlock,
     Select(Select),
+    /// Select the names that match a pattern, such as `*.jpg`, after
+    /// asking for it.
+    SelectPattern,
+    /// Take the names that match a pattern out of the selection.
+    DeselectPattern,
+    /// Open the box of the filter: list only the names that match what
+    /// is typed there.
+    Filter,
     /// Keep this folder among the bookmarks, or take it out.
     Bookmark,
     /// The list of the bookmarks, each with a number, to go to one; and
@@ -160,12 +170,16 @@ impl Command for Cmd {
             Cmd::OpenWith,
             Cmd::Properties,
             Cmd::Pack,
+            Cmd::Unlock,
             Cmd::OpenAsFolder,
             Cmd::Trash,
             Cmd::Delete,
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
+            Cmd::SelectPattern,
+            Cmd::DeselectPattern,
+            Cmd::Filter,
             Cmd::TerminalHere,
             Cmd::ShowTasks,
             Cmd::PauseTasks,
@@ -227,9 +241,13 @@ impl Command for Cmd {
             Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
             Cmd::Pack => "pack".into(),
+            Cmd::Unlock => "unlock".into(),
             Cmd::Select(Select::All) => "select.all".into(),
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
+            Cmd::SelectPattern => "select.pattern".into(),
+            Cmd::DeselectPattern => "select.pattern.out".into(),
+            Cmd::Filter => "filter".into(),
             Cmd::ShowTasks => "show_tasks".into(),
             Cmd::PauseTasks => "tasks.pause".into(),
             Cmd::QueueCopies => "tasks.queue".into(),
@@ -297,10 +315,14 @@ impl Command for Cmd {
             Cmd::OpenWith => "Open with a program…".into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
-            Cmd::Pack => "Pack the selected files into a ZIP archive…".into(),
+            Cmd::Pack => "Pack the selected files into an archive…".into(),
+            Cmd::Unlock => "Unlock the archive with its password…".into(),
             Cmd::Select(Select::All) => "Select all".into(),
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
+            Cmd::SelectPattern => "Select by pattern, as in *.jpg…".into(),
+            Cmd::DeselectPattern => "Deselect by pattern, as in *.jpg…".into(),
+            Cmd::Filter => "Filter: list only the names that match a text or a pattern".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
             Cmd::PauseTasks => "Tasks: pause all that run, or let them go on".into(),
             Cmd::QueueCopies => {
@@ -398,6 +420,11 @@ impl Command for Cmd {
             // With Shift, so that it also works from a terminal.
             Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
+            // The + and - of the number pad, as in the file managers
+            // with two panes. On the other keys + is Shift and =.
+            Cmd::SelectPattern => vec![ks(Modifiers::NONE, Key::Plus)],
+            Cmd::DeselectPattern => vec![ks(Modifiers::NONE, Key::Minus)],
+            Cmd::Filter => vec![ks(cmd, Key::I)],
             Cmd::SearchPanes => vec![ks(cmd, Key::S)],
             Cmd::Shortcuts => vec![ks(cmd, Key::Comma)],
             Cmd::Pane(PaneOp::ToggleMaximize) => vec![ks(cmd, Key::M)],
@@ -451,7 +478,11 @@ impl Cmd {
             Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,
             Cmd::Pack => Action::AskPack,
+            Cmd::Unlock => Action::AskUnlock,
             Cmd::Select(change) => Action::Select(change),
+            Cmd::SelectPattern => Action::AskSelect { add: true },
+            Cmd::DeselectPattern => Action::AskSelect { add: false },
+            Cmd::Filter => Action::AskFilter,
             Cmd::ShowTasks => Action::ShowTasks,
             Cmd::PauseTasks => Action::PauseTasks,
             Cmd::QueueCopies => Action::ToggleQueue,
