@@ -6,7 +6,7 @@ use egui::{Key, KeyboardShortcut, Modifiers};
 use ffss_ui::keymap::Command;
 use ffss_ui::layout::PaneOp;
 use ffss_ui::pane::Kind as _;
-use ffss_ui::shell::Ask;
+use ffss_ui::shell::{Ask, Bar};
 use ffss_ui::ui_zoom::Step;
 use ffss_ui::windows::MoveTo;
 
@@ -113,7 +113,18 @@ pub enum Cmd {
     NewEmptyWorkspace,
     /// Close the workspace that shows, with all its panes.
     CloseWorkspace,
+    /// Show the workspace after the one that shows, or the one before.
+    NextWorkspace,
+    PreviousWorkspace,
+    /// Show the workspace with this number among the tabs, from 1 to 9.
+    Workspace(u8),
+    /// Show the tab after the one that shows in the panel of the pane
+    /// last clicked, or the one before.
+    NextTab,
+    PreviousTab,
     ResetLayout,
+    /// Leave one kind of bar out of the window, or show it again.
+    ToggleBar(Bar),
     Shortcuts,
     /// Turn the vim keys of the Files pane on, or off again.
     VimKeys,
@@ -205,10 +216,27 @@ impl Command for Cmd {
             Cmd::NewWorkspace,
             Cmd::NewEmptyWorkspace,
             Cmd::CloseWorkspace,
+            Cmd::NextWorkspace,
+            Cmd::PreviousWorkspace,
+            Cmd::Workspace(1),
+            Cmd::Workspace(2),
+            Cmd::Workspace(3),
+            Cmd::Workspace(4),
+            Cmd::Workspace(5),
+            Cmd::Workspace(6),
+            Cmd::Workspace(7),
+            Cmd::Workspace(8),
+            Cmd::Workspace(9),
+            Cmd::NextTab,
+            Cmd::PreviousTab,
             Cmd::SearchPanes,
             Cmd::NewPane,
             Cmd::ResetLayout,
             Cmd::FocusMode,
+            Cmd::ToggleBar(Bar::Status),
+            Cmd::ToggleBar(Bar::Workspaces),
+            Cmd::ToggleBar(Bar::Tabs),
+            Cmd::ToggleBar(Bar::Tools),
             Cmd::Zoom(Step::In),
             Cmd::Zoom(Step::Out),
             Cmd::Zoom(Step::Reset),
@@ -283,7 +311,13 @@ impl Command for Cmd {
             Cmd::NewWorkspace => "new_workspace".into(),
             Cmd::NewEmptyWorkspace => "new_empty_workspace".into(),
             Cmd::CloseWorkspace => "close_workspace".into(),
+            Cmd::NextWorkspace => "workspace.next".into(),
+            Cmd::PreviousWorkspace => "workspace.previous".into(),
+            Cmd::Workspace(n) => format!("workspace.{n}"),
+            Cmd::NextTab => "tab.next".into(),
+            Cmd::PreviousTab => "tab.previous".into(),
             Cmd::ResetLayout => "reset_layout".into(),
+            Cmd::ToggleBar(bar) => bar.id().into(),
             Cmd::Zoom(Step::In) => "zoom.in".into(),
             Cmd::Zoom(Step::Out) => "zoom.out".into(),
             Cmd::Zoom(Step::Reset) => "zoom.reset".into(),
@@ -373,7 +407,13 @@ impl Command for Cmd {
             Cmd::NewWorkspace => "New workspace".into(),
             Cmd::NewEmptyWorkspace => "New empty workspace".into(),
             Cmd::CloseWorkspace => "Close workspace".into(),
+            Cmd::NextWorkspace => "Go to the next workspace".into(),
+            Cmd::PreviousWorkspace => "Go to the workspace before".into(),
+            Cmd::Workspace(n) => format!("Go to workspace {n}"),
+            Cmd::NextTab => "Go to the next tab of this panel".into(),
+            Cmd::PreviousTab => "Go to the tab before in this panel".into(),
             Cmd::ResetLayout => "Reset layout of this workspace".into(),
+            Cmd::ToggleBar(bar) => bar.label().into(),
             Cmd::Zoom(Step::In) => "Interface: zoom in".into(),
             Cmd::Zoom(Step::Out) => "Interface: zoom out".into(),
             Cmd::Zoom(Step::Reset) => "Interface: reset zoom".into(),
@@ -460,6 +500,16 @@ impl Command for Cmd {
             Cmd::Pane(PaneOp::Close) => vec![ks(cmd, Key::W)],
             Cmd::CloseWorkspace => vec![ks(cmd | Modifiers::SHIFT, Key::W)],
             Cmd::NewEmptyWorkspace => vec![ks(cmd, Key::T)],
+            // As the tabs of a browser, a terminal or an editor.
+            Cmd::NextTab => vec![ks(cmd, Key::PageDown)],
+            Cmd::PreviousTab => vec![ks(cmd, Key::PageUp)],
+            // The same keys with Alt go a level up, to the workspaces.
+            Cmd::NextWorkspace => vec![ks(cmd | alt, Key::PageDown)],
+            Cmd::PreviousWorkspace => vec![ks(cmd | alt, Key::PageUp)],
+            // As a browser goes to a tab by its number.
+            Cmd::Workspace(n) => (Key::from_name(&n.to_string()).into_iter())
+                .map(|key| ks(cmd, key))
+                .collect(),
             // As in a browser: + is Shift and = on many keyboards.
             Cmd::Zoom(Step::In) => vec![ks(cmd, Key::Plus), ks(cmd, Key::Equals)],
             Cmd::Zoom(Step::Out) => vec![ks(cmd, Key::Minus)],
@@ -530,7 +580,13 @@ impl Cmd {
             Cmd::NewWorkspace => Action::Shell(Ask::NewWorkspace),
             Cmd::NewEmptyWorkspace => Action::Shell(Ask::NewEmptyWorkspace),
             Cmd::CloseWorkspace => Action::Shell(Ask::CloseWorkspace(None)),
+            Cmd::NextWorkspace => Action::Shell(Ask::StepWorkspace { forward: true }),
+            Cmd::PreviousWorkspace => Action::Shell(Ask::StepWorkspace { forward: false }),
+            Cmd::Workspace(n) => Action::Shell(Ask::Workspace(usize::from(n).saturating_sub(1))),
+            Cmd::NextTab => Action::Shell(Ask::StepTab { forward: true }),
+            Cmd::PreviousTab => Action::Shell(Ask::StepTab { forward: false }),
             Cmd::ResetLayout => Action::Shell(Ask::ResetLayout),
+            Cmd::ToggleBar(bar) => Action::ToggleBar(bar),
             Cmd::Zoom(step) => Action::Zoom(step),
             Cmd::FocusMode => Action::ToggleFocus,
             Cmd::Shortcuts => Action::OpenShortcuts,
@@ -580,5 +636,21 @@ mod tests {
         }
         let up = KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp);
         assert_eq!(k.owner::<Cmd>(&up), Some(Cmd::GoUp));
+    }
+
+    #[test]
+    fn the_bars_start_without_keys_and_the_workspaces_have_their_numbers() {
+        let k = Keymap::default();
+        for bar in Bar::ALL {
+            assert!(k.bindings(Cmd::ToggleBar(bar)).is_empty(), "{bar:?}");
+        }
+        let nine = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num9);
+        assert_eq!(k.owner::<Cmd>(&nine), Some(Cmd::Workspace(9)));
+        assert_eq!(Cmd::Workspace(9).action(), Action::Shell(Ask::Workspace(8)));
+        // The more keys are held, the earlier a shortcut is tried: Alt
+        // with the keys of the tabs is the workspaces'.
+        let keys = k.global::<Cmd>();
+        let at = |cmd| keys.iter().position(|(c, _)| *c == cmd).unwrap();
+        assert!(at(Cmd::NextWorkspace) < at(Cmd::NextTab));
     }
 }

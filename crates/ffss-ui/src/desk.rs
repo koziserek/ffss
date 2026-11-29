@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::layout::{self, PaneOp};
 use crate::palette::{Entry, Words};
 use crate::pane::{self, Kind, Modules, Pane, PaneNames};
-use crate::shell::{self, Ask, Host, Shell, TreeBehavior};
+use crate::shell::{self, Ask, Bar, Host, Shell, TreeBehavior};
 use crate::windows::{self, Detached, MoveTo};
 
 /// A named layout of panes. The top bar has a tab for each.
@@ -241,6 +241,33 @@ impl<P: Pane> Desk<P> {
                 ws.names = PaneNames::default();
                 Ok(Some("Layout reset".into()))
             }
+            Ask::StepWorkspace { forward } => {
+                let n = self.workspaces.len();
+                self.active = match forward {
+                    true => (self.active + 1) % n,
+                    false => (self.active + n - 1) % n,
+                };
+                Ok(None)
+            }
+            Ask::Workspace(i) => {
+                if i >= self.workspaces.len() {
+                    return Err(format!("There is no workspace {}", i + 1));
+                }
+                self.active = i;
+                Ok(None)
+            }
+            Ask::StepTab { forward } => {
+                let pane = self.target_pane(shell.focused_pane, None);
+                let tree = pane.and_then(|p| self.tree_mut(windows::window_of(p)));
+                let (Some(p), Some(tree)) = (pane, tree) else {
+                    return Err("No pane to act on".into());
+                };
+                // Commands act on the tab that shows now.
+                if let Some(shown) = layout::step_tab(tree, p, forward) {
+                    shell.focused_pane = Some(shown);
+                }
+                Ok(None)
+            }
         }
     }
 
@@ -446,9 +473,13 @@ impl<P: Pane> Desk<P> {
             .frame(egui::Frame::central_panel(ui.style()).inner_margin(2))
             .show(ui, |ui| {
                 let ws = &mut self.workspaces[self.active];
-                let bare = host.shell().only_panes;
+                let (tabs, tools) = (
+                    host.shell().shows(Bar::Tabs),
+                    host.shell().shows(Bar::Tools),
+                );
                 let mut behavior = TreeBehavior::new(host, &ws.tree, &mut ws.names);
-                behavior.bare = bare;
+                behavior.no_tabs = !tabs;
+                behavior.no_tools = !tools;
                 ws.tree.ui(&mut behavior, ui);
                 if shell::is_empty(&ws.tree) {
                     shell::empty_workspace(ui, host.shell());
@@ -487,7 +518,12 @@ impl<P: Pane> Desk<P> {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::central_panel(ui.style()).inner_margin(2))
                     .show(ui, |ui| {
+                        // Focus mode is the main window's; what the user
+                        // left out is left out in every window.
+                        let hidden = host.shell().hidden;
                         let mut behavior = TreeBehavior::new(host, &w.tree, &mut w.names);
+                        behavior.no_tabs = hidden.is(Bar::Tabs);
+                        behavior.no_tools = hidden.is(Bar::Tools);
                         w.tree.ui(&mut behavior, ui);
                     });
                 own && ctx.input(|i| i.viewport().close_requested())
@@ -819,6 +855,55 @@ mod tests {
         let before = panes(&desk.workspaces[0].tree);
         desk.show_pane(&mut shell, shows_x, || P::Detail(Some("x".into())));
         assert_eq!(panes(&desk.workspaces[0].tree), before + 1);
+    }
+
+    #[test]
+    fn workspaces_are_gone_to_in_turn_and_by_their_place() {
+        let mut desk = desk();
+        let mut shell = Shell::<K>::default();
+        let mut go = |desk: &mut Desk<P>, ask| desk.apply(ask, &mut shell, &reset);
+        go(&mut desk, Ask::NewEmptyWorkspace).unwrap();
+        assert_eq!(desk.workspaces.len(), 3);
+        assert_eq!(go(&mut desk, Ask::Workspace(0)), Ok(None));
+        assert_eq!(desk.active, 0);
+        // Before the first is the last, and after the last the first.
+        let back = Ask::StepWorkspace { forward: false };
+        let on = Ask::StepWorkspace { forward: true };
+        assert_eq!(go(&mut desk, back), Ok(None));
+        assert_eq!(desk.active, 2);
+        assert_eq!(go(&mut desk, on), Ok(None));
+        assert_eq!(desk.active, 0);
+        assert_eq!(go(&mut desk, on), Ok(None));
+        assert_eq!(desk.active, 1);
+        let said = go(&mut desk, Ask::Workspace(8));
+        assert_eq!(said, Err("There is no workspace 9".into()));
+        assert_eq!(desk.active, 1);
+    }
+
+    #[test]
+    fn the_tabs_of_a_panel_show_in_turn() {
+        let mut desk = desk();
+        let mut shell = Shell::<K>::default();
+        let order = layout::panes_in_order(&desk.workspaces[0].tree);
+        let (list, detail, log) = (order[0], order[1], order[2]);
+        let group = desk.workspaces[0].tree.tiles.parent_of(detail).unwrap();
+        let shown = |desk: &Desk<P>| layout::active_tab(&desk.workspaces[0].tree, group);
+        shell.focused_pane = Some(detail);
+        let on = Ask::StepTab { forward: true };
+        let back = Ask::StepTab { forward: false };
+        desk.apply(on, &mut shell, &reset).unwrap();
+        assert_eq!(shown(&desk), Some(log));
+        assert_eq!(shell.focused_pane, Some(log));
+        // After the last tab comes the first.
+        desk.apply(on, &mut shell, &reset).unwrap();
+        assert_eq!(shown(&desk), Some(detail));
+        desk.apply(back, &mut shell, &reset).unwrap();
+        assert_eq!(shown(&desk), Some(log));
+        // A panel with one tab keeps it.
+        shell.focused_pane = Some(list);
+        desk.apply(on, &mut shell, &reset).unwrap();
+        assert_eq!(shell.focused_pane, Some(list));
+        assert_eq!(shown(&desk), Some(log));
     }
 
     #[test]

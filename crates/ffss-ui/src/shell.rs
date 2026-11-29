@@ -3,6 +3,10 @@
 //!
 //! In focus mode ([`Shell::only_panes`]) the main window draws neither the
 //! tabs nor the line of controls of a pane: only what the panes show.
+//! The user can also leave out one kind of bar at a time ([`Hidden`]):
+//! the tabs of the panels and the lines of controls of the panes, in
+//! every window, and the status bar and the workspace tabs, which are
+//! the app's to leave out.
 //!
 //! What is *in* a pane is the app's: it implements [`Host`], and gets a
 //! [`Head`] to put the pane's own controls and content into. What the
@@ -46,6 +50,94 @@ pub enum Ask<K> {
     CloseWorkspace(Option<usize>),
     /// Give the workspace that shows the layout it started with.
     ResetLayout,
+    /// Show the workspace after the one that shows, or the one before
+    /// it. After the last comes the first.
+    StepWorkspace { forward: bool },
+    /// Show the workspace at this place among the tabs, counted from 0.
+    Workspace(usize),
+    /// Show the tab after the one that shows in the panel of the pane
+    /// last clicked, or the one before it. After the last comes the
+    /// first.
+    StepTab { forward: bool },
+}
+
+/// A part of the interface that the user can leave out, one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bar {
+    /// The line at the bottom of the main window.
+    Status,
+    /// The tabs of the workspaces.
+    Workspaces,
+    /// The tabs of every panel.
+    Tabs,
+    /// The line of controls of every pane.
+    Tools,
+}
+
+impl Bar {
+    pub const ALL: [Bar; 4] = [Bar::Status, Bar::Workspaces, Bar::Tabs, Bar::Tools];
+
+    /// A stable name, for the keys the user gives it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Bar::Status => "view.status_bar",
+            Bar::Workspaces => "view.workspace_bar",
+            Bar::Tabs => "view.tab_bars",
+            Bar::Tools => "view.toolbars",
+        }
+    }
+
+    /// What its tick in a menu says.
+    pub fn name(self) -> &'static str {
+        match self {
+            Bar::Status => "Status bar",
+            Bar::Workspaces => "Workspace bar",
+            Bar::Tabs => "Tab bars",
+            Bar::Tools => "Toolbars",
+        }
+    }
+
+    /// The name in the command search.
+    pub fn label(self) -> &'static str {
+        match self {
+            Bar::Status => "View: show or hide the status bar",
+            Bar::Workspaces => "View: show or hide the workspace bar",
+            Bar::Tabs => "View: show or hide the tab bars of the panels",
+            Bar::Tools => "View: show or hide the toolbars of the panes",
+        }
+    }
+}
+
+/// The bars the user chose to leave out. Kept between runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Hidden {
+    status: bool,
+    workspaces: bool,
+    tabs: bool,
+    tools: bool,
+}
+
+impl Hidden {
+    /// Whether the user left this bar out.
+    pub fn is(&self, bar: Bar) -> bool {
+        match bar {
+            Bar::Status => self.status,
+            Bar::Workspaces => self.workspaces,
+            Bar::Tabs => self.tabs,
+            Bar::Tools => self.tools,
+        }
+    }
+
+    /// Leaves a bar out, or shows it again.
+    pub fn set(&mut self, bar: Bar, hidden: bool) {
+        match bar {
+            Bar::Status => self.status = hidden,
+            Bar::Workspaces => self.workspaces = hidden,
+            Bar::Tabs => self.tabs = hidden,
+            Bar::Tools => self.tools = hidden,
+        }
+    }
 }
 
 /// A command of the interface's own that a menu shows the keys of.
@@ -77,6 +169,9 @@ pub struct Shell<K> {
     /// Focus mode: the main window shows only its panes, without their
     /// tabs and lines of controls. The app hides its own bars by it.
     pub only_panes: bool,
+    /// The bars the user left out one by one. Those of the panes are
+    /// left out in every window; the app leaves out its own by it.
+    pub hidden: Hidden,
 }
 
 impl<K> Default for Shell<K> {
@@ -88,6 +183,7 @@ impl<K> Default for Shell<K> {
             asks: Vec::new(),
             moved: Vec::new(),
             only_panes: false,
+            hidden: Hidden::default(),
         }
     }
 }
@@ -95,6 +191,12 @@ impl<K> Default for Shell<K> {
 impl<K> Shell<K> {
     pub fn ask(&mut self, ask: Ask<K>) {
         self.asks.push(ask);
+    }
+
+    /// Whether a bar is drawn in the main window: neither left out by
+    /// the user nor by focus mode.
+    pub fn shows(&self, bar: Bar) -> bool {
+        !self.only_panes && !self.hidden.is(bar)
     }
 }
 
@@ -124,8 +226,10 @@ pub struct TreeBehavior<'a, P: Pane, H: Host<P>> {
     /// Where each pane sits, for its ☰ menu. Worked out before drawing,
     /// because drawing a pane does not get to see the tree.
     pub places: HashMap<TileId, Place>,
-    /// Draw only what the panes show: no tabs, no lines of controls.
-    pub bare: bool,
+    /// Draw no tabs over the panels.
+    pub no_tabs: bool,
+    /// Draw no lines of controls over the panes.
+    pub no_tools: bool,
     kind: std::marker::PhantomData<P>,
 }
 
@@ -142,7 +246,8 @@ impl<'a, P: Pane, H: Host<P>> TreeBehavior<'a, P, H> {
             host,
             names,
             places,
-            bare: false,
+            no_tabs: false,
+            no_tools: false,
             kind: std::marker::PhantomData,
         }
     }
@@ -324,7 +429,7 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
         if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
             self.host.shell().focused_pane = Some(tile_id);
         }
-        if self.bare {
+        if self.no_tools {
             // The pane still puts its controls somewhere: into a line
             // that is not drawn and takes no clicks.
             let full = ui.available_rect_before_wrap();
@@ -472,7 +577,7 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
     }
 
     fn is_tab_bar_visible(&self, _tile_id: TileId, _tabs: &egui_tiles::Tabs) -> bool {
-        !self.bare
+        !self.no_tabs
     }
 
     fn is_tab_closable(&self, _tiles: &Tiles<P>, _tile_id: TileId) -> bool {
@@ -645,7 +750,7 @@ pub struct Head<'a> {
     ui: &'a mut Ui,
     bar: Ui,
     top: f32,
-    /// Focus mode: the line of controls is not drawn.
+    /// The line of controls is not drawn: in focus mode, or left out.
     hidden: bool,
 }
 
@@ -656,7 +761,8 @@ impl Head<'_> {
         &mut self.bar
     }
 
-    /// Whether the line of controls is not drawn, as in focus mode. What
+    /// Whether the line of controls is not drawn: in focus mode, or left
+    /// out by the user. What
     /// is put into it then is neither seen nor clicked, and a pane that
     /// has to ask something there asks it in its body.
     pub fn hidden(&self) -> bool {
@@ -703,5 +809,40 @@ impl Head<'_> {
         rest.max.x -= margin;
         rest.max.y -= margin / 2.0;
         ui.new_child(egui::UiBuilder::new().id_salt("body").max_rect(rest))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bars_left_out_are_kept_and_a_state_saved_before_them_shows_all() {
+        let mut hidden = Hidden::default();
+        hidden.set(Bar::Tabs, true);
+        hidden.set(Bar::Status, true);
+        let json = serde_json::to_string(&hidden).unwrap();
+        let back: Hidden = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, hidden);
+        assert!(back.is(Bar::Tabs) && back.is(Bar::Status));
+        assert!(!back.is(Bar::Tools) && !back.is(Bar::Workspaces));
+        // A state saved by a version that knew fewer bars, or none.
+        let old: Hidden = serde_json::from_str(r#"{"tabs":true}"#).unwrap();
+        assert!(old.is(Bar::Tabs) && !old.is(Bar::Status));
+        assert_eq!(
+            serde_json::from_str::<Hidden>("{}").unwrap(),
+            Hidden::default()
+        );
+    }
+
+    #[test]
+    fn focus_mode_leaves_out_every_bar_and_gives_back_what_was_shown() {
+        let mut shell = Shell::<crate::testpane::Kind>::default();
+        shell.hidden.set(Bar::Tools, true);
+        assert!(shell.shows(Bar::Tabs) && !shell.shows(Bar::Tools));
+        shell.only_panes = true;
+        assert!(Bar::ALL.iter().all(|bar| !shell.shows(*bar)));
+        shell.only_panes = false;
+        assert!(shell.shows(Bar::Tabs) && !shell.shows(Bar::Tools));
     }
 }

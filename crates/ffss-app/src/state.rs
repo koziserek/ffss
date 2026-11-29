@@ -70,6 +70,8 @@ pub enum Action {
     /// Open the window that writes an issue or an idea.
     OpenReport,
     Zoom(Step),
+    /// Leave one kind of bar out of the window, or show it again.
+    ToggleBar(ffss_ui::shell::Bar),
     /// Focus mode on, or off again: the window full screen with only
     /// its panes.
     ToggleFocus,
