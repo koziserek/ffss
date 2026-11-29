@@ -27,6 +27,7 @@ pub mod kinds;
 pub mod licences;
 pub mod panes;
 pub mod picture;
+pub mod rich;
 pub mod setup;
 pub mod space;
 pub mod state;
@@ -959,6 +960,27 @@ impl FfssApp {
                     _ => self.state.info(
                         "Several Preview panes are open: choose one from the ⚓ button of a pane",
                     ),
+                }
+            }
+            Action::ToggleAsText => {
+                let tiles = self.preview_panes();
+                if tiles.is_empty() {
+                    self.state.info(NO_PREVIEW_PANE);
+                }
+                // All of them the same way, when several are meant.
+                let mut plain = None;
+                for (tile, _) in tiles {
+                    if let Some(Pane::Preview(preview)) = self.desk.pane_mut(tile) {
+                        let to = *plain.get_or_insert(!preview.plain);
+                        preview.plain = to;
+                    }
+                }
+                match plain {
+                    Some(true) => (self.state).info("Preview shows a page or a tree as its text"),
+                    Some(false) => {
+                        (self.state).info("Preview shows a page as a page, a tree as a tree")
+                    }
+                    None => {}
                 }
             }
             Action::PictureZoom(zoom) => {

@@ -313,6 +313,9 @@ pub enum Action {
     /// Zoom the picture in the Preview pane last clicked, or in every
     /// one on screen.
     PictureZoom(Zoom),
+    /// Show a Markdown or XML file as its text in the Preview pane last
+    /// clicked, or in every one on screen, or as a page or a tree again.
+    ToggleAsText,
 }
 
 /// The files that are being dragged with the mouse.
@@ -3421,6 +3424,7 @@ mod tests {
         let text = Preview::Text {
             text: "hello".into(),
             more: false,
+            look: Default::default(),
         };
         assert_eq!(state.preview_of(&path), Shown::Ready(text));
     }
@@ -3444,6 +3448,7 @@ mod tests {
             Shown::Ready(Preview::Text {
                 text: text.into(),
                 more: false,
+                look: Default::default(),
             })
         };
         assert_eq!(both(&mut state), (text("one"), text("two")));
@@ -3790,7 +3795,7 @@ mod tests {
         assert_eq!((&asked, &to), (&temp, &from));
         // Nothing is put in before the answer.
         let read = |path: &Path| match preview::read(path).unwrap() {
-            Preview::Text { text, .. } => text,
+            Preview::Text { text, .. } => text.to_string(),
             other => panic!("{other:?}"),
         };
         assert_eq!(read(&from), "buy milk");

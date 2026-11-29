@@ -33,6 +33,7 @@ use egui::{RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
 use ffss_core::preview::Preview;
+use ffss_core::preview::markdown::Target;
 use ffss_core::{Entry, Kind as EntryKind, Listing, Sort, list, places, size};
 use ffss_ui::fonts;
 use ffss_ui::pane::{self, Kind as _};
@@ -407,6 +408,10 @@ pub struct PreviewPane {
     /// window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<TileId>,
+    /// Whether a Markdown file is shown as its text and not as the page
+    /// it describes, and an XML file as its text and not as a tree.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain: bool,
 }
 
 /// What a Files pane shows and how.
@@ -1006,15 +1011,88 @@ fn anchor_button(ui: &mut Ui, own: TileId, pane: &PreviewPane, state: &mut AppSt
     }
 }
 
+/// What the button of a Preview pane is called that shows a page or a
+/// tree as the text it is written as.
+pub const AS_TEXT: &str = "As text";
+
+/// What the buttons of a Preview pane are called that lead back and
+/// forward on the way it went by the links of pages.
+pub const LINK_BACK: &str = "⏴";
+pub const LINK_FORWARD: &str = "⏵";
+
+/// What the button is called that shows the file a link led to in the
+/// Files pane.
+pub const SHOW_IN_FILES: &str = "Show in Files";
+
 /// The Preview pane: what the cursor of a Files pane is on. A folder
-/// shows what is in it, a file how it starts, a picture itself.
+/// shows what is in it, a file how it starts, a picture itself. Code
+/// has the colours of its language, a Markdown file is the page it
+/// describes, whose links are followed in the pane, and an XML file is
+/// a tree.
 fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut AppState) {
     link_button(head.bar(), &mut pane.link, state);
     anchor_button(head.bar(), own, pane, state);
     let shows = state.shown_to(pane.link);
     let picked = shows.picked;
-    if let Some((_, entry)) = &picked {
-        head.bar().label(RichText::new(&entry.name).strong());
+    // A short archive, or one that lists what it holds at one place,
+    // shows what is in it. A long one of the other kinds would be read
+    // from start to end for a look.
+    let archive = picked.as_ref().and_then(|(path, entry)| {
+        (ffss_core::archive::Format::of_name(&entry.name))
+            .filter(|_| entry.kind == EntryKind::File && !ffss_core::remote::is_inside(path))
+            .filter(|f| f.lists_fast() || entry.size.is_some_and(|s| s < 64 << 20))
+    });
+    let lists = (picked.as_ref()).is_some_and(|(_, entry)| entry.is_folder()) || archive.is_some();
+    // The way the pane went by the links of pages, from a file.
+    let mut browse = (picked.as_ref())
+        .filter(|(_, entry)| entry.kind == EntryKind::File && !lists)
+        .map(|(path, _)| crate::rich::Browse::of(head.bar(), own, path));
+    if let Some(browse) = &mut browse
+        && (browse.back().is_some() || browse.forward().is_some())
+    {
+        let name = |to: Option<&Path>| to.map(folder_name).unwrap_or_default();
+        let (back, forward) = (name(browse.back()), name(browse.forward()));
+        let ui = head.bar();
+        let button = ui.add_enabled(!back.is_empty(), egui::Button::new(LINK_BACK));
+        if button.on_hover_text(format!("Back to {back}")).clicked() {
+            browse.go_back();
+        }
+        let button = ui.add_enabled(!forward.is_empty(), egui::Button::new(LINK_FORWARD));
+        if (button.on_hover_text(format!("Forward to {forward}"))).clicked() {
+            browse.go_forward();
+        }
+    }
+    // The file a link led to, where the pane shows one.
+    let led = (browse.as_ref()).and_then(|browse| browse.left().map(|_| browse.shown().to_owned()));
+    // The file that is shown, and what was read of it.
+    let file = match (&led, &picked) {
+        (Some(path), _) => Some(path.clone()),
+        (None, Some((path, entry))) if entry.kind == EntryKind::File && !lists => {
+            Some(path.clone())
+        }
+        _ => None,
+    };
+    let file = file.map(|path: PathBuf| {
+        let shown = state.preview_of(&path);
+        (path, shown)
+    });
+    match (&led, &picked) {
+        (Some(path), _) => {
+            head.bar().label(RichText::new(folder_name(path)).strong());
+        }
+        (None, Some((_, entry))) => {
+            head.bar().label(RichText::new(&entry.name).strong());
+        }
+        (None, None) => {}
+    }
+    if let Some((_, Shown::Ready(Preview::Text { look, .. }))) = &file
+        && (look.page.is_some() || look.tree.is_some())
+    {
+        let hint = match look.page.is_some() {
+            true => "Show the text the page is written as, not the page",
+            false => "Show the text of the file, not its tree",
+        };
+        (head.bar().toggle_value(&mut pane.plain, AS_TEXT)).on_hover_text(hint);
     }
     let ui = &mut head.body();
     // Where it is and what it shows, for the menus that name it.
@@ -1028,12 +1106,6 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
         ui.weak("Shows the file or folder the cursor of a Files pane is on.");
         return;
     };
-    // A short archive, or one that lists what it holds at one place,
-    // shows what is in it. A long one of the other kinds would be read
-    // from start to end for a look.
-    let archive = (ffss_core::archive::Format::of_name(&entry.name))
-        .filter(|_| entry.kind == EntryKind::File && !ffss_core::remote::is_inside(&path))
-        .filter(|f| f.lists_fast() || entry.size.is_some_and(|s| s < 64 << 20));
     let mut about = vec![match (entry.kind, entry.link) {
         _ if archive.is_some() => "Archive".to_owned(),
         (EntryKind::Folder, false) => "Folder".to_owned(),
@@ -1052,9 +1124,39 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
     if let Some(time) = entry.modified {
         about.push(format!("changed {}", when(time)));
     }
-    ui.weak(about.join(" · "));
-    match entry.kind {
-        EntryKind::Folder | EntryKind::File if entry.is_folder() || archive.is_some() => {
+    // The language a text is written in.
+    let language = match &file {
+        Some((_, Shown::Ready(Preview::Text { look, .. }))) => {
+            look.code.as_ref().map(|code| code.language)
+        }
+        _ => None,
+    };
+    match &led {
+        // What is known of the file the cursor is on says nothing of
+        // the one a link led to.
+        Some(led) => {
+            ui.horizontal_wrapped(|ui| {
+                let mut said = format!("Reached by a link from {}", entry.name);
+                if let Some(language) = language {
+                    said = format!("{said} · {language}");
+                }
+                ui.weak(said).on_hover_text(led.display().to_string());
+                let button = ui.small_button(SHOW_IN_FILES);
+                if (button
+                    .on_hover_text("Go to its folder in the Files pane, with the cursor on it"))
+                .clicked()
+                {
+                    state.request(Action::ShowInFiles(led.clone()));
+                }
+            });
+        }
+        None => {
+            about.extend(language.map(str::to_owned));
+            ui.weak(about.join(" · "));
+        }
+    }
+    let Some((file, shown)) = file else {
+        if lists {
             let hidden = shows.hidden;
             let mut go = None;
             with_folder(ui, state, &path, |ui, listing| {
@@ -1072,54 +1174,70 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
                 state.request(Action::Go { tile, to });
             }
         }
-        EntryKind::File => match state.preview_of(&path) {
-            Shown::Reading => {
-                ui.spinner();
+        return;
+    };
+    match shown {
+        Shown::Reading => {
+            ui.spinner();
+        }
+        Shown::Failed(e) => {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        Shown::Ready(Preview::Empty) => {
+            ui.weak("The file is empty.");
+        }
+        Shown::Ready(Preview::Binary(bytes)) => {
+            ui.weak(format!(
+                "Not a text file. Its first {} as numbers:",
+                size::human(bytes.len() as u64)
+            ));
+            ui.separator();
+            egui::ScrollArea::both()
+                .id_salt("preview-bytes")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let text = ffss_core::preview::hex(&bytes);
+                    ui.add(
+                        egui::Label::new(RichText::new(text).monospace())
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                });
+        }
+        Shown::Ready(Preview::Image(picture)) => {
+            picture_preview(ui, own, pane.anchor, &file, &picture, state)
+        }
+        Shown::Ready(Preview::Text { text, more, look }) => {
+            if more {
+                let shown = size::human(text.len() as u64);
+                ui.weak(format!("The first {shown} of the file."));
             }
-            Shown::Failed(e) => {
-                ui.colored_label(ui.visuals().error_fg_color, e);
-            }
-            Shown::Ready(Preview::Empty) => {
-                ui.weak("The file is empty.");
-            }
-            Shown::Ready(Preview::Binary(bytes)) => {
-                ui.weak(format!(
-                    "Not a text file. Its first {} as numbers:",
-                    size::human(bytes.len() as u64)
-                ));
-                ui.separator();
-                egui::ScrollArea::both()
-                    .id_salt("preview-bytes")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let text = ffss_core::preview::hex(&bytes);
-                        ui.add(
-                            egui::Label::new(RichText::new(text).monospace())
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                        );
-                    });
-            }
-            Shown::Ready(Preview::Image(picture)) => {
-                picture_preview(ui, own, pane.anchor, &path, &picture, state)
-            }
-            Shown::Ready(Preview::Text { text, more }) => {
-                if more {
-                    let shown = size::human(ffss_core::preview::HEAD as u64);
-                    ui.weak(format!("The first {shown} of the file."));
+            match (&look.page, &look.tree) {
+                (Some(page), _) if !pane.plain => {
+                    ui.separator();
+                    let jump = browse.as_mut().and_then(crate::rich::Browse::take_jump);
+                    let led = crate::rich::page(ui, own, &file, page, state, jump.as_deref());
+                    match (led, &mut browse) {
+                        // A place on the web is for the browser.
+                        (Some(Target::Web(link)), _) => {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(link));
+                        }
+                        (Some(Target::Anchor(anchor)), Some(browse)) => browse.jump_to(anchor),
+                        (Some(Target::File { path, anchor }), Some(browse)) => {
+                            browse.follow(path, anchor);
+                        }
+                        _ => {}
+                    }
                 }
-                ui.separator();
-                egui::ScrollArea::both()
-                    .id_salt("preview-text")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(text).monospace())
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                        );
-                    });
+                (_, Some(tree)) if !pane.plain => crate::rich::tree(ui, own, tree),
+                _ => {
+                    ui.separator();
+                    crate::rich::text(ui, own, &text, look.code.as_deref());
+                }
             }
-        },
-        EntryKind::Folder | EntryKind::Other => {}
+        }
+    }
+    if let Some(browse) = &browse {
+        browse.keep(ui, own);
     }
 }
 
@@ -2366,7 +2484,7 @@ mod tests {
             Pane::Parent(Link { lock }),
             Pane::Preview(PreviewPane {
                 link: Link { lock },
-                anchor: None,
+                ..Default::default()
             }),
             Pane::Places(Link { lock }),
         ] {
@@ -2381,10 +2499,19 @@ mod tests {
         let anchored = Pane::Preview(PreviewPane {
             link: Link { lock },
             anchor: Some(TileId::from_u64(9)),
+            plain: false,
         });
         let json = serde_json::to_string(&anchored).unwrap();
         assert_eq!(json, r#"{"kind":"Preview","lock":7,"anchor":9}"#);
         assert_eq!(serde_json::from_str::<Pane>(&json).unwrap(), anchored);
+        // And that it shows a page or a tree as its text, where it does.
+        let plain = Pane::Preview(PreviewPane {
+            plain: true,
+            ..Default::default()
+        });
+        let json = serde_json::to_string(&plain).unwrap();
+        assert_eq!(json, r#"{"kind":"Preview","plain":true}"#);
+        assert_eq!(serde_json::from_str::<Pane>(&json).unwrap(), plain);
     }
 
     #[test]

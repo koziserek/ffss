@@ -142,6 +142,16 @@ slots! {
         TermBrightCyan "term_bright_cyan" "Bright cyan",
         TermBrightWhite "term_bright_white" "Bright white",
     }
+    "Code" {
+        CodeComment "code_comment" "Comment",
+        CodeKeyword "code_keyword" "Keyword",
+        CodeString "code_string" "Text in quotes",
+        CodeNumber "code_number" "Number and named value",
+        CodeType "code_type" "Type",
+        CodeFunction "code_function" "Function",
+        CodeTag "code_tag" "Tag of markup, and key of a value",
+        CodeAttribute "code_attribute" "Attribute of a tag",
+    }
 }
 
 impl Slot {
@@ -340,6 +350,16 @@ impl ThemeSpec {
             accent: c(Slot::Accent),
             ok: c(Slot::Ok),
             terminal: TERMINAL.map(c),
+            code: CodeColors {
+                comment: c(Slot::CodeComment),
+                keyword: c(Slot::CodeKeyword),
+                string: c(Slot::CodeString),
+                number: c(Slot::CodeNumber),
+                kind: c(Slot::CodeType),
+                function: c(Slot::CodeFunction),
+                tag: c(Slot::CodeTag),
+                attribute: c(Slot::CodeAttribute),
+            },
         }
     }
 }
@@ -357,6 +377,29 @@ pub struct Colors {
     /// ones. Text that names none has the colour of text, on the
     /// background of a text box.
     pub terminal: [Color32; 16],
+    /// What the parts of code are written in.
+    pub code: CodeColors,
+}
+
+/// The colours of the parts of code and of markup, where a file is
+/// shown as what its language reads. What is none of these has the
+/// colour of text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeColors {
+    pub comment: Color32,
+    /// A word of the language: `fn`, `if`, `return`.
+    pub keyword: Color32,
+    /// Text in quotes.
+    pub string: Color32,
+    /// A number, or a value with a name: `true`, `null`.
+    pub number: Color32,
+    /// The name of a type.
+    pub kind: Color32,
+    pub function: Color32,
+    /// The name of a tag of markup, and the key of a value.
+    pub tag: Color32,
+    /// The name of an attribute of a tag.
+    pub attribute: Color32,
 }
 
 /// The slots of [`Colors::terminal`], in its order.
@@ -705,6 +748,14 @@ fn own_dark() -> ThemeSpec {
             (TermBrightMagenta, rgb(0xc8aef5)),
             (TermBrightCyan, rgb(0x7fd8d8)),
             (TermBrightWhite, Color32::WHITE),
+            (CodeComment, grey(0x8c)),
+            (CodeKeyword, rgb(0xb090e8)),
+            (CodeString, rgb(0x8cc88c)),
+            (CodeNumber, rgb(0xe0a040)),
+            (CodeType, rgb(0x5cc0c0)),
+            (CodeFunction, rgb(0x7fa8e8)),
+            (CodeTag, rgb(0xee8479)),
+            (CodeAttribute, rgb(0xd8b46a)),
         ],
     )
 }
@@ -764,6 +815,14 @@ fn own_light() -> ThemeSpec {
         (TermBrightMagenta, rgb(0x8458d0)),
         (TermBrightCyan, rgb(0x2298a4)),
         (TermBrightWhite, rgb(0xd8d8d8)),
+        (CodeComment, grey(0x66)),
+        (CodeKeyword, rgb(0x6a40b8)),
+        (CodeString, rgb(0x26742a)),
+        (CodeNumber, rgb(0x945800)),
+        (CodeType, rgb(0x147480)),
+        (CodeFunction, rgb(0x2a5aa8)),
+        (CodeTag, rgb(0xb82c22)),
+        (CodeAttribute, rgb(0x8a5a00)),
     ] {
         spec.set(slot, color);
     }
@@ -937,6 +996,15 @@ impl Palette {
                 (TermBrightMagenta, bright(self.purple)),
                 (TermBrightCyan, bright(self.cyan)),
                 (TermBrightWhite, bright_end),
+                // Code, in the colours most schemes give it.
+                (CodeComment, shown_on(rgb(self.muted), &grounds, 3.0, text)),
+                (CodeKeyword, fg(self.purple)),
+                (CodeString, fg(self.green)),
+                (CodeNumber, fg(self.yellow)),
+                (CodeType, fg(self.cyan)),
+                (CodeFunction, fg(self.blue)),
+                (CodeTag, fg(self.red)),
+                (CodeAttribute, fg(self.yellow)),
             ],
         );
         for (slot, color) in self.with {
@@ -1330,6 +1398,15 @@ fn commander_blue() -> ThemeSpec {
             (Ok, green),
             (Warn, yellow),
             (Error, red),
+            // Code as the editors of those years coloured it.
+            (CodeComment, cyan),
+            (CodeKeyword, yellow),
+            (CodeString, green),
+            (CodeNumber, screen(13)),
+            (CodeType, white),
+            (CodeFunction, screen(7)),
+            (CodeTag, yellow),
+            (CodeAttribute, white),
         ],
     );
     for (i, (slot, color)) in TERMINAL.into_iter().zip(TEXT_SCREEN).enumerate() {
@@ -1497,6 +1574,21 @@ mod tests {
                 check(text, Field, 3.0);
             }
             check(TermBrightBlack, Field, 2.5);
+            // Code is written on a pane, and behind code in a page.
+            for on in [Panel, CodeBg] {
+                check(CodeComment, on, 2.5);
+                for text in [
+                    CodeKeyword,
+                    CodeString,
+                    CodeNumber,
+                    CodeType,
+                    CodeFunction,
+                    CodeTag,
+                    CodeAttribute,
+                ] {
+                    check(text, on, 3.0);
+                }
+            }
             check(Accent, Field, 2.0);
             check(Accent, Panel, 1.8);
             // A dark theme is dark.

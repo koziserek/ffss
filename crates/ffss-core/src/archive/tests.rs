@@ -27,7 +27,7 @@ fn names(dir: &Path) -> Vec<String> {
 
 fn text(path: &Path) -> String {
     match preview::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())) {
-        Preview::Text { text, .. } => text,
+        Preview::Text { text, .. } => text.to_string(),
         other => panic!("{}: {other:?}", path.display()),
     }
 }

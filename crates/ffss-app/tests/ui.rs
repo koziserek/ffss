@@ -3949,6 +3949,176 @@ fn the_tags_and_stars_of_a_file_are_shown_in_the_list_and_the_properties() {
     assert!(shown(&h, "For Anna"));
 }
 
+/// A folder with code, a page that leads to another page and to the
+/// web, and an XML file: docs, then add.rs, index.md and ships.xml.
+fn harbour() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::create_dir(at.join("docs")).unwrap();
+    std::fs::write(
+        at.join("add.rs"),
+        "// Adds.\nfn add(a: u32, b: u32) -> u32 {\n    a + b\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        at.join("index.md"),
+        "# Harbour log\n\nRead [the guide](docs/guide.md#set-up) or go to [the web](https://example.org/ships).\n\n\
+         - [x] ships are **listed**\n\n```rust\nlet in_port = true;\n```\n",
+    )
+    .unwrap();
+    std::fs::write(
+        at.join("docs/guide.md"),
+        "# Getting started\n\nBack to [the start](../index.md).\n\n## Set up\n\nRun it.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        at.join("ships.xml"),
+        "<?xml version=\"1.0\"?>\n<harbour>\n  <ship id=\"aurora\">\n    <name>Aurora</name>\n    \
+         <flag>NO</flag>\n  </ship>\n</harbour>\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// Moves the cursor of the Files pane down `rows` rows.
+fn down(h: &mut Harness<'static, FfssApp>, rows: usize) {
+    for _ in 0..rows {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+}
+
+#[test]
+fn code_under_the_cursor_is_previewed_in_its_language() {
+    let dir = harbour();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "ships.xml");
+    // docs, then add.rs.
+    down(&mut h, 2);
+    wait_for(&mut h, "fn add(a: u32, b: u32) -> u32 {");
+    // What is known of the file says its language.
+    assert!(shown(&h, " · Rust"));
+    // Each line is a row of its own.
+    assert!(shown(&h, "// Adds."));
+    assert!(!shown(&h, "// Adds.\nfn"));
+}
+
+#[test]
+fn a_markdown_file_is_previewed_as_a_page_whose_links_are_followed() {
+    use ffss_app::panes::{AS_TEXT, LINK_BACK};
+    let dir = harbour();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "ships.xml");
+    // The Files pane has a button to go back too.
+    let backs = h.query_all_by_label(LINK_BACK).count();
+    // docs, add.rs, then index.md.
+    down(&mut h, 3);
+    wait_for(&mut h, "Harbour log");
+    // The page, not the text it is written as.
+    assert!(!shown(&h, "# Harbour log"));
+    assert!(shown(&h, "listed"));
+    assert!(!shown(&h, "**listed**"));
+    assert!(shown(&h, "let in_port = true;"));
+    assert!(!shown(&h, "```"));
+
+    // A link to another file is followed in the pane: the cursor stays.
+    h.get_by_label("the guide").click();
+    wait_for(&mut h, "Getting started");
+    assert!(shown(&h, "Reached by a link from index.md"));
+    assert!(shown(&h, "Run it."));
+    assert_eq!(picked_name(&h).as_deref(), Some("index.md"));
+    // There is a way back now, and from there forward again.
+    assert_eq!(h.query_all_by_label(LINK_BACK).count(), backs + 1);
+    rightmost(&h, LINK_BACK).click();
+    wait_for(&mut h, "Harbour log");
+    assert!(!shown(&h, "Reached by a link"));
+    rightmost(&h, ffss_app::panes::LINK_FORWARD).click();
+    wait_for(&mut h, "Getting started");
+    // A link in the page that was reached leads on, here back to the
+    // first one.
+    h.get_by_label("the start").click();
+    wait_for(&mut h, "Harbour log");
+    assert!(!shown(&h, "Reached by a link"));
+
+    // A place on the web is for the browser.
+    h.get_by_label("the web").click();
+    h.step();
+    let opened: Vec<String> = (h.output().platform_output.commands.iter())
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, ["https://example.org/ships"]);
+
+    // The text the page is written as, from the button and back by the
+    // command.
+    h.get_by_label(AS_TEXT).click();
+    wait_for(&mut h, "# Harbour log");
+    assert!(shown(&h, "- [x] ships are **listed**"));
+    h.state_mut().run(Action::ToggleAsText);
+    h.run_steps(3);
+    assert!(!shown(&h, "# Harbour log"));
+    assert!(shown(&h, "Harbour log"));
+
+    // The way ends when the cursor moves on.
+    h.get_by_label("the guide").click();
+    wait_for(&mut h, "Getting started");
+    down(&mut h, 1);
+    wait_for(&mut h, "<harbour>");
+    h.key_press(Key::ArrowUp);
+    wait_for(&mut h, "Harbour log");
+    assert!(!shown(&h, "Reached by a link"));
+    assert_eq!(h.query_all_by_label(LINK_BACK).count(), backs);
+}
+
+/// The button called `label` that is furthest to the right: the one of
+/// the Preview pane, where the Files pane has one of the same name.
+fn rightmost<'a>(h: &'a Harness<'static, FfssApp>, label: &'a str) -> egui_kittest::Node<'a> {
+    (h.query_all_by_label(label))
+        .max_by(|a, b| a.rect().center().x.total_cmp(&b.rect().center().x))
+        .unwrap_or_else(|| panic!("{label:?} is not shown"))
+}
+
+/// The name of what the cursor of the Files pane last used is on.
+fn picked_name(h: &Harness<'static, FfssApp>) -> Option<String> {
+    let picked = h.state().state.picked.as_ref()?;
+    Some(picked.1.name.clone())
+}
+
+#[test]
+fn an_xml_file_is_previewed_as_a_tree_that_folds() {
+    use ffss_app::rich::{FOLD_ALL, UNFOLD_ALL};
+    let dir = harbour();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "ships.xml");
+    // docs, add.rs, index.md, then ships.xml.
+    down(&mut h, 4);
+    wait_for(&mut h, "<name>Aurora</name>");
+    assert!(shown(&h, "XML, 4 elements"));
+    assert!(shown(&h, "</harbour>"));
+    // A click on an element folds it, and says how much is in it.
+    h.get_by_label_contains("<ship id=\"aurora\">").click();
+    h.run_steps(3);
+    assert!(!shown(&h, "<name>Aurora</name>"));
+    assert!(shown(&h, "<ship id=\"aurora\"> … </ship>  2 inside"));
+    h.get_by_label_contains("<ship id=\"aurora\">").click();
+    h.run_steps(3);
+    assert!(shown(&h, "<name>Aurora</name>"));
+    // All at once: the outermost element stays open.
+    h.get_by_label(FOLD_ALL).click();
+    h.run_steps(3);
+    assert!(!shown(&h, "<name>Aurora</name>"));
+    assert!(shown(&h, "</harbour>"));
+    h.get_by_label(UNFOLD_ALL).click();
+    h.run_steps(3);
+    assert!(shown(&h, "<flag>NO</flag>"));
+    // The text of the file, as it was written.
+    h.get_by_label(ffss_app::panes::AS_TEXT).click();
+    wait_for(&mut h, "<?xml version=\"1.0\"?>");
+    assert!(!shown(&h, UNFOLD_ALL));
+}
+
 /// Types `text` into the text box called `label`, as after a click
 /// into it.
 fn type_into(h: &mut Harness<'static, FfssApp>, label: &str, text: &str) {

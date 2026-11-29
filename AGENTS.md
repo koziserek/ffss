@@ -57,7 +57,9 @@ the filter of a list and for selecting),
 `preview.rs` (the start of a file as text, a picture, or bytes; in
 `preview/`, `decode.rs` tells the kinds of picture apart and reads them,
 `avif.rs` reads an AVIF file, `raw.rs` finds the picture a camera put
-in its raw file),
+in its raw file, `code.rs` says what each part of a text is in its
+language, `markdown.rs` reads a Markdown file as a page and says where
+its links lead, `xml.rs` reads an XML file as a tree),
 `open.rs` (the system's usual program, or one the user names),
 `mime.rs` (the type of a file as the desktops of Linux name it, read
 from their tables), `by_kind.rs` (a table of the user's that says
@@ -148,6 +150,9 @@ system's clipboard), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
 of pane, and the Search pane), `picture.rs` (how a picture lies in a Preview pane, zoomed and
 moved, and how panes anchored to one another share that),
+`rich.rs` (what a Preview pane draws of a text that is more than its
+letters: code in colours, a Markdown page and the way gone by its
+links, an XML tree),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
 `setup.rs` (the whole setup written to one file and taken from one: the
@@ -287,6 +292,19 @@ only `main.rs` does: a test says its own folder. A job looks
   `ffss-core/tests/pictures`. The decoders are built optimized in a
   debug build too (the workspace's `Cargo.toml`): without that, one
   picture takes a minute.
+- **Only `preview/code.rs` names the libraries that read code**
+  (`syntect` and the grammars of `two-face`), only `preview/markdown.rs`
+  the one that reads Markdown (`pulldown-cmark`), and only
+  `preview/xml.rs` `roxmltree` for a preview. What they give
+  (`code::Code`, `markdown::Page`, `xml::Tree`) is made on the thread
+  that reads the file, and the app only draws it. A part of code gets
+  its colour from a `Slot` of the theme (`theme::CodeColors`), never
+  from a colour scheme of a library. `syntect` is built with
+  `fancy-regex`, which is Rust: its other choice builds a C library.
+- **A long text is drawn by its rows.** The text and the tree of a
+  Preview pane lay out only the lines on screen, and a page passes over
+  the blocks that are not (`rich.rs`): a file of a megabyte must not
+  make each frame slower.
 - **Tags are asked for one file at a time.** Reading them is a question
   to the disk for each file (`ffss_core::tags`), so ask for the rows
   that are drawn (`tags::Read` in the app), never for a whole folder or

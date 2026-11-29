@@ -146,7 +146,7 @@ fn files_go_to_a_real_server_and_back() {
     assert_eq!(entry(&up, "big.bin").unwrap().size, Some(9));
     let preview = ffss_core::preview::read(&up.join("big.bin")).unwrap();
     assert!(
-        matches!(preview, ffss_core::preview::Preview::Text { text, .. } if text == "small now")
+        matches!(preview, ffss_core::preview::Preview::Text { text, .. } if &*text == "small now")
     );
 
     // Renamed, moved on the server, allowed to fewer, and moved home.

@@ -29,7 +29,7 @@ way to its edge of the window to close it.
 | --- | --- |
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
-| Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
+| Preview | The file under the cursor: code in the colours of its language, a Markdown file as a page, an XML file as a tree, other text as it is, a picture, or its first bytes. The folder or archive under the cursor as a list. |
 | Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be paused, resumed and stopped, and copies can be made to run one at a time. |
 | Messages | What the app said, newest last. |
@@ -87,6 +87,37 @@ from one picture to the next; a pane on its own starts each picture
 whole. The anchor is kept with the layout. The command search (F3) has
 it as "Preview: same zoom and place as the other Preview pane, or on
 its own".
+
+## Code, pages and trees
+
+The Preview pane shows a text as more than its letters where it is
+written in a language:
+
+- **Code** has the colours of its language and numbered lines. The
+  language is told by the name of the file (`.rs`, `Makefile`) or by its
+  first line (`#!/bin/sh`), and is named in the line above the text.
+  Some two hundred languages are known: the grammars of Sublime Text,
+  in the collection of the program `bat`.
+- **A Markdown file** (`.md`, `.markdown`) is the page it describes:
+  headings, lists with ticked boxes, tables, quotes, pictures, and
+  blocks of code in the colours of their language. A link to another
+  file is followed in the pane, with ⏴ and ⏵ in its header to go back
+  and forward, until the cursor moves on; "Show in Files" goes to the
+  file a link led to. A link to a heading scrolls to it, and one to the
+  web opens in the browser. A picture is shown when it is a file beside
+  the page: nothing is fetched from the web for a look at a file.
+- **An XML file** (`.xml`, `.svg`, `.plist` and the like, or one that
+  starts with `<?xml`) is a tree: an element on each row with its
+  attributes, what is in it one step further in. A click on an element
+  folds it, and "Fold all" leaves only the outermost open. A file with
+  a mistake in it is shown as text.
+
+"As text" in the header of the pane shows a page or a tree as the text
+it is written as; the command search (F3) has it as "Preview: show a
+Markdown or XML file as its text, or as a page or a tree". The colours
+are those of the theme: View > Theme > Edit themes… has them under
+"Code". The first 64 kB of a file are read for a preview, and 1 MB of a
+Markdown or XML file.
 
 ## Keys
 
