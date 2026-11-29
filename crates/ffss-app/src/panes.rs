@@ -216,6 +216,10 @@ pub struct FilesPane {
     /// pane is drawn next: only then is it known what is listed.
     #[serde(skip)]
     pub select: Option<Select>,
+    /// A pattern whose names are to be selected, or with `false` taken
+    /// out of the selection, when the pane is drawn next.
+    #[serde(skip)]
+    pub matching: Option<(String, bool)>,
     /// The vim keys pressed so far, where the user turned them on. In a
     /// box: most panes are of another kind and would carry its room.
     #[serde(skip)]
@@ -240,6 +244,7 @@ impl FilesPane {
             selected: BTreeSet::new(),
             anchor: None,
             select: None,
+            matching: None,
             keys: Box::default(),
             ask_filter: false,
         }
@@ -328,6 +333,7 @@ impl FilesPane {
         self.selected.clear();
         self.anchor = None;
         self.select = None;
+        self.matching = None;
         self.keys.arrive();
     }
 }

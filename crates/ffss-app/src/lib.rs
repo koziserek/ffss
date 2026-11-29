@@ -1070,9 +1070,34 @@ impl FfssApp {
                 },
                 "",
             ),
+            Action::SelectMatching { pattern, add } => {
+                self.state.note_pattern(&pattern);
+                self.in_files(
+                    |f| {
+                        f.matching = Some((pattern, add));
+                        true
+                    },
+                    "",
+                )
+            }
             // A question that is open is answered first: the keys of
             // these commands mean nothing while it is.
             _ if self.state.dialog.is_some() => {}
+            Action::AskSelect { add } => match self.state.active_dir {
+                Some(_) => {
+                    let under = self.state.picked.as_ref().map(|(_, entry)| entry);
+                    let last = self.state.patterns.first();
+                    self.state.dialog = Some(Dialog::select(add, under, last));
+                }
+                None => self.state.info("No folder is shown to select in"),
+            },
+            Action::AskFilter => self.in_files(
+                |f| {
+                    f.ask_filter = true;
+                    true
+                },
+                "",
+            ),
             Action::Copy | Action::Cut => {
                 let cut = action == Action::Cut;
                 let paths = self.state.targets.clone();
@@ -1350,6 +1375,8 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Select(Select::All), "Select all");
                 menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
                 menu_item(ui, s, Cmd::Select(Select::Invert), "Invert the selection");
+                menu_item(ui, s, Cmd::SelectPattern, "Select by pattern…");
+                menu_item(ui, s, Cmd::DeselectPattern, "Deselect by pattern…");
                 ui.separator();
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
                 ui.separator();
@@ -1401,6 +1428,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             });
             ui.menu_button("View", |ui| {
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
+                menu_item(ui, s, Cmd::Filter, "Filter the names…");
                 ui.separator();
                 ui.menu_button("Add pane", |ui| {
                     let offered: Vec<PaneKind> = s.shell.modules.offered().collect();
@@ -2049,6 +2077,11 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
             let hidden = matches!(cmd, Cmd::AddPane(k) if !state.shell.modules.shows(k));
             if !skip && !hidden && i.consume_shortcut(&key) {
                 actions.push(cmd.action());
+                // A plain key that is a command is not typed as well: a
+                // + would be the start of a name to jump to.
+                if !keymap::works_while_typing(&key) {
+                    i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+                }
             }
         }
         // The paste the key gave is not given again when it is let go.

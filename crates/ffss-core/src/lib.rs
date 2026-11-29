@@ -18,6 +18,7 @@ pub mod info;
 pub mod list;
 pub mod open;
 pub mod ops;
+pub mod pattern;
 pub mod places;
 pub mod preview;
 pub mod remote;
