@@ -51,6 +51,8 @@ Each module starts with a `//!` comment that says what it does and why.
 Read it before changing the module, and keep it true.
 
 In `ffss-core/src`: `list.rs` (a folder's entries and their order),
+`pattern.rs` (a pattern such as `*.jpg` that names are held against, for
+the filter of a list and for selecting),
 `places.rs` (home, its folders, the disks, the parts of a path),
 `preview.rs` (the start of a file as text, a picture, or bytes; in
 `preview/`, `decode.rs` tells the kinds of picture apart and reads them,

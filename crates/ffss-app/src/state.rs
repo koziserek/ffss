@@ -127,6 +127,19 @@ pub enum Action {
     AskProperties,
     /// Change what is selected in the Files pane.
     Select(Select),
+    /// Ask for a pattern, such as `*.jpg`: the names that match it are
+    /// selected with `add`, and taken out of the selection without.
+    AskSelect {
+        add: bool,
+    },
+    /// Select the names of the Files pane that match `pattern`, or take
+    /// them out of the selection.
+    SelectMatching {
+        pattern: String,
+        add: bool,
+    },
+    /// Open the box of the Files pane's filter, to type into.
+    AskFilter,
     /// Carry out a job on files, in the background.
     Start(Job),
     /// Copy or move `from` into the folder `to`, after asking what to do
@@ -303,6 +316,9 @@ const TASKS_KEPT: usize = 50;
 
 /// How many programs Open with offers that files were opened with.
 const PROGRAMS_KEPT: usize = 10;
+
+/// How many patterns Select by pattern offers that were used before.
+const PATTERNS_KEPT: usize = 8;
 
 /// A folder as far as it was read.
 #[derive(Debug, Clone)]
@@ -1149,6 +1165,8 @@ pub struct AppState {
     undoing: HashSet<u64>,
     /// The programs files were opened with lately, the last one first.
     pub programs: Vec<String>,
+    /// The patterns names were selected by lately, the last one first.
+    pub patterns: Vec<String>,
     /// The clipboard of the system, for lists of files. It is kept for
     /// as long as ffss runs: on X11 what was copied goes when it goes.
     /// None where there is none, as in the tests.
@@ -1251,6 +1269,7 @@ impl Default for AppState {
             undo: None,
             undoing: HashSet::new(),
             programs: Vec::new(),
+            patterns: Vec::new(),
             clipboard: None,
             pasted: false,
             next_task: 1,
@@ -1838,6 +1857,15 @@ impl AppState {
     }
 
     /// Opens `path` with `program`, which is then offered first.
+    /// Keeps `pattern` among those Select by pattern offers next time,
+    /// as the first of them.
+    pub fn note_pattern(&mut self, pattern: &str) {
+        let pattern = pattern.trim();
+        self.patterns.retain(|p| p != pattern);
+        self.patterns.insert(0, pattern.to_owned());
+        self.patterns.truncate(PATTERNS_KEPT);
+    }
+
     pub fn open_with(&mut self, path: &Path, program: String) {
         // A program of this machine cannot reach a file on a server.
         if remote::is_inside(path) {

@@ -37,7 +37,10 @@
 //!
 //! Space selects the entry under the cursor and goes to the next, Shift
 //! with an arrow or a click selects a range, Ctrl with a click one more,
-//! and Esc none. What is selected is what Copy, Cut, the trash and Delete
+//! and Esc none. `+` asks for a pattern such as `*.jpg` and selects the
+//! names that match it, and `-` takes them out of the selection (see
+//! `ffss_core::pattern`). The filter keeps the names that match such a
+//! pattern, or that contain a text: Ctrl+I opens its box. What is selected is what Copy, Cut, the trash and Delete
 //! act on; with nothing selected they act on the entry under the cursor.
 //!
 //! A file with hard links, that is with names in other folders too, has
@@ -53,6 +56,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use egui::{Key, Modifiers, PointerButton, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
+use ffss_core::pattern::Pattern;
 use ffss_core::{Entry, Listing, Sort, SortBy, archive, hardlinks, list, places, size};
 use ffss_ui::shell::Head;
 use ffss_ui::swipe::{self, Slide, Ways, Went};
@@ -351,6 +355,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         }
         None => {}
     }
+    if let Some((text, add)) = pane.matching.take() {
+        let said = select_matching(pane, &entries, &text, add);
+        state.info(said);
+    }
     // What a task made in this folder gets the cursor: the copy that was
     // pasted, the file under its new name, the new folder.
     if active
@@ -395,7 +403,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         }
         let left_out = listing.entries.len() - entries.len();
         if left_out > 0 {
-            let why = match (pane.filter.trim().is_empty(), pane.hidden) {
+            let why = match (Pattern::new(&pane.filter).is_empty(), pane.hidden) {
                 (true, _) => "hidden",
                 (false, true) => "not matching",
                 (false, false) => "hidden or not matching",
@@ -1190,6 +1198,36 @@ pub fn opens_as_folder(entry: &Entry, dir: &std::path::Path) -> bool {
     entry.is_folder() || (is_archive(entry) && !ffss_core::remote::is_inside(dir))
 }
 
+/// Selects the names of `entries` that match the pattern `text`, or with
+/// `add` unset takes them out of the selection, and says how many they
+/// were. Only what is listed counts: not what a filter leaves out.
+fn select_matching(pane: &mut FilesPane, entries: &[&Entry], text: &str, add: bool) -> String {
+    let pattern = Pattern::new(text);
+    let text = text.trim();
+    let mut changed = 0u64;
+    for entry in entries.iter().filter(|e| pattern.matches(&e.name)) {
+        changed += match add {
+            true => {
+                pane.selected.insert(entry.name.clone());
+                1
+            }
+            false => pane.selected.remove(&entry.name) as u64,
+        };
+    }
+    pane.anchor = None;
+    match (add, changed) {
+        (true, 0) => format!("No name in this folder matches {text}"),
+        (true, 1) => format!("1 name matches {text} and is selected"),
+        (true, n) => format!("{} names match {text} and are selected", size::thousands(n)),
+        (false, 0) => format!("Nothing that is selected matches {text}"),
+        (false, 1) => format!("1 name that matches {text} is no longer selected"),
+        (false, n) => format!(
+            "{} names that match {text} are no longer selected",
+            size::thousands(n)
+        ),
+    }
+}
+
 /// The box a name to find is typed into, after `/` with the vim keys on.
 /// The cursor goes to the first name that contains the text, as it is
 /// typed. Enter leaves it there, and Esc puts it back where it was.
@@ -1434,7 +1472,10 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
         ui,
         id,
         &mut pane.filter,
-        "List only the names that contain a text",
+        &hint(
+            "List only the names that contain a text, or match a pattern such as *.jpg",
+            Cmd::Filter,
+        ),
     );
     if shown.open {
         widgets::filter_box(ui, &mut pane.filter, 110.0, shown.focus || asked);

@@ -2,8 +2,9 @@
 //! names for many files at once, the name of a new folder or file,
 //! whether to delete for good, and what to do about names that are
 //! already where a copy or a move goes. The box that takes a path to go
-//! to, the one that takes a program to open a file with, and the
-//! Properties of a file are here as well.
+//! to, the one that takes a program to open a file with, the one that
+//! takes a pattern to select names by, and the Properties of a file are
+//! here as well.
 //!
 //! One is open at a time and has the keys while it is. Enter answers a
 //! question about a name, Esc closes any of them without doing anything.
@@ -88,6 +89,13 @@ pub enum Dialog {
         answers: Answers,
         /// The password or passphrase as it is typed.
         text: Secret,
+        fresh: bool,
+    },
+    /// Which names to select, or with `add` unset to take out of the
+    /// selection: those that match `pattern`.
+    Select {
+        pattern: String,
+        add: bool,
         fresh: bool,
     },
     /// Delete these for good?
@@ -204,6 +212,21 @@ impl Dialog {
         }
     }
 
+    /// Asks for a pattern to select by. It starts as the names that end
+    /// like the file `under` the cursor, as in `*.jpg`; else as the
+    /// pattern used `last`; else as every name.
+    pub fn select(add: bool, under: Option<&ffss_core::Entry>, last: Option<&String>) -> Dialog {
+        let ending = under
+            .filter(|entry| !entry.is_folder())
+            .and_then(|entry| entry.extension())
+            .map(|ending| format!("*.{ending}"));
+        Dialog::Select {
+            pattern: (ending.or(last.cloned())).unwrap_or_else(|| "*".to_owned()),
+            add,
+            fresh: true,
+        }
+    }
+
     pub fn new_file(dir: PathBuf) -> Dialog {
         let name = ops::free_name(&dir, "New file.txt");
         Dialog::NewFile {
@@ -248,6 +271,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::Properties { .. } => "Properties",
         Dialog::GoTo { .. } => "Go to a folder",
         Dialog::SignIn { .. } => "Sign in",
+        Dialog::Select { add: true, .. } => "Select by pattern",
+        Dialog::Select { add: false, .. } => "Deselect by pattern",
         Dialog::Delete(_) => "Delete for good",
         Dialog::Pack { .. } => "Pack into a ZIP archive",
         Dialog::PutBack { to, .. } if remote::is_inside(to) => "Changed on this computer",
@@ -316,6 +341,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     fresh,
                     wrong,
                 } => go_to(ui, from, text, fresh, wrong),
+                Dialog::Select {
+                    pattern,
+                    add,
+                    fresh,
+                } => select(ui, pattern, *add, fresh, &state.patterns),
                 Dialog::Delete(paths) => delete(ui, paths, state.active_archive.is_some()),
                 Dialog::Pack {
                     dir,
@@ -548,6 +578,76 @@ fn rename_many(
         let go = format!("Rename {changed}");
         if ui.add_enabled(ok, egui::Button::new(go)).clicked() || (entered && ok) {
             answer = Answer::Do(Action::Start(Job::RenameMany(names.clone())));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+/// The question which names to select: a pattern, what one may hold,
+/// and the patterns used before.
+fn select(
+    ui: &mut Ui,
+    pattern: &mut String,
+    add: bool,
+    fresh: &mut bool,
+    lately: &[String],
+) -> Answer {
+    ui.label(match add {
+        true => "Select the names that match:",
+        false => "Take the names out of the selection that match:",
+    });
+    let id = ui.scope_id().with("pattern");
+    let r = ui.add(
+        egui::TextEdit::singleline(pattern)
+            .id(id)
+            .desired_width(f32::INFINITY),
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Pattern"));
+    if std::mem::take(fresh) {
+        r.request_focus();
+        // All of it is selected, so that typing replaces it.
+        let mut edit = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let end = CCursor::new(pattern.chars().count());
+        let range = CCursorRange::two(CCursor::new(0), end);
+        edit.cursor.set_char_range(Some(range));
+        egui::TextEdit::store_state(ui.ctx(), id, edit);
+    }
+    ui.weak(
+        "* is any run of characters and ? is one, as in *.jpg or img_????.*. \
+         A text without them is looked for anywhere in a name. \
+         Put ; between several, as in *.jpg;*.png.",
+    );
+    let asks = |pattern: &str| {
+        Answer::Do(Action::SelectMatching {
+            pattern: pattern.to_owned(),
+            add,
+        })
+    };
+    let mut answer = Answer::Open;
+    if !lately.is_empty() {
+        ui.add_space(4.0);
+        ui.label("Used lately:");
+        ui.horizontal_wrapped(|ui| {
+            for used in lately {
+                if ui.button(used).clicked() {
+                    answer = asks(used);
+                }
+            }
+        });
+    }
+    let ok = !ffss_core::pattern::Pattern::new(pattern).is_empty();
+    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let go = match add {
+            true => "Select",
+            false => "Deselect",
+        };
+        if ui.add_enabled(ok, egui::Button::new(go)).clicked() || (entered && ok) {
+            answer = asks(pattern);
         }
         if ui.button("Cancel").clicked() {
             answer = Answer::Cancel;

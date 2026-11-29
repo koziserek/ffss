@@ -1091,8 +1091,11 @@ fn enter_goes_into_an_archive_as_into_a_folder() {
     h.run_steps(2);
     wait_for(&mut h, "Dear Anna,");
     // Backspace goes up, out of the archive in the end.
+    // The archive is listed again before the next key: a key pressed
+    // while a folder is still being read is not taken.
     h.key_press(Key::Backspace);
-    wait_until(&mut h, "going up", || true);
+    wait_for(&mut h, "· archive");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(zip.as_path()));
     h.key_press(Key::Backspace);
     wait_for(&mut h, "budget.csv");
     assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
@@ -1846,6 +1849,109 @@ fn vim_keys_filter_the_list_in_focus_mode() {
     h.run_steps(3);
     assert!(shown(&h, "notes.txt"));
     assert!(!shown(&h, "budget.csv"), "the list is not filtered");
+}
+
+#[test]
+fn plus_selects_the_names_that_match_a_pattern_and_minus_takes_them_out() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("todo.TXT"), "call Anna\n").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The cursor is on notes.txt, so the question starts with its ending.
+    h.event(egui::Event::Text("n".into()));
+    h.run_steps(2);
+    std::thread::sleep(Duration::from_millis(1100));
+    // The key arrives with the character it types, as from a keyboard.
+    h.event(egui::Event::Key {
+        key: Key::Plus,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.event(egui::Event::Text("+".into()));
+    wait_for(&mut h, "Select the names that match:");
+    // The + opened the question, and was not typed as the start of a
+    // name, nor into the question.
+    assert!(!shown(&h, "typed: +"));
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    wait_for(&mut h, "2 names match *.txt and are selected");
+    assert_eq!(
+        h.state().state.targets,
+        [at.join("notes.txt"), at.join("todo.TXT")]
+    );
+
+    // All of the pattern is selected, so typing replaces it. Several
+    // patterns add to what is selected, and so does a text without a
+    // star, which is looked for anywhere in a name.
+    h.key_press(Key::Plus);
+    wait_for(&mut h, "Select the names that match:");
+    h.get_by_label("Pattern").type_text("*.csv;ett");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(
+        h.state().state.targets,
+        [
+            at.join("letters"),
+            at.join("budget.csv"),
+            at.join("notes.txt"),
+            at.join("todo.TXT")
+        ]
+    );
+
+    // Minus takes the names that match out again, and offers the
+    // patterns that were used before.
+    h.key_press(Key::Minus);
+    wait_for(&mut h, "Take the names out of the selection that match:");
+    assert!(shown(&h, "Used lately:"));
+    h.get_by_label("Pattern").type_text("*.t?t");
+    h.run_steps(2);
+    h.get_by_label("Deselect").click();
+    h.run_steps(3);
+    wait_for(&mut h, "2 names that match *.t?t are no longer selected");
+    assert_eq!(
+        h.state().state.targets,
+        [at.join("letters"), at.join("budget.csv")]
+    );
+
+    // A pattern that no name matches selects nothing more, and says so.
+    h.key_press(Key::Plus);
+    wait_for(&mut h, "Select the names that match:");
+    h.get_by_label("Pattern").type_text("*.jpg");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    wait_for(&mut h, "No name in this folder matches *.jpg");
+    assert_eq!(h.state().state.targets.len(), 2);
+}
+
+#[test]
+fn the_filter_opens_with_its_keys_without_the_vim_keys_and_takes_a_pattern() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    assert!(!h.state().state.vim);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::I);
+    h.run_steps(3);
+    // The box has the keys: what is typed narrows the list, and is not
+    // the start of a name to jump to.
+    type_keys(&mut h, "*.csv");
+    h.run_steps(3);
+    assert!(shown(&h, "budget.csv"));
+    assert!(!shown(&h, "notes.txt"), "the list is not filtered");
+    assert!(!shown(&h, "letters"));
+    assert!(shown(&h, "3 not matching") || shown(&h, "3 hidden or not matching"));
+    // Select by pattern only takes what the filter lists.
+    h.state_mut().run(Action::SelectMatching {
+        pattern: "*".to_owned(),
+        add: true,
+    });
+    h.run_steps(3);
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
 }
 
 #[test]

@@ -94,6 +94,7 @@ its own".
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
 | Ctrl+A, Esc | Select all, select nothing |
+| `+`, `-` | Select the names that match a pattern such as `*.jpg`, or take them out of the selection |
 | Ctrl+C, Ctrl+X | Note the selected files, to copy or to move them |
 | Ctrl+V | Copy or move them into this folder |
 | F2 | Rename; with many selected, rename them all at once |
@@ -105,6 +106,7 @@ its own".
 | Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
+| Ctrl+I | Filter: list only the names that contain a text or match a pattern |
 | F3 | Search the commands and places |
 | Ctrl+F | Search the names of all your files; once more, in all disks or in your home folder |
 | Ctrl+S | Go to a workspace or a pane |
@@ -112,6 +114,12 @@ its own".
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
+
+In a pattern `*` stands for any run of characters and `?` for one, and
+the case of letters does not count: `*.jpg` is every name that ends in
+`.jpg`. A text without them is looked for anywhere in a name. Put `;`
+between several patterns to match any of them, as in `*.jpg;*.png`. The
+filter of a list takes the same patterns.
 
 Two fingers moved sideways on a touchpad turn the page in a Files pane.
 To the right they go up to the folder this one is in, as far as the
