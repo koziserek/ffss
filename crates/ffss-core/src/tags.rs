@@ -358,8 +358,10 @@ mod plist {
                         .bytes
                         .get(after..after.checked_add(len.checked_mul(2)?)?)?;
                     let units = bytes
-                        .chunks_exact(2)
-                        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|pair| u16::from_be_bytes(*pair));
                     Value::Text(
                         char::decode_utf16(units)
                             .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
