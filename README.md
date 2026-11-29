@@ -269,6 +269,8 @@ archive opens the same way, as deep as they go.
 - **Edit > Pack into an archive…** makes a new one of what is selected.
   The ending of its name says which kind: `.zip`, `.7z`, `.tar`,
   `.tar.gz`, `.tar.xz`, `.tar.zst` or `.tar.bz2`, to be chosen there.
+  A password typed there locks a new ZIP archive (with AES) or a new 7z
+  archive, whose names are locked too. The other kinds have no lock.
 - **A change to a ZIP archive is quick**: what stays is copied as it is
   packed. A 7z archive and a packed TAR archive are unpacked and packed
   again whole, so a change to a large one takes as long as packing it
@@ -295,8 +297,6 @@ archive opens the same way, as deep as they go.
 All of it is read by libraries written in Rust: nothing has to be
 installed for any kind. What is not there yet:
 
-- A new archive cannot be given a password: files are locked only when
-  they come into an archive that is locked already.
 - Links inside an archive are listed and left where they are.
 - 7z archives packed with zstd, which only a variant of 7-Zip writes.
 

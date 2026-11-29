@@ -1218,6 +1218,12 @@ impl FfssApp {
                 self.state.dialog = Some(Dialog::connect(from));
             }
             Action::SignIn(server, answers) => self.state.sign_in(server, answers),
+            Action::Pack(job, password) => {
+                if let (Job::Pack { to, .. }, false) = (&job, password.0.is_empty()) {
+                    ffss_core::archive::lock_new(to, &password.0);
+                }
+                self.state.start(job);
+            }
             Action::AskUnlock => self.state.ask_unlock(),
             Action::Unlock(archive, password) => self.state.unlock(archive, password.0),
             Action::AskNewFolder => match self.state.active_dir.clone() {

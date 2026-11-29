@@ -7,6 +7,10 @@
 //! Those notes are kept in the order they were made ([`asked_since`]) for
 //! whoever can ask the user, and [`unlock`] tries what was typed before
 //! it is kept.
+//!
+//! An archive that is about to be made can be given a password
+//! ([`lock_new`]): what is packed into it is then locked from the first
+//! file on.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -21,6 +25,10 @@ pub(super) const WRONG: &str = "the password is not the right one";
 /// The passwords that were typed and found right, by the path that leads
 /// to the archive.
 static KNOWN: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+/// The archives that are being made locked ([`lock_new`]): nothing in
+/// them says so yet, and what comes in is to be locked all the same.
+static NEW: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The archives that asked for a password and were not unlocked since,
 /// each with the number of its asking, the last one at the end; and the
@@ -42,6 +50,9 @@ pub struct Locked {
 /// What one reading of an archive knows about its password.
 pub(super) struct Lock {
     password: Option<String>,
+    /// The archive is being made, and is to be locked though nothing in
+    /// it is yet.
+    new: bool,
     /// The password is being tried, and nothing else is wanted of the
     /// archive.
     trying: bool,
@@ -57,12 +68,21 @@ impl Lock {
             let found = known.iter().find(|k| k.0 == at);
             found.map(|k| k.1.clone())
         });
-        Lock::with(known)
+        let mut lock = Lock::with(known);
+        lock.new = is_new(at);
+        lock
+    }
+
+    /// Whether what comes into the archive is to be locked though
+    /// nothing in it is: it is being made with a password.
+    pub(super) fn new_and_locked(&self) -> bool {
+        self.new && self.password.is_some()
     }
 
     pub(super) fn with(password: Option<String>) -> Lock {
         Lock {
             password,
+            new: false,
             trying: false,
             refused: Cell::new(None),
         }
@@ -134,8 +154,43 @@ pub fn asked_since(after: u64) -> (Vec<Locked>, u64) {
     (new.map(|a| a.1.clone()).collect(), asked.1 - 1)
 }
 
+fn is_new(at: &Path) -> bool {
+    NEW.lock().is_ok_and(|new| new.iter().any(|n| n == at))
+}
+
+/// Has the archive that is about to be made at `at` locked with
+/// `password`: call it before the job that packs it is started. The
+/// password is kept for the archive afterwards, as one that was typed
+/// for it.
+pub fn lock_new(at: &Path, password: &str) {
+    if let Ok(mut known) = KNOWN.lock() {
+        known.retain(|k| k.0 != at);
+        known.push((at.to_owned(), password.to_owned()));
+    }
+    if let Ok(mut new) = NEW.lock() {
+        new.retain(|n| n != at);
+        new.push(at.to_owned());
+    }
+}
+
+/// Whether the archive that is about to be made at `at` was given a
+/// password.
+pub(super) fn new_and_locked(at: &Path) -> bool {
+    is_new(at)
+}
+
+/// Whether the archive at `at` is being made locked, and from now on is
+/// no longer: it was made, or was not.
+pub(super) fn made(at: &Path) -> bool {
+    let was = is_new(at);
+    if let Ok(mut new) = NEW.lock() {
+        new.retain(|n| n != at);
+    }
+    was
+}
+
 /// Forgets the password of the archive at `at`.
-pub fn forget(at: &Path) {
+pub(super) fn forget(at: &Path) {
     if let Ok(mut known) = KNOWN.lock() {
         known.retain(|k| k.0 != at);
     }
