@@ -1282,15 +1282,27 @@ fn messages(mut head: Head<'_>, state: &mut AppState) {
 }
 
 /// How far a task is, in words: bytes where it copies, else things.
+/// A task that copies and reads its copies again says how far both
+/// are, and one that waits says so first.
 fn how_far(task: &Task) -> String {
     let p = &task.progress;
     let (bytes, of) = (p.bytes.load(Relaxed), p.bytes_total.load(Relaxed));
-    match of {
+    let far = match of {
         0 => {
             let (items, of) = (p.items.load(Relaxed), p.items_total.load(Relaxed));
             format!("{items} of {of}")
         }
+        of if p.checking.load(Relaxed) => format!(
+            "{} of {}, {} checked",
+            size::human(bytes),
+            size::human(of),
+            size::human(p.checked.load(Relaxed))
+        ),
         of => format!("{} of {}", size::human(bytes), size::human(of)),
+    };
+    match task.paused() {
+        true => format!("Paused · {far}"),
+        false => far,
     }
 }
 
@@ -1645,6 +1657,20 @@ fn tasks(mut head: Head<'_>, state: &mut AppState) {
     {
         state.request(Action::ClearTasks);
     }
+    let mut queue = state.queue;
+    let r = bar
+        .checkbox(&mut queue, "One at a time")
+        .on_hover_text(crate::QUEUE_HINT);
+    if r.changed() {
+        state.request(Action::ToggleQueue);
+    }
+    let mut verify = state.verify;
+    let r = bar
+        .checkbox(&mut verify, "Verify copies")
+        .on_hover_text(crate::VERIFY_HINT);
+    if r.changed() {
+        state.request(Action::ToggleVerify);
+    }
     let ui = &mut head.body();
     if state.tasks.is_empty() {
         ui.weak("Nothing is being copied, moved or deleted.");
@@ -1656,12 +1682,32 @@ fn tasks(mut head: Head<'_>, state: &mut AppState) {
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
     let mut stop = None;
+    let mut asked = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for task in state.tasks.iter().rev() {
                 ui.label(RichText::new(task.job.title()).strong());
                 match &task.outcome {
+                    None if task.waiting => {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button("Start now")
+                                .on_hover_text("Do not wait for the copies before it")
+                                .clicked()
+                            {
+                                asked = Some(Action::StartTask(task.id));
+                            }
+                            if ui
+                                .button("Remove")
+                                .on_hover_text("Take it off the list. Nothing of it was done yet")
+                                .clicked()
+                            {
+                                stop = Some(task.id);
+                            }
+                            ui.weak("Waits for the copies before it");
+                        });
+                    }
                     None => {
                         ui.horizontal(|ui| {
                             let stopping = task.progress.stop.load(Relaxed);
@@ -1672,6 +1718,21 @@ fn tasks(mut head: Head<'_>, state: &mut AppState) {
                                 .clicked()
                             {
                                 stop = Some(task.id);
+                            }
+                            let (label, hint) = match task.paused() {
+                                true => ("Resume", "Go on from where it waits"),
+                                false => (
+                                    "Pause",
+                                    "Wait here until asked to go on. The piece that is being \
+                                     copied is copied first",
+                                ),
+                            };
+                            if ui
+                                .add_enabled(!stopping, egui::Button::new(label))
+                                .on_hover_text(hint)
+                                .clicked()
+                            {
+                                asked = Some(Action::PauseTask(task.id));
                             }
                             let bar = egui::ProgressBar::new(task.progress.part())
                                 .text(how_far(task))
@@ -1705,6 +1766,9 @@ fn tasks(mut head: Head<'_>, state: &mut AppState) {
         });
     if let Some(id) = stop {
         state.request(Action::StopTask(id));
+    }
+    if let Some(action) = asked {
+        state.request(action);
     }
 }
 

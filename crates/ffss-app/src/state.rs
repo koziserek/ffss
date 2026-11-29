@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
 use ffss_core::index::Index;
-use ffss_core::ops::{self, Clash, Job, Outcome, Progress};
+use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
 use ffss_core::remote::{self, Answers, Ask as RemoteAsk, Need, Server};
@@ -185,8 +185,20 @@ pub enum Action {
     /// Whether a search looks through all disks or the home folder,
     /// unless its pane says otherwise: the other of the two.
     ToggleSearchAll,
-    /// Ask a running task to stop.
+    /// Ask a running task to stop, or take one that waits off the list.
     StopTask(u64),
+    /// Make a running task wait, or let one that waits go on.
+    PauseTask(u64),
+    /// Make every running task wait; or, when all of them wait already,
+    /// let them go on.
+    PauseTasks,
+    /// Start a task now that waits for the copies before it.
+    StartTask(u64),
+    /// Whether a copy waits for the copies before it: on, or off again.
+    ToggleQueue,
+    /// Whether copies are read again and held against their files: on,
+    /// or off again.
+    ToggleVerify,
     /// Take the finished tasks off the list.
     ClearTasks,
     /// Turn the vim keys of the Files pane on, or off again.
@@ -310,6 +322,27 @@ pub struct Task {
     pub progress: Arc<Progress>,
     /// How it ended, once it has.
     pub outcome: Option<Outcome>,
+    /// Whether it has not started yet: it waits for the copies before
+    /// it to end.
+    pub waiting: bool,
+}
+
+impl Task {
+    /// Whether it copies or moves: the tasks that wait for one another
+    /// when they are done one at a time.
+    fn copies(&self) -> bool {
+        matches!(self.job, Job::Copy { .. } | Job::Move { .. })
+    }
+
+    /// Whether it was started and has not ended.
+    pub fn runs(&self) -> bool {
+        self.outcome.is_none() && !self.waiting
+    }
+
+    /// Whether it was made to wait while it runs.
+    pub fn paused(&self) -> bool {
+        self.runs() && self.progress.pause.load(Relaxed)
+    }
 }
 
 /// How many recent folders are kept.
@@ -393,12 +426,14 @@ enum Arrived {
     Places(Vec<Place>, Vec<Place>),
     /// What is known about a path, for its Properties.
     Info(PathBuf, Result<ffss_core::info::Info, String>),
-    /// The names that are already in `to`, found before a copy or move.
+    /// The names that are already in `to`, found before a copy or move,
+    /// each with what is known of the two that have it.
     Checked {
         from: Vec<PathBuf>,
         to: PathBuf,
         moving: bool,
         clashes: Vec<String>,
+        sides: Vec<Sides>,
     },
 }
 
@@ -1096,6 +1131,13 @@ pub struct AppState {
     /// Whether letters are vim keys in a Files pane: see `vim`. Off
     /// until the user asks for them.
     pub vim: bool,
+    /// Whether a copy or a move waits for the ones before it to end,
+    /// so that one runs at a time. Off until the user asks for it.
+    pub queue: bool,
+    /// Whether each copy is read again from the disk and held against
+    /// the file it was made from. Off until the user asks for it: it
+    /// takes about as long again as the copy.
+    pub verify: bool,
     /// Whether typing in the list of bookmarks goes at once to the one
     /// it leaves. Off until the user asks for it: Enter is waited for.
     pub go_when_alone: bool,
@@ -1237,6 +1279,8 @@ impl Default for AppState {
             shell: Shell::default(),
             keymap: Keymap::default(),
             vim: false,
+            queue: false,
+            verify: false,
             go_when_alone: false,
             swipe_history: false,
             pending: Vec::new(),
@@ -1571,14 +1615,21 @@ impl AppState {
                     to,
                     moving,
                     clashes,
+                    sides,
                 } => match clashes.is_empty() {
-                    true => self.start(transfer_job(from, to, moving, Clash::Skip)),
+                    true => {
+                        let how = self.how(Clash::Skip);
+                        self.start(transfer_job(from, to, moving, how));
+                    }
                     false => {
                         self.dialog = Some(Dialog::Clash {
                             from,
                             to,
                             moving,
+                            each: clashes.iter().map(|_| Clash::Skip).collect(),
                             names: clashes,
+                            sides,
+                            choosing: false,
                         })
                     }
                 },
@@ -1979,17 +2030,39 @@ impl AppState {
         self.programs.truncate(PROGRAMS_KEPT);
     }
 
-    /// Starts `job` on a thread of its own, and lists it as a task.
+    /// Lists `job` as a task, and starts it on a thread of its own. A
+    /// copy or a move waits for the ones before it to end, when copies
+    /// are done one at a time (`queue`).
     pub fn start(&mut self, job: Job) {
         let id = self.next_task;
         self.next_task += 1;
-        let progress = Arc::new(Progress::default());
-        self.tasks.push(Task {
+        let mut task = Task {
             id,
-            job: job.clone(),
-            progress: progress.clone(),
+            job,
+            progress: Arc::new(Progress::default()),
             outcome: None,
-        });
+            waiting: false,
+        };
+        task.waiting = self.queue && task.copies() && self.copying();
+        let waits = task.waiting;
+        self.tasks.push(task);
+        if !waits {
+            self.launch(id);
+        }
+    }
+
+    /// Whether a copy or a move runs.
+    fn copying(&self) -> bool {
+        self.tasks.iter().any(|t| t.copies() && t.runs())
+    }
+
+    /// Starts the task `id`, which is listed, on a thread of its own.
+    fn launch(&mut self, id: u64) {
+        let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        task.waiting = false;
+        let (job, progress) = (task.job.clone(), task.progress.clone());
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
@@ -1997,6 +2070,89 @@ impl AppState {
             let _ = tx.send(Arrived::Done(id, outcome));
             wake.call();
         });
+    }
+
+    /// Starts the copy that waited longest, when no other runs.
+    fn start_next(&mut self) {
+        if self.copying() {
+            return;
+        }
+        if let Some(next) = self.tasks.iter().find(|t| t.waiting).map(|t| t.id) {
+            self.launch(next);
+        }
+    }
+
+    /// Starts the task `id` now, though it waits for the copies before
+    /// it.
+    pub fn start_task(&mut self, id: u64) {
+        if self.tasks.iter().any(|t| t.id == id && t.waiting) {
+            self.launch(id);
+        }
+    }
+
+    /// Makes the task `id` wait where it is, or lets it go on.
+    pub fn pause_task(&mut self, id: u64) {
+        if let Some(task) = self.tasks.iter().find(|t| t.id == id && t.runs()) {
+            task.progress.pause.fetch_xor(true, Relaxed);
+        }
+    }
+
+    /// Makes every running task wait where it is; or, when all of them
+    /// wait already, lets them go on.
+    pub fn pause_tasks(&mut self) {
+        let running = || self.tasks.iter().filter(|t| t.runs());
+        if running().next().is_none() {
+            return self.info("No task is running");
+        }
+        let pause = running().any(|t| !t.paused());
+        let n = running().count();
+        for task in running() {
+            task.progress.pause.store(pause, Relaxed);
+        }
+        self.info(match (pause, n) {
+            (true, 1) => "The task waits. Pause again to let it go on".to_owned(),
+            (true, n) => format!("{n} tasks wait. Pause again to let them go on"),
+            (false, 1) => "The task goes on".to_owned(),
+            (false, n) => format!("{n} tasks go on"),
+        });
+    }
+
+    /// Whether a copy waits for the copies before it: on, or off again.
+    /// Turned off, what waits is started.
+    pub fn toggle_queue(&mut self) {
+        self.queue = !self.queue;
+        if !self.queue {
+            let waiting: Vec<u64> = (self.tasks.iter().filter(|t| t.waiting))
+                .map(|t| t.id)
+                .collect();
+            waiting.into_iter().for_each(|id| self.launch(id));
+        }
+        self.info(match self.queue {
+            true => "Copies and moves are done one at a time: each waits for those before it",
+            false => "Copies and moves start at once, beside those that run",
+        });
+    }
+
+    /// Whether copies are read again and held against their files: on,
+    /// or off again.
+    pub fn toggle_verify(&mut self) {
+        self.verify = !self.verify;
+        self.info(match self.verify {
+            true => {
+                "Copies are read again from the disk and compared with their files. \
+                 That takes about as long again as the copy"
+            }
+            false => "Copies are not read again",
+        });
+    }
+
+    /// How a copy or a move is done that does `clash` to the names that
+    /// are there, as the user has set copies to be done.
+    pub fn how(&self, clash: Clash) -> How {
+        How {
+            verify: self.verify,
+            ..clash.into()
+        }
     }
 
     /// The search for the other names of the file at `path`, started in
@@ -2161,11 +2317,13 @@ impl AppState {
         diagnostics::count_background();
         std::thread::spawn(move || {
             let clashes = ops::clashes(&from, &to);
+            let sides = sides_of(&from, &to, &clashes);
             let _ = tx.send(Arrived::Checked {
                 from,
                 to,
                 moving,
                 clashes,
+                sides,
             });
             wake.call();
         });
@@ -2212,13 +2370,21 @@ impl AppState {
                 !go
             });
         }
+        // The next copy that waited for this one.
+        self.start_next();
         self.reload();
     }
 
-    /// Asks the task `id` to stop.
+    /// Asks the task `id` to stop. One that has not started is taken
+    /// off the list: nothing of it was done.
     pub fn stop_task(&mut self, id: u64) {
-        if let Some(task) = self.tasks.iter().find(|t| t.id == id) {
-            task.progress.stop.store(true, Relaxed);
+        match self.tasks.iter().position(|t| t.id == id) {
+            Some(at) if self.tasks[at].waiting => {
+                let task = self.tasks.remove(at);
+                self.info(format!("Not started: {}", task.job.title()));
+            }
+            Some(at) => self.tasks[at].progress.stop.store(true, Relaxed),
+            None => {}
         }
     }
 
@@ -2281,11 +2447,58 @@ impl AppState {
 }
 
 /// The job that copies or moves `from` into `to`.
-pub fn transfer_job(from: Vec<PathBuf>, to: PathBuf, moving: bool, clash: Clash) -> Job {
+pub fn transfer_job(from: Vec<PathBuf>, to: PathBuf, moving: bool, how: How) -> Job {
     match moving {
-        true => Job::Move { from, to, clash },
-        false => Job::Copy { from, to, clash },
+        true => Job::Move { from, to, how },
+        false => Job::Copy { from, to, how },
     }
+}
+
+/// How large something is and when it was changed, as far as is known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Side {
+    /// The bytes of a file. None for a folder.
+    pub size: Option<u64>,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+/// The two that have one name: the one that would arrive, and the one
+/// that is there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sides {
+    pub here: Side,
+    pub there: Side,
+}
+
+/// How many names that are already there are looked at more closely, to
+/// say how large and how old both are: each is a question to the disk
+/// or to a server.
+const SIDES_ASKED: usize = 500;
+
+/// What is known of the two that have each of `names`: the one of
+/// `from`, and the one in `to`.
+fn sides_of(from: &[PathBuf], to: &Path, names: &[String]) -> Vec<Sides> {
+    let side = |path: &Path| match ffss_core::info::of(path) {
+        Ok(info) => Side {
+            size: info.size,
+            modified: info.modified,
+        },
+        Err(_) => Side::default(),
+    };
+    (names.iter().enumerate())
+        .map(|(n, name)| {
+            let source = (from.iter()).find(|path| {
+                (path.file_name()).is_some_and(|of| of.to_string_lossy() == name.as_str())
+            });
+            match source {
+                Some(source) if n < SIDES_ASKED => Sides {
+                    here: side(source),
+                    there: side(&to.join(name)),
+                },
+                _ => Sides::default(),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2536,7 +2749,7 @@ mod tests {
         state.start(Job::Copy {
             from: vec![at.join("a.txt")],
             to: at.join("to"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert_eq!(state.running(), 1);
         settle(&mut state, |s| s.running() == 0);
@@ -2565,6 +2778,59 @@ mod tests {
     }
 
     #[test]
+    fn copies_run_one_at_a_time_when_asked_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(at.join(name), name).unwrap();
+        }
+        std::fs::create_dir(at.join("to")).unwrap();
+        let copy = |name: &str| Job::Copy {
+            from: vec![at.join(name)],
+            to: at.join("to"),
+            how: Clash::Skip.into(),
+        };
+        let mut state = AppState::default();
+        state.toggle_queue();
+        state.start(copy("a.txt"));
+        state.start(copy("b.txt"));
+        state.start(copy("c.txt"));
+        // What only renames does not wait for a copy.
+        state.start(Job::NewFolder {
+            dir: at.to_owned(),
+            name: "new".into(),
+        });
+        let waiting = |s: &AppState| s.tasks.iter().filter(|t| t.waiting).count();
+        assert_eq!((state.running(), waiting(&state)), (4, 2));
+        // One that waits is taken off the list, and was never started.
+        let last = state.tasks[2].id;
+        state.stop_task(last);
+        assert_eq!(waiting(&state), 1);
+        // A task that runs is made to wait where it is, and goes on.
+        let first = state.tasks[0].id;
+        state.pause_task(first);
+        assert!(state.tasks[0].paused());
+        // All of them wait when one does not yet, and then all go on.
+        state.pause_tasks();
+        assert!(state.tasks.iter().filter(|t| t.runs()).all(Task::paused));
+        state.pause_tasks();
+        assert!(!state.tasks[0].paused());
+        settle(&mut state, |s| s.running() == 0);
+        assert!(at.join("to/a.txt").exists() && at.join("to/b.txt").exists());
+        assert!(!at.join("to/c.txt").exists() && at.join("new").is_dir());
+        // Turned off, a copy starts beside the one that runs.
+        state.toggle_queue();
+        state.start(copy("c.txt"));
+        state.start(copy("a.txt"));
+        assert_eq!(waiting(&state), 0);
+        settle(&mut state, |s| s.running() == 0);
+        // And a copy is read again when that is asked for.
+        assert!(!state.how(Clash::Skip).verify);
+        state.toggle_verify();
+        assert!(state.how(Clash::Replace).verify);
+    }
+
+    #[test]
     fn a_name_that_is_there_is_asked_about_before_a_copy() {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path();
@@ -2578,6 +2844,17 @@ mod tests {
             panic!("a question about the name");
         };
         assert_eq!(names, &["a.txt"]);
+        // Both files of that name are described, for a choice between
+        // them.
+        let Some(Dialog::Clash { sides, each, .. }) = &state.dialog else {
+            unreachable!();
+        };
+        assert_eq!(
+            (sides[0].here.size, sides[0].there.size),
+            (Some(3), Some(3))
+        );
+        assert!(sides[0].there.modified.is_some());
+        assert_eq!(each, &[Clash::Skip]);
         // Nothing was copied yet.
         assert!(state.tasks.is_empty());
         assert_eq!(std::fs::read_to_string(at.join("to/a.txt")).unwrap(), "old");
@@ -2632,7 +2909,7 @@ mod tests {
         state.start(Job::Copy {
             from: vec![asked],
             to: zip.clone(),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         settle(&mut state, |s| s.running() == 0);
         assert_eq!(read(&from), "buy milk and bread");

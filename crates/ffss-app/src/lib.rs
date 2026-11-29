@@ -60,6 +60,19 @@ const SWIPE_KEY: &str = match cfg!(target_os = "macos") {
     false => "Ctrl",
 };
 
+/// What Verify copies says when pointed at, in the Edit menu and in the
+/// Tasks pane.
+pub const VERIFY_HINT: &str = "Each copy is made to reach the disk, read again from there \
+and compared with the file it was made from, byte for byte, before it gets its name. A copy \
+that differs is taken away and said. This takes about as long again as the copy.
+It is done for copies and for moves to another disk or a server, not for what goes into or \
+comes out of an archive";
+
+/// What Copy one at a time says when pointed at.
+pub const QUEUE_HINT: &str = "A copy or a move waits until the ones before it are done, \
+so that one runs at a time: on a disk that turns, or over a slow connection, that is faster \
+than several at once. The Tasks pane lists what waits, and starts one at once when asked";
+
 /// What the Vim keys entry of the Edit menu says when pointed at.
 const VIM_HINT: &str = "Letters are keys as in ranger, lf and yazi, in place of jumping to a name:
 j k  down and up, 5j five down
@@ -200,6 +213,12 @@ struct Saved {
     /// and down the folders only with Ctrl held.
     #[serde(default)]
     swipe_history: bool,
+    /// Whether a copy or a move waits for the ones before it to end.
+    #[serde(default)]
+    queue: bool,
+    /// Whether copies are read again and held against their files.
+    #[serde(default)]
+    verify: bool,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
@@ -315,6 +334,8 @@ impl FfssApp {
             state.go_when_alone = s.go_when_alone;
             state.names.all = s.search_all;
             state.swipe_history = s.swipe_history;
+            state.queue = s.queue;
+            state.verify = s.verify;
             state.programs = s.programs;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
@@ -1060,6 +1081,11 @@ impl FfssApp {
                 });
             }
             Action::StopTask(id) => self.state.stop_task(id),
+            Action::PauseTask(id) => self.state.pause_task(id),
+            Action::PauseTasks => self.state.pause_tasks(),
+            Action::StartTask(id) => self.state.start_task(id),
+            Action::ToggleQueue => self.state.toggle_queue(),
+            Action::ToggleVerify => self.state.toggle_verify(),
             Action::ClearTasks => self.state.clear_tasks(),
             Action::Start(job) => self.state.start(job),
             Action::Transfer { from, to, moving } => self.state.transfer(from, to, moving),
@@ -1374,6 +1400,22 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Unlock, "Unlock the archive…");
                 menu_item(ui, s, Cmd::Trash, "Move to the trash");
                 menu_item(ui, s, Cmd::Delete, "Delete for good…");
+                ui.separator();
+                let mut on = s.verify;
+                let r = ui
+                    .checkbox(&mut on, "Verify copies")
+                    .on_hover_text(VERIFY_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleVerify);
+                }
+                let mut on = s.queue;
+                let r = ui
+                    .checkbox(&mut on, "Copy one at a time")
+                    .on_hover_text(QUEUE_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleQueue);
+                }
+                menu_item(ui, s, Cmd::PauseTasks, "Pause or resume the tasks");
                 ui.separator();
                 menu_item(ui, s, Cmd::Select(Select::All), "Select all");
                 menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
@@ -1967,6 +2009,8 @@ impl eframe::App for FfssApp {
             go_when_alone: self.state.go_when_alone,
             search_all: self.state.names.all,
             swipe_history: self.state.swipe_history,
+            queue: self.state.queue,
+            verify: self.state.verify,
             programs: self.state.programs.clone(),
             focus: self.state.shell.only_panes,
         };
