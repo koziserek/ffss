@@ -1653,7 +1653,98 @@ fn many_selected_files_are_renamed_at_once_and_undone() {
         at.join("budget.csv").exists() && at.join("notes.txt").exists()
     });
     assert!(!at.join("file 1.csv").exists());
-    assert!(h.state().state.undo.is_none());
+    // And Ctrl+Shift+Z gives them the new names again.
+    assert_eq!(h.state().state.history.to_undo(), None);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    wait_until(&mut h, "the redo", || {
+        at.join("file 1.csv").exists() && at.join("file 2.txt").exists()
+    });
+    assert!(!at.join("budget.csv").exists());
+}
+
+#[test]
+fn changes_are_undone_and_redone_one_by_one_and_a_new_one_starts_a_branch() {
+    use ffss_core::ops::Job;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let rename = |h: &mut Harness<'static, FfssApp>, from: &str, to: &str| {
+        h.state_mut().state.start(Job::Rename {
+            path: at.join(from),
+            name: to.to_owned(),
+        });
+        wait_for(h, &format!("Renamed to {to}"));
+    };
+    let run = |h: &mut Harness<'static, FfssApp>, action: Action, said: &str| {
+        h.state_mut().run(action);
+        wait_for(h, said);
+    };
+    let there = |name: &str| {
+        let all = ["notes.txt", "a.txt", "b.txt", "c.txt", "d.txt"];
+        (all.iter()).all(|n| at.join(n).exists() == (*n == name))
+    };
+    rename(&mut h, "notes.txt", "a.txt");
+    rename(&mut h, "a.txt", "b.txt");
+    rename(&mut h, "b.txt", "c.txt");
+    // Each Undo takes one more of them back, and Redo does it again.
+    run(&mut h, Action::Undo, "Undone: Rename b.txt to c.txt");
+    run(&mut h, Action::Undo, "Undone: Rename a.txt to b.txt");
+    assert!(there("a.txt"));
+    run(&mut h, Action::Redo, "Done again: Rename a.txt to b.txt");
+    assert!(there("b.txt"));
+    run(&mut h, Action::Undo, "Undone: Rename a.txt to b.txt");
+    // A new change after that: there is nothing to do again.
+    rename(&mut h, "a.txt", "d.txt");
+    run(&mut h, Action::Redo, "Nothing to redo");
+    assert!(there("d.txt"));
+    // What was undone before it is still there to go to: the change
+    // made before this one was the rename to c.txt, on the other branch.
+    run(
+        &mut h,
+        Action::HistoryEarlier,
+        "Done again: Rename b.txt to c.txt",
+    );
+    assert!(there("c.txt"));
+    assert_eq!(text(at.join("c.txt")), "buy milk\n");
+    run(
+        &mut h,
+        Action::HistoryLater,
+        "Done again: Rename a.txt to d.txt",
+    );
+    assert!(there("d.txt"));
+    // And all the way back to the start.
+    run(&mut h, Action::Undo, "Undone: Rename a.txt to d.txt");
+    run(&mut h, Action::Undo, "Undone: Rename notes.txt to a.txt");
+    assert!(there("notes.txt"));
+    run(&mut h, Action::Undo, "Nothing to undo");
+    run(&mut h, Action::HistoryEarlier, "This is the start");
+}
+
+#[test]
+fn a_change_that_cannot_be_undone_is_gone_past_by_undo() {
+    use ffss_core::ops::Job;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.start(Job::Rename {
+        path: at.join("notes.txt"),
+        name: "a.txt".to_owned(),
+    });
+    wait_for(&mut h, "Renamed to a.txt");
+    h.state_mut()
+        .state
+        .start(Job::Delete(vec![at.join("budget.csv")]));
+    wait_for(&mut h, "Deleted 1 item");
+    // The delete stays done; the rename before it is taken back.
+    h.state_mut().run(Action::Undo);
+    wait_for(&mut h, "Undone: Rename notes.txt to a.txt");
+    assert!(at.join("notes.txt").exists());
+    assert!(!at.join("budget.csv").exists());
+    let history = &h.state().state.history;
+    assert!(history.steps()[2].is_final());
+    assert_eq!(history.at(), 0);
 }
 
 #[test]

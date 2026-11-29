@@ -63,6 +63,12 @@ pub enum Cmd {
     NewFile,
     /// Undo the last change to files that can be undone.
     Undo,
+    /// Do again the change to files that was undone last.
+    Redo,
+    /// Go to the change made before the one the files are at, and to
+    /// the one made after it, on whatever branch of the history.
+    HistoryEarlier,
+    HistoryLater,
     /// Open what the cursor is on with a program the user names.
     OpenWith,
     /// What is known about what the cursor is on, and who may use it.
@@ -176,6 +182,9 @@ impl Command for Cmd {
             Cmd::PasteLink,
             Cmd::PasteHardLink,
             Cmd::Undo,
+            Cmd::Redo,
+            Cmd::HistoryEarlier,
+            Cmd::HistoryLater,
             Cmd::Rename,
             Cmd::NewFolder,
             Cmd::NewFile,
@@ -257,6 +266,9 @@ impl Command for Cmd {
             Cmd::NewFolder => "new_folder".into(),
             Cmd::NewFile => "new_file".into(),
             Cmd::Undo => "undo".into(),
+            Cmd::Redo => "redo".into(),
+            Cmd::HistoryEarlier => "history.earlier".into(),
+            Cmd::HistoryLater => "history.later".into(),
             Cmd::OpenWith => "open_with".into(),
             Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
@@ -339,6 +351,9 @@ impl Command for Cmd {
             Cmd::NewFolder => "New folder…".into(),
             Cmd::NewFile => "New empty file…".into(),
             Cmd::Undo => "Undo the last change to files".into(),
+            Cmd::Redo => "Redo the change to files that was undone".into(),
+            Cmd::HistoryEarlier => "Go to the change to files made before this one".into(),
+            Cmd::HistoryLater => "Go to the change to files made after this one".into(),
             Cmd::OpenWith => "Open with a program…".into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
@@ -443,6 +458,7 @@ impl Command for Cmd {
             Cmd::NewFolder => vec![ks(cmd | Modifiers::SHIFT, Key::N)],
             Cmd::NewFile => vec![ks(cmd | alt, Key::N)],
             Cmd::Undo => vec![ks(cmd, Key::Z)],
+            Cmd::Redo => vec![ks(cmd | Modifiers::SHIFT, Key::Z), ks(cmd, Key::Y)],
             Cmd::Properties => vec![ks(alt, Key::Enter)],
             // With Shift, so that it also works from a terminal.
             Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
@@ -506,6 +522,9 @@ impl Cmd {
             Cmd::NewFolder => Action::AskNewFolder,
             Cmd::NewFile => Action::AskNewFile,
             Cmd::Undo => Action::Undo,
+            Cmd::Redo => Action::Redo,
+            Cmd::HistoryEarlier => Action::HistoryEarlier,
+            Cmd::HistoryLater => Action::HistoryLater,
             Cmd::OpenWith => Action::AskOpenWith,
             Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,

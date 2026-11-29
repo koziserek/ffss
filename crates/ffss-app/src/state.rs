@@ -38,6 +38,7 @@ use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
 use ffss_core::disks::{Disk, Space};
+use ffss_core::history::{History, Next, Way};
 use ffss_core::index::Index;
 use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
 use ffss_core::places::Place;
@@ -122,6 +123,12 @@ pub enum Action {
     AskNewFile,
     /// Undo the last change to files that can be undone.
     Undo,
+    /// Do again the change to files that was undone last.
+    Redo,
+    /// Go to the change made before the one the files are at, and to
+    /// the one made after it, on whatever branch of the history.
+    HistoryEarlier,
+    HistoryLater,
     /// Ask which program to open what the cursor is on with.
     AskOpenWith,
     /// Open `path` with the program `program` names, and keep the name
@@ -1298,10 +1305,15 @@ pub struct AppState {
     pub to_clipboard: Option<String>,
     /// The jobs on files, the newest last.
     pub tasks: Vec<Task>,
-    /// What undoes the last change to files that can be undone.
-    pub undo: Option<Job>,
-    /// The tasks that undo something, which cannot be undone in turn.
-    undoing: HashSet<u64>,
+    /// The changes made to files in this run, as a tree: what Undo and
+    /// Redo go through. It starts empty with the app.
+    pub history: History,
+    /// The task that undoes a step of the history or does it again
+    /// now, with the step and the way.
+    moving: Option<(u64, usize, Way)>,
+    /// The step that Undo, Redo or a walk through the history is on the
+    /// way to, when that takes more than one task.
+    bound_for: Option<usize>,
     /// The programs files were opened with lately, the last one first.
     pub programs: Vec<String>,
     /// The patterns names were selected by lately, the last one first.
@@ -1417,8 +1429,9 @@ impl Default for AppState {
             clip: None,
             to_clipboard: None,
             tasks: Vec::new(),
-            undo: None,
-            undoing: HashSet::new(),
+            history: History::new(),
+            moving: None,
+            bound_for: None,
             programs: Vec::new(),
             patterns: Vec::new(),
             clipboard: None,
@@ -2076,14 +2089,83 @@ impl AppState {
         }
     }
 
-    /// Undoes the last change to files that can be undone.
+    /// Undoes the last change to files that can be undone. Again, it
+    /// undoes the one before that, and so on to the first of this run.
     pub fn undo(&mut self) {
-        match self.undo.take() {
-            Some(job) => {
-                self.undoing.insert(self.next_task);
-                self.start(job);
-            }
+        let above = (self.history.to_undo()).and_then(|step| self.history.steps()[step].parent);
+        match above {
+            Some(above) => self.go_to_step(above),
             None => self.info("Nothing to undo"),
+        }
+    }
+
+    /// Does again the change that was undone last. After a new change
+    /// there is nothing to do again: what was undone before it stays in
+    /// the history, on a branch of its own.
+    pub fn redo(&mut self) {
+        match self.history.to_redo() {
+            Some(step) => self.go_to_step(step),
+            None => self.info("Nothing to redo"),
+        }
+    }
+
+    /// Goes to the change made just before the one the files are at,
+    /// whichever branch of the history it is on.
+    pub fn history_earlier(&mut self) {
+        match self.history.earlier() {
+            Some(step) => self.go_to_step(step),
+            None => self.info("This is the start: no change to files was made before"),
+        }
+    }
+
+    /// Goes to the change made just after the one the files are at.
+    pub fn history_later(&mut self) {
+        match self.history.later() {
+            Some(step) => self.go_to_step(step),
+            None => self.info("No change to files was made after this one"),
+        }
+    }
+
+    /// Undoes and does again what lies between the step the files are
+    /// at and the step `to`, one task after the other.
+    fn go_to_step(&mut self, to: usize) {
+        if self.moving.is_some() {
+            return self.info("Wait until the change that is being undone or done again is over");
+        }
+        self.bound_for = Some(to);
+        if !self.step_on() {
+            let at = self.history.at();
+            self.info(match at {
+                0 => "At the start, before any change to files".to_owned(),
+                _ => format!("After: {}", self.history.steps()[at].title),
+            });
+        }
+    }
+
+    /// Starts the next task on the way through the history, if one is
+    /// left, and says whether it did.
+    fn step_on(&mut self) -> bool {
+        let Some(to) = self.bound_for else {
+            return false;
+        };
+        match self.history.toward(to) {
+            Next::Run(next) => {
+                self.moving = Some((self.next_task, next.step, next.way));
+                self.start(next.job);
+                true
+            }
+            Next::There => {
+                self.bound_for = None;
+                false
+            }
+            Next::Stuck(step) => {
+                self.bound_for = None;
+                self.error(format!(
+                    "\"{}\" was undone and cannot be done again",
+                    self.history.steps()[step].title
+                ));
+                true
+            }
         }
     }
 
@@ -2618,16 +2700,36 @@ impl AppState {
             });
         }
         self.tasks[at].again = again;
-        let said = outcome.summary(&self.tasks[at].job);
+        let mut said = outcome.summary(&self.tasks[at].job);
+        // The history takes in what was done. A task that undid a step
+        // of it or did one again moves the step; any other task that
+        // changed something is a new step, on a branch of its own when
+        // steps were undone before it.
+        let job = &self.tasks[at].job;
+        let changed = outcome.done > 0 || !outcome.made.is_empty();
+        match self.moving.take_if(|(task, ..)| *task == id) {
+            Some((_, step, way)) => {
+                (self.history).finished(step, way, changed, outcome.undo.clone());
+                if changed && outcome.is_clean() {
+                    let title = &self.history.steps()[step].title;
+                    said = match way {
+                        Way::Undo => format!("Undone: {title}"),
+                        Way::Redo => format!("Done again: {title}"),
+                    };
+                } else {
+                    // The rest of the way is left: it was planned for
+                    // files that are not as they were expected.
+                    self.bound_for = None;
+                }
+            }
+            None if changed && !matches!(job, Job::Eject(_)) => {
+                self.history.record(job.title(), outcome.undo.clone());
+                self.bound_for = None;
+            }
+            None => {}
+        }
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();
-        // What undoes something is not undone in turn: Undo goes back
-        // one step, not back and forth.
-        if !self.undoing.remove(&id)
-            && let Some(undo) = &outcome.undo
-        {
-            self.undo = Some(undo.clone());
-        }
         // A rename or a new folder that went well is over with its line
         // in the status bar; the rest stays listed until cleared.
         let quick = matches!(
@@ -2656,6 +2758,10 @@ impl AppState {
         }
         // The next copy that waited for this one.
         self.start_next();
+        // And the next step on a way through the history.
+        if self.moving.is_none() {
+            self.step_on();
+        }
         self.reload();
     }
 
