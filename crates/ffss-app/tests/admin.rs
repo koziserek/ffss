@@ -28,7 +28,7 @@ fn a_job_is_done_by_a_second_ffss_that_says_how_it_ended() {
     let job = Job::Copy {
         from: vec![at.join(name)],
         to: at.join("to"),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     };
     let progress = Progress::default();
     let out = admin::run_with(How::Plain, ffss(), &job, &progress);

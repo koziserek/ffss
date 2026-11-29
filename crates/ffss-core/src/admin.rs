@@ -18,9 +18,10 @@
 //! o {"made":[],"done":3,…}               the outcome, as JSON
 //! ```
 //!
-//! On Linux it is asked to stop with the line `stop`. On macOS and on
-//! Windows the system gives no way to talk to it while it runs: there
-//! it says how it ended, and cannot be stopped.
+//! On Linux it is asked to stop with the line `stop`, to wait where it
+//! is with `wait`, and to go on with `go`. On macOS and on Windows the
+//! system gives no way to talk to it while it runs: there it says how it
+//! ended, and can be neither stopped nor paused.
 
 use std::ffi::OsString;
 use std::io::{BufRead as _, Write as _};
@@ -126,25 +127,24 @@ pub fn again(job: &Job, outcome: &Outcome) -> Option<Job> {
     };
     match job {
         // What went is where it was no more.
-        Job::Move { from, to, clash } => Some(Job::Move {
+        Job::Move { from, to, how } => Some(Job::Move {
             from: there(from)?,
             to: to.clone(),
-            clash: *clash,
+            how: how.clone(),
         }),
         Job::Delete(paths) => Some(Job::Delete(there(paths)?)),
         // Done once more, these would make a second copy of what was
         // made already.
-        Job::Copy {
-            clash: Clash::KeepBoth,
-            ..
-        }
-        | Job::Link { .. }
-            if outcome.done > 0 =>
-        {
-            None
-        }
+        Job::Copy { how, .. } if outcome.done > 0 && keeps_both(how) => None,
+        Job::Link { .. } if outcome.done > 0 => None,
         job => Some(job.clone()),
     }
+}
+
+/// Whether a copy done this way gives another name to what is there
+/// already, for any of the names.
+fn keeps_both(how: &ops::How) -> bool {
+    how.clash == Clash::KeepBoth || how.each.iter().any(|(_, clash)| *clash == Clash::KeepBoth)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -262,8 +262,12 @@ fn carry_out(job: &Job, sink: &mut (dyn std::io::Write + Send)) -> Outcome {
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             match line {
-                Ok(line) if line.trim() == "stop" => asked.stop.store(true, Relaxed),
-                Ok(_) => {}
+                Ok(line) => match line.trim() {
+                    "stop" => asked.stop.store(true, Relaxed),
+                    "wait" => asked.pause.store(true, Relaxed),
+                    "go" => asked.pause.store(false, Relaxed),
+                    _ => {}
+                },
                 Err(_) => break,
             }
         }
@@ -436,14 +440,20 @@ pub fn run_with(how: How, exe: &Path, job: &Job, progress: &Progress) -> Outcome
     let mut stdin = child.stdin.take();
     let mut outcome = None;
     let mut told = false;
+    let mut waits = false;
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(line) => take_line(&line, progress, &mut outcome),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if progress.stopped()
-                    && !std::mem::replace(&mut told, true)
-                    && let Some(to) = &mut stdin
-                {
+                // Not `stopped()`, which waits while the job is paused.
+                let Some(to) = &mut stdin else { continue };
+                let pause = progress.pause.load(Relaxed);
+                if pause != waits {
+                    waits = pause;
+                    let word: &[u8] = if pause { b"wait\n" } else { b"go\n" };
+                    let _ = to.write_all(word).and_then(|()| to.flush());
+                }
+                if progress.stop.load(Relaxed) && !std::mem::replace(&mut told, true) {
                     let _ = to.write_all(b"stop\n").and_then(|()| to.flush());
                 }
             }
@@ -487,7 +497,11 @@ mod tests {
                 PathBuf::from("/tmp/'x'"),
             ],
             to: PathBuf::from("/etc"),
-            clash: Clash::Replace,
+            how: ops::How {
+                each: vec![("a b.txt".into(), Clash::Newer)],
+                verify: true,
+                ..Clash::Replace.into()
+            },
         };
         let word = written(&job).unwrap();
         assert!(word.bytes().all(|b| b.is_ascii_hexdigit()), "{word}");
@@ -554,10 +568,10 @@ mod tests {
             None
         );
         // A copy that keeps both would copy twice what went already.
-        let copy = |clash| Job::Copy {
+        let copy = |clash: Clash| Job::Copy {
             from: vec![here.clone()],
             to: dir.path().join("to"),
-            clash,
+            how: ops::How::from(clash),
         };
         let some = Outcome {
             done: 1,

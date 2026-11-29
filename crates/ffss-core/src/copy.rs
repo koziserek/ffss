@@ -24,7 +24,26 @@
 //! The files of a folder are copied by a few workers at once, which is
 //! what makes many small files fast on an SSD or a network disk. A disk
 //! that turns gets one, since several would only make its head travel.
+//!
+//! A copy keeps more of a file than its bytes, its age and who may use
+//! it:
+//!
+//! - What else is noted on it (its extended attributes, among them the
+//!   list of who may use it) is noted on the copy, on Linux and macOS.
+//!   The system's copy of Windows takes a file's other streams along.
+//! - A file with holes, as the picture of a disk has, is copied with
+//!   its holes on Linux and macOS: only what was written is read.
+//! - Two names of one file (hard links) are two names of one file among
+//!   the copies too, on Linux and macOS, when both are part of one job.
+//!
+//! None of these stops a copy to a disk that cannot keep them: the
+//! bytes arrive, and the rest is left.
+//!
+//! A copy can be read again before it gets its name ([`Copier::new`]):
+//! it is made to reach the disk, read from there and held against the
+//! file. A copy that differs is taken away and said.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -32,7 +51,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use crate::ops::{Progress, part_numbered};
+use crate::ops::{Progress, name_of, newer, part_numbered};
 
 /// How much of a file is copied at first before the job says how far it
 /// is and looks whether it was asked to stop.
@@ -55,48 +74,93 @@ const WAITING: usize = 1024;
 /// in one request: see [`flush_disk`].
 pub(crate) const FLUSHES_DISK: bool = cfg!(target_os = "linux");
 
-/// One copy of a file or a folder, and what its workers share.
-struct Copying<'a> {
-    progress: &'a Progress,
-    /// Whether each file is made to reach the disk before it gets its
-    /// name.
-    flush_each: bool,
+/// The copies of one job, and what they and their workers share.
+pub(crate) struct Copier<'a> {
+    pub(crate) progress: &'a Progress,
+    /// Whether each copy is read again and held against its file.
+    verify: bool,
     /// Set once the system said that it cannot clone here, so that it is
     /// not asked again for every file.
     #[cfg_attr(windows, allow(dead_code))]
     no_clone: AtomicBool,
+    /// Set once the disk copied to said that it keeps no extended
+    /// attributes, so that it is not asked again for every file.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+    no_attributes: AtomicBool,
+    /// Where the first name of each file with several names was copied
+    /// to: its other names become names of that copy.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    names: Mutex<HashMap<(u64, u64), PathBuf>>,
+    /// The files that were not copied, since the file there is not
+    /// older.
+    left: Mutex<Vec<PathBuf>>,
 }
 
-/// Copies a file, a link, or a folder with all that is in it. A folder
-/// that is there already is filled; a file that is there is replaced,
-/// but only once its copy is whole. With `flush_each`, each file reaches
-/// the disk before it gets its name. False when it was asked to stop.
-pub(crate) fn tree(
-    source: &Path,
-    dest: &Path,
-    progress: &Progress,
-    flush_each: bool,
-) -> io::Result<bool> {
+/// How one file or folder of a job is copied.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ask {
+    /// Whether each file is made to reach the disk before it gets its
+    /// name.
+    pub flush_each: bool,
+    /// Whether a file only takes the place of one that is older.
+    pub only_newer: bool,
+}
+
+impl<'a> Copier<'a> {
+    /// With `verify`, each copy is read again from the disk and held
+    /// against the file it was made from, before it gets its name.
+    pub(crate) fn new(progress: &'a Progress, verify: bool) -> Copier<'a> {
+        Copier {
+            progress,
+            verify,
+            no_clone: AtomicBool::new(false),
+            no_attributes: AtomicBool::new(false),
+            names: Mutex::new(HashMap::new()),
+            left: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The files that were not copied since the last time this was
+    /// asked, because the file there is not older.
+    pub(crate) fn take_left(&self) -> Vec<PathBuf> {
+        self.left
+            .lock()
+            .map(|mut l| std::mem::take(&mut *l))
+            .unwrap_or_default()
+    }
+
+    /// Copies a file, a link, or a folder with all that is in it. A
+    /// folder that is there already is filled; a file that is there is
+    /// replaced, but only once its copy is whole. False when it was
+    /// asked to stop.
+    pub(crate) fn tree(&self, source: &Path, dest: &Path, ask: Ask) -> io::Result<bool> {
+        tree(self, source, dest, ask)
+    }
+}
+
+fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bool> {
+    let progress = copying.progress;
     if progress.stopped() {
         return Ok(false);
     }
-    let copying = Copying {
-        progress,
-        flush_each,
-        no_clone: AtomicBool::new(false),
-    };
     let meta = fs::symlink_metadata(source)?;
     if !meta.is_dir() || meta.is_symlink() {
-        return copying.one(source, dest, &meta, false);
+        // Another name of a file that this job copied already.
+        if let Some(first) = copying.first_name(&meta, dest) {
+            return copying.name(&first, source, dest, &meta, false, ask);
+        }
+        return copying.one(source, dest, &meta, false, ask);
     }
     let workers = workers(dest);
     let halt = AtomicBool::new(false);
     let failed: Mutex<Option<io::Error>> = Mutex::new(None);
     let mut walk = Walk {
-        copying: &copying,
+        copying,
+        ask,
         halt: &halt,
         send: None,
         folders: Vec::new(),
+        names: Vec::new(),
     };
     let walked = if workers < 2 {
         walk.folder(source, dest, meta)
@@ -118,7 +182,7 @@ pub(crate) fn tree(
                             continue;
                         }
                         progress.set_now(&task.from);
-                        match copying.file(&task.from, &task.to, &task.meta, task.fresh) {
+                        match copying.file(&task.from, &task.to, &task.meta, task.fresh, ask) {
                             Ok(true) => {}
                             Ok(false) => halt.store(true, Relaxed),
                             Err(e) => {
@@ -138,13 +202,37 @@ pub(crate) fn tree(
             walked
         })
     };
+    // The other names of files, once the copies they are names of are
+    // whole.
+    let mut failed = failed.into_inner().ok().flatten();
+    let mut whole = failed.is_none() && matches!(walked, Ok(true)) && !halt.load(Relaxed);
+    for other in &walk.names {
+        if !whole {
+            break;
+        }
+        progress.set_now(&other.task.from);
+        let Task {
+            from,
+            to,
+            meta,
+            fresh,
+        } = &other.task;
+        match copying.name(&other.first, from, to, meta, *fresh, ask) {
+            Ok(went) => whole = went,
+            Err(e) => {
+                failed = Some(e);
+                whole = false;
+            }
+        }
+    }
     // Last, so that a folder that may not be written to could be filled,
     // and is as old as the one it was copied from.
-    for (dir, meta) in &walk.folders {
+    for (from, dir, meta) in &walk.folders {
+        copying.attributes(from, dir);
         keep_folder_time(dir, meta);
         let _ = fs::set_permissions(dir, meta.permissions());
     }
-    if let Some(e) = failed.into_inner().ok().flatten() {
+    if let Some(e) = failed {
         return Err(e);
     }
     Ok(walked? && !progress.stopped())
@@ -161,12 +249,23 @@ struct Task {
 /// Goes through a folder and all under it: makes the folders and the
 /// links itself, and hands the files to the workers when there are any.
 struct Walk<'a> {
-    copying: &'a Copying<'a>,
+    copying: &'a Copier<'a>,
+    ask: Ask,
     /// Set when a worker failed or was stopped: nothing more is started.
     halt: &'a AtomicBool,
     send: Option<mpsc::SyncSender<Task>>,
-    /// The folders that were made or filled, those inside one before it.
-    folders: Vec<(PathBuf, fs::Metadata)>,
+    /// The folders that were made or filled, each with the one it was
+    /// copied from, those inside one before it.
+    folders: Vec<(PathBuf, PathBuf, fs::Metadata)>,
+    /// The other names of files that are copied under their first name:
+    /// made when the workers are done, since the copy has to be whole.
+    names: Vec<OtherName>,
+}
+
+/// Another name of a file whose copy is at `first`.
+struct OtherName {
+    first: PathBuf,
+    task: Task,
 }
 
 impl Walk<'_> {
@@ -195,6 +294,16 @@ impl Walk<'_> {
                 }
                 continue;
             }
+            if let Some(first) = self.copying.first_name(&meta, &to) {
+                let task = Task {
+                    from,
+                    to,
+                    meta,
+                    fresh,
+                };
+                self.names.push(OtherName { first, task });
+                continue;
+            }
             match &self.send {
                 Some(send) if meta.is_file() => {
                     let task = Task {
@@ -209,18 +318,19 @@ impl Walk<'_> {
                 }
                 _ => {
                     self.copying.progress.set_now(&from);
-                    if !self.copying.one(&from, &to, &meta, fresh)? {
+                    if !self.copying.one(&from, &to, &meta, fresh, self.ask)? {
                         return Ok(false);
                     }
                 }
             }
         }
-        self.folders.push((dest.to_owned(), meta));
+        self.folders
+            .push((source.to_owned(), dest.to_owned(), meta));
         Ok(true)
     }
 }
 
-impl Copying<'_> {
+impl Copier<'_> {
     /// Copies what is not a folder: a file or a link. `fresh` says that
     /// the folder it goes into was made just now, so nothing is there.
     fn one(
@@ -229,17 +339,22 @@ impl Copying<'_> {
         dest: &Path,
         meta: &fs::Metadata,
         fresh: bool,
+        ask: Ask,
     ) -> io::Result<bool> {
         if meta.is_symlink() {
+            if self.stays(source, dest, meta, fresh, ask).0 {
+                return Ok(true);
+            }
             // A link stays a link to the same place. It is made beside
             // and then takes the place of what is there, so that a link
             // that cannot be made leaves that alone.
             let target = fs::read_link(source)?;
             let (part, ()) = beside(dest, |part| link(&target, part))?;
+            self.attributes(source, &part);
             self.put_in_place(&part, dest)?;
             Ok(true)
         } else if meta.is_file() {
-            self.file(source, dest, meta, fresh)
+            self.file(source, dest, meta, fresh, ask)
         } else {
             Err(io::Error::other(
                 "it is not a file, a folder or a link, so it cannot be copied",
@@ -256,6 +371,102 @@ impl Copying<'_> {
         })
     }
 
+    /// Whether `source` stays uncopied because what is at `dest` is not
+    /// older, and whether something is at `dest` at all. One that stays
+    /// is counted as done, and noted as left.
+    fn stays(
+        &self,
+        source: &Path,
+        dest: &Path,
+        meta: &fs::Metadata,
+        fresh: bool,
+        ask: Ask,
+    ) -> (bool, bool) {
+        let there = match fresh {
+            true => None,
+            false => fs::symlink_metadata(dest).ok(),
+        };
+        let Some(there) = there else {
+            return (false, false);
+        };
+        if !ask.only_newer || newer(meta.modified().ok(), there.modified().ok()) {
+            return (false, true);
+        }
+        self.passed(meta.len());
+        self.progress.left.fetch_add(1, Relaxed);
+        if let Ok(mut left) = self.left.lock() {
+            left.push(source.to_owned());
+        }
+        // Its other names are not names of the file that stayed there.
+        if let Ok(mut names) = self.names.lock() {
+            names.retain(|_, first| first != dest);
+        }
+        (true, true)
+    }
+
+    /// Counts `len` bytes as copied that needed no copying, and as
+    /// checked where copies are.
+    fn passed(&self, len: u64) {
+        self.progress.bytes.fetch_add(len, Relaxed);
+        if self.verify {
+            self.progress.checked.fetch_add(len, Relaxed);
+        }
+    }
+
+    /// Where the copy of `meta`'s file is, when the file has several
+    /// names and this job copied one of them already. Else this name,
+    /// which goes to `dest`, is noted as its first.
+    #[cfg(unix)]
+    fn first_name(&self, meta: &fs::Metadata, dest: &Path) -> Option<PathBuf> {
+        use std::os::unix::fs::MetadataExt as _;
+        if !meta.is_file() || meta.nlink() < 2 {
+            return None;
+        }
+        let mut names = self.names.lock().ok()?;
+        match names.entry((meta.dev(), meta.ino())) {
+            std::collections::hash_map::Entry::Occupied(first) => Some(first.get().clone()),
+            std::collections::hash_map::Entry::Vacant(none) => {
+                none.insert(dest.to_owned());
+                None
+            }
+        }
+    }
+
+    /// Elsewhere each name gets a copy of its own.
+    #[cfg(not(unix))]
+    fn first_name(&self, _meta: &fs::Metadata, _dest: &Path) -> Option<PathBuf> {
+        None
+    }
+
+    /// Makes `dest` another name of the copy at `first`, as `source` is
+    /// another name of the file that one was copied from. Where that
+    /// cannot be, it is copied as a file of its own.
+    fn name(
+        &self,
+        first: &Path,
+        source: &Path,
+        dest: &Path,
+        meta: &fs::Metadata,
+        fresh: bool,
+        ask: Ask,
+    ) -> io::Result<bool> {
+        if self.progress.stopped() {
+            return Ok(false);
+        }
+        if self.stays(source, dest, meta, fresh, ask).0 {
+            return Ok(true);
+        }
+        match beside(dest, |part| fs::hard_link(first, part)) {
+            Ok((part, ())) => {
+                self.put_in_place(&part, dest)?;
+                self.passed(meta.len());
+                Ok(true)
+            }
+            // The copy is gone, or the disk has no second names.
+            Err(_) => self.file(source, dest, meta, fresh, ask),
+        }
+    }
+
     /// Copies one file. False when it was asked to stop.
     fn file(
         &self,
@@ -263,35 +474,84 @@ impl Copying<'_> {
         dest: &Path,
         meta: &fs::Metadata,
         fresh: bool,
+        ask: Ask,
     ) -> io::Result<bool> {
         if self.progress.stopped() {
             return Ok(false);
         }
+        let (stays, replaces) = self.stays(source, dest, meta, fresh, ask);
+        if stays {
+            return Ok(true);
+        }
         // A file that takes the place of another reaches the disk first:
-        // else a power cut could leave neither.
-        let flush = self.flush_each || (!fresh && fs::symlink_metadata(dest).is_ok());
-        let part = match self.by_system(source, dest, meta, flush)? {
-            By::Done(part) => part,
+        // else a power cut could leave neither. So does one that is read
+        // again: it is read from the disk, not from what the system
+        // still remembers of it.
+        let flush = ask.flush_each || self.verify || replaces;
+        let whole = match self.by_system(source, dest, meta, flush)? {
+            By::Done(whole) => whole,
             By::Stopped => return Ok(false),
             By::Refused => match self.through(source, dest, meta, flush)? {
-                Some(part) => part,
+                Some(whole) => whole,
                 None => return Ok(false),
             },
         };
-        self.put_in_place(&part, dest)?;
+        if self.verify {
+            match self.check(source, &whole, meta.len()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let _ = fs::remove_file(&whole.part);
+                    return Ok(false);
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&whole.part);
+                    return Err(e);
+                }
+            }
+        }
+        self.put_in_place(&whole.part, dest)?;
         Ok(true)
     }
 
+    /// Reads the copy again and holds it against the file. A copy that
+    /// shares the blocks of its file has nothing of its own to read.
+    /// False when it was asked to stop.
+    fn check(&self, source: &Path, whole: &Whole, len: u64) -> io::Result<bool> {
+        if whole.shares {
+            self.progress.checked.fetch_add(len, Relaxed);
+            return Ok(true);
+        }
+        let before = self.progress.checked.load(Relaxed);
+        let same = same(source, &whole.part, self.progress)?;
+        match same {
+            Same::Yes => {
+                // A file may be longer or shorter than it said.
+                let read = self.progress.checked.load(Relaxed) - before;
+                self.progress
+                    .checked
+                    .fetch_add(len.saturating_sub(read), Relaxed);
+                Ok(true)
+            }
+            Same::Stopped => Ok(false),
+            Same::No => Err(io::Error::other(format!(
+                "the copy of {} was read again and is not the same as the file, so it was \
+                 taken away. Copy it once more. If that happens again, the disk or the \
+                 cable may be failing, or the file is being changed while it is copied",
+                name_of(source)
+            ))),
+        }
+    }
+
     /// Copies by opening both files: the way that works everywhere. On
-    /// Linux the kernel does the copying. Gives the name of the whole
-    /// copy, or none when it was asked to stop.
+    /// Linux the kernel does the copying. Gives the whole copy, or none
+    /// when it was asked to stop.
     fn through(
         &self,
         source: &Path,
         dest: &Path,
         meta: &fs::Metadata,
         flush: bool,
-    ) -> io::Result<Option<PathBuf>> {
+    ) -> io::Result<Option<Whole>> {
         let mut read = fs::File::open(source)?;
         let (part, mut write) = beside(dest, |part| {
             fs::OpenOptions::new()
@@ -304,12 +564,15 @@ impl Copying<'_> {
             let _ = fs::remove_file(&part);
             e.map_or(Ok(None), Err)
         };
-        match self.bytes(&mut read, &mut write, meta.len()) {
-            Ok(true) => {}
-            Ok(false) => return give_up(write, None),
+        let shares = match self.bytes(&mut read, &mut write, meta) {
+            Ok(Some(shares)) => shares,
+            Ok(None) => return give_up(write, None),
             Err(e) => return give_up(write, Some(e)),
-        }
-        // The copy is as old as the file, and may be used as it may.
+        };
+        // What else is noted on the file, while the copy may still be
+        // written to. Then the copy is as old as the file, and may be
+        // used as it may.
+        self.attributes(source, &part);
         if let Ok(modified) = meta.modified() {
             let _ = write.set_modified(modified);
         }
@@ -317,19 +580,104 @@ impl Copying<'_> {
         if flush && let Err(e) = write.sync_all() {
             return give_up(write, Some(e));
         }
-        Ok(Some(part))
+        Ok(Some(Whole { part, shares }))
     }
 
-    /// The bytes of `read` into `write`, a piece at a time, so that the
-    /// job can say how far it is and be stopped. `len` is how long the
-    /// file said it is: the copy ends there without asking for more.
-    fn bytes(&self, read: &mut fs::File, write: &mut fs::File, len: u64) -> io::Result<bool> {
+    /// Notes on `dest` what else is noted on `source` beside its bytes:
+    /// its extended attributes. One that the disk there does not take
+    /// is left out, and a disk that takes none is not asked again.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn attributes(&self, source: &Path, dest: &Path) {
+        if !self.no_attributes.load(Relaxed) && !attributes::copy(source, dest) {
+            self.no_attributes.store(true, Relaxed);
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn attributes(&self, _source: &Path, _dest: &Path) {}
+
+    /// The bytes of `read` into `write`. None when it was asked to
+    /// stop; else whether the copy shares the blocks of the file, so
+    /// that no byte was copied.
+    fn bytes(
+        &self,
+        read: &mut fs::File,
+        write: &mut fs::File,
+        meta: &fs::Metadata,
+    ) -> io::Result<Option<bool>> {
+        let len = meta.len();
         if len > 0 && self.cloned(read, write) {
             self.progress.bytes.fetch_add(len, Relaxed);
-            return Ok(true);
+            return Ok(Some(true));
         }
-        let mut buffer = Buffer::for_len(len);
         let mut piece = PIECE;
+        let whole = match holes::has(meta) {
+            true => match self.around_holes(read, write, len, &mut piece)? {
+                Some(whole) => whole,
+                // The disk does not say where the holes are.
+                None => self.pieces(read, write, len, &mut piece)?,
+            },
+            false => self.pieces(read, write, len, &mut piece)?,
+        };
+        Ok(whole.then_some(false))
+    }
+
+    /// The bytes of a file with holes: what was written is copied, and
+    /// what was never written is passed over, so that the copy has the
+    /// same holes. None when the disk does not say where they are, and
+    /// nothing was copied yet; else false when it was asked to stop.
+    fn around_holes(
+        &self,
+        read: &mut fs::File,
+        write: &mut fs::File,
+        len: u64,
+        piece: &mut u64,
+    ) -> io::Result<Option<bool>> {
+        use std::io::{Seek as _, SeekFrom};
+        let mut at = 0;
+        while at < len {
+            // Where bytes were written next, and where they end.
+            let (data, hole) = match holes::next(read, at) {
+                Ok(Some(found)) => found,
+                Ok(None) => break,
+                Err(_) if at == 0 => {
+                    read.seek(SeekFrom::Start(0))?;
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            };
+            let (data, hole) = (data.min(len), hole.min(len));
+            self.progress.bytes.fetch_add(data - at, Relaxed);
+            read.seek(SeekFrom::Start(data))?;
+            write.seek(SeekFrom::Start(data))?;
+            if hole > data && !self.pieces(read, write, hole - data, piece)? {
+                return Ok(Some(false));
+            }
+            at = hole.max(data);
+            if hole == data {
+                break;
+            }
+        }
+        self.progress
+            .bytes
+            .fetch_add(len.saturating_sub(at), Relaxed);
+        // A hole at the end is made by saying how long the file is.
+        write.set_len(len)?;
+        Ok(Some(true))
+    }
+
+    /// `len` bytes of `read` into `write`, from where both are, a piece
+    /// at a time, so that the job can say how far it is and be stopped.
+    /// `len` is how long the file said it is: the copy ends there
+    /// without asking for more. False when it was asked to stop.
+    fn pieces(
+        &self,
+        read: &mut fs::File,
+        write: &mut fs::File,
+        len: u64,
+        piece: &mut u64,
+    ) -> io::Result<bool> {
+        let mut buffer = Buffer::for_len(len);
         let mut copied = 0;
         loop {
             if self.progress.stopped() {
@@ -338,8 +686,8 @@ impl Copying<'_> {
             // A file that says it is empty may still have bytes, as
             // those of /proc do: then it is read until none come.
             let want = match len > copied {
-                true => piece.min(len - copied),
-                false => piece,
+                true => (*piece).min(len - copied),
+                false => *piece,
             };
             let started = Instant::now();
             let n = match buffer.pour(read, write, want) {
@@ -353,12 +701,12 @@ impl Copying<'_> {
             if copied == len {
                 return Ok(true);
             }
-            if n == piece {
+            if n == *piece {
                 let took = started.elapsed();
                 if took < QUICK {
-                    piece = (piece * 2).min(LARGEST_PIECE);
+                    *piece = (*piece * 2).min(LARGEST_PIECE);
                 } else if took > SLOW {
-                    piece = (piece / 2).max(PIECE);
+                    *piece = (*piece / 2).max(PIECE);
                 }
             }
         }
@@ -449,7 +797,8 @@ impl Copying<'_> {
             let _ = fs::remove_file(&part);
             return Err(e);
         }
-        Ok(By::Done(part))
+        // And what else is noted on it, and its holes.
+        Ok(By::Done(Whole { part, shares: true }))
     }
 
     #[cfg(windows)]
@@ -559,7 +908,10 @@ impl Copying<'_> {
                 return Err(e);
             }
         }
-        Ok(By::Done(part))
+        Ok(By::Done(Whole {
+            part,
+            shares: false,
+        }))
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -578,12 +930,279 @@ impl Copying<'_> {
 // Each system makes only some of these.
 #[cfg_attr(not(windows), allow(dead_code))]
 enum By {
-    /// The whole copy is under this name.
-    Done(PathBuf),
+    /// The whole copy.
+    Done(Whole),
     /// It was asked to stop, and nothing is left of the copy.
     Stopped,
     /// The system has no such way here: it is read and written.
     Refused,
+}
+
+/// A copy that has all its bytes, and not yet its name.
+struct Whole {
+    /// The hidden name it is under.
+    part: PathBuf,
+    /// Whether it shares the blocks of the file, so that it has no
+    /// bytes of its own that could differ.
+    shares: bool,
+}
+
+/// How a copy that was read again is, held against its file.
+enum Same {
+    Yes,
+    No,
+    Stopped,
+}
+
+/// How much of a file and its copy is read at once to hold them
+/// against each other.
+const CHECKED_AT_ONCE: usize = 1 << 20;
+
+/// Reads the file `source` and its copy `part`, and says whether they
+/// are the same, byte for byte. The copy is read from the disk as far
+/// as the system lets that be asked for.
+fn same(source: &Path, part: &Path, progress: &Progress) -> io::Result<Same> {
+    let mut file = fs::File::open(source)?;
+    let mut copy = fs::File::open(part)?;
+    from_disk(&copy);
+    let (mut a, mut b) = (vec![0; CHECKED_AT_ONCE], vec![0; CHECKED_AT_ONCE]);
+    loop {
+        if progress.stopped() {
+            return Ok(Same::Stopped);
+        }
+        let (n, m) = (fill(&mut file, &mut a)?, fill(&mut copy, &mut b)?);
+        if n != m || a[..n] != b[..m] {
+            return Ok(Same::No);
+        }
+        if n == 0 {
+            return Ok(Same::Yes);
+        }
+        progress.checked.fetch_add(n as u64, Relaxed);
+    }
+}
+
+/// Reads until `buffer` is full or the file ends: how many bytes it got.
+fn fill(read: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut got = 0;
+    while got < buffer.len() {
+        match read.read(&mut buffer[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(got)
+}
+
+/// Asks the system to read `file` from the disk and not from what it
+/// remembers of it, so that reading a copy again says what the disk
+/// has. The copy reached the disk before this.
+#[cfg(target_os = "linux")]
+fn from_disk(file: &fs::File) {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: `file` is an open file. This only lets go of what is
+    // remembered of it.
+    unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+}
+
+#[cfg(target_os = "macos")]
+fn from_disk(file: &fs::File) {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: `file` is an open file.
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1) };
+}
+
+/// Windows reads past what it remembers only in whole blocks, into
+/// memory that lies on a block's border: the copy is read as it comes.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn from_disk(_file: &fs::File) {}
+
+/// Where a file has holes: stretches that were never written, which
+/// take no room on the disk and read as zeros.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod holes {
+    use std::fs;
+    use std::io;
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::MetadataExt as _;
+
+    /// Whether the file takes less room on the disk than it is long.
+    pub(super) fn has(meta: &fs::Metadata) -> bool {
+        meta.blocks().saturating_mul(512) < meta.len()
+    }
+
+    /// The next stretch of written bytes at or after `at`: where it
+    /// starts and where it ends. None when only a hole follows.
+    pub(super) fn next(file: &fs::File, at: u64) -> io::Result<Option<(u64, u64)>> {
+        let seek = |at: u64, what: libc::c_int| -> io::Result<Option<u64>> {
+            // SAFETY: `file` is an open file.
+            let found = unsafe { libc::lseek(file.as_raw_fd(), at as libc::off_t, what) };
+            match found {
+                at if at >= 0 => Ok(Some(at as u64)),
+                _ => match io::Error::last_os_error() {
+                    // Nothing was written from here on.
+                    e if e.raw_os_error() == Some(libc::ENXIO) => Ok(None),
+                    e => Err(e),
+                },
+            }
+        };
+        let Some(data) = seek(at, libc::SEEK_DATA)? else {
+            return Ok(None);
+        };
+        Ok(seek(data, libc::SEEK_HOLE)?.map(|hole| (data, hole)))
+    }
+}
+
+/// Elsewhere a file is copied from its first byte to its last.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+mod holes {
+    use std::fs;
+    use std::io;
+
+    pub(super) fn has(_meta: &fs::Metadata) -> bool {
+        false
+    }
+
+    pub(super) fn next(_file: &fs::File, _at: u64) -> io::Result<Option<(u64, u64)>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// What is noted on a file beside its bytes: its extended attributes.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod attributes {
+    use std::ffi::{CStr, CString};
+    use std::io;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::Path;
+
+    /// Notes on `dest` what is noted on `source`. A link is asked
+    /// itself, not what it leads to. False when the disk of `dest`
+    /// keeps no such notes at all.
+    pub(super) fn copy(source: &Path, dest: &Path) -> bool {
+        let (Ok(from), Ok(to)) = (c_path(source), c_path(dest)) else {
+            return true;
+        };
+        for name in names(&from) {
+            // Where a file may go is told by the folder it arrives in,
+            // not by the one it came from.
+            if name.to_bytes().starts_with(b"security.") {
+                continue;
+            }
+            let Some(value) = sized(|buffer, len| get(&from, &name, buffer, len)) else {
+                continue;
+            };
+            if set(&to, &name, &value) < 0 {
+                let why = io::Error::last_os_error().raw_os_error();
+                if why == Some(libc::ENOTSUP) || why == Some(libc::EOPNOTSUPP) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn c_path(path: &Path) -> Result<CString, std::ffi::NulError> {
+        CString::new(path.as_os_str().as_bytes())
+    }
+
+    /// The names of what is noted on `path`.
+    fn names(path: &CStr) -> Vec<CString> {
+        let listed = sized(|buffer, len| list(path, buffer, len)).unwrap_or_default();
+        listed
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+            .filter_map(|name| CString::new(name).ok())
+            .collect()
+    }
+
+    /// What `ask` gives, which says how many bytes there are when it is
+    /// given no room, and fills the room it is given. None when it
+    /// fails, or when there is more each time it is asked.
+    fn sized(ask: impl Fn(*mut libc::c_void, usize) -> isize) -> Option<Vec<u8>> {
+        for _ in 0..4 {
+            let len = usize::try_from(ask(std::ptr::null_mut(), 0)).ok()?;
+            let mut buffer = vec![0u8; len];
+            if len == 0 {
+                return Some(buffer);
+            }
+            match usize::try_from(ask(buffer.as_mut_ptr().cast(), len)) {
+                Ok(got) => {
+                    buffer.truncate(got);
+                    return Some(buffer);
+                }
+                // It grew in between: asked again.
+                Err(_) if io::Error::last_os_error().raw_os_error() == Some(libc::ERANGE) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    #[cfg(target_os = "linux")]
+    fn list(path: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
+        // SAFETY: `path` ends with a nul, and `buffer` has `len` bytes.
+        unsafe { libc::llistxattr(path.as_ptr(), buffer.cast(), len) }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn get(path: &CStr, name: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
+        // SAFETY: both texts end with a nul, and `buffer` has `len` bytes.
+        unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), buffer, len) }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn set(path: &CStr, name: &CStr, value: &[u8]) -> libc::c_int {
+        // SAFETY: both texts end with a nul, and `value` is as long as
+        // is said.
+        unsafe {
+            libc::lsetxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            )
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn list(path: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
+        // SAFETY: `path` ends with a nul, and `buffer` has `len` bytes.
+        unsafe { libc::listxattr(path.as_ptr(), buffer.cast(), len, libc::XATTR_NOFOLLOW) }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn get(path: &CStr, name: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
+        // SAFETY: both texts end with a nul, and `buffer` has `len` bytes.
+        unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                buffer,
+                len,
+                0,
+                libc::XATTR_NOFOLLOW,
+            )
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set(path: &CStr, name: &CStr, value: &[u8]) -> libc::c_int {
+        // SAFETY: both texts end with a nul, and `value` is as long as
+        // is said.
+        unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                libc::XATTR_NOFOLLOW,
+            )
+        }
+    }
 }
 
 /// Makes something under a hidden name beside `dest` that is free, and
@@ -769,6 +1388,16 @@ mod tests {
         fs::read_to_string(path).unwrap()
     }
 
+    const ASK: Ask = Ask {
+        flush_each: false,
+        only_newer: false,
+    };
+
+    /// A copy that is not read again.
+    fn plain(progress: &Progress) -> Copier<'_> {
+        Copier::new(progress, false)
+    }
+
     #[test]
     fn a_folder_of_many_files_is_copied_whole_by_the_workers() {
         let dir = tempfile::tempdir().unwrap();
@@ -781,7 +1410,11 @@ mod tests {
             }
         }
         let progress = Progress::default();
-        assert!(tree(&at.join("from"), &at.join("to"), &progress, false).unwrap());
+        assert!(
+            plain(&progress)
+                .tree(&at.join("from"), &at.join("to"), ASK)
+                .unwrap()
+        );
         for folder in 0..8 {
             let copied = fs::read_dir(at.join(format!("to/{folder}/deep"))).unwrap();
             // Nothing is left under a hidden name.
@@ -806,7 +1439,11 @@ mod tests {
         // A folder where the file should go, which a file cannot replace.
         fs::create_dir_all(at.join("to/a.txt/in")).unwrap();
         let progress = Progress::default();
-        assert!(tree(&at.join("from"), &at.join("to"), &progress, false).is_err());
+        assert!(
+            plain(&progress)
+                .tree(&at.join("from"), &at.join("to"), ASK)
+                .is_err()
+        );
         assert!(at.join("to/a.txt").is_dir());
         // The copy that could not get its name is not left beside it.
         assert_eq!(fs::read_dir(at.join("to")).unwrap().count(), 1);
@@ -855,12 +1492,166 @@ mod tests {
         fs::write(at.join("a.bin"), &large).unwrap();
         fs::write(at.join("b.bin"), "the old one").unwrap();
         let progress = Progress::default();
-        assert!(tree(&at.join("a.bin"), &at.join("b.bin"), &progress, true).unwrap());
+        let flushed = Ask {
+            flush_each: true,
+            ..ASK
+        };
+        assert!(
+            plain(&progress)
+                .tree(&at.join("a.bin"), &at.join("b.bin"), flushed)
+                .unwrap()
+        );
         assert_eq!(fs::read(at.join("b.bin")).unwrap(), large);
         assert_eq!(progress.bytes.load(Relaxed), large.len() as u64);
         let age = |name: &str| fs::metadata(at.join(name)).unwrap().modified().unwrap();
         assert_eq!(age("a.bin"), age("b.bin"));
         assert_eq!(fs::read_dir(at).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_copy_that_differs_from_its_file_is_told_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let bytes: Vec<u8> = (0..2_500_000u32).map(|i| (i % 241) as u8).collect();
+        fs::write(at.join("file"), &bytes).unwrap();
+        fs::write(at.join("copy"), &bytes).unwrap();
+        let progress = Progress::default();
+        let held = |copy: &str| same(&at.join("file"), &at.join(copy), &progress).unwrap();
+        assert!(matches!(held("copy"), Same::Yes));
+        assert_eq!(progress.checked.load(Relaxed), bytes.len() as u64);
+        // One byte near the end is another.
+        let mut wrong = bytes.clone();
+        wrong[2_400_000] ^= 1;
+        fs::write(at.join("wrong"), &wrong).unwrap();
+        assert!(matches!(held("wrong"), Same::No));
+        // One that is shorter, or longer.
+        fs::write(at.join("short"), &bytes[..2_000_000]).unwrap();
+        assert!(matches!(held("short"), Same::No));
+        wrong.push(0);
+        fs::write(at.join("long"), &wrong).unwrap();
+        assert!(matches!(held("long"), Same::No));
+        progress.stop.store(true, Relaxed);
+        assert!(matches!(held("copy"), Same::Stopped));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_file_with_holes_is_copied_with_its_holes() {
+        use std::io::{Seek as _, SeekFrom};
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        // Some bytes, a long hole, some bytes, and a hole to the end.
+        const LEN: u64 = 64 << 20;
+        let mut file = fs::File::create(at.join("disk.img")).unwrap();
+        file.write_all(b"start").unwrap();
+        file.seek(SeekFrom::Start(40 << 20)).unwrap();
+        file.write_all(b"middle").unwrap();
+        file.set_len(LEN).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        let meta = fs::metadata(at.join("disk.img")).unwrap();
+        let progress = Progress::default();
+        // Read again too: the holes of the copy read as zeros.
+        let copier = Copier::new(&progress, true);
+        assert!(
+            copier
+                .tree(&at.join("disk.img"), &at.join("copy.img"), ASK)
+                .unwrap()
+        );
+        let copy = fs::metadata(at.join("copy.img")).unwrap();
+        assert_eq!(copy.len(), LEN);
+        assert_eq!(progress.bytes.load(Relaxed), LEN);
+        assert_eq!(progress.checked.load(Relaxed), LEN);
+        let mut read = fs::File::open(at.join("copy.img")).unwrap();
+        let mut found = [0u8; 6];
+        read.read_exact(&mut found[..5]).unwrap();
+        assert_eq!(&found[..5], b"start");
+        read.seek(SeekFrom::Start(40 << 20)).unwrap();
+        read.read_exact(&mut found).unwrap();
+        assert_eq!(&found, b"middle");
+        read.seek(SeekFrom::Start((40 << 20) - 1)).unwrap();
+        read.read_exact(&mut found[..1]).unwrap();
+        assert_eq!(found[0], 0);
+        // Where the disk keeps holes, the copy takes no more room than
+        // the file does.
+        if holes::has(&meta) {
+            assert!(
+                copy.blocks() <= meta.blocks().max(64),
+                "the copy takes {} blocks, the file {}",
+                copy.blocks(),
+                meta.blocks()
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_is_noted_on_a_file_is_noted_on_its_copy() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let c = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let note = |path: &Path, value: &[u8]| -> bool {
+            // SAFETY: both texts end with a nul, and `value` is as long
+            // as is said.
+            let set = unsafe {
+                libc::lsetxattr(
+                    c(path).as_ptr(),
+                    c"user.ffss.note".as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                )
+            };
+            set == 0
+        };
+        let noted = |path: &Path| -> Option<Vec<u8>> {
+            let mut value = vec![0u8; 64];
+            // SAFETY: both texts end with a nul, and `value` has the
+            // room that is said.
+            let got = unsafe {
+                libc::lgetxattr(
+                    c(path).as_ptr(),
+                    c"user.ffss.note".as_ptr(),
+                    value.as_mut_ptr().cast(),
+                    value.len(),
+                )
+            };
+            value.truncate(usize::try_from(got).ok()?);
+            Some(value)
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        fs::create_dir(at.join("from")).unwrap();
+        fs::write(at.join("from/a.txt"), "alpha").unwrap();
+        // A disk that keeps no notes has none to copy.
+        if !note(&at.join("from/a.txt"), b"on the file") {
+            return;
+        }
+        assert!(note(&at.join("from"), b"on the folder"));
+        // A file that may not be written to still gets its notes.
+        let mut read_only = fs::metadata(at.join("from/a.txt")).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(at.join("from/a.txt"), read_only).unwrap();
+        let progress = Progress::default();
+        assert!(
+            plain(&progress)
+                .tree(&at.join("from"), &at.join("to"), ASK)
+                .unwrap()
+        );
+        assert_eq!(
+            noted(&at.join("to/a.txt")).as_deref(),
+            Some(&b"on the file"[..])
+        );
+        assert_eq!(
+            noted(&at.join("to")).as_deref(),
+            Some(&b"on the folder"[..])
+        );
+        assert!(
+            fs::metadata(at.join("to/a.txt"))
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
     }
 
     #[test]
