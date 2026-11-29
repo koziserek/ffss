@@ -72,6 +72,13 @@ It is done for copies and for moves to another disk or a server, not for what go
 comes out of an archive";
 
 /// What Copy one at a time says when pointed at.
+pub const KEEP_HINT: &str = "The changes to files and the files kept for them stay when ffss \
+     closes, so that they can be undone the next time too";
+
+fn days_kept() -> Option<u32> {
+    state::DAYS_KEPT
+}
+
 pub const QUEUE_HINT: &str = "A copy or a move waits until the ones before it are done, \
 so that one runs at a time: on a disk that turns, or over a slow connection, that is faster \
 than several at once. The Tasks pane lists what waits, and starts one at once when asked";
@@ -225,6 +232,12 @@ struct Saved {
     /// How much room the files kept for Undo may take on a disk.
     #[serde(default)]
     kept_limits: ffss_core::kept::Limits,
+    /// Whether the history of changes is kept when ffss closes.
+    #[serde(default)]
+    keep_history: bool,
+    /// How many days a change stays in a history that is kept.
+    #[serde(default = "days_kept")]
+    history_days: Option<u32>,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
@@ -347,6 +360,8 @@ impl FfssApp {
             state.queue = s.queue;
             state.verify = s.verify;
             state.kept_limits = s.kept_limits;
+            state.keep_history = s.keep_history;
+            state.history_days = s.history_days;
             state.programs = s.programs;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
@@ -369,6 +384,10 @@ impl FfssApp {
         // when they are done.
         let ctx = cc.egui_ctx.clone();
         app.state.wake = Wake::new(move || ctx.request_repaint());
+        // The history of last time, when the user has it kept.
+        if app.state.keep_history {
+            app.state.load_history();
+        }
         let ctx = cc.egui_ctx.clone();
         app.wayland = ffss_ui::wl_dnd::Dnd::connect(cc, move || ctx.request_repaint());
         app.state.clipboard = clipboard::Clipboard::new();
@@ -1328,9 +1347,18 @@ impl FfssApp {
             }
             Action::AskKept => {
                 self.state.measure_kept(None);
-                self.state.dialog = Some(Dialog::kept(self.state.kept_limits));
+                let s = &self.state;
+                let dialog = Dialog::kept(s.kept_limits, s.keep_history, s.history_days);
+                self.state.dialog = Some(dialog);
             }
-            Action::SetKeptLimits(limits) => self.state.set_kept_limits(limits),
+            Action::SetKept { limits, keep, days } => {
+                self.state.set_keep_history(keep, days);
+                self.state.set_kept_limits(limits);
+            }
+            Action::ToggleKeepHistory => {
+                let (keep, days) = (!self.state.keep_history, self.state.history_days);
+                self.state.set_keep_history(keep, days);
+            }
             Action::FreeKept => self.state.free_kept(),
             Action::AskOpenWith => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
@@ -1556,6 +1584,13 @@ impl FfssApp {
                     s.request(Action::ToggleQueue);
                 }
                 menu_item(ui, s, Cmd::PauseTasks, "Pause or resume the tasks");
+                let mut on = s.keep_history;
+                let r = ui
+                    .checkbox(&mut on, "Keep history across restarts")
+                    .on_hover_text(KEEP_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleKeepHistory);
+                }
                 ui.separator();
                 menu_item(ui, s, Cmd::Select(Select::All), "Select all");
                 menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
@@ -2183,6 +2218,8 @@ impl eframe::App for FfssApp {
             queue: self.state.queue,
             verify: self.state.verify,
             kept_limits: self.state.kept_limits,
+            keep_history: self.state.keep_history,
+            history_days: self.state.history_days,
             programs: self.state.programs.clone(),
             focus: self.state.shell.only_panes,
             hidden: self.state.shell.hidden,

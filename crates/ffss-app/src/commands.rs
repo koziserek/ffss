@@ -76,6 +76,8 @@ pub enum Cmd {
     HistoryLater,
     /// Bring the History pane on screen.
     ShowHistory,
+    /// Whether the history is kept when ffss closes.
+    KeepHistory,
     /// Show how much room the kept files take, and ask how much they
     /// may take.
     KeptFiles,
@@ -214,6 +216,7 @@ impl Command for Cmd {
             Cmd::HistoryEarlier,
             Cmd::HistoryLater,
             Cmd::ShowHistory,
+            Cmd::KeepHistory,
             Cmd::KeptFiles,
             Cmd::FreeKept,
             Cmd::Rename,
@@ -325,6 +328,7 @@ impl Command for Cmd {
             Cmd::HistoryEarlier => "history.earlier".into(),
             Cmd::HistoryLater => "history.later".into(),
             Cmd::ShowHistory => "show_history".into(),
+            Cmd::KeepHistory => "history.keep".into(),
             Cmd::KeptFiles => "kept_files".into(),
             Cmd::FreeKept => "kept_files.free".into(),
             Cmd::OpenWith => "open_with".into(),
@@ -423,6 +427,9 @@ impl Command for Cmd {
             Cmd::HistoryEarlier => "Go to the change to files made before this one".into(),
             Cmd::HistoryLater => "Go to the change to files made after this one".into(),
             Cmd::ShowHistory => "Show the history: the changes to files, to go back to".into(),
+            Cmd::KeepHistory => {
+                "Keep the history when ffss closes, for the next time, on or off".into()
+            }
             Cmd::KeptFiles => "Kept files: how much room they may take…".into(),
             Cmd::FreeKept => "Free the files kept for Undo".into(),
             Cmd::OpenWith => "Open with a program…".into(),
@@ -623,6 +630,7 @@ impl Cmd {
             Cmd::HistoryEarlier => Action::HistoryEarlier,
             Cmd::HistoryLater => Action::HistoryLater,
             Cmd::ShowHistory => Action::ShowHistory,
+            Cmd::KeepHistory => Action::ToggleKeepHistory,
             Cmd::KeptFiles => Action::AskKept,
             Cmd::FreeKept => Action::FreeKept,
             Cmd::OpenWith => Action::AskOpenWith,
