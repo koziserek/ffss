@@ -3108,8 +3108,17 @@ fn the_space_pane_draws_what_takes_the_room_in_the_folder_and_looks_inside() {
         h.state().state.active_dir.as_deref(),
         Some(at.join("docs").as_path())
     );
+    // The cursor is on the file once its folder was read.
+    let letter = at.join("docs/letter.txt");
+    for _ in 0..300 {
+        h.run_steps(3);
+        if h.state().state.picked.as_ref().map(|(p, _)| p) == Some(&letter) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
-    assert_eq!(picked, Some(at.join("docs/letter.txt")));
+    assert_eq!(picked, Some(letter));
     assert_eq!(space_of(&h).at, None);
     // And the Files pane is sent to a folder that was gone into here.
     h.get_by_label("tax, 300 B").click();
