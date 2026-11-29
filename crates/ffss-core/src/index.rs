@@ -594,8 +594,8 @@ impl Table {
         }
         self.first[dir] = from as u32;
         self.count[dir] = (to - from) as u32;
-        for row in from..to - 1 {
-            self.next[row] = row as u32 + 1;
+        for (row, next) in (from..to - 1).zip(&mut self.next[from..to - 1]) {
+            *next = row as u32 + 1;
         }
     }
 
