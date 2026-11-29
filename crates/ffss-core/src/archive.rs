@@ -52,7 +52,7 @@ use crate::ops::Progress;
 use edit::Edit;
 pub(crate) use jobs::run;
 use lock::Lock;
-pub use lock::{Locked, asked_since, forget, unlock};
+pub use lock::{Locked, asked_since, lock_new, unlock};
 
 /// How a single run of bytes is packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -230,6 +230,15 @@ pub fn create(file: &Path) -> Result<(), String> {
             "ffss cannot make that kind of archive. End its name with one of {}",
             MAKES.join(", ")
         )),
+    }
+}
+
+/// Forgets the password of the archive at `at`, and what was listed of
+/// it: it is locked again.
+pub fn forget(at: &Path) {
+    lock::forget(at);
+    if let Ok(mut listed) = LISTED.lock() {
+        listed.retain(|l| l.0 != at);
     }
 }
 

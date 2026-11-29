@@ -7,7 +7,9 @@
 //! its left and Preview on its right, and they are the three columns of
 //! ranger. The Tasks pane lists what is being copied, moved or deleted,
 //! and how each of those ended. The Terminal pane is a shell: see
-//! `terminal.rs`.
+//! `terminal.rs`. The Trash pane lists what is in the trash of the
+//! system, to put back where it was or to delete for good. The Places
+//! pane says how much room each disk has left, and ejects one.
 //!
 //! Each Parent, Preview or Places pane can be locked to one Files pane
 //! instead ([`Link`]), from the 🔗 button of its header: beside two Files
@@ -51,6 +53,7 @@ pub enum PaneKind {
     Messages,
     Terminal,
     Search,
+    Trash,
 }
 
 impl pane::Kind for PaneKind {
@@ -64,6 +67,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Messages,
             PaneKind::Terminal,
             PaneKind::Search,
+            PaneKind::Trash,
         ]
     }
 
@@ -77,6 +81,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Messages => "Messages",
             PaneKind::Terminal => "Terminal",
             PaneKind::Search => "Search",
+            PaneKind::Trash => "Trash",
         }
     }
 
@@ -90,8 +95,18 @@ impl pane::Kind for PaneKind {
             PaneKind::Messages => "📜",
             PaneKind::Terminal => "🖳",
             PaneKind::Search => "🔍",
+            PaneKind::Trash => "🗑",
         }
     }
+}
+
+/// What is selected in a Trash pane: the things, as the system knows
+/// them. It is not kept between runs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrashPane {
+    #[serde(skip)]
+    selected: BTreeSet<std::ffi::OsString>,
 }
 
 /// What a Search pane looks for, and what it found.
@@ -105,6 +120,11 @@ pub struct SearchPane {
     /// read.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub inside: String,
+    /// Whether files are read for that text. It is asked for with a
+    /// tick, since reading files is much slower than looking through
+    /// the names, and the box for the text is there only then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
     /// Whether both texts are regular expressions.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub regex: bool,
@@ -555,6 +575,8 @@ pub enum Pane {
     Terminal(TerminalPane),
     /// The names of all files that contain a text.
     Search(SearchPane),
+    /// What is in the trash of the system.
+    Trash(TrashPane),
 }
 
 impl Pane {
@@ -594,6 +616,7 @@ impl pane::Pane for Pane {
             PaneKind::Messages => Pane::Messages,
             PaneKind::Terminal => Pane::Terminal(TerminalPane::default()),
             PaneKind::Search => Pane::Search(SearchPane::default()),
+            PaneKind::Trash => Pane::Trash(TrashPane::default()),
         }
     }
 
@@ -607,6 +630,7 @@ impl pane::Pane for Pane {
             Pane::Messages => PaneKind::Messages,
             Pane::Terminal(_) => PaneKind::Terminal,
             Pane::Search(_) => PaneKind::Search,
+            Pane::Trash(_) => PaneKind::Trash,
         }
     }
 
@@ -653,6 +677,7 @@ impl Host<Pane> for AppState {
             Pane::Messages => messages(head, self),
             Pane::Terminal(terminal) => crate::terminal::ui(head, terminal, self),
             Pane::Search(search) => search_pane(head, tile, search, self),
+            Pane::Trash(trash) => trash_pane(head, trash, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;
@@ -1247,6 +1272,7 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
     let mut toggle = None;
     let mut dropped = Vec::new();
     let mut drop_hint = None;
+    let mut eject = None;
     let air = state.air.clone();
     // The bookmarks are listed as places are: by the name of the folder.
     let bookmarks: Vec<places::Place> = (state.bookmarks.iter())
@@ -1271,10 +1297,24 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
                 ui.weak(heading);
                 for place in places.iter() {
                     let on = here.as_deref() == Some(place.path.as_path());
-                    let label = format!("{icon} {}", place.name);
+                    // A disk says how much room it has left.
+                    let disk = match heading == "This machine" {
+                        true => state.disk(&place.path),
+                        false => Default::default(),
+                    };
+                    let (label, hint) = match disk.space {
+                        Some(space) => (
+                            format!("{icon} {} · {} free", place.name, size::human(space.free)),
+                            format!("{}\n{}", place.path.display(), space.text()),
+                        ),
+                        None => (
+                            format!("{icon} {}", place.name),
+                            place.path.display().to_string(),
+                        ),
+                    };
                     let r = ui
                         .add(egui::Button::selectable(on, label).truncate())
-                        .on_hover_text(place.path.display().to_string());
+                        .on_hover_text(hint);
                     if r.clicked() {
                         go = Some(place.path.clone());
                     }
@@ -1293,6 +1333,17 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
                         }
                         if ui.button("Copy path").clicked() {
                             ui.ctx().copy_text(place.path.display().to_string());
+                        }
+                        if disk.eject
+                            && ui
+                                .button("Eject")
+                                .on_hover_text(
+                                    "Make it ready to be taken out: what was written to it \
+                                     is on it, and nothing uses it any more",
+                                )
+                                .clicked()
+                        {
+                            eject = Some(place.path.clone());
                         }
                         ui.separator();
                         let label = match heading == "Bookmarks" {
@@ -1316,6 +1367,9 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
     }
     if let Some(dir) = toggle {
         state.request(Action::ToggleBookmarkAt(dir));
+    }
+    if let Some(disk) = eject {
+        state.request(Action::Start(ffss_core::ops::Job::Eject(disk)));
     }
     state.pending.extend(dropped);
     if drop_hint.is_some() {
@@ -1527,16 +1581,22 @@ fn search_pane(mut head: Head<'_>, tile: TileId, pane: &mut SearchPane, state: &
     if std::mem::take(&mut state.search_asked) {
         edit.request_focus();
     }
-    let inside = egui::TextEdit::singleline(&mut pane.inside)
-        .hint_text("Text inside files")
-        .desired_width(180.0);
-    bar.add(inside).on_hover_text(
-        "Reads the files that the rest asks for and lists those that have this text in them, \
-         whatever the case, each with the first line that has it. \
-         Files that are not text are left out: programs, pictures, films, archives, \
-         and also PDF and office documents, whose text is packed.\n\
-         Reading takes time: ask for a name, a kind or a size as well to read fewer files",
+    let tick = bar.checkbox(&mut pane.read, "Inside files").on_hover_text(
+        "Looks for a text inside the files too, in a box that this opens.          The files are read from the disk when you ask, which takes much longer          than looking through their names",
     );
+    if pane.read {
+        let inside = egui::TextEdit::singleline(&mut pane.inside)
+            .hint_text("Text inside files")
+            .desired_width(180.0);
+        let inside = bar.add(inside).on_hover_text(
+            "Reads the files that the rest asks for and lists those that have this text in them,              whatever the case, each with the first line that has it.              Files that are not text are left out: programs, pictures, films, archives,              and also PDF and office documents, whose text is packed.\n\
+             Reading takes time: ask for a name, a kind or a size as well to read fewer files",
+        );
+        // The tick is followed by the text.
+        if tick.changed() {
+            inside.request_focus();
+        }
+    }
     let limits = [
         (
             "search kind",
@@ -1598,7 +1658,12 @@ fn search_pane(mut head: Head<'_>, tile: TileId, pane: &mut SearchPane, state: &
     }
     let asked = SearchAsked {
         text: pane.text.trim().to_owned(),
-        inside: pane.inside.clone(),
+        // The text stays in its box while the tick is off, and is not
+        // looked for.
+        inside: match pane.read {
+            true => pane.inside.clone(),
+            false => String::new(),
+        },
         regex: pane.regex,
         limits: [pane.kind.clone(), pane.size.clone(), pane.date.clone()],
         all,
@@ -1913,12 +1978,17 @@ fn tasks(mut head: Head<'_>, state: &mut AppState) {
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
     let mut stop = None;
+    let mut as_admin = None;
     let mut asked = None;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for task in state.tasks.iter().rev() {
-                ui.label(RichText::new(task.job.title()).strong());
+                let title = match task.admin {
+                    true => format!("{}, as the administrator", task.job.title()),
+                    false => task.job.title(),
+                };
+                ui.label(RichText::new(title).strong());
                 match &task.outcome {
                     None if task.waiting => {
                         ui.horizontal(|ui| {
@@ -1990,6 +2060,17 @@ fn tasks(mut head: Head<'_>, state: &mut AppState) {
                                     }
                                 });
                         }
+                        if let Some(job) = &task.again
+                            && ui
+                                .button("Do it as the administrator")
+                                .on_hover_text(
+                                    "You may not do this here, and the administrator of this \
+                                     computer may: the system asks for the password",
+                                )
+                                .clicked()
+                        {
+                            as_admin = Some((task.id, job.clone()));
+                        }
                     }
                 }
                 ui.separator();
@@ -2000,6 +2081,142 @@ fn tasks(mut head: Head<'_>, state: &mut AppState) {
     }
     if let Some(action) = asked {
         state.request(action);
+    }
+    if let Some((id, job)) = as_admin {
+        // Offered once: the task that takes it over says how it went.
+        if let Some(task) = state.tasks.iter_mut().find(|task| task.id == id) {
+            task.again = None;
+        }
+        state.request(Action::AsAdmin(job));
+    }
+}
+
+/// The Trash pane: what is in the trash of the system, what went there
+/// last first. A click selects a thing, and the bar puts what is
+/// selected back where it was or deletes it for good.
+fn trash_pane(mut head: Head<'_>, pane: &mut TrashPane, state: &mut AppState) {
+    use ffss_core::ops::Job;
+    use ffss_core::trashed::{self, Item};
+    let listed = state.trash();
+    let items: std::sync::Arc<Vec<Item>> = match &listed {
+        Some(Ok(items)) => items.clone(),
+        _ => Default::default(),
+    };
+    // What left the trash is not selected any more.
+    pane.selected
+        .retain(|id| items.iter().any(|item| item.id == *id));
+    let chosen = |selected: &BTreeSet<std::ffi::OsString>| -> Vec<Item> {
+        (items.iter())
+            .filter(|item| selected.contains(&item.id))
+            .cloned()
+            .collect()
+    };
+    let any = !pane.selected.is_empty();
+    let bar = head.bar();
+    if bar
+        .add_enabled(any, egui::Button::new("Put back"))
+        .on_hover_text("Put what is selected back into the folder it was in")
+        .clicked()
+    {
+        state.request(Action::Start(Job::PutBack(chosen(&pane.selected))));
+    }
+    if bar
+        .add_enabled(any, egui::Button::new("Delete for good…"))
+        .on_hover_text("Delete what is selected from the trash")
+        .clicked()
+    {
+        state.request(Action::AskPurge(chosen(&pane.selected)));
+    }
+    // The trash of a Mac cannot be listed, and can still be emptied.
+    let empties = !items.is_empty() || !trashed::READABLE;
+    if bar
+        .add_enabled(empties, egui::Button::new("Empty the trash…"))
+        .on_hover_text("Delete everything in the trash for good")
+        .clicked()
+    {
+        state.request(Action::AskEmptyTrash);
+    }
+    let ui = &mut head.body();
+    match &listed {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak("Reading the trash…");
+            });
+            return;
+        }
+        Some(Err(why)) if !trashed::READABLE => {
+            ui.weak(why);
+            return;
+        }
+        Some(Err(why)) => {
+            ui.colored_label(ui.visuals().error_fg_color, why);
+            return;
+        }
+        Some(Ok(items)) if items.is_empty() => {
+            ui.weak("The trash is empty.");
+            return;
+        }
+        Some(Ok(_)) => {}
+    }
+    ui.weak(match (items.len(), pane.selected.len()) {
+        (1, 0) => "1 item. Click one to select it.".to_owned(),
+        (n, 0) => format!(
+            "{} items. Click one to select it.",
+            size::thousands(n as u64)
+        ),
+        (n, some) => format!(
+            "{} of {} selected",
+            size::thousands(some as u64),
+            size::thousands(n as u64)
+        ),
+    });
+    let mut put_back = None;
+    let mut purge = None;
+    let mut show = None;
+    let height = ui.spacing().interact_size.y;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show_rows(ui, height, items.len(), |ui, rows| {
+            for item in &items[rows] {
+                let on = pane.selected.contains(&item.id);
+                let went = match item.when {
+                    0 => String::new(),
+                    secs => {
+                        let at = std::time::UNIX_EPOCH
+                            + std::time::Duration::from_secs(secs.unsigned_abs());
+                        format!("{} · ", when(at))
+                    }
+                };
+                ui.horizontal(|ui| {
+                    let r = ui.add(egui::Button::selectable(on, item.shown()));
+                    let from = format!("{went}from {}", item.folder.display());
+                    ui.add(egui::Label::new(RichText::new(from).weak()).truncate());
+                    if r.clicked() && !pane.selected.remove(&item.id) {
+                        pane.selected.insert(item.id.clone());
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button("Put back").clicked() {
+                            put_back = Some(item.clone());
+                        }
+                        if ui.button("Delete for good…").clicked() {
+                            purge = Some(item.clone());
+                        }
+                        if ui.button("Show the folder it was in").clicked() {
+                            show = Some(item.folder.clone());
+                        }
+                    });
+                });
+            }
+        });
+    if let Some(item) = put_back {
+        state.request(Action::Start(Job::PutBack(vec![item])));
+    }
+    if let Some(item) = purge {
+        state.request(Action::AskPurge(vec![item]));
+    }
+    if let Some(folder) = show {
+        state.request(Action::ShowInFiles(folder));
     }
 }
 

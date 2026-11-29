@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 
 use super::edit::Edit;
-use super::{Archive, Unpack, change, folder, folder_of, inside, join, name_of, temp_dir, unpack};
+use super::{
+    Archive, Format, Unpack, change, folder, folder_of, inside, join, lock, name_of, temp_dir,
+    unpack,
+};
 use crate::list::Kind;
 use crate::ops::{self, Clash, How, Job, Outcome, Progress};
 
@@ -74,8 +77,26 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
                     .into(),
             );
         }
+        Job::Link { from, to, .. } => {
+            let mut paths = from.clone();
+            paths.push(to.clone());
+            found(&paths, &mut out)?;
+            out.errors.push(
+                "A link can only be made on the disk, to what is on the disk, not in an \
+                 archive. Copy it instead"
+                    .into(),
+            );
+        }
         // These are only ever asked for on the disk.
-        Job::Restore(_) | Job::Untrash(_) | Job::Permissions { .. } => return None,
+        Job::Restore(_)
+        | Job::Untrash(_)
+        | Job::Permissions { .. }
+        | Job::Dates { .. }
+        | Job::Owner { .. }
+        | Job::PutBack(_)
+        | Job::Purge(_)
+        | Job::EmptyTrash
+        | Job::Eject(_) => return None,
     }
     Some(out)
 }
@@ -197,16 +218,32 @@ fn pack(from: &[PathBuf], to: &Path, progress: &Progress, out: &mut Outcome) {
         ));
         return;
     }
+    // A password can be given to the kinds that have a lock.
+    let lockable = matches!(Format::of_name(&name), Some(Format::Zip | Format::SevenZ));
+    if lock::new_and_locked(to) && !lockable {
+        lock::made(to);
+        lock::forget(to);
+        out.errors.push(format!(
+            "Could not make {name}: only a ZIP or a 7z archive can be locked with a password. Choose one of those, or leave the password out"
+        ));
+        return;
+    }
     if let Err(e) = super::create(to) {
+        lock::made(to);
+        lock::forget(to);
         out.errors.push(format!("Could not make {name}: {e}"));
         return;
     }
     if transfer(from, to, &Clash::Skip.into(), false, progress, out).is_none() {
         out.errors.push(format!("Could not make {name}"));
     }
+    let locked = lock::made(to);
     // One that was stopped, or got nothing, is not left behind empty.
     if out.done == 0 {
         let _ = fs::remove_file(to);
+        if locked {
+            lock::forget(to);
+        }
     } else {
         out.made = vec![to.to_owned()];
     }

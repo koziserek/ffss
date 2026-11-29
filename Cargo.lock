@@ -1824,6 +1824,7 @@ dependencies = [
  "lz4_flex",
  "lzma-rust2 0.26.0",
  "memchr",
+ "notify",
  "rar-rs",
  "rav1d",
  "regex",
@@ -1832,6 +1833,7 @@ dependencies = [
  "russh-sftp",
  "ruzstd",
  "serde",
+ "serde_json",
  "sevenz-rust2",
  "tar",
  "tempfile",
@@ -2665,6 +2667,7 @@ dependencies = [
  "portable-atomic-util",
  "serde_core",
  "wasm-bindgen",
+ "windows-link",
 ]
 
 [[package]]
@@ -5768,6 +5771,7 @@ version = "5.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7363f9516b65bd2e855f4e6c3338b1a98efc2773c25349c958908897e1170ded"
 dependencies = [
+ "jiff",
  "libc",
  "log",
  "objc2 0.6.5",

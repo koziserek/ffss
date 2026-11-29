@@ -4,7 +4,11 @@
 //! already where a copy or a move goes: one answer for all of them, or
 //! one for each. The box that takes a path to go to, the one that takes
 //! a program to open a file with, the one that takes a pattern to select
-//! names by, and the Properties of a file are here as well.
+//! names by, and the Properties of a file are here as well: they show
+//! what is known about it, and change who may use it, its dates, and who
+//! it belongs to. So are the questions before something leaves the trash
+//! for good, and the one that offers to do as the administrator what the
+//! system refused this user.
 //!
 //! One is open at a time and has the keys while it is. Enter answers a
 //! question about a name, Esc closes any of them without doing anything.
@@ -67,12 +71,20 @@ pub enum Dialog {
         fresh: bool,
     },
     /// What is known about `path`, once it was read, and the
-    /// permissions as they are being changed.
+    /// permissions, the dates and the owner as they are being changed.
     Properties {
         path: PathBuf,
         info: Option<Result<ffss_core::info::Info, String>>,
         mode: u32,
+        edits: Edits,
     },
+    /// Delete these things of the trash for good?
+    Purge(Vec<ffss_core::trashed::Item>),
+    /// Delete everything in the trash for good?
+    EmptyTrash,
+    /// The system refused this user `job`, and said `why`: do it as the
+    /// administrator?
+    AsAdmin { job: Job, why: String },
     /// Which folder to show?
     GoTo {
         /// The folder a path that does not start at the root starts in.
@@ -117,6 +129,10 @@ pub enum Dialog {
         dir: PathBuf,
         from: Vec<PathBuf>,
         name: String,
+        /// The password the archive is locked with, if one is typed,
+        /// and the same again, against a slip of the fingers.
+        password: Secret,
+        again: Secret,
         fresh: bool,
     },
     /// A file that was opened out of an archive was changed by its
@@ -136,6 +152,67 @@ pub enum Dialog {
         /// Whether each name is asked about by itself.
         choosing: bool,
     },
+}
+
+/// The dates and the owner of a file as the Properties have them in
+/// their text boxes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Edits {
+    pub modified: String,
+    pub accessed: String,
+    pub owner: String,
+    pub group: String,
+}
+
+impl Edits {
+    /// The texts that say what `info` says: what the boxes start with,
+    /// and what they are compared with to see what was changed.
+    pub fn of(info: &ffss_core::info::Info) -> Edits {
+        let when = |time: Option<std::time::SystemTime>| {
+            time.map(ffss_core::info::when_text).unwrap_or_default()
+        };
+        Edits {
+            modified: when(info.modified),
+            accessed: when(info.accessed),
+            owner: info.owner.clone().unwrap_or_default(),
+            group: info.group.clone().unwrap_or_default(),
+        }
+    }
+
+    /// The jobs that make the file as the boxes say, or which box does
+    /// not hold a date.
+    fn jobs(&self, info: &ffss_core::info::Info) -> Result<Vec<Job>, &'static str> {
+        let was = Edits::of(info);
+        let path = &info.path;
+        let mut jobs = Vec::new();
+        let date = |text: &String, was: &String, which| match text.trim() == was {
+            true => Ok(None),
+            false => ffss_core::info::when_typed(text).map(Some).ok_or(which),
+        };
+        let modified = date(&self.modified, &was.modified, "Changed")?;
+        let accessed = date(&self.accessed, &was.accessed, "Read")?;
+        if modified.is_some() || accessed.is_some() {
+            jobs.push(Job::Dates {
+                path: path.clone(),
+                modified,
+                accessed,
+            });
+        }
+        let named = |text: &String, was: &String| {
+            let text = text.trim();
+            (text != was && !text.is_empty()).then(|| text.to_owned())
+        };
+        let user = named(&self.owner, &was.owner);
+        let group = named(&self.group, &was.group);
+        if user.is_some() || group.is_some() {
+            jobs.push(Job::Owner {
+                path: path.clone(),
+                user,
+                group,
+            });
+        }
+        Ok(jobs)
+    }
 }
 
 impl Dialog {
@@ -217,6 +294,8 @@ impl Dialog {
             dir,
             from,
             name: format!("{stem}.zip"),
+            password: Secret::default(),
+            again: Secret::default(),
             fresh: true,
         }
     }
@@ -299,7 +378,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::SignIn { .. } => "Sign in",
         Dialog::Select { add: true, .. } => "Select by pattern",
         Dialog::Select { add: false, .. } => "Deselect by pattern",
-        Dialog::Delete(_) => "Delete for good",
+        Dialog::Delete(_) | Dialog::Purge(_) => "Delete for good",
+        Dialog::EmptyTrash => "Empty the trash",
+        Dialog::AsAdmin { .. } => "As the administrator",
         Dialog::Unlock { .. } => "Locked archive",
         Dialog::Pack { .. } => "Pack into an archive",
         Dialog::PutBack { to, .. } if remote::is_inside(to) => "Changed on this computer",
@@ -361,7 +442,15 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     program,
                     fresh,
                 } => open_with(ui, path, program, fresh, &state.programs),
-                Dialog::Properties { path, info, mode } => properties(ui, path, info, mode),
+                Dialog::Properties {
+                    path,
+                    info,
+                    mode,
+                    edits,
+                } => properties(ui, path, info, mode, edits),
+                Dialog::Purge(items) => purge(ui, items),
+                Dialog::EmptyTrash => empty_trash(ui),
+                Dialog::AsAdmin { job, why } => as_admin(ui, job, why),
                 Dialog::GoTo {
                     from,
                     text,
@@ -378,6 +467,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     dir,
                     from,
                     name,
+                    password,
+                    again,
                     fresh,
                 } => {
                     ui.label(match from.as_slice() {
@@ -385,7 +476,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         many => format!("Name of the archive for these {} items:", many.len()),
                     });
                     kinds(ui, name);
-                    match name_box(ui, name, fresh, "Pack", true) {
+                    let ok = new_password(ui, name, &mut password.0, &mut again.0);
+                    match name_box(ui, name, fresh, "Pack", ok) {
                         Answer::Do(_) => {
                             // An archive is known by its ending: one
                             // without is a ZIP archive.
@@ -393,10 +485,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                                 Some(_) => name.clone(),
                                 None => format!("{name}.zip"),
                             };
-                            Answer::Do(Action::Start(Job::Pack {
+                            let job = Job::Pack {
                                 from: from.clone(),
                                 to: dir.join(name),
-                            }))
+                            };
+                            again.0.clear();
+                            Answer::Do(Action::Pack(job, std::mem::take(password)))
                         }
                         other => other,
                     }
@@ -479,6 +573,45 @@ fn kinds(ui: &mut Ui, name: &mut String) {
         }
     });
     ui.add_space(2.0);
+}
+
+/// The boxes for the password of a new archive, which may be left
+/// empty: then the archive is not locked. False while what is typed
+/// cannot be used: the two are not the same, or the kind has no lock.
+fn new_password(ui: &mut Ui, name: &str, password: &mut String, again: &mut String) -> bool {
+    let secret = |ui: &mut Ui, text: &mut String, label: &'static str| {
+        let r = ui.add(
+            egui::TextEdit::singleline(text)
+                .password(true)
+                .desired_width(f32::INFINITY),
+        );
+        r.widget_info(move || egui::WidgetInfo::labeled(egui::Role::TextInput, true, label));
+    };
+    ui.weak("A password to lock it with, or none:");
+    secret(ui, password, "Password");
+    if password.is_empty() {
+        again.clear();
+        ui.add_space(2.0);
+        return true;
+    }
+    ui.weak("The password again:");
+    secret(ui, again, "Password again");
+    // A name without an ending is a ZIP archive.
+    let lockable = matches!(made_ending(name), None | Some(".zip" | ".7z"));
+    let wrong = match (lockable, password == again) {
+        (false, _) => Some("Only a ZIP or a 7z archive can be locked with a password."),
+        (true, false) if !again.is_empty() => Some("The two are not the same."),
+        _ => None,
+    };
+    match wrong {
+        Some(why) => drop(ui.colored_label(ui.visuals().error_fg_color, why)),
+        None => drop(ui.weak(
+            "Without it the archive cannot be opened, and nothing brings it back. \
+             ffss keeps it until it is closed, and writes it nowhere.",
+        )),
+    }
+    ui.add_space(2.0);
+    lockable && password == again
 }
 
 /// The password of an archive that is locked with one.
@@ -821,11 +954,17 @@ fn open_with(
 /// A time as the Files pane shows one, to the second.
 fn when(time: Option<std::time::SystemTime>) -> String {
     match time {
-        Some(t) => chrono::DateTime::<chrono::Local>::from(t)
-            .format("%Y-%m-%d %H:%M:%S")
-            .to_string(),
+        Some(t) => ffss_core::info::when_text(t),
         None => "not known".to_owned(),
     }
+}
+
+/// A text box in a row of the Properties, with its name for the tests
+/// and for screen readers.
+fn edit_box(ui: &mut Ui, text: &mut String, label: &str, width: f32) {
+    let r = ui.add(egui::TextEdit::singleline(text).desired_width(width));
+    let named = label.to_owned();
+    r.widget_info(move || egui::WidgetInfo::labeled(egui::Role::TextInput, true, &named));
 }
 
 fn properties(
@@ -833,6 +972,7 @@ fn properties(
     path: &Path,
     info: &Option<Result<ffss_core::info::Info, String>>,
     mode: &mut u32,
+    edits: &mut Edits,
 ) -> Answer {
     let info = match info {
         None => {
@@ -885,13 +1025,46 @@ fn properties(
                 },
             );
         }
-        row(ui, "Changed", when(info.modified));
-        row(ui, "Read", when(info.accessed));
+        // What is on a server keeps the dates and the owner the server
+        // gave it.
+        let here = !remote::is_inside(path);
+        if here {
+            ui.weak("Changed");
+            edit_box(ui, &mut edits.modified, "Date changed", 160.0);
+            ui.end_row();
+            ui.weak("Read");
+            edit_box(ui, &mut edits.accessed, "Date read", 160.0);
+            ui.end_row();
+        } else {
+            row(ui, "Changed", when(info.modified));
+            row(ui, "Read", when(info.accessed));
+        }
         row(ui, "Made", when(info.created));
-        if let (Some(owner), Some(group)) = (&info.owner, &info.group) {
-            row(ui, "Owner", format!("{owner}, group {group}"));
+        match (&info.owner, &info.group) {
+            (Some(_), Some(_)) if here && cfg!(unix) => {
+                ui.weak("Belongs to");
+                ui.horizontal(|ui| {
+                    edit_box(ui, &mut edits.owner, "Belongs to user", 100.0);
+                    ui.weak("group");
+                    edit_box(ui, &mut edits.group, "Belongs to group", 100.0);
+                });
+                ui.end_row();
+            }
+            (Some(owner), Some(group)) => row(ui, "Belongs to", format!("{owner}, group {group}")),
+            _ => {}
         }
     });
+    let jobs = edits.jobs(info);
+    match &jobs {
+        Err(which) => {
+            let wrong = format!("{which} is not a date. Write it as 2026-11-29 08:15:00");
+            ui.colored_label(ui.visuals().error_fg_color, wrong);
+        }
+        Ok(jobs) if jobs.iter().any(|job| matches!(job, Job::Owner { .. })) => {
+            ui.weak("Only the administrator may give a file to another user: ffss asks.");
+        }
+        Ok(_) => {}
+    }
     ui.add_space(6.0);
     // A link's own permissions mean nothing: what it leads to has them.
     let can_change = info.target.is_none();
@@ -936,7 +1109,18 @@ fn properties(
             *mode = if read_only { 0o444 } else { 0o644 };
         }
     }
-    let changed = can_change && *mode != info.mode;
+    // Who may use it first, then its dates, and who it belongs to
+    // last: after that it may be another's to change.
+    let mut all = Vec::new();
+    if can_change && *mode != info.mode {
+        all.push(Job::Permissions {
+            path: path.to_owned(),
+            mode: *mode,
+        });
+    }
+    let dates_right = jobs.is_ok();
+    all.extend(jobs.unwrap_or_default());
+    let changed = dates_right && !all.is_empty();
     let mut answer = Answer::Open;
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -944,10 +1128,7 @@ fn properties(
             .add_enabled(changed, egui::Button::new("Apply"))
             .clicked()
         {
-            answer = Answer::Do(Action::Start(Job::Permissions {
-                path: path.to_owned(),
-                mode: *mode,
-            }));
+            answer = Answer::Do(Action::StartAll(all));
         }
         if ui.button("Close").clicked() {
             answer = Answer::Cancel;
@@ -1144,6 +1325,73 @@ fn delete(ui: &mut Ui, paths: &[PathBuf], in_archive: bool) -> Answer {
         let delete = RichText::new("Delete").color(ui.visuals().error_fg_color);
         if ui.button(delete).clicked() {
             answer = Answer::Do(Action::Start(Job::Delete(paths.to_vec())));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+fn purge(ui: &mut Ui, items: &[ffss_core::trashed::Item]) -> Answer {
+    ui.label(match items.len() {
+        1 => "Delete this from the trash, for good?".to_owned(),
+        n => format!("Delete these {n} items from the trash, for good?"),
+    });
+    names(ui, items.iter().map(|item| item.shown()));
+    ui.add_space(4.0);
+    ui.label("A folder goes with everything in it. This cannot be taken back.");
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        let delete = RichText::new("Delete").color(ui.visuals().error_fg_color);
+        if ui.button(delete).clicked() {
+            answer = Answer::Do(Action::Start(Job::Purge(items.to_vec())));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+fn empty_trash(ui: &mut Ui) -> Answer {
+    ui.label("Delete everything in the trash, for good?");
+    ui.add_space(4.0);
+    ui.label(
+        "This is the trash of the whole system: what other programs moved there goes \
+         too. It cannot be taken back.",
+    );
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        let empty = RichText::new("Empty the trash").color(ui.visuals().error_fg_color);
+        if ui.button(empty).clicked() {
+            answer = Answer::Do(Action::Start(Job::EmptyTrash));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+fn as_admin(ui: &mut Ui, job: &Job, why: &str) -> Answer {
+    ui.label("You may not do this here:");
+    ui.label(RichText::new(job.title()).strong());
+    if !why.is_empty() {
+        ui.weak(why);
+    }
+    ui.add_space(4.0);
+    ui.label(
+        "The administrator of this computer may. The system asks for the password, and \
+         ffss does this one thing as the administrator.",
+    );
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        if ui.button("Do it as the administrator").clicked() {
+            answer = Answer::Do(Action::AsAdmin(job.clone()));
         }
         if ui.button("Cancel").clicked() {
             answer = Answer::Cancel;

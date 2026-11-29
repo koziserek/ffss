@@ -17,6 +17,12 @@
 //! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
 //! The other names of a file with hard links are looked for on a thread
 //! too, while the menu that lists them is open ([`OtherNames`]).
+//! So are the trash and the room of a disk: neither is asked of the
+//! system while a pane draws.
+//!
+//! A task that the system refused this user is offered once more as the
+//! administrator (`ffss_core::admin`): the system then asks for the
+//! password, and the job is done by a second ffss started for it.
 //!
 //! A picture takes long to decode, so only a few are decoded at a time
 //! ([`Slot`]), and one that no Preview pane shows any more by the time
@@ -31,6 +37,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
+use ffss_core::disks::{Disk, Space};
 use ffss_core::index::Index;
 use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
 use ffss_core::places::Place;
@@ -142,6 +149,26 @@ pub enum Action {
     AskFilter,
     /// Carry out a job on files, in the background.
     Start(Job),
+    /// Carry out each of these jobs.
+    StartAll(Vec<Job>),
+    /// Carry out a job as the administrator of the machine: the system
+    /// asks for the password first.
+    AsAdmin(Job),
+    /// Make a link in the folder of the Files pane to each file that
+    /// was noted with Copy: one that leads to it, or a hard link, which
+    /// is a second name of it.
+    PasteLink {
+        hard: bool,
+    },
+    /// Bring the Trash pane on screen.
+    ShowTrash,
+    /// Ask whether these things of the trash are to be deleted for good.
+    AskPurge(Vec<ffss_core::trashed::Item>),
+    /// Ask whether everything in the trash is to be deleted for good.
+    AskEmptyTrash,
+    /// Make the disk that the folder of the Files pane is on ready to
+    /// be taken out.
+    EjectHere,
     /// Copy or move `from` into the folder `to`, after asking what to do
     /// about the names that are there already.
     Transfer {
@@ -168,6 +195,9 @@ pub enum Action {
     AskConnect,
     /// Sign in to a server with what the user said.
     SignIn(Server, Answers),
+    /// Pack files into a new archive, locked with this password unless
+    /// it is empty.
+    Pack(Job, crate::dialogs::Secret),
     /// Ask for the password of the locked archive that is shown.
     AskUnlock,
     /// Try this password on the archive at this path.
@@ -322,6 +352,11 @@ pub struct Task {
     pub progress: Arc<Progress>,
     /// How it ended, once it has.
     pub outcome: Option<Outcome>,
+    /// Whether it is done as the administrator of the machine.
+    pub admin: bool,
+    /// What of it the system refused this user, to be tried as the
+    /// administrator.
+    pub again: Option<Job>,
     /// Whether it has not started yet: it waits for the copies before
     /// it to end.
     pub waiting: bool,
@@ -394,7 +429,13 @@ enum Arrived {
         root: PathBuf,
         table: Result<Arc<Index>, String>,
         fresh: bool,
+        /// What was told of changes since before the disk was read, for
+        /// a table that is fresh: it is followed from there.
+        begun: Option<ffss_core::index::Begun>,
     },
+    /// What the thread that keeps the table of this root in step with
+    /// the disk has to say.
+    NamesSaid(PathBuf, ffss_core::index::Said),
     /// Something changed in or at this path, says the system.
     Changed(PathBuf),
     /// The entry of this name changed in this folder, came or went.
@@ -413,8 +454,12 @@ enum Arrived {
     SignedIn(Server, Answers, Result<(), Need>),
     /// Whether the password that was typed for this archive is its own.
     Unlocked(PathBuf, Result<bool, String>),
-    /// A task ended.
-    Done(u64, Outcome),
+    /// A task ended, and what of it is left for the administrator.
+    Done(u64, Outcome, Option<Job>),
+    /// What is in the trash, or why it cannot be read.
+    Trashed(Result<Vec<ffss_core::trashed::Item>, String>),
+    /// The room of the disk this folder is on.
+    Room(PathBuf, Option<Space>),
     /// A file was handed to its program: one that was unpacked out of
     /// an archive for it, or why it could not be opened.
     Opened(Result<Option<Unpacked>, String>),
@@ -424,6 +469,8 @@ enum Arrived {
     Unwatched(String),
     /// The user's own folders and the disks, as they were looked for.
     Places(Vec<Place>, Vec<Place>),
+    /// What is known about each disk among the places.
+    Rooms(HashMap<PathBuf, Disk>),
     /// What is known about a path, for its Properties.
     Info(PathBuf, Result<ffss_core::info::Info, String>),
     /// The names that are already in `to`, found before a copy or move,
@@ -440,8 +487,12 @@ enum Arrived {
 /// The tables of the names of the user's files (`ffss_core::index`):
 /// what the search for a part of a name looks through, and what says
 /// how large a folder is and which other names a file has, without
-/// reading the disk for the answer. Each is read in the background, and
-/// read again after ffss changed files or when the user asks.
+/// reading the disk for the answer. Each is read in the background and
+/// kept in step with the disk from then on (`index::Follow`): a file
+/// that any program makes, renames or deletes is in the table a moment
+/// later. A table is read again when the user asks, when what follows
+/// it says it fell behind, and after ffss changed files where the system
+/// does not tell of every change.
 #[derive(Default)]
 pub struct Names {
     /// Whether tables are read at all: not in a test of something else.
@@ -456,6 +507,13 @@ pub struct Names {
     again: HashSet<PathBuf>,
     /// When each root was last read to its end.
     last: HashMap<PathBuf, Instant>,
+    /// What keeps the table of each root in step with the disk.
+    follows: HashMap<PathBuf, ffss_core::index::Follow>,
+    /// When each root was last read again because its table had fallen
+    /// behind.
+    caught_up: HashMap<PathBuf, Instant>,
+    /// Whether it was said that not every folder is watched.
+    said_partly: bool,
     /// Counts up each time a table arrives: what was worked out from
     /// the tables before is worked out again.
     stamp: u64,
@@ -476,6 +534,11 @@ pub struct Names {
 /// The shortest time between two readings of the names under a root.
 /// Several tasks one after the other are followed by one reading.
 const NAMES_PAUSE: Duration = Duration::from_secs(10);
+
+/// The shortest time between two readings of a root because its table
+/// fell behind. Where the system keeps losing track, the disk is not
+/// read over and over for it.
+const CATCH_UP_PAUSE: Duration = Duration::from_secs(300);
 
 impl Names {
     /// The tables there are, one for each root.
@@ -1125,6 +1188,10 @@ const PLACES_FOR: Duration = Duration::from_secs(5);
 /// A list of places, shared with the pane that shows it.
 type Places = Arc<Vec<Place>>;
 
+/// What is in the trash, or why it cannot be read, shared with the
+/// panes that show it.
+pub type Trashed = Result<Arc<Vec<ffss_core::trashed::Item>>, String>;
+
 pub struct AppState {
     pub shell: Shell<PaneKind>,
     pub keymap: Keymap,
@@ -1192,6 +1259,20 @@ pub struct AppState {
     /// Whether the places are being looked for, in the background: asking
     /// whether a drive or a network disk is there can take seconds.
     places_looking: bool,
+    /// What is known about each disk among the places: its room, and
+    /// whether it can be ejected.
+    disks: Arc<HashMap<PathBuf, Disk>>,
+    /// Whether the disks are being asked now. One that does not answer
+    /// holds up only this: the places are listed without it.
+    disks_asking: bool,
+    /// What is in the trash, as it was read last, and when; and whether
+    /// it is being read now.
+    trashed: Option<(Instant, Trashed)>,
+    trash_reading: bool,
+    /// The room of the disk a folder is on, as it was asked last, and
+    /// when; and whether it is being asked now.
+    room: Option<(PathBuf, Instant, Option<Space>)>,
+    room_asking: bool,
     /// The servers that are being signed in to with what the user said.
     signing_in: HashSet<Server>,
     /// The archives that were read without the password they need, the
@@ -1319,6 +1400,12 @@ impl Default for AppState {
             views: Views::default(),
             places: None,
             places_looking: false,
+            disks: Arc::default(),
+            disks_asking: false,
+            trashed: None,
+            trash_reading: false,
+            room: None,
+            room_asking: false,
             signing_in: HashSet::new(),
             locked: Vec::new(),
             asked_seen: 0,
@@ -1450,7 +1537,12 @@ impl AppState {
                     // A file that is previewed may read differently now.
                     self.forget_preview(&path);
                 }
-                Arrived::Names { root, table, fresh } => {
+                Arrived::Names {
+                    root,
+                    table,
+                    fresh,
+                    begun,
+                } => {
                     if fresh {
                         self.names.reading.remove(&root);
                         self.names.last.insert(root.clone(), Instant::now());
@@ -1458,8 +1550,11 @@ impl AppState {
                     match table {
                         Ok(table) => {
                             self.names.tables.retain(|old| old.root() != root);
-                            self.names.tables.push(table);
+                            self.names.tables.push(table.clone());
                             self.names.stamp += 1;
+                            if let Some(begun) = begun {
+                                self.follow_names(root.clone(), table, begun);
+                            }
                         }
                         // The table from before stays.
                         Err(e) if fresh => self.info(format!(
@@ -1472,6 +1567,7 @@ impl AppState {
                         self.read_names(&root);
                     }
                 }
+                Arrived::NamesSaid(root, said) => self.names_said(root, said),
                 Arrived::Disks(roots) => {
                     self.names.listing = false;
                     for root in roots {
@@ -1578,7 +1674,15 @@ impl AppState {
                         Err(why) => self.error(why),
                     }
                 }
-                Arrived::Done(id, outcome) => self.finished(id, outcome),
+                Arrived::Done(id, outcome, again) => self.finished(id, outcome, again),
+                Arrived::Trashed(read) => {
+                    self.trash_reading = false;
+                    self.trashed = Some((Instant::now(), read.map(Arc::new)));
+                }
+                Arrived::Room(dir, space) => {
+                    self.room_asking = false;
+                    self.room = Some((dir, Instant::now(), space));
+                }
                 // Unless it was given up since.
                 Arrived::Watched(dir) => {
                     if self.folders.watched.contains_key(&dir) {
@@ -1592,16 +1696,24 @@ impl AppState {
                 }
                 Arrived::Places(own, devices) => {
                     self.places_looking = false;
-                    self.places = Some((Instant::now(), Arc::new(own), Arc::new(devices)));
+                    let devices = Arc::new(devices);
+                    self.places = Some((Instant::now(), Arc::new(own), devices.clone()));
+                    self.ask_disks(devices);
+                }
+                Arrived::Rooms(disks) => {
+                    self.disks_asking = false;
+                    self.disks = Arc::new(disks);
                 }
                 Arrived::Info(path, info) => match &mut self.dialog {
                     Some(Dialog::Properties {
                         path: of,
                         info: shown,
                         mode,
+                        edits,
                     }) if *of == path => {
                         if let Ok(info) = &info {
                             *mode = info.mode;
+                            *edits = crate::dialogs::Edits::of(info);
                         }
                         *shown = Some(info);
                     }
@@ -1996,6 +2108,7 @@ impl AppState {
             path: path.clone(),
             info: None,
             mode: 0,
+            edits: Default::default(),
         });
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
@@ -2034,6 +2147,16 @@ impl AppState {
     /// copy or a move waits for the ones before it to end, when copies
     /// are done one at a time (`queue`).
     pub fn start(&mut self, job: Job) {
+        self.start_as(job, false);
+    }
+
+    /// As [`AppState::start`], done as the administrator of the
+    /// machine: the system asks for the password first.
+    pub fn start_as_admin(&mut self, job: Job) {
+        self.start_as(job, true);
+    }
+
+    fn start_as(&mut self, job: Job, admin: bool) {
         let id = self.next_task;
         self.next_task += 1;
         let mut task = Task {
@@ -2041,6 +2164,8 @@ impl AppState {
             job,
             progress: Arc::new(Progress::default()),
             outcome: None,
+            admin,
+            again: None,
             waiting: false,
         };
         task.waiting = self.queue && task.copies() && self.copying();
@@ -2062,14 +2187,93 @@ impl AppState {
             return;
         };
         task.waiting = false;
-        let (job, progress) = (task.job.clone(), task.progress.clone());
+        let (job, progress, admin) = (task.job.clone(), task.progress.clone(), task.admin);
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
-            let outcome = ops::run(&job, &progress);
-            let _ = tx.send(Arrived::Done(id, outcome));
+            let outcome = match admin {
+                true => ffss_core::admin::run(&job, &progress),
+                false => ops::run(&job, &progress),
+            };
+            // What the system refused this user can be tried as the
+            // administrator; what it refused the administrator cannot.
+            let again = match admin {
+                true => None,
+                false => ffss_core::admin::again(&job, &outcome),
+            };
+            let _ = tx.send(Arrived::Done(id, outcome, again));
             wake.call();
         });
+    }
+
+    /// Asks each of `devices` for its room and whether it can be
+    /// ejected, in the background, unless the last asking is still on
+    /// its way: a disk on a network that does not answer takes long.
+    fn ask_disks(&mut self, devices: Places) {
+        if std::mem::replace(&mut self.disks_asking, true) {
+            return;
+        }
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let disks = (devices.iter())
+                .map(|place| (place.path.clone(), ffss_core::disks::of(&place.path)))
+                .collect();
+            let _ = tx.send(Arrived::Rooms(disks));
+            wake.call();
+        });
+    }
+
+    /// What is known about the disk of the place at `path`: its room,
+    /// and whether it can be ejected. Asked after the places are found.
+    pub fn disk(&self, path: &Path) -> Disk {
+        self.disks.get(path).copied().unwrap_or_default()
+    }
+
+    /// What is in the trash, as far as it was read: None while it is
+    /// read for the first time. It is read again every few seconds
+    /// while it is asked for, since other programs use the trash too.
+    pub fn trash(&mut self) -> Option<Trashed> {
+        let stale = (self.trashed.as_ref()).is_none_or(|(at, _)| at.elapsed() >= PLACES_FOR);
+        if stale && !self.trash_reading {
+            self.trash_reading = true;
+            let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+            diagnostics::count_background();
+            std::thread::spawn(move || {
+                let _ = tx.send(Arrived::Trashed(ffss_core::trashed::list()));
+                wake.call();
+            });
+        }
+        self.trashed.as_ref().map(|(_, read)| read.clone())
+    }
+
+    /// The room of the disk that the folder of the Files pane is on, as
+    /// it was asked last. It is asked again every few seconds, and when
+    /// another folder shows. None while it is not known, and for a
+    /// folder on a server.
+    pub fn room(&mut self) -> Option<Space> {
+        // Of an archive, the disk the archive is on.
+        let dir = match &self.active_archive {
+            Some(within) => within.file.clone(),
+            None => self.active_dir.clone()?,
+        };
+        if remote::is_inside(&dir) {
+            return None;
+        }
+        let known = self.room.as_ref().filter(|(of, ..)| *of == dir);
+        let stale = known.is_none_or(|(_, at, _)| at.elapsed() >= PLACES_FOR);
+        let space = known.and_then(|(_, _, space)| *space);
+        if stale && !self.room_asking {
+            self.room_asking = true;
+            let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+            diagnostics::count_background();
+            std::thread::spawn(move || {
+                let space = ffss_core::disks::space(&dir);
+                let _ = tx.send(Arrived::Room(dir, space));
+                wake.call();
+            });
+        }
+        space
     }
 
     /// Starts the copy that waited longest, when no other runs.
@@ -2197,7 +2401,7 @@ impl AppState {
         });
     }
 
-    /// Reads the names under every root again: files changed.
+    /// Reads the names under every root again: the user asked.
     pub fn read_names_again(&mut self) {
         let roots: HashSet<PathBuf> = (self.names.tables.iter())
             .map(|table| table.root().to_owned())
@@ -2205,6 +2409,58 @@ impl AppState {
             .collect();
         for root in roots {
             self.read_names(&root);
+        }
+    }
+
+    /// Reads the names again under the roots whose table does not see
+    /// every change by itself: files changed.
+    fn read_names_not_followed(&mut self) {
+        let sure = |root: &Path| (self.names.follows.get(root)).is_some_and(|follow| follow.sure());
+        let roots: HashSet<PathBuf> = (self.names.tables.iter())
+            .map(|table| table.root().to_owned())
+            .chain(self.names.reading.keys().cloned())
+            .filter(|root| !sure(root))
+            .collect();
+        for root in roots {
+            self.read_names(&root);
+        }
+    }
+
+    /// Keeps `table`, which was just read, in step with the disk from
+    /// now on, in the place of what followed the table before it.
+    fn follow_names(&mut self, root: PathBuf, table: Arc<Index>, begun: ffss_core::index::Begun) {
+        let old = self.names.follows.remove(&root);
+        let (tx, wake, of) = (self.folders.tx.clone(), self.wake.clone(), root.clone());
+        diagnostics::count_background();
+        let follow = begun.follow(table, old, move |said| {
+            let _ = tx.send(Arrived::NamesSaid(of.clone(), said));
+            wake.call();
+        });
+        self.names.follows.insert(root, follow);
+    }
+
+    /// Takes in what the thread that follows the table of `root` said.
+    fn names_said(&mut self, root: PathBuf, said: ffss_core::index::Said) {
+        use ffss_core::index::Said;
+        match said {
+            // What was worked out from the tables is worked out again.
+            Said::Changed => self.names.stamp += 1,
+            Said::Stale => {
+                let lately = (self.names.caught_up.get(&root))
+                    .is_some_and(|at| at.elapsed() < CATCH_UP_PAUSE);
+                if !lately {
+                    self.names.caught_up.insert(root.clone(), Instant::now());
+                    self.read_names(&root);
+                }
+            }
+            Said::Partly => {
+                if !std::mem::replace(&mut self.names.said_partly, true) {
+                    self.info(format!(
+                        "Not every folder under {} is watched for changes: the system lets                          only so many be watched. A new file in the others is found some                          seconds later. A higher fs.inotify.max_user_watches lets all be watched",
+                        root.display()
+                    ));
+                }
+            }
         }
     }
 
@@ -2240,10 +2496,14 @@ impl AppState {
                     root: root.clone(),
                     table: Ok(Arc::new(table)),
                     fresh: false,
+                    begun: None,
                 });
                 wake.call();
             }
             std::thread::sleep(wait);
+            // Asked before the disk is read: what changes while it is
+            // read is not missed.
+            let begun = ffss_core::index::Follow::begin(&root);
             let table = Index::build(&root, &building)
                 .map(Arc::new)
                 .map_err(|e| e.to_string());
@@ -2251,6 +2511,7 @@ impl AppState {
                 root,
                 table: table.clone(),
                 fresh: true,
+                begun: Some(begun),
             });
             wake.call();
             if let (Ok(table), Some(file)) = (table, file) {
@@ -2331,12 +2592,32 @@ impl AppState {
 
     /// Takes in how a task ended: says it, and shows the folders as they
     /// are now.
-    fn finished(&mut self, id: u64, outcome: Outcome) {
+    fn finished(&mut self, id: u64, outcome: Outcome, again: Option<Job>) {
         let Some(at) = self.tasks.iter().position(|t| t.id == id) else {
             return;
         };
-        // The names are not what they were.
-        self.read_names_again();
+        // The names are not what they were, nor is the trash, nor the
+        // room of the disks. A table of names that is kept in step with
+        // the disk knows already.
+        self.read_names_not_followed();
+        if let Some((at, _)) = &mut self.trashed {
+            *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
+        }
+        if let Some((_, at, _)) = &mut self.room {
+            *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
+        }
+        // What this user may not do is asked about once, while no other
+        // question is open; the Tasks pane offers it for as long as the
+        // task is listed.
+        if let Some(job) = &again
+            && self.dialog.is_none()
+        {
+            self.dialog = Some(Dialog::AsAdmin {
+                job: job.clone(),
+                why: outcome.errors.first().cloned().unwrap_or_default(),
+            });
+        }
+        self.tasks[at].again = again;
         let said = outcome.summary(&self.tasks[at].job);
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();
@@ -2355,6 +2636,9 @@ impl AppState {
                 | Job::NewFolder { .. }
                 | Job::NewFile { .. }
                 | Job::Permissions { .. }
+                | Job::Dates { .. }
+                | Job::Owner { .. }
+                | Job::Eject(_)
         );
         if quick && outcome.is_clean() {
             self.tasks.remove(at);
@@ -2775,6 +3059,61 @@ mod tests {
         settle(&mut state, |s| s.running() == 0);
         assert_eq!(state.tasks.len(), 1);
         assert!(matches!(state.status, Some((_, true))));
+    }
+
+    #[test]
+    fn what_the_system_refused_is_offered_to_be_done_as_the_administrator() {
+        let job = Job::Delete(vec![PathBuf::from("/etc/hosts")]);
+        let refused = || Outcome {
+            errors: vec!["Could not delete hosts: Permission denied (os error 13)".into()],
+            ..Outcome::default()
+        };
+        let mut state = AppState::default();
+        let task = |id| Task {
+            id,
+            job: job.clone(),
+            progress: Arc::default(),
+            outcome: None,
+            admin: false,
+            again: None,
+            waiting: false,
+        };
+        state.tasks.push(task(1));
+        state.finished(1, refused(), Some(job.clone()));
+        // Asked about at once, and offered for as long as it is listed.
+        let asked = Dialog::AsAdmin {
+            job: job.clone(),
+            why: "Could not delete hosts: Permission denied (os error 13)".into(),
+        };
+        assert_eq!(state.dialog, Some(asked));
+        assert_eq!(state.tasks[0].again, Some(job.clone()));
+        // Another question that is open stays: the task still offers it.
+        state.dialog = Some(Dialog::EmptyTrash);
+        state.tasks.push(task(2));
+        state.finished(2, refused(), Some(job.clone()));
+        assert_eq!(state.dialog, Some(Dialog::EmptyTrash));
+        assert_eq!(state.tasks[1].again, Some(job.clone()));
+        // What needs no administrator is not asked about.
+        state.dialog = None;
+        state.tasks.push(task(3));
+        state.finished(3, refused(), None);
+        assert_eq!(state.dialog, None);
+    }
+
+    #[test]
+    fn the_room_of_the_disk_of_the_folder_that_shows_is_asked_in_the_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::default();
+        assert_eq!(state.room(), None);
+        state.active_dir = Some(dir.path().to_owned());
+        // Not known at first, and there a little later.
+        assert_eq!(state.room(), None);
+        settle(&mut state, |s| s.room().is_some());
+        let room = state.room().unwrap();
+        assert!(room.free <= room.total);
+        // A folder on a server has no disk here.
+        state.active_dir = Some(PathBuf::from("sftp://anna@nas.local/srv"));
+        assert_eq!(state.room(), None);
     }
 
     #[test]

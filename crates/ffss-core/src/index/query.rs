@@ -23,7 +23,7 @@
 //! core, which for ten million names takes a few tenths of a second at
 //! most. There is nothing kept for it beside the columns the table has.
 
-use super::{FOLDER, Found, Index, push_lower};
+use super::{FOLDER, Found, GONE, Index, Table, push_lower};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::SystemTime;
 
@@ -426,7 +426,7 @@ impl Index {
     /// Whether a row is a file, and neither a folder, a link nor
     /// anything else.
     pub fn is_file(&self, row: u32) -> bool {
-        self.flags[row as usize] == 0
+        self.table().flags[row as usize] == 0
     }
 
     /// The rows that `query` asks for: at most `at_most` of them, those
@@ -439,10 +439,23 @@ impl Index {
         if let Some(text) = query.plain() {
             return self.search(&text, at_most, stop);
         }
+        // Held for this one look through the rows.
+        let table = self.table();
+        table.matching(query, at_most, stop)
+    }
+}
+
+impl Table {
+    /// See [`Index::matching`], for a query that is more than words.
+    fn matching(&self, query: &Query, at_most: usize, stop: &AtomicBool) -> Found {
         let words: Vec<_> = (query.words.iter())
             .map(memchr::memmem::Finder::new)
             .collect();
         let fits_row = |row: usize| {
+            // Not a name that is on the disk no longer.
+            if self.flags[row] & GONE != 0 {
+                return false;
+            }
             let folder = self.flags[row] & FOLDER != 0;
             if query.folder.is_some_and(|wanted| wanted != folder) {
                 return false;
@@ -488,7 +501,7 @@ impl Index {
             found
         };
         // The root has no name and is not looked for.
-        let rows = self.len();
+        let rows = self.rows();
         let parts = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
         // Not worth a thread for less than some ten thousand names.
         let parts = parts.min(rows / (1 << 14) + 1);
