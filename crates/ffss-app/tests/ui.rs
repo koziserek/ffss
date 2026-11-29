@@ -1749,8 +1749,12 @@ fn what_a_search_found_is_a_table_ordered_by_a_click_on_a_heading() {
     type_keys(&mut h, "*.txt");
     wait_for(&mut h, "2 found");
     // Each has its folder, its size and when it was changed in columns.
-    let letters = at.join("letters").display().to_string();
-    assert!(shown(&h, &letters), "the folder of the letter is not shown");
+    // A folder too long for its column keeps its end, so the name of
+    // the folder is under the heading whatever the path to it is.
+    let folders = (h.get_by_label("Order what was found by Folder").rect()).left();
+    let letter = (h.query_all_by_label_contains("letters"))
+        .any(|node| (node.rect().left() - folders).abs() < 30.0);
+    assert!(letter, "the folder of the letter is not shown");
     let headings = ["Name", "Folder", "Size", "Changed"];
     for heading in headings {
         let label = format!("Order what was found by {heading}");
