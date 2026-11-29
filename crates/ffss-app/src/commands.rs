@@ -42,6 +42,16 @@ pub enum Cmd {
     /// Note what is selected, to move it to where it is pasted.
     Cut,
     Paste,
+    /// Make a link here to each file that was noted with Copy.
+    PasteLink,
+    /// Make a hard link here to each of them: a second name of it.
+    PasteHardLink,
+    /// Bring the Trash pane on screen: what is in the trash.
+    ShowTrash,
+    /// Delete everything in the trash for good, after asking.
+    EmptyTrash,
+    /// Make the disk the folder is on ready to be taken out.
+    Eject,
     /// Move what is selected to the trash.
     Trash,
     /// Delete what is selected for good, after asking.
@@ -163,6 +173,8 @@ impl Command for Cmd {
             Cmd::Copy,
             Cmd::Cut,
             Cmd::Paste,
+            Cmd::PasteLink,
+            Cmd::PasteHardLink,
             Cmd::Undo,
             Cmd::Rename,
             Cmd::NewFolder,
@@ -174,6 +186,9 @@ impl Command for Cmd {
             Cmd::OpenAsFolder,
             Cmd::Trash,
             Cmd::Delete,
+            Cmd::ShowTrash,
+            Cmd::EmptyTrash,
+            Cmd::Eject,
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
@@ -231,6 +246,11 @@ impl Command for Cmd {
             Cmd::Copy => "copy".into(),
             Cmd::Cut => "cut".into(),
             Cmd::Paste => "paste".into(),
+            Cmd::PasteLink => "paste.link".into(),
+            Cmd::PasteHardLink => "paste.hard_link".into(),
+            Cmd::ShowTrash => "show_trash".into(),
+            Cmd::EmptyTrash => "empty_trash".into(),
+            Cmd::Eject => "eject".into(),
             Cmd::Trash => "trash".into(),
             Cmd::Delete => "delete".into(),
             Cmd::Rename => "rename".into(),
@@ -306,6 +326,13 @@ impl Command for Cmd {
             Cmd::Copy => "Copy the selected files".into(),
             Cmd::Cut => "Cut the selected files, to move them".into(),
             Cmd::Paste => "Paste into this folder".into(),
+            Cmd::PasteLink => "Paste a link to the copied files into this folder".into(),
+            Cmd::PasteHardLink => {
+                "Paste a hard link to the copied files: a second name of each".into()
+            }
+            Cmd::ShowTrash => "Show the trash: put things back, or delete them for good".into(),
+            Cmd::EmptyTrash => "Empty the trash…".into(),
+            Cmd::Eject => "Eject the disk this folder is on".into(),
             Cmd::Trash => "Move the selected files to the trash".into(),
             Cmd::Delete => "Delete the selected files for good…".into(),
             Cmd::Rename => "Rename…".into(),
@@ -468,6 +495,11 @@ impl Cmd {
             Cmd::Copy => Action::Copy,
             Cmd::Cut => Action::Cut,
             Cmd::Paste => Action::Paste,
+            Cmd::PasteLink => Action::PasteLink { hard: false },
+            Cmd::PasteHardLink => Action::PasteLink { hard: true },
+            Cmd::ShowTrash => Action::ShowTrash,
+            Cmd::EmptyTrash => Action::AskEmptyTrash,
+            Cmd::Eject => Action::EjectHere,
             Cmd::Trash => Action::Trash,
             Cmd::Delete => Action::AskDelete,
             Cmd::Rename => Action::AskRename,

@@ -410,8 +410,34 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
                 )),
             }
         }
-        // The trash is of this machine only.
-        Job::Untrash(_) => return None,
+        Job::Link { from, to, .. } => {
+            if !any_far(from.iter().chain([to])) {
+                return None;
+            }
+            out.errors.push(
+                "A link can only be made on this computer, to what is on this computer. \
+                 Copy it instead"
+                    .into(),
+            );
+        }
+        Job::Dates { path, .. } => {
+            at(path)?;
+            out.errors.push(format!(
+                "Could not change the dates of {}: on a server they are set by the server",
+                ops::name_of(path)
+            ));
+        }
+        Job::Owner { path, .. } => {
+            at(path)?;
+            out.errors.push(format!(
+                "Could not change who {} belongs to: that is for the server's own tools",
+                ops::name_of(path)
+            ));
+        }
+        // The trash and the disks are of this machine only.
+        Job::Untrash(_) | Job::PutBack(_) | Job::Purge(_) | Job::EmptyTrash | Job::Eject(_) => {
+            return None;
+        }
     }
     Some(out)
 }

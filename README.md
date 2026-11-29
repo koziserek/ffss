@@ -19,11 +19,12 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
-| Places | The bookmarks, the home folder, its usual folders, the disks, and what is mounted from other machines. |
+| Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be paused, resumed and stopped, and copies can be made to run one at a time. |
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 | Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
+| Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 
 With several Files panes open, the Parent, Preview and Places panes go
 by the one that was used last. The 🔗 button in the header of each locks
@@ -262,8 +263,8 @@ be pasted in any other, also in another workspace or window.
   are pasted in ffss as a copy. Where the clipboard holds files and no
   text, Ctrl+V is seen only when V is let go of before Ctrl; Ctrl+Shift+V
   always works.
-- Ctrl+Z undoes the last rename, move, new folder or file, change of
-  permissions, or move to the trash (on Linux and Windows; the trash of
+- Ctrl+Z undoes the last rename, move, new folder or file, link, change
+  of permissions, dates or owner, or move to the trash (on Linux and Windows; the trash of
   macOS cannot be asked from outside the Finder). A copy is undone by
   moving the copies to the trash. What replaced files cannot be undone,
   and neither can deleting for good.
@@ -275,6 +276,81 @@ be pasted in any other, also in another workspace or window.
 - On Linux a name need not be UTF-8. Such a name is shown with `�`
   where it cannot be read, and is copied, moved and renamed as the disk
   has it.
+
+## Links, dates and owner
+
+- **A link.** Copy a file or a folder, go to another folder, and choose
+  Edit > Paste as a link (or the same in the menu of a row). The link
+  leads to what was copied, and leads nowhere when that is moved or
+  deleted. On Windows a user can make links only with Developer Mode
+  on.
+- **A hard link.** Edit > Paste as a hard link gives the file a second
+  name. Both names are the same file: it is there for as long as one of
+  them is. A folder cannot have one, and both names have to be on the
+  same disk. See "Files with more than one name".
+- A link takes the name of what it leads to, or `notes (2).txt` where
+  that name is taken. Nothing is replaced. Ctrl+Z moves the link to the
+  trash.
+- **Dates.** The Properties (Alt+Enter) show when a file was changed
+  and when it was read, and each can be typed over, as
+  `2026-11-29 08:15:00`, without the seconds, or as the day alone.
+  Ctrl+Z puts the old dates back.
+- **Owner.** On Linux and macOS the Properties also take the user and
+  the group a file belongs to, each by name or by number. Giving a file
+  to another user is for the administrator: see below.
+
+## The trash
+
+The Trash pane (File > Trash) lists what is in the trash of the system,
+whichever program moved it there, with the folder each thing was in and
+when it went.
+
+- Click a thing to select it, and another to select that too. Put back
+  moves what is selected to where it was. What would replace something
+  that is there again stays in the trash, and the status line says so.
+- Delete for good… takes what is selected out of the trash, and Empty
+  the trash… everything in it. Both ask first, and neither can be taken
+  back.
+- On macOS the trash can only be read by the Finder. There the pane
+  lists nothing, and Empty the trash… asks the Finder to empty it.
+
+## Disks
+
+- The Places pane says how much room each disk has left, and the status
+  line says it for the disk of the folder that shows.
+- The right-click menu of a disk in Places has Eject for a disk that can
+  be taken out and for what is mounted from another machine; File >
+  Eject the disk of this folder does the same from inside it. The disk
+  is safe to pull out when the status line says so. A disk that a
+  program still uses is not let go, and ffss says what the system said.
+  A Terminal pane whose shell is in a folder of the disk uses it.
+- On Linux this asks `udisksctl` (or `umount`, `fusermount`, `gio` for
+  what they mounted), on macOS `diskutil`, on Windows the Eject of
+  Explorer.
+
+## As the administrator
+
+A folder of the system (`/etc`, `C:\Program Files`) or of another user
+cannot be changed by you. When the system refuses a copy, a move, a
+rename, a new folder, deleting for good, or a change to the
+permissions, dates or owner for that reason, ffss asks whether to do it
+as the administrator of the computer. The Tasks pane keeps the offer
+with the task that failed.
+
+- The password is asked for by the system and typed to the system:
+  polkit on Linux (`pkexec` has to be installed), the system's own
+  question on macOS, and the question of Windows.
+- ffss then starts itself a second time as the administrator, for this
+  one job, and that ffss ends when the job is done. The ffss you use
+  never has more rights than you.
+- What was already done is not done twice: of a move or a delete, only
+  what is still there is tried again.
+- On Linux the task shows how far it is and can be stopped. On macOS and
+  Windows it says how it ended.
+- The trash is each user's own, so nothing is moved to the trash as the
+  administrator: delete for good there instead.
+- ffss from a Flatpak cannot ask for the administrator, since the
+  Flatpak keeps it apart from the system.
 
 ## Archives
 

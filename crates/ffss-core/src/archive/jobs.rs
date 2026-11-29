@@ -74,8 +74,26 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
                     .into(),
             );
         }
+        Job::Link { from, to, .. } => {
+            let mut paths = from.clone();
+            paths.push(to.clone());
+            found(&paths, &mut out)?;
+            out.errors.push(
+                "A link can only be made on the disk, to what is on the disk, not in an \
+                 archive. Copy it instead"
+                    .into(),
+            );
+        }
         // These are only ever asked for on the disk.
-        Job::Restore(_) | Job::Untrash(_) | Job::Permissions { .. } => return None,
+        Job::Restore(_)
+        | Job::Untrash(_)
+        | Job::Permissions { .. }
+        | Job::Dates { .. }
+        | Job::Owner { .. }
+        | Job::PutBack(_)
+        | Job::Purge(_)
+        | Job::EmptyTrash
+        | Job::Eject(_) => return None,
     }
     Some(out)
 }
