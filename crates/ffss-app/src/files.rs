@@ -698,7 +698,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // The desktop's programs cannot reach into an archive or a server.
     let on_disk = !archive::is_inside(&pane.dir) && !ffss_core::remote::is_inside(&pane.dir);
     let has_desktop = on_disk && state.desktop.is_there();
-    let has_actions = state.desktop.has_actions();
+    let has_actions = state.actions_row;
     let row = row_height(ui);
     // The size and the date are as wide as their longest text; the name
     // takes the rest, and is cut where it does not fit.

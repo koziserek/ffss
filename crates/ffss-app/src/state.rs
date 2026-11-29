@@ -1346,6 +1346,9 @@ pub struct AppState {
     pub offered: Option<Offered>,
     /// What the desktop has to offer at all: see [`Desktop`].
     pub desktop: Desktop,
+    /// Whether the menu of a file has Actions: not once the desktop was
+    /// read and has none for any file.
+    pub actions_row: bool,
     /// The tables of names: see [`Names`].
     pub names: Names,
     /// Set to put the keys into the text box of the Search pane.
@@ -1403,7 +1406,7 @@ impl Desktop {
 
     /// Whether the desktop may have an action for some file: it has, as
     /// far as is known before it was read.
-    pub fn has_actions(&self) -> bool {
+    fn has_actions(&self) -> bool {
         !self.no_actions.load(Relaxed)
     }
 
@@ -1522,6 +1525,7 @@ impl Default for AppState {
             other_names: None,
             offered: None,
             desktop: Desktop::default(),
+            actions_row: true,
             names: Names::default(),
             search_asked: false,
             terminals: Default::default(),
@@ -2670,6 +2674,11 @@ impl AppState {
     pub fn end_offers(&mut self, frame: u64) {
         if self.offered.as_ref().is_some_and(|o| o.seen + 1 < frame) {
             self.offered = None;
+        }
+        // Only between two menus: a row that went from an open menu
+        // would move the rows under it, and close a menu inside it.
+        if self.offered.is_none() {
+            self.actions_row = self.desktop.has_actions();
         }
     }
 
