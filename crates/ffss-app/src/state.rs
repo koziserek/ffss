@@ -481,8 +481,9 @@ enum Arrived {
     /// A file was handed to its program: one that was unpacked out of
     /// an archive for it, or why it could not be opened.
     Opened(Result<Option<Unpacked>, String>),
-    /// A folder is watched from now on.
-    Watched(PathBuf),
+    /// A folder is watched from now on, and when it says it was changed
+    /// last.
+    Watched(PathBuf, Option<std::time::SystemTime>),
     /// Why a folder could not be watched.
     Unwatched(String),
     /// The user's own folders and the disks, as they were looked for.
@@ -627,6 +628,8 @@ pub struct Folders {
     within: HashMap<PathBuf, PathBuf>,
     /// How many are interested in each path that is watched.
     watched: HashMap<PathBuf, usize>,
+    /// When each folder that is not watched yet was asked for.
+    asked: HashMap<PathBuf, std::time::SystemTime>,
     /// Tells when something changes in a folder on screen. `None` until
     /// the first folder is shown, and where the system has no such thing.
     ///
@@ -679,7 +682,10 @@ fn watching(mut watcher: notify::RecommendedWatcher, tx: Sender<Arrived>) -> Sen
                     // says so.
                     match watcher.watch(&dir, notify::RecursiveMode::NonRecursive) {
                         Ok(()) => {
-                            let _ = tx.send(Arrived::Watched(dir));
+                            // Asked now that it is watched: a change
+                            // from here on is told.
+                            let changed = std::fs::metadata(&dir).and_then(|meta| meta.modified());
+                            let _ = tx.send(Arrived::Watched(dir, changed.ok()));
                         }
                         Err(e) if dir.is_dir() => {
                             let _ = tx.send(Arrived::Unwatched(e.to_string()));
@@ -695,6 +701,11 @@ fn watching(mut watcher: notify::RecommendedWatcher, tx: Sender<Arrived>) -> Sen
     });
     asks
 }
+
+/// How much earlier than a folder was asked for it may say it changed,
+/// and still be read once more when it is watched: some disks keep the
+/// time to two seconds.
+const WATCH_MARGIN: Duration = Duration::from_secs(2);
 
 /// The shortest time between two reads of a folder that keeps changing.
 const READ_PAUSE: Duration = Duration::from_millis(400);
@@ -714,6 +725,7 @@ impl Folders {
             return folder.clone();
         }
         self.read.insert(dir.to_owned(), Folder::Reading);
+        (self.asked).insert(dir.to_owned(), std::time::SystemTime::now());
         self.watch(dir, wake);
         self.start(dir, wake);
         Folder::Reading
@@ -771,6 +783,7 @@ impl Folders {
         *interested -= 1;
         if *interested == 0 {
             self.watched.remove(dir);
+            self.asked.remove(dir);
             self.watching.remove(dir);
             if let Some(watcher) = &self.watcher {
                 let _ = watcher.send(Watch::Stop(dir.to_owned()));
@@ -1484,6 +1497,7 @@ impl Default for AppState {
                 last_read: HashMap::new(),
                 within: HashMap::new(),
                 watched: HashMap::new(),
+                asked: HashMap::new(),
                 watcher: None,
                 watching: HashSet::new(),
                 unwatched: None,
@@ -1795,9 +1809,20 @@ impl AppState {
                     self.room = Some((dir, Instant::now(), space));
                 }
                 // Unless it was given up since.
-                Arrived::Watched(dir) => {
+                Arrived::Watched(dir, changed) => {
                     if self.folders.watched.contains_key(&dir) {
-                        self.folders.watching.insert(dir);
+                        self.folders.watching.insert(dir.clone());
+                    }
+                    // A folder is read and watched at the same time, and
+                    // is not watched yet while the first of its reading
+                    // is done. What came to it or went from it in
+                    // between was not told: it says that it changed
+                    // since it was asked for, and is read once more.
+                    let asked = self.folders.asked.remove(&dir);
+                    if let (Some(asked), Some(changed)) = (asked, changed)
+                        && changed + WATCH_MARGIN >= asked
+                    {
+                        self.folders.note(&dir, None, &self.wake);
                     }
                 }
                 Arrived::Unwatched(why) => {
