@@ -1219,3 +1219,170 @@ fn a_path_in_an_archive_that_is_not_there_is_not_said_to_be_renamed() {
     });
     assert_eq!(names(&zip), ["docs", "c.txt"]);
 }
+
+/// The one thing a job could not do, said.
+fn refused(job: Job) -> String {
+    let out = done(job.clone());
+    assert_eq!(out.done, 0, "{job:?}: {out:?}");
+    match out.errors.as_slice() {
+        [one] => one.clone(),
+        many => panic!("{job:?}: {many:?}"),
+    }
+}
+
+#[test]
+fn what_is_only_done_on_the_disk_is_refused_in_an_archive() {
+    let dir = work();
+    let at = dir.path();
+    let zip = packed(at);
+    let said = refused(Job::Trash(vec![zip.join("a.txt")]));
+    assert_eq!(
+        said,
+        "a.txt is in an archive, where there is no trash. Delete it instead"
+    );
+    let said = refused(Job::NewFile {
+        dir: zip.join("docs"),
+        name: "new.txt".into(),
+    });
+    assert!(
+        said.contains("a new file can only be made on the disk"),
+        "{said}"
+    );
+    let said = refused(Job::RenameMany(vec![
+        (zip.join("a.txt"), "x.txt".into()),
+        (zip.join("docs"), "y".into()),
+    ]));
+    assert!(said.starts_with("Many files can only be renamed at once on the disk"));
+    let said = refused(Job::Link {
+        from: vec![at.join("b.txt")],
+        to: zip.join("docs"),
+        hard: false,
+    });
+    assert!(
+        said.starts_with("A link can only be made on the disk"),
+        "{said}"
+    );
+    // The archive is as it was.
+    assert_eq!(names(&zip), ["docs", "a.txt"]);
+}
+
+#[test]
+fn what_cannot_come_out_of_an_archive_is_said_and_the_rest_is_left() {
+    let dir = work();
+    let at = dir.path();
+    let zip = packed(at);
+    let out = at.join("out");
+    let copy = |from: &str, clash: Clash| Job::Copy {
+        from: vec![zip.join(from)],
+        to: out.clone(),
+        how: clash.into(),
+    };
+    // A file there where a folder comes, and a folder where a file does.
+    fs::write(out.join("docs"), "a file").unwrap();
+    fs::create_dir(out.join("a.txt")).unwrap();
+    let said = refused(copy("docs", Clash::Replace));
+    assert!(said.ends_with("it is a file there and a folder here, so it was left alone"));
+    let said = refused(copy("a.txt", Clash::Replace));
+    assert!(said.ends_with("it is a folder there and a file here, so it was left alone"));
+    assert_eq!(fs::read_to_string(out.join("docs")).unwrap(), "a file");
+    assert!(out.join("a.txt").is_dir());
+
+    // Newer files cannot be picked out of a folder that is there.
+    fs::remove_file(out.join("docs")).unwrap();
+    fs::create_dir(out.join("docs")).unwrap();
+    let said = refused(copy("docs", Clash::Newer));
+    assert!(said.contains("the newer files cannot be picked out of a folder"));
+    // A file on the disk newer than the one in the archive stays.
+    fs::remove_dir(out.join("a.txt")).unwrap();
+    fs::write(out.join("a.txt"), "newer").unwrap();
+    let ahead = std::time::SystemTime::now() + Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(out.join("a.txt"))
+        .unwrap()
+        .set_modified(ahead)
+        .unwrap();
+    let got = clean(copy("a.txt", Clash::Newer));
+    assert_eq!((got.done, got.skipped), (0, 1));
+    let got = clean(copy("a.txt", Clash::Skip));
+    assert_eq!((got.done, got.skipped), (0, 1));
+    assert_eq!(fs::read_to_string(out.join("a.txt")).unwrap(), "newer");
+
+    // What is not in the archive any more is named; what is, comes.
+    let job = Job::Copy {
+        from: vec![zip.join("gone.txt"), zip.join("docs/letter.txt")],
+        to: out.clone(),
+        how: Clash::Skip.into(),
+    };
+    let got = done(job);
+    assert_eq!(got.done, 1);
+    assert_eq!(
+        got.errors,
+        ["Could not copy gone.txt: it is not there any more"]
+    );
+    assert_eq!(
+        fs::read_to_string(out.join("letter.txt")).unwrap(),
+        "Dear Anna"
+    );
+}
+
+#[test]
+fn what_cannot_go_into_an_archive_is_said_and_the_rest_goes() {
+    let dir = work();
+    let at = dir.path();
+    let zip = packed(at);
+    let copy = |from: Vec<PathBuf>, to: PathBuf| Job::Copy {
+        from,
+        to,
+        how: Clash::Skip.into(),
+    };
+    // Into a folder of the archive that is not there.
+    let said = refused(copy(vec![at.join("b.txt")], zip.join("nowhere")));
+    assert!(
+        said.contains("is not there any more. Choose another folder."),
+        "{said}"
+    );
+    // A folder into itself, and the archive into itself.
+    let said = refused(copy(vec![zip.join("docs")], zip.join("docs/tax")));
+    assert_eq!(said, "Could not copy docs: a folder cannot go into itself");
+    let said = refused(copy(vec![zip.clone()], zip.join("docs")));
+    assert_eq!(
+        said,
+        "Could not copy new.zip: an archive cannot go into itself"
+    );
+    // What is not on the disk, or not in the archive, is named, and the
+    // rest goes.
+    let job = copy(
+        vec![at.join("gone.txt"), zip.join("gone.txt"), at.join("b.txt")],
+        zip.join("docs"),
+    );
+    let got = done(job);
+    assert_eq!(got.done, 1, "{got:?}");
+    assert_eq!(got.errors.len(), 2, "{got:?}");
+    assert!(got.errors[0].starts_with("Could not copy gone.txt"));
+    assert_eq!(
+        got.errors[1],
+        "Could not copy gone.txt: it is not there any more"
+    );
+    assert_eq!(text(&zip.join("docs/b.txt")), "beta");
+
+    // Moved where it is already, it is left there.
+    let got = clean(Job::Move {
+        from: vec![zip.join("docs/b.txt")],
+        to: zip.join("docs"),
+        how: Clash::Skip.into(),
+    });
+    assert_eq!((got.done, got.skipped), (0, 1));
+    assert_eq!(text(&zip.join("docs/b.txt")), "beta");
+
+    // Moved from one archive into another, it leaves the first.
+    let other = packed_as(at, "other.zip");
+    let got = clean(Job::Move {
+        from: vec![zip.join("docs/b.txt")],
+        to: other.clone(),
+        how: Clash::Skip.into(),
+    });
+    assert_eq!(got.made, [other.join("b.txt")]);
+    assert_eq!(text(&other.join("b.txt")), "beta");
+    assert_eq!(names(&zip.join("docs")), ["tax", "letter.txt"]);
+}
