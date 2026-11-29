@@ -142,10 +142,14 @@ fn rename(archive: &Archive, inner: &str, name: &str, progress: &Progress) -> Re
     ops::check_name(name)?;
     let old = name_of(inner);
     let to = join(folder_of(inner), name);
+    let index = archive.index()?;
+    if index.get(inner).is_none() {
+        return Err(format!("Could not rename {old}: it is not there any more"));
+    }
     if to == inner {
         return Ok(());
     }
-    if archive.index()?.get(&to).is_some() {
+    if index.get(&to).is_some() {
         return Err(format!(
             "Could not rename {old}: {name} is already there. Choose another name"
         ));
