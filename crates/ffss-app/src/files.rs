@@ -4,6 +4,8 @@
 //! one for each folder on the way. A click on a column's heading orders
 //! the list by it. The arrow keys move the cursor, Enter goes into a
 //! folder or opens a file, and Backspace goes up.
+//! The cursor's bar is drawn only in the Files pane that is used, the
+//! one the keys go to; the others keep their cursor without it.
 //!
 //! A mouse's back and forward buttons go back and forward in the pane
 //! under the pointer.
@@ -717,7 +719,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             body.rows(row, entries.len(), |mut row| {
                 let i = row.index();
                 let entry = entries[i];
-                row.set_selected(at == Some(i));
+                // The bar is drawn in the pane that is used only, so that it
+                // shows which one the keys go to.
+                row.set_selected(active && at == Some(i));
                 row.col(|ui| {
                     let selected = pane.selected.contains(&entry.name);
                     let icon = if selected { "✔" } else { entry_icon(entry) };
