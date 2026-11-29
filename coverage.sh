@@ -12,18 +12,28 @@
 #
 # Code for another system than this one is not counted at all, and the
 # tests inside a file count as lines of it. The pull request check
-# (.github/workflows/check.yml) runs this on Linux.
+# (.github/workflows/check.yml) runs this on Linux, with the SSH server
+# of tools/sftp-server.sh for the test of SFTP.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 # The share of lines, in percent, that the tests have to run: a point or
 # so under what they reach, since a test that waits on a thread does not
 # run quite the same lines each time.
-FLOOR=86
+FLOOR=87
 
 # Counts left by an earlier run would be added to this one.
 cargo llvm-cov clean --workspace
 cargo llvm-cov --workspace --locked --no-report
+# SFTP against a real server, where one is named (tools/sftp-server.sh
+# starts one). The test signs in from a home of its own; cargo keeps its
+# own folders.
+if [ -n "${FFSS_SFTP:-}" ]; then
+  cargo_home=${CARGO_HOME:-$HOME/.cargo}
+  rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
+  HOME=${FFSS_SFTP_HOME:-$HOME} CARGO_HOME=$cargo_home RUSTUP_HOME=$rustup_home \
+    cargo llvm-cov --no-report -p ffss-core --test sftp_live --locked -- --ignored
+fi
 if [ "${1:-}" = "--html" ]; then
   cargo llvm-cov report --html
 fi

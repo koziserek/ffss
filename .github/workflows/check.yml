@@ -46,5 +46,10 @@ jobs:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: An SSH server of its own, for the test of SFTP
+        run: |
+          command -v sshd >/dev/null || (sudo apt-get update -q && sudo apt-get install -y openssh-server)
+          tools/sftp-server.sh "$RUNNER_TEMP/sftp" >> "$RUNNER_TEMP/sftp.env"
+          sed 's/^export //; s/'"'"'//g' "$RUNNER_TEMP/sftp.env" >> "$GITHUB_ENV"
       - name: The tests run at least the floor's share of the lines
         run: ./coverage.sh
