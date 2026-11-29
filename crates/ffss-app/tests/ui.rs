@@ -978,6 +978,47 @@ fn the_licences_window_shows_ffss_s_licence_and_each_component_s() {
 }
 
 #[test]
+fn a_report_opens_as_a_new_issue_with_its_title_text_and_version() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.get_by_label("Help").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Report issue or idea").click();
+    h.run_steps(3);
+    assert!(shown(&h, "An issue is public"));
+    // The title has the keys when the window opens.
+    type_keys(&mut h, "Tabs & splits");
+    // The text the user fills in follows the kind while it is untouched.
+    h.get_by_label("An idea").click();
+    h.run_steps(3);
+    h.get_by_label("Open in browser").click();
+    h.step();
+    let opened: Vec<String> = (h.output().platform_output.commands.iter())
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    let [link] = opened.as_slice() else {
+        panic!("one link is opened, not {opened:?}");
+    };
+    assert!(link.starts_with(&format!(
+        "{}/new?title=Tabs%20%26%20splits&body=",
+        ffss_app::ISSUES
+    )));
+    assert!(link.contains("What%20I%20would%20like"));
+    // What it runs on is added.
+    assert!(link.contains(std::env::consts::OS));
+    assert!(link.ends_with("&labels=enhancement"));
+    h.run_steps(3);
+    // The window closes, and the status bar says where to send it.
+    assert!(!shown(&h, "An issue is public"));
+    let said = h.state().state.status.clone().expect("a line about it").0;
+    assert!(said.contains("open in your browser"), "{said}");
+}
+
+#[test]
 fn the_font_menu_offers_iosevka_and_plex_and_the_list_is_still_drawn() {
     use ffss_ui::fonts::FontChoice;
     let dir = sample();

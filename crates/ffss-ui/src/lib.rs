@@ -15,7 +15,8 @@
 //! from by number ([`numbered`]), the shortcuts
 //! window ([`shortcuts`]), themes and their window ([`theme`],
 //! [`themes`]), fonts and zoom ([`fonts`], [`ui_zoom`]), and what keeps
-//! an app honest when it stops or is slow ([`crash`], [`diagnostics`]).
+//! an app honest when it stops or is slow ([`crash`], [`diagnostics`]), and
+//! a report of a problem or an idea for its issues on GitHub ([`report`]).
 //!
 //! Before anything else an app says what it is called: [`app::set`].
 
@@ -33,6 +34,7 @@ pub mod messages;
 pub mod numbered;
 pub mod palette;
 pub mod pane;
+pub mod report;
 pub mod shell;
 pub mod shortcuts;
 pub mod swipe;

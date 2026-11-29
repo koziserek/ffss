@@ -45,7 +45,7 @@ use ffss_ui::shell::Ask;
 use ffss_ui::shortcuts::ShortcutsWindow;
 use ffss_ui::theme::{self, Theme};
 use ffss_ui::themes::ThemesWindow;
-use ffss_ui::{crash, diagnostics, layout, long_list, ui_zoom, widgets, windows};
+use ffss_ui::{crash, diagnostics, layout, long_list, report, ui_zoom, widgets, windows};
 use serde::{Deserialize, Serialize};
 
 use commands::Cmd;
@@ -88,6 +88,10 @@ pub fn app_icon() -> std::sync::Arc<egui::IconData> {
     })
     .clone()
 }
+
+/// The page of ffss's issues, where Help > Report issue or idea… opens a
+/// new one.
+pub const ISSUES: &str = "https://github.com/koziserek/ffss/issues";
 
 /// Tells the interface what this app is called. Call it first.
 pub fn introduce() {
@@ -230,6 +234,7 @@ pub struct FfssApp {
     pub shortcuts_window: ShortcutsWindow<Cmd>,
     pub themes_window: ThemesWindow,
     pub licences_window: LicencesWindow,
+    pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
     wayland: Option<ffss_ui::wl_dnd::Dnd>,
     /// The mouse button that began a drag is to be let go for egui: the
@@ -277,6 +282,7 @@ impl FfssApp {
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
             licences_window: LicencesWindow::default(),
+            report_window: Default::default(),
             wayland: None,
             let_go: false,
             gone: false,
@@ -946,6 +952,7 @@ impl FfssApp {
             }
             Action::OpenThemes => self.themes_window.toggle(),
             Action::OpenLicences => self.licences_window.toggle(),
+            Action::OpenReport => self.report_window.toggle(),
             Action::Zoom(step) => self.zoom_steps.push(step),
             Action::ToggleFocus => {
                 self.state.shell.only_panes = !self.state.shell.only_panes;
@@ -1489,6 +1496,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 ui.weak(format!("ffss {}", env!("CARGO_PKG_VERSION")));
                 ui.separator();
                 let s = &mut self.state;
+                menu_item(ui, s, Cmd::ReportIssue, "Report issue or idea…");
                 menu_item(ui, s, Cmd::Licences, "Licences…");
             });
             ui.separator();
@@ -1585,6 +1593,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
+            || self.report_window.open
             || self.state.dialog.is_some();
         if dialog && !self.raised_for_dialog && !self.desk.windows.is_empty() {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
@@ -1749,6 +1758,7 @@ impl eframe::App for FfssApp {
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
+            || self.report_window.open
             || self.state.dialog.is_some();
         // A shortcut being recorded takes the key press first.
         self.shortcuts_window.capture(&ctx, &mut self.state.keymap);
@@ -1869,6 +1879,11 @@ impl eframe::App for FfssApp {
             theme::apply(&ctx, self.themes.current());
         }
         self.licences_window.show(&ctx);
+        match self.report_window.show(&ctx, ISSUES) {
+            Some(report::Said::Info(said)) => self.state.info(said),
+            Some(report::Said::Error(said)) => self.state.error(said),
+            None => {}
+        }
         if self.link.open {
             let entries = self.link_entries();
             let words = Words {

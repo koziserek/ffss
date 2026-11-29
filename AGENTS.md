@@ -98,7 +98,9 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 `keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `numbered.rs`
 (a list to pick from by number, as the bookmarks are), `theme.rs`,
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
-`messages.rs`, `crash.rs`, `diagnostics.rs`, `folders.rs`, `wl_dnd.rs`
+`messages.rs`, `crash.rs`, `diagnostics.rs`, `report.rs` (Help > Report
+issue or idea…: an issue for GitHub, written with the user and sent by
+them), `folders.rs`, `wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
 library leaves out), `swipe.rs` (two fingers moved sideways on a
 touchpad, with Ctrl held or not, as a way back and forward), `grip.rs` (the handle a row of a

@@ -445,6 +445,19 @@ signed in to. WebDAV is to come.
 Files can be dragged out into other programs only on Wayland (see
 Dragging).
 
+## Problems and ideas
+
+Open an [issue](https://github.com/koziserek/ffss/issues) and say which
+version and system you use, what you did and what happened. Leave out the
+names of files and folders you would not show, and passwords: an issue is
+public.
+
+The app writes one with you under Help > Report issue or idea…: it adds
+the version and the system, and the note of the last crash when there is
+one, can take a picture of its window for you to mark up, and opens the
+new issue in your browser, where you send it. The picture goes onto the
+clipboard, to be pasted there. ffss sends nothing itself.
+
 ## Install
 
 Each release on GitHub has:
