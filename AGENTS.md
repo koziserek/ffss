@@ -59,6 +59,11 @@ the filter of a list and for selecting),
 `avif.rs` reads an AVIF file, `raw.rs` finds the picture a camera put
 in its raw file),
 `open.rs` (the system's usual program, or one the user names),
+`mime.rs` (the type of a file as the desktops of Linux name it, read
+from their tables), `desktop.rs` (a `.desktop` file, and the command it
+says to run with files), `offers.rs` (what the desktop offers for
+files: the programs that open their kind, and the actions of KDE
+Plasma's service menus),
 `host.rs` (running a program on the system from inside a Flatpak),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
@@ -67,7 +72,9 @@ noted on a file, read from its extended attributes),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, links, permissions, dates, owner, and putting things back, each a
 `Job` that says how far it is, can be paused and stopped, and whose
-`Outcome` says which job undoes it), `trashed.rs` (what is in the trash,
+`Outcome` says which job undoes it), `history.rs` (the changes of one
+run as a tree of steps: which job is next on the way to a step, for
+Undo, Redo and going to another branch), `trashed.rs` (what is in the trash,
 and taking things out of it), `disks.rs` (the room of a disk, and
 ejecting one), `admin.rs` (a job done as the administrator, by a second
 ffss that the system starts after asking for the password), `copy.rs`
@@ -81,7 +88,8 @@ in one table in memory: the search for a part of a name, the size of a
 folder, the other names of a file; in `index/follow.rs` the thread that
 keeps the table in step with the disk, in `index/change.rs` what it
 changes a table with, in `index/inotify.rs` how Linux tells what
-changed), and in `index/query.rs` what a search
+changed, in `index/used.rs` a folder as a tree of its largest parts,
+which a picture of its room is drawn from), and in `index/query.rs` what a search
 can ask of a name beyond a part of it: patterns, a regular expression,
 and limits on size, date and kind), `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
@@ -135,6 +143,8 @@ system's clipboard), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
 of pane, and the Search pane), `picture.rs` (how a picture lies in a Preview pane, zoomed and
 moved, and how panes anchored to one another share that),
+`space.rs` (the Space pane: where the rings and the boxes of a folder's
+parts lie, and drawing them),
 `files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
 pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
@@ -204,7 +214,9 @@ key, of pasted text and of the mouse).
   and can be stopped. Nothing replaces a file without a question first,
   and a file is only ever replaced by a rename of a whole copy over it
   (`part_name` and `put_in_place` in `ops.rs`), never by writing into
-  it. A new job that can be undone sets `Outcome::undo`. A job looks
+  it. A new job that can be undone sets `Outcome::undo`, and the job it
+names there sets it too, to what does the change again: Redo runs that.
+Each task that changed something becomes a step of `AppState::history`. A job looks
   whether it was asked to stop with `Progress::stopped`, and often:
   that is also where a paused job waits.
 - **Names are bytes.** A name on Linux need not be UTF-8. Make a path to

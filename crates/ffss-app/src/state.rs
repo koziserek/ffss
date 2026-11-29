@@ -38,7 +38,9 @@ use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
 use ffss_core::disks::{Disk, Space};
+use ffss_core::history::{History, Next, Way};
 use ffss_core::index::Index;
+use ffss_core::offers::{self, Catalog, Offers};
 use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
@@ -58,6 +60,12 @@ use crate::picture::{Views, Zoom};
 /// It is carried out after the frame is drawn (`FfssApp::run`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    /// Start a program or an action of the desktop with `files`: see
+    /// [`AppState::offers`].
+    StartWith {
+        run: ffss_core::offers::Run,
+        files: Vec<PathBuf>,
+    },
     /// A change to the panes, workspaces or windows.
     Shell(Ask<PaneKind>),
     OpenSearch,
@@ -70,6 +78,8 @@ pub enum Action {
     /// Open the window that writes an issue or an idea.
     OpenReport,
     Zoom(Step),
+    /// Leave one kind of bar out of the window, or show it again.
+    ToggleBar(ffss_ui::shell::Bar),
     /// Focus mode on, or off again: the window full screen with only
     /// its panes.
     ToggleFocus,
@@ -124,6 +134,12 @@ pub enum Action {
     AskNewFile,
     /// Undo the last change to files that can be undone.
     Undo,
+    /// Do again the change to files that was undone last.
+    Redo,
+    /// Go to the change made before the one the files are at, and to
+    /// the one made after it, on whatever branch of the history.
+    HistoryEarlier,
+    HistoryLater,
     /// Ask which program to open what the cursor is on with.
     AskOpenWith,
     /// Open `path` with the program `program` names, and keep the name
@@ -164,6 +180,8 @@ pub enum Action {
     },
     /// Bring the Trash pane on screen.
     ShowTrash,
+    /// Bring the Space pane on screen: what takes the room in a folder.
+    ShowSpace,
     /// Ask whether these things of the trash are to be deleted for good.
     AskPurge(Vec<ffss_core::trashed::Item>),
     /// Ask whether everything in the trash is to be deleted for good.
@@ -1300,10 +1318,15 @@ pub struct AppState {
     pub to_clipboard: Option<String>,
     /// The jobs on files, the newest last.
     pub tasks: Vec<Task>,
-    /// What undoes the last change to files that can be undone.
-    pub undo: Option<Job>,
-    /// The tasks that undo something, which cannot be undone in turn.
-    undoing: HashSet<u64>,
+    /// The changes made to files in this run, as a tree: what Undo and
+    /// Redo go through. It starts empty with the app.
+    pub history: History,
+    /// The task that undoes a step of the history or does it again
+    /// now, with the step and the way.
+    moving: Option<(u64, usize, Way)>,
+    /// The step that Undo, Redo or a walk through the history is on the
+    /// way to, when that takes more than one task.
+    bound_for: Option<usize>,
     /// The programs files were opened with lately, the last one first.
     pub programs: Vec<String>,
     /// The patterns names were selected by lately, the last one first.
@@ -1336,6 +1359,14 @@ pub struct AppState {
     /// The search for the other names of a file, while a menu that lists
     /// them is open.
     pub other_names: Option<OtherNames>,
+    /// What the desktop offers for the files a menu is about, while the
+    /// menu is open.
+    pub offered: Option<Offered>,
+    /// What the desktop has to offer at all: see [`Desktop`].
+    pub desktop: Desktop,
+    /// Whether the menu of a file has Actions: not once the desktop was
+    /// read and has none for any file.
+    pub actions_row: bool,
     /// The tables of names: see [`Names`].
     pub names: Names,
     /// The tags and stars of the files that are shown: see `tags`.
@@ -1346,6 +1377,82 @@ pub struct AppState {
     pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
     rx: Receiver<Arrived>,
+}
+
+/// What the desktop offers for the files a menu is about: the programs
+/// that open them and the actions for them (`ffss_core::offers`). They
+/// are looked up on a thread, since the files are asked of the disk.
+pub struct Offered {
+    pub files: Vec<PathBuf>,
+    /// Filled once they are found.
+    pub found: Arc<std::sync::OnceLock<Offers>>,
+    /// The frame a menu last asked for them in.
+    seen: u64,
+}
+
+/// The programs and actions of the desktop, as they were last read.
+#[derive(Clone, Default)]
+pub struct Desktop {
+    /// Where they are read from: the folders of the system, unless a
+    /// test set others before the first menu was opened.
+    pub sources: Arc<std::sync::OnceLock<offers::Sources>>,
+    /// All of them, and when they were read. A menu that is opened a
+    /// while later reads them again, so that what was installed since
+    /// is there.
+    catalog: Arc<Mutex<Option<Read>>>,
+    /// Set once they were read and no action for any file was among
+    /// them: a menu then has no Actions.
+    no_actions: Arc<AtomicBool>,
+}
+
+/// All the desktop offers, and when it was read.
+struct Read {
+    at: Instant,
+    catalog: Arc<Catalog>,
+}
+
+/// How long what the desktop offers is taken to be as it was read.
+const CATALOG_KEPT: Duration = Duration::from_secs(20);
+
+impl Desktop {
+    /// Whether there is a desktop to ask at all: on Linux, and wherever
+    /// a test named the folders of one.
+    pub fn is_there(&self) -> bool {
+        match self.sources.get() {
+            Some(sources) => !sources.data.is_empty(),
+            None => cfg!(all(unix, not(target_os = "macos"))),
+        }
+    }
+
+    /// Whether the desktop may have an action for some file: it has, as
+    /// far as is known before it was read.
+    fn has_actions(&self) -> bool {
+        !self.no_actions.load(Relaxed)
+    }
+
+    /// What it offers for `files`. This reads the disk.
+    fn offers(&self, files: &[PathBuf]) -> Offers {
+        let catalog = {
+            // Held while they are read: a second menu waits for the
+            // first one's reading and does not read them again.
+            let mut kept = self.catalog.lock().unwrap_or_else(|e| e.into_inner());
+            match kept.as_ref() {
+                Some(read) if read.at.elapsed() < CATALOG_KEPT => read.catalog.clone(),
+                _ => {
+                    let sources = self.sources.get_or_init(offers::Sources::of_system);
+                    let catalog = Arc::new(Catalog::read(sources));
+                    self.no_actions.store(!catalog.has_actions(), Relaxed);
+                    let at = Instant::now();
+                    *kept = Some(Read {
+                        at,
+                        catalog: catalog.clone(),
+                    });
+                    catalog
+                }
+            }
+        };
+        catalog.offers(files)
+    }
 }
 
 /// A search for the other names of a file: see `hardlinks`.
@@ -1421,8 +1528,9 @@ impl Default for AppState {
             clip: None,
             to_clipboard: None,
             tasks: Vec::new(),
-            undo: None,
-            undoing: HashSet::new(),
+            history: History::new(),
+            moving: None,
+            bound_for: None,
             programs: Vec::new(),
             patterns: Vec::new(),
             clipboard: None,
@@ -1436,6 +1544,9 @@ impl Default for AppState {
             arrived: None,
             modal: false,
             other_names: None,
+            offered: None,
+            desktop: Desktop::default(),
+            actions_row: true,
             names: Names::default(),
             tags: Default::default(),
             search_asked: false,
@@ -2081,14 +2192,83 @@ impl AppState {
         }
     }
 
-    /// Undoes the last change to files that can be undone.
+    /// Undoes the last change to files that can be undone. Again, it
+    /// undoes the one before that, and so on to the first of this run.
     pub fn undo(&mut self) {
-        match self.undo.take() {
-            Some(job) => {
-                self.undoing.insert(self.next_task);
-                self.start(job);
-            }
+        let above = (self.history.to_undo()).and_then(|step| self.history.steps()[step].parent);
+        match above {
+            Some(above) => self.go_to_step(above),
             None => self.info("Nothing to undo"),
+        }
+    }
+
+    /// Does again the change that was undone last. After a new change
+    /// there is nothing to do again: what was undone before it stays in
+    /// the history, on a branch of its own.
+    pub fn redo(&mut self) {
+        match self.history.to_redo() {
+            Some(step) => self.go_to_step(step),
+            None => self.info("Nothing to redo"),
+        }
+    }
+
+    /// Goes to the change made just before the one the files are at,
+    /// whichever branch of the history it is on.
+    pub fn history_earlier(&mut self) {
+        match self.history.earlier() {
+            Some(step) => self.go_to_step(step),
+            None => self.info("This is the start: no change to files was made before"),
+        }
+    }
+
+    /// Goes to the change made just after the one the files are at.
+    pub fn history_later(&mut self) {
+        match self.history.later() {
+            Some(step) => self.go_to_step(step),
+            None => self.info("No change to files was made after this one"),
+        }
+    }
+
+    /// Undoes and does again what lies between the step the files are
+    /// at and the step `to`, one task after the other.
+    fn go_to_step(&mut self, to: usize) {
+        if self.moving.is_some() {
+            return self.info("Wait until the change that is being undone or done again is over");
+        }
+        self.bound_for = Some(to);
+        if !self.step_on() {
+            let at = self.history.at();
+            self.info(match at {
+                0 => "At the start, before any change to files".to_owned(),
+                _ => format!("After: {}", self.history.steps()[at].title),
+            });
+        }
+    }
+
+    /// Starts the next task on the way through the history, if one is
+    /// left, and says whether it did.
+    fn step_on(&mut self) -> bool {
+        let Some(to) = self.bound_for else {
+            return false;
+        };
+        match self.history.toward(to) {
+            Next::Run(next) => {
+                self.moving = Some((self.next_task, next.step, next.way));
+                self.start(next.job);
+                true
+            }
+            Next::There => {
+                self.bound_for = None;
+                false
+            }
+            Next::Stuck(step) => {
+                self.bound_for = None;
+                self.error(format!(
+                    "\"{}\" was undone and cannot be done again",
+                    self.history.steps()[step].title
+                ));
+                true
+            }
         }
     }
 
@@ -2558,6 +2738,48 @@ impl AppState {
         search
     }
 
+    /// Has what the desktop offers for `files` looked up, for the menu
+    /// that is open on them in the frame `frame`. It is in
+    /// [`AppState::offered`] once it is found.
+    pub fn offers(&mut self, files: Vec<PathBuf>, frame: u64) {
+        if let Some(offered) = &mut self.offered
+            && offered.files == files
+        {
+            offered.seen = frame;
+            return;
+        }
+        let found = Arc::new(std::sync::OnceLock::new());
+        let (desktop, wake) = (self.desktop.clone(), self.wake.clone());
+        let (into, of) = (found.clone(), files.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let _ = into.set(desktop.offers(&of));
+            wake.call();
+        });
+        let seen = frame;
+        self.offered = Some(Offered { files, found, seen });
+    }
+
+    /// Forgets what the desktop offers when no menu asked for it in the
+    /// frame before `frame`: the next menu asks anew.
+    pub fn end_offers(&mut self, frame: u64) {
+        if self.offered.as_ref().is_some_and(|o| o.seen + 1 < frame) {
+            self.offered = None;
+        }
+        // Only between two menus: a row that went from an open menu
+        // would move the rows under it, and close a menu inside it.
+        if self.offered.is_none() {
+            self.actions_row = self.desktop.has_actions();
+        }
+    }
+
+    /// Starts a program or an action of the desktop with `files`.
+    pub fn start_with(&mut self, run: &ffss_core::offers::Run, files: &[PathBuf]) {
+        if let Err(e) = run.start(files) {
+            self.error(e);
+        }
+    }
+
     /// Stops the search for other names when no menu asked for it in the
     /// frame before `frame`.
     pub fn end_other_names(&mut self, frame: u64) {
@@ -2623,16 +2845,36 @@ impl AppState {
             });
         }
         self.tasks[at].again = again;
-        let said = outcome.summary(&self.tasks[at].job);
+        let mut said = outcome.summary(&self.tasks[at].job);
+        // The history takes in what was done. A task that undid a step
+        // of it or did one again moves the step; any other task that
+        // changed something is a new step, on a branch of its own when
+        // steps were undone before it.
+        let job = &self.tasks[at].job;
+        let changed = outcome.done > 0 || !outcome.made.is_empty();
+        match self.moving.take_if(|(task, ..)| *task == id) {
+            Some((_, step, way)) => {
+                (self.history).finished(step, way, changed, outcome.undo.clone());
+                if changed && outcome.is_clean() {
+                    let title = &self.history.steps()[step].title;
+                    said = match way {
+                        Way::Undo => format!("Undone: {title}"),
+                        Way::Redo => format!("Done again: {title}"),
+                    };
+                } else {
+                    // The rest of the way is left: it was planned for
+                    // files that are not as they were expected.
+                    self.bound_for = None;
+                }
+            }
+            None if changed && !matches!(job, Job::Eject(_)) => {
+                self.history.record(job.title(), outcome.undo.clone());
+                self.bound_for = None;
+            }
+            None => {}
+        }
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();
-        // What undoes something is not undone in turn: Undo goes back
-        // one step, not back and forth.
-        if !self.undoing.remove(&id)
-            && let Some(undo) = &outcome.undo
-        {
-            self.undo = Some(undo.clone());
-        }
         // A rename or a new folder that went well is over with its line
         // in the status bar; the rest stays listed until cleared.
         let quick = matches!(
@@ -2661,6 +2903,10 @@ impl AppState {
         }
         // The next copy that waited for this one.
         self.start_next();
+        // And the next step on a way through the history.
+        if self.moving.is_none() {
+            self.step_on();
+        }
         self.reload();
     }
 

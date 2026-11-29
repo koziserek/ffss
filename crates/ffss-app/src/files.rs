@@ -48,6 +48,12 @@
 //! an icon of its own, and its menu lists the other names to go to. On
 //! Linux and macOS they are looked for while the menu is open: see
 //! `ffss_core::hardlinks`.
+//!
+//! The menu of a row also has what the desktop offers for the files it
+//! is about, where there is one (`ffss_core::offers`): the programs that
+//! open them, and the actions other programs added for them. They are
+//! looked up when the menu opens, in the background, and are in the menu
+//! a moment after it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -661,6 +667,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             Ask::Paste => Cmd::Paste,
             Ask::Trash => Cmd::Trash,
             Ask::Rename => Cmd::Rename,
+            Ask::Undo => Cmd::Undo,
+            Ask::Redo => Cmd::Redo,
+            Ask::Earlier => Cmd::HistoryEarlier,
+            Ask::Later => Cmd::HistoryLater,
             Ask::Hidden => Cmd::ToggleHidden,
             Ask::Commands => Cmd::OpenSearch,
             _ => continue,
@@ -690,25 +700,23 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // search for them as it was when the frame began.
     let mut names_of: Option<PathBuf> = None;
     let names_now = (state.other_names.as_ref()).map(|n| (n.path.clone(), n.search.clone()));
+    // The files a menu asks the desktop about in this frame, and what
+    // was found for the files asked about before.
+    let mut offers_of: Option<Vec<PathBuf>> = None;
+    let offers_now = (state.offered.as_ref()).map(|o| (o.files.clone(), o.found.clone()));
+    // The desktop's programs cannot reach into an archive or a server.
+    let on_disk = !archive::is_inside(&pane.dir) && !ffss_core::remote::is_inside(&pane.dir);
+    let has_desktop = on_disk && state.desktop.is_there();
+    let has_actions = state.actions_row;
     let row = row_height(ui);
     // The size and the date are as wide as their longest text; the name
     // takes the rest, and is cut where it does not fit.
-    let wide = |ui: &Ui, text: &str| {
-        let font = fonts::list_font(ui.style());
-        let color = ui.visuals().text_color();
-        (ui.painter()
-            .layout_no_wrap(text.to_owned(), font, color)
-            .size()
-            .x
-            + 8.0)
-            .ceil()
-    };
-    let (size_width, date_width) = (wide(ui, "1023.9 MB"), wide(ui, "2026-11-28 23:59"));
+    let (size_width, date_width) = size_and_date_width(ui);
     // The tags have a column where the pane shows them: wide enough
     // for five stars and a tag, and the rest is told under the
     // pointer. A pane too narrow to keep room for the names beside it
     // leaves the column out.
-    let tags_width = wide(ui, "★★★★★ holiday");
+    let tags_width = list_width(ui, "★★★★★ holiday");
     let room = ui.available_width() - size_width - date_width - tags_width;
     let with_tags = pane.tags && room >= NAME_BESIDE_TAGS;
     let (tags_of, wake) = (&state.tags, &state.wake);
@@ -874,6 +882,22 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                             go_into = Some(path.clone());
                         }
                     }
+                    if has_desktop {
+                        // The menu is about the selection if this entry
+                        // is part of it, else about this entry alone.
+                        let files: Vec<PathBuf> = match pane.selected.contains(&entry.name) {
+                            true => (entries.iter())
+                                .filter(|e| pane.selected.contains(&e.name))
+                                .map(|e| e.path_in(&pane.dir))
+                                .collect(),
+                            false => vec![path.clone()],
+                        };
+                        let found = (offers_now.as_ref())
+                            .filter(|(of, _)| *of == files)
+                            .and_then(|(_, found)| found.get());
+                        asked.extend(offered(ui, found, &files, has_actions));
+                        offers_of = Some(files);
+                    }
                     if entry.names > 1 {
                         names_of = Some(path.clone());
                         let search = (names_now.as_ref())
@@ -932,6 +956,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     pane.sort = sort;
     if let Some(path) = names_of {
         state.other_names(&path, ui.ctx().cumulative_frame_nr());
+    }
+    if let Some(files) = offers_of {
+        state.offers(files, ui.ctx().cumulative_frame_nr());
     }
     if let Some(i) = drag_from {
         // The selection goes along when the row is part of it, else the
@@ -1241,6 +1268,88 @@ fn marks(
     painter.galley(at.center() - galley.size() / 2.0, galley, text);
 }
 
+/// The part of a menu with what the desktop offers for `files`: the
+/// programs that open them, and the actions other programs added for
+/// them (the latter only with `actions`: a desktop may have none at
+/// all). What was picked is to be started with the files.
+///
+/// Both menus are there from the first frame, also while `offers` is
+/// still looked up: a row that came a moment later would move the rows
+/// under it away from the pointer.
+fn offered(
+    ui: &mut Ui,
+    offers: Option<&ffss_core::offers::Offers>,
+    files: &[PathBuf],
+    actions: bool,
+) -> Option<Action> {
+    let mut picked: Option<&ffss_core::offers::Run> = None;
+    let mut another = false;
+    let looking = |ui: &mut Ui| {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.weak("Looking…");
+        });
+    };
+    long_list::submenu(ui, "Open with", |ui| {
+        match offers {
+            None => looking(ui),
+            Some(offers) if offers.programs.is_empty() => {}
+            Some(offers) => {
+                let names: Vec<&str> = offers.programs.iter().map(|p| p.name.as_str()).collect();
+                if let Some(i) = long_list::pick(ui, "open-with", &names) {
+                    picked = Some(&offers.programs[i]);
+                }
+                ui.separator();
+            }
+        }
+        if ui.button("Another program…").clicked() {
+            another = true;
+            ui.close();
+        }
+    });
+    if actions {
+        ui.menu_button("Actions", |ui| {
+            let Some(offers) = offers else {
+                return looking(ui);
+            };
+            if offers.actions.is_empty() {
+                ui.weak("The desktop has none for this");
+            }
+            // The menus inside the menu, each where its first action is.
+            let mut done: Vec<&str> = Vec::new();
+            for action in &offers.actions {
+                match action.submenu.as_deref() {
+                    None => {
+                        if ui.button(&action.run.name).clicked() {
+                            picked = Some(&action.run);
+                        }
+                    }
+                    Some(name) if done.contains(&name) => {}
+                    Some(name) => {
+                        done.push(name);
+                        ui.menu_button(name, |ui| {
+                            let inside = (offers.actions.iter())
+                                .filter(|a| a.submenu.as_deref() == Some(name));
+                            for action in inside {
+                                if ui.button(&action.run.name).clicked() {
+                                    picked = Some(&action.run);
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+    if another {
+        return Some(Cmd::OpenWith.action());
+    }
+    picked.map(|run| Action::StartWith {
+        run: run.clone(),
+        files: files.to_vec(),
+    })
+}
+
 /// Whether `entry` is a file that its name says is an archive, which
 /// opens as a folder.
 pub fn is_archive(entry: &Entry) -> bool {
@@ -1388,28 +1497,61 @@ fn other_names(ui: &mut Ui, search: Option<&hardlinks::Search>) -> Option<PathBu
     picked
 }
 
-fn row_height(ui: &Ui) -> f32 {
+pub(crate) fn row_height(ui: &Ui) -> f32 {
     let font = fonts::list_font(ui.style());
     ui.fonts_mut(|f| f.row_height(&font)) + 6.0
+}
+
+/// How wide the columns of the size and of the date are: as wide as
+/// their longest text.
+pub(crate) fn size_and_date_width(ui: &Ui) -> (f32, f32) {
+    (
+        list_width(ui, "1023.9 MB"),
+        list_width(ui, "2026-11-28 23:59"),
+    )
+}
+
+/// How wide a column of a list is that holds `text` at its longest.
+fn list_width(ui: &Ui, text: &str) -> f32 {
+    let font = fonts::list_font(ui.style());
+    let color = ui.visuals().text_color();
+    (ui.painter()
+        .layout_no_wrap(text.to_owned(), font, color)
+        .size()
+        .x
+        + 8.0)
+        .ceil()
+}
+
+/// The heading of a column that a list can be ordered by, with an arrow
+/// while it is: `descending` is which way, or None while the list is
+/// ordered by something else. `named` is what it is called for a screen
+/// reader. Says whether it was clicked.
+pub(crate) fn column_heading(
+    ui: &mut Ui,
+    label: &str,
+    descending: Option<bool>,
+    named: String,
+) -> bool {
+    let text = match descending {
+        Some(false) => format!("{label} ⏶"),
+        Some(true) => format!("{label} ⏷"),
+        None => label.to_owned(),
+    };
+    let button = egui::Button::new(RichText::new(text).strong()).frame(false);
+    let r = ui
+        .add(button)
+        .on_hover_text(format!("Order by {}", label.to_lowercase()));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &named));
+    r.clicked()
 }
 
 /// A column's heading: a click orders the list by it, a second one turns
 /// the order round.
 fn heading(ui: &mut Ui, sort: &mut Sort, by: SortBy, label: &str) {
     let on = sort.by == by;
-    let text = match (on, sort.descending) {
-        (true, false) => format!("{label} ⏶"),
-        (true, true) => format!("{label} ⏷"),
-        (false, _) => label.to_owned(),
-    };
-    let button = egui::Button::new(RichText::new(text).strong()).frame(false);
-    let r = ui
-        .add(button)
-        .on_hover_text(format!("Order by {}", label.to_lowercase()));
-    r.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Order by {label}"))
-    });
-    if r.clicked() {
+    let named = format!("Order by {label}");
+    if column_heading(ui, label, on.then_some(sort.descending), named) {
         *sort = Sort {
             by,
             // Sizes and dates start with the largest and the newest.
@@ -1558,7 +1700,12 @@ fn bare_filter(ui: &mut Ui, tile: TileId, pane: &mut FilesPane) {
 /// whatever the icon is: the mark of a selected row is narrower than
 /// the picture of a folder, and the name must not jump when a row is
 /// selected.
-fn icon_and_name(ui: &Ui, icon: &str, name: &str, color: egui::Color32) -> egui::text::LayoutJob {
+pub(crate) fn icon_and_name(
+    ui: &Ui,
+    icon: &str,
+    name: &str,
+    color: egui::Color32,
+) -> egui::text::LayoutJob {
     let font = fonts::list_font(ui.style());
     let (wide, space) = ui.fonts_mut(|f| {
         let wide: f32 = icon.chars().map(|c| f.glyph_width(&font, c)).sum();

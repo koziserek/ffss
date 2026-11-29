@@ -25,6 +25,7 @@ pub mod files;
 pub mod licences;
 pub mod panes;
 pub mod picture;
+pub mod space;
 pub mod state;
 pub mod tags;
 pub mod terminal;
@@ -42,7 +43,7 @@ use ffss_ui::keymap::{self, Command as _, Keymap};
 use ffss_ui::numbered::{self, Numbered};
 use ffss_ui::palette::{Entry, Palette, Words};
 use ffss_ui::pane::{self, Modules};
-use ffss_ui::shell::Ask;
+use ffss_ui::shell::{Ask, Bar};
 use ffss_ui::shortcuts::ShortcutsWindow;
 use ffss_ui::theme::{self, Theme};
 use ffss_ui::themes::ThemesWindow;
@@ -227,6 +228,9 @@ struct Saved {
     /// as well, so the two start together again.
     #[serde(default)]
     focus: bool,
+    /// The bars the user left out one by one, under View.
+    #[serde(default)]
+    hidden: ffss_ui::shell::Hidden,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -329,6 +333,7 @@ impl FfssApp {
             let mut state = AppState::default();
             state.keymap = s.keymap;
             state.shell.modules = s.modules;
+            state.shell.hidden = s.hidden;
             state.bookmarks = s.bookmarks;
             state.recent = s.recent;
             state.vim = s.vim;
@@ -986,6 +991,32 @@ impl FfssApp {
                     self.state.status = None;
                 }
             }
+            Action::ToggleBar(bar) => {
+                let hidden = !self.state.shell.hidden.is(bar);
+                self.state.shell.hidden.set(bar, hidden);
+                // The status bar says where what it says goes now, and
+                // the other bars how to get them back: a tick under View
+                // may be out of sight, in focus mode.
+                let name = bar.name();
+                let keys = self.state.keymap.text(Cmd::ToggleBar(bar));
+                let back = match keys.is_empty() {
+                    true => format!("View > {name} brings it back"),
+                    false => format!("{keys} or View > {name} brings it back"),
+                };
+                match (bar, hidden) {
+                    (Bar::Status, true) => self.state.info(format!(
+                        "{name} hidden: what it says shows here for a moment. {back}"
+                    )),
+                    (_, true) => self.state.info(format!("{name} hidden. {back}")),
+                    // It is back, and the status line need not say how.
+                    (_, false) => {
+                        let hint = |said: &(String, bool)| said.0.starts_with(name);
+                        if self.state.status.as_ref().is_some_and(hint) {
+                            self.state.status = None;
+                        }
+                    }
+                }
+            }
             Action::ShowMessages => {
                 let is = |p: &Pane| matches!(p, Pane::Messages).then_some(0);
                 (self.desk).show_pane(&mut self.state.shell, is, || Pane::Messages);
@@ -1102,6 +1133,31 @@ impl FfssApp {
                 let is = |p: &Pane| matches!(p, Pane::Trash(_)).then_some(0);
                 let new = || Pane::Trash(Default::default());
                 (self.desk).show_pane(&mut self.state.shell, is, new);
+            }
+            Action::ShowSpace => {
+                let is = |p: &Pane| matches!(p, Pane::Space(_)).then_some(0);
+                let new = || Pane::Space(Default::default());
+                // A new one is a tab beside the Preview pane, which goes
+                // by a Files pane as it does: as a tab of the Files pane
+                // it would hide the folder it draws.
+                let tree = &self.desk.workspaces[self.desk.active].tree;
+                let any = (tree.tiles.tiles()).any(|tile| match tile {
+                    egui_tiles::Tile::Pane(pane) => is(pane).is_some(),
+                    _ => false,
+                });
+                let beside = (tree.tiles.iter())
+                    .find(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(Pane::Preview(_))))
+                    .and_then(|(preview, _)| tree.tiles.parent_of(*preview))
+                    .filter(|_| !any);
+                match beside {
+                    Some(panel) => {
+                        let tile = self.desk.insert_pane(new(), Some(panel));
+                        self.state.shell.focused_pane = Some(tile);
+                    }
+                    None => {
+                        (self.desk).show_pane(&mut self.state.shell, is, new);
+                    }
+                }
             }
             Action::AskPurge(items) => self.state.dialog = Some(Dialog::Purge(items)),
             Action::Transfer { from, to, moving } => self.state.transfer(from, to, moving),
@@ -1257,6 +1313,9 @@ impl FfssApp {
                 None => self.state.info("No folder is shown to make a file in"),
             },
             Action::Undo => self.state.undo(),
+            Action::Redo => self.state.redo(),
+            Action::HistoryEarlier => self.state.history_earlier(),
+            Action::HistoryLater => self.state.history_later(),
             Action::AskOpenWith => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
                     .state
@@ -1268,6 +1327,7 @@ impl FfssApp {
                 None => self.state.info("The cursor is on nothing to open"),
             },
             Action::OpenWith { path, program } => self.state.open_with(&path, program),
+            Action::StartWith { run, files } => self.state.start_with(&run, &files),
             Action::AskProperties => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
                     .state
@@ -1329,18 +1389,20 @@ impl FfssApp {
                     full(false);
                 }
                 self.full_before = None;
-                self.note = None;
             }
             _ => {}
         }
     }
 
-    /// In focus mode the status bar is hidden, so what it is given to say
-    /// shows over the bottom of the panes for a few seconds.
+    /// Without the status bar, in focus mode or when the user left it
+    /// out, what it is given to say shows over the bottom of the panes
+    /// for a few seconds.
     fn focus_note(&mut self, ctx: &egui::Context) {
         /// How long a message shows, in seconds.
         const SHOWN: f64 = 4.0;
-        if !self.state.shell.only_panes {
+        if self.state.shell.shows(Bar::Status) {
+            // What is said from here on is new when the bar goes again.
+            self.note = None;
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -1423,6 +1485,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::TerminalHere, "Open a terminal here");
                 menu_item(ui, s, Cmd::OpenWith, "Open with…");
                 menu_item(ui, s, Cmd::Properties, "Properties…");
+                menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
                 ui.separator();
                 menu_item(ui, s, Cmd::ShowTrash, "Trash");
                 menu_item(ui, s, Cmd::EmptyTrash, "Empty the trash…");
@@ -1433,11 +1496,19 @@ impl FfssApp {
                 }
             });
             ui.menu_button("Edit", |ui| {
-                let undo = match &s.undo {
-                    Some(job) => format!("Undo: {}", job.title().trim_start_matches("Undo: ")),
+                let steps = s.history.steps();
+                let undo = match s.history.to_undo() {
+                    Some(step) => format!("Undo: {}", steps[step].title),
                     None => "Undo".to_owned(),
                 };
+                let redo = match s.history.to_redo() {
+                    Some(step) => format!("Redo: {}", steps[step].title),
+                    None => "Redo".to_owned(),
+                };
                 menu_item(ui, s, Cmd::Undo, undo);
+                menu_item(ui, s, Cmd::Redo, redo);
+                menu_item(ui, s, Cmd::HistoryEarlier, "Earlier change");
+                menu_item(ui, s, Cmd::HistoryLater, "Later change");
                 ui.separator();
                 menu_item(ui, s, Cmd::Copy, "Copy");
                 menu_item(ui, s, Cmd::Cut, "Cut");
@@ -1556,6 +1627,14 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 }
                 menu_item(ui, s, Cmd::FocusMode, "Focus mode");
                 ui.separator();
+                for bar in Bar::ALL {
+                    let keys = s.keymap.text(Cmd::ToggleBar(bar));
+                    let shown = !s.shell.hidden.is(bar);
+                    if widgets::menu_tick(ui, shown, bar.name(), keys) {
+                        s.request(Action::ToggleBar(bar));
+                    }
+                }
+                ui.separator();
                 menu_item(ui, s, Cmd::SearchNames, "Search names…");
                 menu_item(ui, s, Cmd::ShowTasks, "Tasks");
                 menu_item(ui, s, Cmd::ShowMessages, "Messages");
@@ -1632,9 +1711,10 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::ReportIssue, "Report issue or idea…");
                 menu_item(ui, s, Cmd::Licences, "Licences…");
             });
-            ui.separator();
-
-            self.desk.tabs_ui(ui, &mut self.state.shell);
+            if self.state.shell.shows(Bar::Workspaces) {
+                ui.separator();
+                self.desk.tabs_ui(ui, &mut self.state.shell);
+            }
 
             // The folder of the Files pane last used, at the right edge.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1887,6 +1967,7 @@ impl eframe::App for FfssApp {
         let polled = self.state.diagnostics.start();
         self.state.poll();
         self.state.end_other_names(ctx.cumulative_frame_nr());
+        self.state.end_offers(ctx.cumulative_frame_nr());
         (self.state.diagnostics).stop(polled, || "what arrived from the background".into());
         for said in crash::frame(&ctx) {
             self.state.error(said);
@@ -1920,7 +2001,9 @@ impl eframe::App for FfssApp {
         if !focus {
             let bars = self.state.diagnostics.start();
             egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
-            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            if self.state.shell.shows(Bar::Status) {
+                egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            }
             (self.state.diagnostics).stop(bars, || "menu and status bar".into());
         }
 
@@ -2083,6 +2166,7 @@ impl eframe::App for FfssApp {
             verify: self.state.verify,
             programs: self.state.programs.clone(),
             focus: self.state.shell.only_panes,
+            hidden: self.state.shell.hidden,
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;

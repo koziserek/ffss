@@ -541,6 +541,10 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
     wait_until(&mut h, "the copy that did not wait", || {
         at.join("photos/notes.txt").exists()
     });
+    // Its task has ended too: the file is there a moment before the
+    // task says so, and what it says then would take the place of what
+    // the status line says next.
+    wait_for(&mut h, "Copied 1 item to photos");
     h.state_mut().state.start(copy("budget.csv"));
     wait_for(&mut h, "Remove");
     h.get_by_label("Remove").click();
@@ -1103,6 +1107,115 @@ fn a_file_with_hard_links_lists_its_other_names_to_go_to() {
     assert_eq!(picked, Some(at.join("letters/kept.txt")));
 }
 
+/// A desktop made for a test: a program that opens text files, and a
+/// service menu with one action for any file and one for pictures. What
+/// they do is leave a file beside the one they were started with.
+#[cfg(unix)]
+fn desktop(at: &Path) -> ffss_core::offers::Sources {
+    let write = |path: &str, text: &str| {
+        let path = at.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "share/mime/globs2",
+        "50:text/plain:*.txt\n50:image/png:*.png\n",
+    );
+    write(
+        "share/applications/editor.desktop",
+        "[Desktop Entry]\nType=Application\nName=An editor\nMimeType=text/plain;\n\
+         Exec=sh -c ': > \"$1.edited\"' _ %f\n",
+    );
+    write(
+        "share/kio/servicemenus/mark.desktop",
+        "[Desktop Entry]\nType=Service\nMimeType=all/allfiles;\nActions=mark;\n\
+         X-KDE-Submenu=Marks\n\
+         [Desktop Action mark]\nName=Mark as done\nExec=touch %f.done\n",
+    );
+    write(
+        "share/kio/servicemenus/resize.desktop",
+        "[Desktop Entry]\nType=Service\nMimeType=image/*;\nActions=half;\n\
+         [Desktop Action half]\nName=To half the size\nExec=true %f\n",
+    );
+    ffss_core::offers::Sources {
+        data: vec![at.join("share")],
+        ..Default::default()
+    }
+}
+
+/// Opens the menu of the row `name` with the right button.
+#[cfg(unix)]
+fn menu_of(h: &mut Harness<'static, FfssApp>, name: &str) {
+    let row = middle_of(h, name);
+    h.hover_at(row);
+    h.run_steps(2);
+    let click = |pressed| egui::Event::PointerButton {
+        pos: row,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(click(true));
+    h.event(click(false));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_menu_of_a_file_runs_an_action_of_the_desktop() {
+    let dir = sample();
+    let desk = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    let _ = (h.state().state.desktop.sources).set(desktop(desk.path()));
+    wait_for(&mut h, "notes.txt");
+    menu_of(&mut h, "notes.txt");
+    wait_for(&mut h, "Actions");
+    h.get_by_label("Actions").click();
+    wait_for(&mut h, "Marks");
+    // Only what is for a text file.
+    assert!(!shown(&h, "To half the size"));
+    h.get_by_label("Marks").click();
+    wait_for(&mut h, "Mark as done");
+    h.get_by_label("Mark as done").click();
+    // The action ran with the file, and the menu is closed.
+    wait_for(&mut h, "notes.txt.done");
+    assert!(dir.path().join("notes.txt.done").exists());
+    assert!(!shown(&h, "Mark as done"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_menu_of_a_file_lists_the_programs_that_open_it() {
+    let dir = sample();
+    let desk = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("blob.bin"), [0u8, 1, 2]).unwrap();
+    let mut h = harness(dir.path());
+    let _ = (h.state().state.desktop.sources).set(desktop(desk.path()));
+    wait_for(&mut h, "notes.txt");
+    // Nothing is listed for a kind of file no program is for.
+    menu_of(&mut h, "blob.bin");
+    wait_for(&mut h, "Actions");
+    h.get_by_label("Open with").click();
+    wait_for(&mut h, "Another program…");
+    for _ in 0..50 {
+        h.run_steps(3);
+        if !shown(&h, "Looking…") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!shown(&h, "Looking…") && !shown(&h, "An editor"));
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    menu_of(&mut h, "notes.txt");
+    wait_for(&mut h, "Actions");
+    h.get_by_label("Open with").click();
+    wait_for(&mut h, "An editor");
+    assert!(shown(&h, "Another program…"));
+    h.get_by_label("An editor").click();
+    wait_for(&mut h, "notes.txt.edited");
+    assert!(dir.path().join("notes.txt.edited").exists());
+}
+
 #[test]
 fn the_licences_window_shows_ffss_s_licence_and_each_component_s() {
     use egui::accesskit::Role;
@@ -1653,7 +1766,98 @@ fn many_selected_files_are_renamed_at_once_and_undone() {
         at.join("budget.csv").exists() && at.join("notes.txt").exists()
     });
     assert!(!at.join("file 1.csv").exists());
-    assert!(h.state().state.undo.is_none());
+    // And Ctrl+Shift+Z gives them the new names again.
+    assert_eq!(h.state().state.history.to_undo(), None);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    wait_until(&mut h, "the redo", || {
+        at.join("file 1.csv").exists() && at.join("file 2.txt").exists()
+    });
+    assert!(!at.join("budget.csv").exists());
+}
+
+#[test]
+fn changes_are_undone_and_redone_one_by_one_and_a_new_one_starts_a_branch() {
+    use ffss_core::ops::Job;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let rename = |h: &mut Harness<'static, FfssApp>, from: &str, to: &str| {
+        h.state_mut().state.start(Job::Rename {
+            path: at.join(from),
+            name: to.to_owned(),
+        });
+        wait_for(h, &format!("Renamed to {to}"));
+    };
+    let run = |h: &mut Harness<'static, FfssApp>, action: Action, said: &str| {
+        h.state_mut().run(action);
+        wait_for(h, said);
+    };
+    let there = |name: &str| {
+        let all = ["notes.txt", "a.txt", "b.txt", "c.txt", "d.txt"];
+        (all.iter()).all(|n| at.join(n).exists() == (*n == name))
+    };
+    rename(&mut h, "notes.txt", "a.txt");
+    rename(&mut h, "a.txt", "b.txt");
+    rename(&mut h, "b.txt", "c.txt");
+    // Each Undo takes one more of them back, and Redo does it again.
+    run(&mut h, Action::Undo, "Undone: Rename b.txt to c.txt");
+    run(&mut h, Action::Undo, "Undone: Rename a.txt to b.txt");
+    assert!(there("a.txt"));
+    run(&mut h, Action::Redo, "Done again: Rename a.txt to b.txt");
+    assert!(there("b.txt"));
+    run(&mut h, Action::Undo, "Undone: Rename a.txt to b.txt");
+    // A new change after that: there is nothing to do again.
+    rename(&mut h, "a.txt", "d.txt");
+    run(&mut h, Action::Redo, "Nothing to redo");
+    assert!(there("d.txt"));
+    // What was undone before it is still there to go to: the change
+    // made before this one was the rename to c.txt, on the other branch.
+    run(
+        &mut h,
+        Action::HistoryEarlier,
+        "Done again: Rename b.txt to c.txt",
+    );
+    assert!(there("c.txt"));
+    assert_eq!(text(at.join("c.txt")), "buy milk\n");
+    run(
+        &mut h,
+        Action::HistoryLater,
+        "Done again: Rename a.txt to d.txt",
+    );
+    assert!(there("d.txt"));
+    // And all the way back to the start.
+    run(&mut h, Action::Undo, "Undone: Rename a.txt to d.txt");
+    run(&mut h, Action::Undo, "Undone: Rename notes.txt to a.txt");
+    assert!(there("notes.txt"));
+    run(&mut h, Action::Undo, "Nothing to undo");
+    run(&mut h, Action::HistoryEarlier, "This is the start");
+}
+
+#[test]
+fn a_change_that_cannot_be_undone_is_gone_past_by_undo() {
+    use ffss_core::ops::Job;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.start(Job::Rename {
+        path: at.join("notes.txt"),
+        name: "a.txt".to_owned(),
+    });
+    wait_for(&mut h, "Renamed to a.txt");
+    h.state_mut()
+        .state
+        .start(Job::Delete(vec![at.join("budget.csv")]));
+    wait_for(&mut h, "Deleted 1 item");
+    // The delete stays done; the rename before it is taken back.
+    h.state_mut().run(Action::Undo);
+    wait_for(&mut h, "Undone: Rename notes.txt to a.txt");
+    assert!(at.join("notes.txt").exists());
+    assert!(!at.join("budget.csv").exists());
+    let history = &h.state().state.history;
+    assert!(history.steps()[2].is_final());
+    assert_eq!(history.at(), 0);
 }
 
 #[test]
@@ -1737,6 +1941,56 @@ fn a_part_of_a_name_is_searched_in_every_folder_and_gone_to() {
     assert_eq!(picked, Some(at.join("letters/to-anna.txt")));
 }
 
+#[test]
+fn what_a_search_found_is_a_table_ordered_by_a_click_on_a_heading() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "*.txt");
+    wait_for(&mut h, "2 found");
+    // Each has its folder, its size and when it was changed in columns.
+    // A folder too long for its column keeps its end, so the name of
+    // the folder is under the heading whatever the path to it is.
+    let folders = (h.get_by_label("Order what was found by Folder").rect()).left();
+    let letter = (h.query_all_by_label_contains("letters"))
+        .any(|node| (node.rect().left() - folders).abs() < 30.0);
+    assert!(letter, "the folder of the letter is not shown");
+    let headings = ["Name", "Folder", "Size", "Changed"];
+    for heading in headings {
+        let label = format!("Order what was found by {heading}");
+        assert!(shown(&h, &label), "no heading for {heading}");
+    }
+    // The rows of the Search pane: the Files pane lists notes.txt too.
+    let row = |h: &Harness<'static, FfssApp>, name: &str| {
+        let heading = h.get_by_label("Order what was found by Name").rect().left();
+        (h.query_all_by_label_contains(name))
+            .map(|node| node.rect())
+            .filter(|rect| (rect.left() - heading).abs() < 30.0)
+            .map(|rect| rect.center().y)
+            .next()
+            .unwrap_or_else(|| panic!("{name} is not in the table"))
+    };
+    // The largest first: the letter has 11 bytes, the notes 9.
+    h.get_by_label("Order what was found by Size").click();
+    h.run_steps(3);
+    assert!(row(&h, "to-anna.txt") < row(&h, "notes.txt"));
+    // A second click turns the order round.
+    h.get_by_label("Order what was found by Size").click();
+    h.run_steps(3);
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    h.get_by_label("Order what was found by Name").click();
+    h.run_steps(3);
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    h.get_by_label("Order what was found by Folder").click();
+    h.run_steps(3);
+    // The notes are in the folder above the one of the letter.
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+}
+
 /// Takes what is typed out of the text box that has the keys.
 fn clear_text(h: &mut Harness<'static, FfssApp>, letters: usize) {
     for _ in 0..letters {
@@ -1802,9 +2056,11 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
     h.state_mut().state.read_names_of(&at);
     h.state_mut().run(Action::ShowSearch);
     wait_for(&mut h, "names under");
-    // From the box for the name, Tab leads to the one for the text.
-    h.key_press(Key::Tab);
-    h.run_steps(2);
+    // Files are read only when that is asked for: the box for the text
+    // is not there before, and the tick gives it the keys.
+    assert!(!shown(&h, "Text inside files"));
+    h.get_by_label("Inside files").click();
+    h.run_steps(3);
     type_keys(&mut h, "anna");
     // Every file is read: two letters have it, and a file that is not
     // text is left out.
@@ -1813,11 +2069,16 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
     assert!(shown(&h, "to-ben.txt") && shown(&h, "2: how is ANNA?"));
     assert!(!shown(&h, "anna.bin"));
     // What is asked of the name says which files are read.
-    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.state_mut().state.search_asked = true;
     h.run_steps(2);
     type_keys(&mut h, "*ben*");
     wait_for(&mut h, "1 found in 1 file");
     assert!(!shown(&h, "to-anna.txt"));
+    // Without the tick the text is not looked for any more, and the
+    // names are searched as before.
+    h.get_by_label("Inside files").click();
+    wait_for(&mut h, "1 found");
+    assert!(!shown(&h, "found in") && !shown(&h, "2: how is ANNA?"));
     h.get_by_label_contains("to-ben.txt").click();
     wait_for(&mut h, "Hello Ben");
     assert_eq!(
@@ -2176,6 +2437,143 @@ fn focus_mode_leaves_only_the_panes_and_the_same_keys_bring_the_bars_back() {
     for bar in bars {
         assert!(shown(&h, bar), "{bar} did not come back");
     }
+}
+
+#[test]
+fn each_bar_is_left_out_by_its_tick_under_view_and_comes_back() {
+    use ffss_ui::shell::Bar;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // What shows of each bar, beside its tick: the line of the status
+    // bar, a workspace, the room after the tabs, a pane's ☰.
+    let bars = [
+        (Bar::Status, "Ready"),
+        (Bar::Workspaces, "Two panes"),
+        (Bar::Tabs, "Tab bar"),
+        (Bar::Tools, "Pane menu"),
+    ];
+    let tick = |h: &mut Harness<'static, FfssApp>, bar: Bar| {
+        h.get_by_label("View").click();
+        h.run_steps(3);
+        h.get_by_label(bar.name()).click();
+        h.run_steps(3);
+        // The menu is closed again, so that only the bars are looked at.
+        if h.query_by_label("Focus mode").is_some() {
+            h.key_press(Key::Escape);
+            h.run_steps(3);
+        }
+        // It said how to get the bar back: the status line is looked
+        // at as it is at rest.
+        h.state_mut().state.status = None;
+        h.run_steps(2);
+    };
+    let exactly =
+        |h: &Harness<'static, FfssApp>, text: &str| h.query_all_by_label(text).count() > 0;
+    for (bar, sign) in bars {
+        assert!(exactly(&h, sign), "{sign} is not shown to begin with");
+        tick(&mut h, bar);
+        assert!(h.state().state.shell.hidden.is(bar), "{bar:?} is not noted");
+        assert!(!exactly(&h, sign), "{sign} still shows");
+        // The other bars stay, and so do the menus and the panes.
+        for (other, sign) in bars {
+            if other != bar {
+                assert!(exactly(&h, sign), "{sign} went with {bar:?}");
+            }
+        }
+        assert!(shown(&h, "Help") && shown(&h, "budget.csv"));
+        tick(&mut h, bar);
+        assert!(!h.state().state.shell.hidden.is(bar));
+        assert!(exactly(&h, sign), "{sign} did not come back");
+    }
+}
+
+#[test]
+fn without_the_status_bar_what_it_says_shows_over_the_panes() {
+    use ffss_ui::shell::Bar;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // It has no keys until the user gives it some.
+    let keys = egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    let cmd = ffss_app::commands::Cmd::ToggleBar(Bar::Status);
+    h.state_mut().state.keymap.assign(cmd, None, keys);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    h.run_steps(3);
+    assert!(h.state().state.shell.hidden.is(Bar::Status));
+    assert!(
+        shown(&h, "Status bar hidden"),
+        "it does not say where it went"
+    );
+    // Its tick under View shows the keys.
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    let said = ffss_ui::keymap::format(&keys);
+    assert!(shown(&h, &said), "the tick does not show {said}");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.state_mut().state.info("Copied 2 files");
+    h.run_steps(3);
+    assert!(shown(&h, "Copied 2 files"));
+    // Focus mode takes the rest away, and gives back only what the
+    // user had not left out.
+    h.state_mut().run(Action::ToggleFocus);
+    h.run_steps(3);
+    assert!(!shown(&h, "Help"));
+    h.state_mut().run(Action::ToggleFocus);
+    h.run_steps(3);
+    assert!(shown(&h, "Help") && shown(&h, "Pane menu"));
+    assert!(h.state().state.shell.hidden.is(Bar::Status));
+    assert!(!shown(&h, "Ready"));
+}
+
+#[test]
+fn keys_go_to_a_workspace_by_its_number_and_to_the_next_one_and_tab() {
+    use ffss_app::panes::Pane;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let workspace = |h: &Harness<'static, FfssApp>| h.state().desk.active;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num3);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 2);
+    // After the last workspace comes the first.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::PageDown);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 0);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::PageUp);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 2);
+    // There is no ninth one: it says so and stays.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 2);
+    assert!(shown(&h, "There is no workspace 9"));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 0);
+    // The panel on the right has the tabs Preview, Tasks and Messages.
+    let tile = |h: &Harness<'static, FfssApp>, is: fn(&Pane) -> bool| {
+        let tree = &h.state().desk.workspaces[0].tree;
+        let found = tree.tiles.iter().find_map(|(id, tile)| match tile {
+            egui_tiles::Tile::Pane(pane) if is(pane) => Some(*id),
+            _ => None,
+        });
+        found.expect("the pane is in the first workspace")
+    };
+    let preview = tile(&h, |p| matches!(p, Pane::Preview(_)));
+    let tasks = tile(&h, |p| matches!(p, Pane::Tasks));
+    let messages = tile(&h, |p| matches!(p, Pane::Messages));
+    h.state_mut().state.shell.focused_pane = Some(preview);
+    let acted_on = |h: &Harness<'static, FfssApp>| h.state().state.shell.focused_pane;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::PageDown);
+    h.run_steps(3);
+    assert_eq!(acted_on(&h), Some(tasks));
+    assert_eq!(workspace(&h), 0, "the keys of the tabs moved the workspace");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::PageUp);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::PageUp);
+    h.run_steps(3);
+    assert_eq!(acted_on(&h), Some(messages));
 }
 
 #[test]
@@ -3208,6 +3606,184 @@ fn the_status_line_says_how_much_room_the_disk_has() {
     let mut h = harness(dir.path());
     wait_for(&mut h, "budget.csv");
     wait_for(&mut h, " free");
+}
+
+/// A folder of 1000 bytes: `films` with 400 and 200, `docs` with 300 in
+/// `tax` and 10 beside it, a song of 80 and three small files.
+fn sized() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::create_dir_all(at.join("docs/tax")).unwrap();
+    std::fs::create_dir(at.join("films")).unwrap();
+    let files = [
+        ("films/long.mkv", 400),
+        ("films/short.mkv", 200),
+        ("docs/tax/2026.pdf", 300),
+        ("docs/letter.txt", 10),
+        ("song.flac", 80),
+        ("a.txt", 1),
+        ("b.txt", 2),
+        ("c.txt", 7),
+    ];
+    for (name, bytes) in files {
+        std::fs::write(at.join(name), vec![0; bytes]).unwrap();
+    }
+    dir
+}
+
+/// The Space pane that is open.
+fn space_of(h: &Harness<'static, FfssApp>) -> ffss_app::space::SpacePane {
+    let desk = &h.state().desk;
+    let tree = &desk.workspaces[desk.active].tree;
+    (tree.tiles.tiles())
+        .find_map(|tile| match tile {
+            egui_tiles::Tile::Pane(ffss_app::panes::Pane::Space(space)) => Some(space.clone()),
+            _ => None,
+        })
+        .expect("a Space pane")
+}
+
+#[test]
+fn the_space_pane_draws_what_takes_the_room_in_the_folder_and_looks_inside() {
+    use ffss_app::space::Chart;
+    let dir = sized();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "song.flac");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSpace);
+    // The rings: each part of the folder is named with its size.
+    wait_for(&mut h, "films, 600 B");
+    assert_eq!(space_of(&h).chart, Chart::Rings);
+    for part in ["docs, 310 B", "song.flac, 80 B", "1000 B · 6 entries"] {
+        assert!(shown(&h, part), "{part} is not shown");
+    }
+    // The part under the pointer says how large it is, and its share.
+    let over = middle_of(&h, "films, 600 B");
+    h.hover_at(over);
+    wait_for(&mut h, "60% of what is shown");
+    assert!(shown(&h, "2 entries in it"));
+    // A click on a folder looks inside it, here: the Files pane stays.
+    h.get_by_label("films, 600 B").click();
+    wait_for(&mut h, "long.mkv, 400 B");
+    assert!(shown(&h, "short.mkv, 200 B"));
+    assert_eq!(space_of(&h).at, Some(at.join("films")));
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    // Up goes back out.
+    h.get_by_label("⬆ Up").click();
+    wait_for(&mut h, "docs, 310 B");
+    assert_eq!(space_of(&h).at, None);
+    // The same as boxes: a folder's box holds those of what is in it.
+    h.get_by_label("Boxes").click();
+    wait_for(&mut h, "docs, 310 B");
+    assert_eq!(space_of(&h).chart, Chart::Boxes);
+    assert!(shown(&h, "song.flac, 80 B"));
+    h.get_by_label("docs, 310 B").click();
+    wait_for(&mut h, "tax, 300 B");
+    assert_eq!(space_of(&h).at, Some(at.join("docs")));
+    // Back to the folder of the Files pane.
+    h.get_by_label("↩ Files pane").click();
+    wait_for(&mut h, "docs, 310 B");
+    assert_eq!(space_of(&h).at, None);
+    // And as a list, the largest first.
+    h.get_by_label("Bars").click();
+    wait_for(&mut h, "films, 600 B");
+    let down = |label: &str| middle_of(&h, label).y;
+    assert!(down("films, 600 B") < down("docs, 310 B"));
+    assert!(down("docs, 310 B") < down("song.flac, 80 B"));
+    // A click on a file shows it in the Files pane, in its folder, and
+    // the pane then draws that folder.
+    h.get_by_label("docs, 310 B").click();
+    wait_for(&mut h, "letter.txt, 10 B");
+    h.get_by_label("letter.txt, 10 B").click();
+    wait_until(&mut h, "the Files pane shows docs", || true);
+    wait_for(&mut h, "tax, 300 B");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("docs").as_path())
+    );
+    // The cursor is on the file once its folder was read.
+    let letter = at.join("docs/letter.txt");
+    for _ in 0..300 {
+        h.run_steps(3);
+        if h.state().state.picked.as_ref().map(|(p, _)| p) == Some(&letter) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+    assert_eq!(picked, Some(letter));
+    assert_eq!(space_of(&h).at, None);
+    // And the Files pane is sent to a folder that was gone into here.
+    h.get_by_label("tax, 300 B").click();
+    wait_for(&mut h, "2026.pdf, 300 B");
+    assert_eq!(space_of(&h).at, Some(at.join("docs/tax")));
+    h.get_by_label("Show in Files").click();
+    wait_until(&mut h, "the Files pane shows tax", || true);
+    wait_for(&mut h, "2026.pdf, 300 B");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("docs/tax").as_path())
+    );
+    assert_eq!(space_of(&h).at, None);
+    // The choice of picture is kept with the layout.
+    let kept = serde_json::to_string(&ffss_app::panes::Pane::Space(space_of(&h))).unwrap();
+    assert_eq!(kept, r#"{"kind":"Space","chart":"Bars"}"#);
+}
+
+#[test]
+fn the_space_pane_says_why_a_folder_s_sizes_are_not_known() {
+    let dir = sized();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "song.flac");
+    // Only the names under `films` are read.
+    h.state_mut().state.read_names_of(&at.join("films"));
+    h.state_mut().run(Action::ShowSpace);
+    wait_for(&mut h, "are not known: only what is under");
+    assert!(shown(&h, "Read all disks"));
+    // In the folder that was read, it draws.
+    h.state_mut().run(Action::Go {
+        tile: None,
+        to: at.join("films"),
+    });
+    wait_for(&mut h, "long.mkv, 400 B");
+}
+
+#[test]
+fn a_space_pane_locked_to_a_files_pane_takes_it_along() {
+    let dir = sized();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "song.flac");
+    let files = h.state().state.active_files.expect("a Files pane");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSpace);
+    wait_for(&mut h, "films, 600 B");
+    // Locked to the Files pane, as its 🔗 button does.
+    {
+        let desk = &mut h.state_mut().desk;
+        let active = desk.active;
+        for (_, tile) in desk.workspaces[active].tree.tiles.iter_mut() {
+            if let egui_tiles::Tile::Pane(ffss_app::panes::Pane::Space(space)) = tile {
+                space.link.lock = Some(files);
+            }
+        }
+    }
+    h.run_steps(3);
+    // A click on a folder goes into it in both panes.
+    h.get_by_label("films, 600 B").click();
+    wait_for(&mut h, "long.mkv, 400 B");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("films").as_path())
+    );
+    assert_eq!(space_of(&h).at, None);
+    // And Up goes back out in both.
+    h.get_by_label("⬆ Up").click();
+    wait_for(&mut h, "docs, 310 B");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    assert_eq!(space_of(&h).at, None);
 }
 
 /// Notes `value` on `path` under `name`, as a program that tags files

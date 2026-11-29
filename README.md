@@ -36,9 +36,10 @@ way to its edge of the window to close it.
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 | Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
+| Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
 
-With several Files panes open, the Parent, Preview and Places panes go
-by the one that was used last. The 🔗 button in the header of each locks
+With several Files panes open, the Parent, Preview, Places and Space
+panes go by the one that was used last. The 🔗 button in the header of each locks
 it to one Files pane instead, so that each of two Files panes can have a
 Preview of its own; the button then shows 🔒 and the name of that pane.
 The lock is kept with the layout. When the Files pane is closed, the pane
@@ -112,7 +113,8 @@ its own".
 | F2 | Rename; with many selected, rename them all at once |
 | Ctrl+Shift+N | New folder |
 | Ctrl+Alt+N | New empty file |
-| Ctrl+Z | Undo the last change to files |
+| Ctrl+Z | Undo the last change to files; again for the one before it |
+| Ctrl+Shift+Z, Ctrl+Y | Redo what was undone |
 | Alt+Enter | Properties: size, dates, owner, and who may read, write and run it |
 | Delete | Move to the trash |
 | Shift+Delete | Delete for good, after asking |
@@ -122,11 +124,20 @@ its own".
 | F3 | Search the commands and places |
 | Ctrl+F | Search the names of all your files; once more, in all disks or in your home folder |
 | Ctrl+S | Go to a workspace or a pane |
+| Ctrl+1 to Ctrl+9 | Go to the workspace with that number |
+| Ctrl+Alt+PageDown, Ctrl+Alt+PageUp | The next workspace, and the one before |
+| Ctrl+PageDown, Ctrl+PageUp | The next tab of the panel, and the one before |
 | Ctrl+Shift+← → ↓ | Show or hide the left, right or bottom drawer |
 | Ctrl+Shift+F | Focus mode: the window full screen with only the panes. The same keys, or Esc, bring the bars back |
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
+
+The ticks under View leave out one kind of bar at a time: the status
+bar, the workspace bar, the tab bars of the panels and the toolbars of
+the panes. Each can be given a shortcut and starts without one. What is
+left out stays out the next time ffss starts. Without the status bar,
+what it says shows over the panes for a moment.
 
 In a pattern `*` stands for any run of characters and `?` for one, and
 the case of letters does not count: `*.jpg` is every name that ends in
@@ -198,6 +209,8 @@ cursor here; the star in a Files pane still adds a bookmark.
 | `p` | Copy or move them into this folder |
 | `D` | Move to the trash |
 | `r` | Rename |
+| `u` `U` | Undo the last change to files, and do it again |
+| `g-` `g+` | The change made before this one and the one after it, on any branch |
 | `/` | Find a name. Enter stays on it, Esc goes back |
 | `n`, `N` | The next name that was found, and the one before |
 | `f` | List only the names that contain a text |
@@ -280,11 +293,28 @@ be pasted in any other, also in another workspace or window.
   macOS cannot be asked from outside the Finder). A copy is undone by
   moving the copies to the trash. What replaced files cannot be undone,
   and neither can deleting for good.
+- Undo goes back as far as the changes of this run of ffss go, one at a
+  time, and Ctrl+Shift+Z does them again. A change made after an undo
+  does not throw away what was undone: that stays on a branch of its
+  own, as in the undo tree of vim. Edit > Earlier change and Later
+  change go through all changes in the order they were made, across the
+  branches, so every one of them can be gone back to. Undo passes over
+  a change that cannot be undone and takes back the one before it. The
+  history starts empty each time ffss starts.
 - With many files selected, F2 renames them at once: a text in each name
   is replaced, or the whole name but its ending, and `{n}` numbers them.
   Names may change places.
 - Open with (File menu, or the menu of a row) opens a file with a
   program you name; the last ones are offered again.
+- On Linux the menu of a row also has what the desktop offers for the
+  file, or for all the files that are selected. **Open with** lists the
+  programs that open that kind of file, the one the desktop opens it
+  with first, and under them Another program…, which asks for a name. **Actions** lists what other programs added for it as a
+  service menu of KDE Plasma (a `.desktop` file in
+  `~/.local/share/kio/servicemenus` or `/usr/share/kio/servicemenus`),
+  as Dolphin does. Not listed: a program that runs in a terminal, and
+  the actions that Dolphin gets from plugins instead of such files, as
+  Ark's Compress and Extract are.
 - On Linux a name need not be UTF-8. Such a name is shown with `�`
   where it cannot be read, and is copied, moved and renamed as the disk
   has it.
@@ -326,6 +356,33 @@ ffss reads them from the disk for the rows that are shown, and shows
 them. It does not change them yet, and a search does not look at them.
 A file in an archive or on a server has none here, and Windows keeps
 none.
+
+## What takes the space
+
+The Space pane (File > Space used in this folder) draws the folder that
+the Files pane shows, each folder and file as large as its share of the
+room. It knows the sizes from the names that are read in the background,
+so there is nothing to wait for, and the picture changes as files do.
+
+- **Rings** has the folder in the middle and what is in it round it,
+  ring after ring: an arc is as wide as its share. **Boxes** draws each
+  part as a box, and a folder's box holds the boxes of what is in it.
+  **Bars** lists what is in the folder, the largest first.
+- Point at a part to read its name, its size and its share.
+- Click a folder to look inside it, here in the pane. Up, or a click on
+  the middle of the rings, goes back out, and may go above the folder of
+  the Files pane.
+- Click a file to see it in the Files pane. Show in Files sends the
+  Files pane to the folder that was gone into here, and the right-click
+  menu of a part does the same for it, opens it in a new pane, or copies
+  its path.
+- A Space pane that is locked to one Files pane (its 🔗 button) and that
+  pane always show the same folder: a click on a folder in the picture,
+  or Up, takes the Files pane there too.
+- Folders and files that are each too small to draw are drawn together,
+  in grey, as so many small things.
+- Outside your home folder the sizes are known once Read all disks was
+  clicked. What is in an archive or on another machine is not drawn.
 
 ## The trash
 
@@ -537,8 +594,9 @@ that, each without reading the disk for the answer:
   year's large PDF files. The three lists in the pane set a kind, a size
   and a date without typing.
 
-  **Text inside files** lists the files that have a text in them, with
-  the first line that has it. Nothing is kept of what is in your files:
+  **Inside files** opens a box for a text, and lists the files that
+  have it in them, with the first line that has it. It is off until you
+  tick it, since it is much slower than a search of names. Nothing is kept of what is in your files:
   they are read from the disk when you ask, and only the files that the
   name, the size, the date and the kind ask for. So ask for those as
   well, since reading every file of a home folder takes a while. The
@@ -763,6 +821,8 @@ sandbox gives ffss:
 - the system's programs, through `flatpak-spawn --host`
   (`--talk-name=org.freedesktop.Flatpak`). The Terminal pane runs your
   shell on the system, and Open with runs the program you name there.
+  So do the programs and actions of the desktop that the menu of a row
+  lists.
   This is a way out of the sandbox, which Flathub accepts only with a
   reason given.
 - opening a file with its usual program, which goes through the

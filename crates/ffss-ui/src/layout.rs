@@ -225,6 +225,23 @@ pub fn active_tab<P: Clone>(tree: &Tree<P>, group: TileId) -> Option<TileId> {
     }
 }
 
+/// Shows the tab after the one that shows in the panel of `pane`, or the
+/// one before it; after the last comes the first. Returns the pane that
+/// shows then, or `None` for a pane that is in no panel.
+pub fn step_tab<P: Clone>(tree: &mut Tree<P>, pane: TileId, forward: bool) -> Option<TileId> {
+    let group = tree.tiles.parent_of(pane)?;
+    let tabs = children(tree, group);
+    let at = active_tab(tree, group).and_then(|a| tabs.iter().position(|t| *t == a))?;
+    let next = match forward {
+        true => (at + 1) % tabs.len(),
+        false => (at + tabs.len() - 1) % tabs.len(),
+    };
+    if let Some(Tile::Container(Container::Tabs(t))) = tree.tiles.get_mut(group) {
+        t.set_active(tabs[next]);
+    }
+    Some(tabs[next])
+}
+
 /// The panes of a tree as they lie on screen: panel by panel, and the
 /// tabs of a panel from the first to the last.
 pub fn panes_in_order<P: Clone>(tree: &Tree<P>) -> Vec<TileId> {

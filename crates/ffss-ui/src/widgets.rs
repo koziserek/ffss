@@ -94,3 +94,16 @@ pub fn menu_item<'a>(ui: &mut Ui, label: impl egui::IntoAtoms<'a>, keys: String)
     ui.add(egui::Button::new(label).shortcut_text(keys))
         .clicked()
 }
+
+/// A tick in a menu with the keys that do the same beside it. Returns
+/// whether it was clicked.
+pub fn menu_tick(ui: &mut Ui, on: bool, label: &str, keys: String) -> bool {
+    use egui::IntoAtoms as _;
+    let mut on = on;
+    let mut atoms = label.into_atoms();
+    if !keys.is_empty() {
+        atoms.push_right(egui::Atom::grow());
+        atoms.push_right(egui::RichText::new(keys).weak());
+    }
+    ui.add(egui::Checkbox::new(&mut on, atoms)).changed()
+}

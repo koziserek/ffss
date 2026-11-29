@@ -1,0 +1,549 @@
+//! The changes made to files in one run of the app, kept as a tree, so
+//! that each of them can be undone and done again, however many there
+//! are.
+//!
+//! Each change is a [`Step`]. A step is put under the step the files
+//! were at when it was made, and the files are then at the new step:
+//! the cursor ([`History::at`]). Undoing goes to the step above, doing
+//! again goes to one below. A change made after some were undone gets a
+//! branch of its own beside them, and nothing is thrown away: the steps
+//! that were undone stay where they were and can be gone back to, as in
+//! the undo tree of vim.
+//!
+//! The tree only knows which job takes a step back ([`Outcome::undo`] of
+//! the job that made it). Running that job says in turn which job does
+//! the step again, and so on back and forth. So this module moves no
+//! file: it says which job is next on the way to a step ([`Next`]), the
+//! app runs it as any other task, and tells how it ended
+//! ([`History::finished`]).
+//!
+//! A step with no job to take it back, such as a delete for good, stays
+//! in the tree as one that cannot be undone. The way to another step
+//! goes past it and leaves the files it changed as they are.
+//!
+//! The disk does not belong to the app: other programs change files
+//! too. A step is therefore not a state the disk is known to be in. It
+//! is one change, and the job that undoes it looks at the disk itself
+//! and replaces nothing that is there.
+//!
+//! [`Outcome::undo`]: crate::ops::Outcome::undo
+
+use std::time::SystemTime;
+
+use crate::ops::Job;
+
+/// Which way a step is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Undo,
+    Redo,
+}
+
+/// One change to files, where it is in the tree, and how it is taken
+/// back or done again.
+#[derive(Debug, Clone)]
+pub struct Step {
+    /// What it did: `Move 3 items to docs`.
+    pub title: String,
+    /// When it was done first.
+    pub when: SystemTime,
+    /// The step it was made after. Only the start has none.
+    pub parent: Option<usize>,
+    /// The steps made after it, in the order they were made.
+    pub children: Vec<usize>,
+    /// The one of `children` that was gone to or come from last: where
+    /// doing again leads.
+    last: Option<usize>,
+    /// Whether it is undone now.
+    undone: bool,
+    /// The job that undoes it, or does it again when it is undone.
+    other_way: Option<Job>,
+}
+
+impl Step {
+    /// Whether it is undone now.
+    pub fn is_undone(&self) -> bool {
+        self.undone
+    }
+
+    /// Whether it was done and nothing takes it back: a delete for
+    /// good, or a copy that replaced files.
+    pub fn is_final(&self) -> bool {
+        !self.undone && self.other_way.is_none() && self.parent.is_some()
+    }
+
+    /// Whether it was undone and nothing does it again.
+    pub fn is_lost(&self) -> bool {
+        self.undone && self.other_way.is_none()
+    }
+}
+
+/// A job to run on the way to a step, and what it is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Move {
+    /// The step that the job undoes or does again.
+    pub step: usize,
+    pub way: Way,
+    pub job: Job,
+}
+
+/// What comes next on the way to a step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// Run this job, say how it ended, and ask again.
+    Run(Move),
+    /// The cursor is at the step.
+    There,
+    /// This step is in the way: it was undone and cannot be done again.
+    Stuck(usize),
+}
+
+/// The tree of the changes, and the step the files are at.
+#[derive(Debug, Clone)]
+pub struct History {
+    /// In the order they were made. The first is the start, before any
+    /// change.
+    steps: Vec<Step>,
+    at: usize,
+}
+
+impl Default for History {
+    fn default() -> History {
+        History::new()
+    }
+}
+
+impl History {
+    pub fn new() -> History {
+        History {
+            steps: vec![Step {
+                title: "Start".to_owned(),
+                when: SystemTime::now(),
+                parent: None,
+                children: Vec::new(),
+                last: None,
+                undone: false,
+                other_way: None,
+            }],
+            at: 0,
+        }
+    }
+
+    /// The step the files are at. 0 is the start.
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
+    /// All steps in the order they were made, the start first. A step
+    /// is named by its place in this list.
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    /// Notes a change that was just made, as a new step under the
+    /// cursor, and moves the cursor to it. `undo` is the job that takes
+    /// it back, when one does.
+    pub fn record(&mut self, title: String, undo: Option<Job>) -> usize {
+        let id = self.steps.len();
+        self.steps.push(Step {
+            title,
+            when: SystemTime::now(),
+            parent: Some(self.at),
+            children: Vec::new(),
+            last: None,
+            undone: false,
+            other_way: undo,
+        });
+        let parent = &mut self.steps[self.at];
+        parent.children.push(id);
+        parent.last = Some(id);
+        self.at = id;
+        id
+    }
+
+    /// The step that Undo takes back: the nearest one at or above the
+    /// cursor that can be taken back.
+    pub fn to_undo(&self) -> Option<usize> {
+        let mut id = self.at;
+        loop {
+            let step = &self.steps[id];
+            if !step.undone && step.other_way.is_some() {
+                return Some(id);
+            }
+            id = step.parent?;
+        }
+    }
+
+    /// The step that Redo does again: the nearest undone one below the
+    /// cursor, on the branch that was used last.
+    pub fn to_redo(&self) -> Option<usize> {
+        let mut id = self.steps[self.at].last?;
+        loop {
+            let step = &self.steps[id];
+            if step.undone {
+                return Some(id);
+            }
+            id = step.last?;
+        }
+    }
+
+    /// The step made just before the one the cursor is at, and the one
+    /// made just after it, on whatever branch: going through these
+    /// reaches every step there is.
+    pub fn earlier(&self) -> Option<usize> {
+        self.at.checked_sub(1)
+    }
+
+    pub fn later(&self) -> Option<usize> {
+        Some(self.at + 1).filter(|id| *id < self.steps.len())
+    }
+
+    /// What is next on the way from the cursor to the step `to`: up to
+    /// where their branches part, undoing, and down from there, doing
+    /// again. The cursor moves past steps that need no job.
+    pub fn toward(&mut self, to: usize) -> Next {
+        loop {
+            if self.at == to || to >= self.steps.len() {
+                return Next::There;
+            }
+            match self.below(to) {
+                // Down, to the step under the cursor that leads to it.
+                Some(id) => {
+                    let step = &self.steps[id];
+                    match (&step.other_way, step.undone) {
+                        (Some(job), true) => {
+                            return Next::Run(Move {
+                                step: id,
+                                way: Way::Redo,
+                                job: job.clone(),
+                            });
+                        }
+                        (None, true) => return Next::Stuck(id),
+                        // It is done already: a step that cannot be
+                        // undone, which was gone past on the way up.
+                        (_, false) => self.go(id, id),
+                    }
+                }
+                // Up.
+                None => {
+                    let id = self.at;
+                    let step = &self.steps[id];
+                    if let (Some(job), false) = (&step.other_way, step.undone) {
+                        return Next::Run(Move {
+                            step: id,
+                            way: Way::Undo,
+                            job: job.clone(),
+                        });
+                    }
+                    // Nothing takes it back, so it is left as it is.
+                    let Some(parent) = step.parent else {
+                        return Next::There;
+                    };
+                    self.go(parent, id);
+                }
+            }
+        }
+    }
+
+    /// Takes in how the job of a move ended. `moved` says whether it
+    /// did anything; `other_way` is the job that undoes what it did
+    /// ([`Outcome::undo`](crate::ops::Outcome::undo)), which takes the
+    /// step the other way from now on.
+    ///
+    /// A job that did nothing leaves the step and the cursor as they
+    /// were. One that did only a part counts as done: `other_way` then
+    /// takes back that part.
+    pub fn finished(&mut self, step: usize, way: Way, moved: bool, other_way: Option<Job>) {
+        let Some(parent) = self.steps.get(step).and_then(|s| s.parent) else {
+            return;
+        };
+        if !moved {
+            return;
+        }
+        self.steps[step].undone = way == Way::Undo;
+        self.steps[step].other_way = other_way;
+        self.steps[parent].last = Some(step);
+        // The cursor follows, unless a change made meanwhile moved it.
+        match way {
+            Way::Undo if self.at == step => self.at = parent,
+            Way::Redo if self.at == parent => self.at = step,
+            _ => {}
+        }
+    }
+
+    /// Moves the cursor to `to`, a step beside `branch` or `branch`
+    /// itself, and notes that this branch was used last.
+    fn go(&mut self, to: usize, branch: usize) {
+        if let Some(parent) = self.steps[branch].parent {
+            self.steps[parent].last = Some(branch);
+        }
+        self.at = to;
+    }
+
+    /// The step right under the cursor on the way down to `to`, if `to`
+    /// is under the cursor.
+    fn below(&self, to: usize) -> Option<usize> {
+        let mut id = to;
+        loop {
+            let parent = self.steps[id].parent?;
+            if parent == self.at {
+                return Some(id);
+            }
+            id = parent;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// A job that stands for "take step `n` back" (`redo` false) or
+    /// "do step `n` again".
+    fn job(n: usize, redo: bool) -> Job {
+        Job::Trash(vec![PathBuf::from(format!("{n}-{redo}"))])
+    }
+
+    /// A history beside what its jobs would have done: the steps that
+    /// are done now.
+    struct Model {
+        history: History,
+        done: BTreeSet<usize>,
+    }
+
+    impl Model {
+        fn new() -> Model {
+            Model {
+                history: History::new(),
+                done: BTreeSet::new(),
+            }
+        }
+
+        fn record(&mut self) -> usize {
+            let id = self.history.steps().len();
+            self.done.insert(id);
+            self.history
+                .record(format!("step {id}"), Some(job(id, false)))
+        }
+
+        /// Runs the jobs on the way to `to`, each of which works.
+        fn go(&mut self, to: usize) -> Next {
+            loop {
+                match self.history.toward(to) {
+                    Next::Run(m) => {
+                        assert_eq!(m.job, job(m.step, m.way == Way::Redo));
+                        match m.way {
+                            Way::Undo => assert!(self.done.remove(&m.step)),
+                            Way::Redo => assert!(self.done.insert(m.step)),
+                        }
+                        let back = job(m.step, m.way == Way::Undo);
+                        self.history.finished(m.step, m.way, true, Some(back));
+                    }
+                    end => return end,
+                }
+            }
+        }
+
+        fn undo(&mut self) -> bool {
+            let Some(step) = self.history.to_undo() else {
+                return false;
+            };
+            let above = self.history.steps()[step].parent.unwrap();
+            self.go(above) == Next::There
+        }
+
+        fn redo(&mut self) -> bool {
+            match self.history.to_redo() {
+                Some(step) => self.go(step) == Next::There,
+                None => false,
+            }
+        }
+
+        /// The steps from the start down to `id`, without the start.
+        fn line_to(&self, id: usize) -> BTreeSet<usize> {
+            let mut line = BTreeSet::new();
+            let mut id = id;
+            while let Some(parent) = self.history.steps()[id].parent {
+                line.insert(id);
+                id = parent;
+            }
+            line
+        }
+
+        /// What is done is the line from the start to the cursor.
+        fn check(&self) {
+            assert_eq!(self.done, self.line_to(self.history.at()));
+        }
+    }
+
+    #[test]
+    fn every_step_of_a_line_is_undone_and_done_again() {
+        let mut m = Model::new();
+        for _ in 0..50 {
+            m.record();
+        }
+        assert_eq!(m.history.at(), 50);
+        for left in (0..50).rev() {
+            assert!(m.undo());
+            assert_eq!(m.history.at(), left);
+            m.check();
+        }
+        assert!(!m.undo(), "nothing is left to undo at the start");
+        for now in 1..=50 {
+            assert!(m.redo());
+            assert_eq!(m.history.at(), now);
+            m.check();
+        }
+        assert!(!m.redo());
+    }
+
+    #[test]
+    fn a_change_after_an_undo_starts_a_branch_and_keeps_the_old_one() {
+        let mut m = Model::new();
+        let (a, b, c) = (m.record(), m.record(), m.record());
+        assert!(m.undo() && m.undo());
+        assert_eq!(m.history.at(), a);
+        // Something new: a branch beside b.
+        let d = m.record();
+        assert_eq!(m.history.steps()[a].children, [b, d]);
+        assert!(m.history.steps()[b].is_undone() && m.history.steps()[c].is_undone());
+        assert!(!m.redo(), "the new branch has nothing to do again");
+        // Undo and redo stay on the branch that was used last.
+        assert!(m.undo());
+        assert!(m.redo());
+        assert_eq!(m.history.at(), d);
+        // The old branch is still there to go to.
+        assert_eq!(m.go(c), Next::There);
+        assert_eq!(m.done, BTreeSet::from([a, b, c]));
+        // And from there, redo after undo comes back to it, not to d.
+        assert!(m.undo() && m.undo());
+        assert_eq!(m.history.at(), a);
+        assert!(m.redo());
+        assert_eq!(m.history.at(), b);
+    }
+
+    #[test]
+    fn earlier_and_later_go_through_every_step_of_every_branch() {
+        let mut m = Model::new();
+        let (_a, b, _c) = (m.record(), m.record(), m.record());
+        m.go(b);
+        m.record();
+        m.go(0);
+        m.record();
+        let all = m.history.steps().len();
+        m.go(0);
+        let mut seen = vec![0];
+        while let Some(next) = m.history.later() {
+            assert_eq!(m.go(next), Next::There);
+            m.check();
+            seen.push(m.history.at());
+        }
+        assert_eq!(seen, (0..all).collect::<Vec<_>>());
+        while let Some(before) = m.history.earlier() {
+            assert_eq!(m.go(before), Next::There);
+            m.check();
+        }
+        assert_eq!(m.history.at(), 0);
+    }
+
+    #[test]
+    fn any_step_is_reached_from_any_other_in_a_tree_made_at_random() {
+        // The same numbers each time.
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut random = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        let mut m = Model::new();
+        for _ in 0..400 {
+            match random(4) {
+                0 => {
+                    let to = random(m.history.steps().len());
+                    assert_eq!(m.go(to), Next::There);
+                    assert_eq!(m.history.at(), to);
+                }
+                1 => {
+                    m.undo();
+                }
+                2 => {
+                    m.redo();
+                }
+                _ => {
+                    m.record();
+                }
+            }
+            m.check();
+        }
+    }
+
+    #[test]
+    fn a_step_that_cannot_be_undone_is_gone_past() {
+        let mut h = History::new();
+        let a = h.record("a".into(), Some(job(1, false)));
+        let gone = h.record("Delete old.iso".into(), None);
+        assert!(h.steps()[gone].is_final());
+        // Undo takes back the change before it.
+        assert_eq!(h.to_undo(), Some(a));
+        let Next::Run(m) = h.toward(0) else {
+            panic!("a job to run");
+        };
+        assert_eq!((m.step, m.way), (a, Way::Undo));
+        h.finished(a, Way::Undo, true, Some(job(1, true)));
+        assert_eq!(h.at(), 0);
+        assert_eq!(h.toward(0), Next::There);
+        // Redo does it again, and going on from there passes the step
+        // that was never undone.
+        assert_eq!(h.to_redo(), Some(a));
+        let Next::Run(m) = h.toward(gone) else {
+            panic!("a job to run");
+        };
+        assert_eq!((m.step, m.way), (a, Way::Redo));
+        h.finished(a, Way::Redo, true, Some(job(1, false)));
+        assert_eq!(h.toward(gone), Next::There);
+        assert_eq!(h.at(), gone);
+        assert_eq!(h.to_redo(), None);
+    }
+
+    #[test]
+    fn a_job_that_did_nothing_leaves_the_step_where_it_was() {
+        let mut h = History::new();
+        let a = h.record("a".into(), Some(job(1, false)));
+        assert!(matches!(h.toward(0), Next::Run(_)));
+        h.finished(a, Way::Undo, false, None);
+        assert_eq!(h.at(), a);
+        assert_eq!(h.to_undo(), Some(a));
+    }
+
+    #[test]
+    fn an_undone_step_with_nothing_to_do_it_again_is_in_the_way() {
+        let mut h = History::new();
+        let a = h.record("a".into(), Some(job(1, false)));
+        let b = h.record("b".into(), Some(job(2, false)));
+        assert!(matches!(h.toward(a), Next::Run(_)));
+        // The job that took b back says nothing takes that back.
+        h.finished(b, Way::Undo, true, None);
+        assert_eq!(h.at(), a);
+        assert!(h.steps()[b].is_lost());
+        assert_eq!(h.to_redo(), Some(b));
+        assert_eq!(h.toward(b), Next::Stuck(b));
+        assert_eq!(h.at(), a);
+    }
+
+    #[test]
+    fn a_change_made_while_a_step_is_undone_keeps_the_cursor() {
+        let mut h = History::new();
+        let a = h.record("a".into(), Some(job(1, false)));
+        assert!(matches!(h.toward(0), Next::Run(_)));
+        // Before the undo is over, something else was done.
+        let b = h.record("b".into(), Some(job(2, false)));
+        h.finished(a, Way::Undo, true, Some(job(1, true)));
+        assert_eq!(h.at(), b);
+        // Undo then takes b back, and goes past a, which is undone.
+        assert_eq!(h.to_undo(), Some(b));
+    }
+}

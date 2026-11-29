@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout;
 use crate::pane::{self, Kind, Pane, PaneNames};
-use crate::shell::{Ask, Host, Shell, TreeBehavior};
+use crate::shell::{Ask, Bar, Host, Shell, TreeBehavior};
 use crate::windows;
 
 /// The edge of the main window a drawer slides in from.
@@ -305,7 +305,10 @@ impl<P: Pane> Drawers<P> {
     /// close it.
     pub fn ui<H: Host<P>>(&mut self, ui: &mut egui::Ui, host: &mut H) {
         self.settle(host.shell());
-        let bare = host.shell().only_panes;
+        // A drawer is the main window's: focus mode takes its bars, and
+        // so does what the user left out.
+        let tabs = host.shell().shows(Bar::Tabs);
+        let tools = host.shell().shows(Bar::Tools);
         let room = ui.available_size();
         for edge in Edge::ALL {
             let drawer = self.get_mut(edge);
@@ -329,7 +332,8 @@ impl<P: Pane> Drawers<P> {
             panel.show_collapsible(ui, &mut open, |ui| {
                 if drawer.has_panes() {
                     let mut behavior = TreeBehavior::new(host, &drawer.tree, &mut drawer.names);
-                    behavior.bare = bare;
+                    behavior.no_tabs = !tabs;
+                    behavior.no_tools = !tools;
                     behavior.tabs_only = true;
                     drawer.tree.ui(&mut behavior, ui);
                 } else {

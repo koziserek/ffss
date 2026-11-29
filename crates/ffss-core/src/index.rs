@@ -46,7 +46,9 @@
 //! ([`Index::save`]) so that the next start has it before the disk was
 //! read ([`Index::load`]).
 //!
-//! A search can ask for more than a part of a name: see [`Query`].
+//! A search can ask for more than a part of a name: see [`Query`]. And
+//! a folder can be asked for its largest parts ([`Index::used`], in
+//! `used.rs`), to draw what takes its room.
 
 mod query;
 
@@ -58,6 +60,10 @@ mod follow;
 mod inotify;
 
 pub use follow::{Begun, Follow, Said};
+
+mod used;
+
+pub use used::{Used, What};
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
