@@ -947,6 +947,9 @@ impl Folders {
             self.read.remove(&dir);
             self.last_read.remove(&dir);
             self.changed.remove(&dir);
+            // A read that still waits for its pause is not waited for
+            // when the folder is asked for again: it is read at once.
+            self.reading.remove(&dir);
             self.unwatch(&dir);
             // The folder its archive is in was watched for it.
             let archive = self.within.remove(&dir);
@@ -3125,6 +3128,30 @@ mod tests {
         settle(&mut state, |s| match s.folder(dir.path()) {
             Folder::Ready(listing) => listing.entries.len() == 1,
             _ => false,
+        });
+    }
+
+    #[test]
+    fn a_folder_forgotten_while_a_read_waits_is_read_at_once_when_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::default();
+        state.folders.unwatched = Some(String::new());
+        settle(&mut state, |s| {
+            matches!(s.folder(dir.path()), Folder::Ready(_)) && !s.folders.is_reading(dir.path())
+        });
+        // It changes right after it was read: the next read waits.
+        let wake = state.wake.clone();
+        state.folders.note(dir.path(), None, &wake);
+        assert!(state.folders.is_reading(dir.path()));
+        // No pane asks for it during a frame, and then one does again.
+        state.poll();
+        state.poll();
+        assert!(state.folders.read.is_empty());
+        assert!(!state.folders.is_reading(dir.path()));
+        assert!(matches!(state.folder(dir.path()), Folder::Reading));
+        assert!(state.folders.is_reading(dir.path()));
+        settle(&mut state, |s| {
+            matches!(s.folder(dir.path()), Folder::Ready(_))
         });
     }
 
