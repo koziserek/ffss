@@ -62,10 +62,12 @@ in its raw file),
 `hardlinks.rs` (how many names a file has, and where the others are),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, permissions, and putting things back, each a `Job` that says how
-far it is and can be stopped, and whose `Outcome` says which job undoes
-it), `copy.rs` (the bytes of a copy: the fastest way each system has to
-copy a file, the workers that copy the files of a folder, and when a
-copy is made to reach the disk), `hardlinks.rs` (how many names a file
+far it is, can be paused and stopped, and whose `Outcome` says which
+job undoes it), `copy.rs` (the bytes of a copy: the fastest way each
+system has to copy a file, the workers that copy the files of a folder,
+when a copy is made to reach the disk, what a copy keeps beside the
+bytes (extended attributes, holes, hard links), and reading a copy
+again to check it), `hardlinks.rs` (how many names a file
 has, and where the others are), `index.rs` (every name under a folder
 in one table in memory: the search for a part of a name, the size of a
 folder, the other names of a file).
@@ -171,7 +173,9 @@ key, of pasted text and of the mouse).
   and can be stopped. Nothing replaces a file without a question first,
   and a file is only ever replaced by a rename of a whole copy over it
   (`part_name` and `put_in_place` in `ops.rs`), never by writing into
-  it. A new job that can be undone sets `Outcome::undo`.
+  it. A new job that can be undone sets `Outcome::undo`. A job looks
+  whether it was asked to stop with `Progress::stopped`, and often:
+  that is also where a paused job waits.
 - **Names are bytes.** A name on Linux need not be UTF-8. Make a path to
   an entry with `Entry::path_in`, which keeps the name as the disk has
   it; `Entry::name` is only for showing.

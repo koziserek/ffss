@@ -20,7 +20,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use super::{Backend, Meta, Server, at, backend, join, real, said};
 use crate::list::Kind;
-use crate::ops::{self, Clash, Job, Outcome, Progress};
+use crate::ops::{self, Clash, How, Job, Outcome, Progress};
 
 /// A place for a file or a folder: on the disk, or on a server.
 #[derive(Clone)]
@@ -301,18 +301,18 @@ fn any_far<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> bool {
 pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
     let mut out = Outcome::default();
     match job {
-        Job::Copy { from, to, clash } => {
+        Job::Copy { from, to, how } => {
             if !any_far(from.iter().chain([to])) {
                 return None;
             }
-            transfer(from, to, *clash, false, progress, &mut out);
+            transfer(from, to, how, false, progress, &mut out);
         }
-        Job::Move { from, to, clash } => {
+        Job::Move { from, to, how } => {
             if !any_far(from.iter().chain([to])) {
                 return None;
             }
-            let moved = transfer(from, to, *clash, true, progress, &mut out);
-            if *clash != Clash::Replace && !moved.is_empty() {
+            let moved = transfer(from, to, how, true, progress, &mut out);
+            if !how.replaces() && !moved.is_empty() {
                 let back = moved.into_iter().map(|(from, to)| (to, from)).collect();
                 out.undo = Some(Job::Restore(back));
             }
@@ -516,7 +516,11 @@ fn restore(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome)
             if from.same_store(&back) {
                 return from.rename(&back).map(|()| true).map_err(|e| said(&e));
             }
-            if !copy_tree(&from, &meta, &back, progress).map_err(|e| said(&e))? {
+            let ask = Ask {
+                only_newer: false,
+                verify: false,
+            };
+            if !copy_tree(&from, &meta, &back, ask, progress).map_err(|e| said(&e))? {
                 return Ok(false);
             }
             from.remove(progress).map_err(|e| said(&e))
@@ -619,12 +623,13 @@ fn bytes_under(spot: &Spot, progress: &Progress) -> u64 {
 fn transfer(
     from: &[PathBuf],
     to: &Path,
-    clash: Clash,
+    how: &How,
     moving: bool,
     progress: &Progress,
     out: &mut Outcome,
 ) -> Vec<(PathBuf, PathBuf)> {
     let verb = if moving { "move" } else { "copy" };
+    progress.checking.store(how.verify, Relaxed);
     let mut moved = Vec::new();
     let to = match Spot::of(to) {
         Ok(to) => to,
@@ -643,10 +648,10 @@ fn transfer(
         // as any other on the disk.
         if let (Spot::Disk(to), None) = (&to, at(source)) {
             let one = std::slice::from_ref(source);
-            moved.extend(ops::transfer(one, to, clash, moving, progress, out));
+            moved.extend(ops::transfer(one, to, how, moving, progress, out));
             continue;
         }
-        match transfer_one(source, &to, clash, moving, progress) {
+        match transfer_one(source, &to, how, moving, progress) {
             Ok(Moved::Done(made)) => {
                 if moving {
                     moved.push((source.clone(), made.clone()));
@@ -665,6 +670,9 @@ fn transfer(
         }
         progress.items.fetch_add(1, Relaxed);
     }
+    // The files in folders that stayed as they were, since the file
+    // that would have replaced each was not newer.
+    out.skipped += progress.left.swap(0, Relaxed) as usize;
     moved
 }
 
@@ -677,7 +685,7 @@ enum Moved {
 fn transfer_one(
     source: &Path,
     to: &Spot,
-    clash: Clash,
+    how: &How,
     moving: bool,
     progress: &Progress,
 ) -> Result<Moved, String> {
@@ -707,17 +715,25 @@ fn transfer_one(
     }
     let mut dest = to.join(&name);
     let mut merge = false;
+    let mut only_newer = false;
     if let Some(there) = dest.meta().map_err(|e| said(&e))? {
         // A copy into its own folder is a second one by another name.
-        match if here { Clash::KeepBoth } else { clash } {
+        match if here { Clash::KeepBoth } else { how.of(&name) } {
             Clash::Skip => return Ok(Moved::Skipped),
             Clash::KeepBoth => {
                 let free = ops::free_name_by(&name, |n| to.join(n).exists());
                 dest = to.join(&free);
             }
-            Clash::Replace => match (folder, there.kind == Kind::Folder) {
-                (true, true) => merge = true,
-                (false, false) => {}
+            clash @ (Clash::Replace | Clash::Newer) => match (folder, there.kind == Kind::Folder) {
+                (true, true) => {
+                    merge = true;
+                    only_newer = clash == Clash::Newer;
+                }
+                (false, false) => {
+                    if clash == Clash::Newer && !ops::newer(meta.modified, there.modified) {
+                        return Ok(Moved::Skipped);
+                    }
+                }
                 (true, false) => {
                     return Err(format!(
                         "{name} is a file there and a folder here, so it was left alone"
@@ -746,8 +762,21 @@ fn transfer_one(
     progress
         .bytes_total
         .fetch_add(bytes_under(&from, progress), Relaxed);
-    if !copy_tree(&from, &meta, &dest, progress).map_err(|e| said(&e))? {
+    let ask = Ask {
+        only_newer,
+        verify: how.verify,
+    };
+    let left = progress.left.load(Relaxed);
+    if !copy_tree(&from, &meta, &dest, ask, progress).map_err(|e| said(&e))? {
         return Ok(Moved::Stopped);
+    }
+    if moving && progress.left.load(Relaxed) > left {
+        // What was not copied must not be taken away with the rest.
+        return Err(
+            "the files that are newer were copied, but some there are not older, so all \
+             of it stays here too. Delete here what you do not need any more"
+                .into(),
+        );
     }
     if moving {
         let gone = from.remove(progress);
@@ -768,9 +797,34 @@ fn transfer_one(
 /// Copies a file, a link, or a folder with all that is in it, from one
 /// place to another. A folder that is there already is filled; a file
 /// that is there is replaced. False when it was asked to stop.
-fn copy_tree(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::Result<bool> {
+fn copy_tree(
+    from: &Spot,
+    meta: &Meta,
+    dest: &Spot,
+    ask: Ask,
+    progress: &Progress,
+) -> io::Result<bool> {
     if progress.stopped() {
         return Ok(false);
+    }
+    // A file or a link only takes the place of one that is older, when
+    // that was asked for.
+    if ask.only_newer
+        && meta.kind != Kind::Folder
+        && let Some(there) = dest.meta()?
+        && !ops::newer(meta.modified, there.modified)
+    {
+        let len = if meta.kind == Kind::File {
+            meta.size
+        } else {
+            0
+        };
+        progress.bytes.fetch_add(len, Relaxed);
+        if ask.verify {
+            progress.checked.fetch_add(len, Relaxed);
+        }
+        progress.left.fetch_add(1, Relaxed);
+        return Ok(true);
     }
     if meta.link {
         // A link stays a link to the same place.
@@ -793,7 +847,7 @@ fn copy_tree(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::
             let Some(meta) = child.meta()? else {
                 continue;
             };
-            if !copy_tree(&child, &meta, &dest.join(&name), progress)? {
+            if !copy_tree(&child, &meta, &dest.join(&name), ask, progress)? {
                 return Ok(false);
             }
         }
@@ -801,13 +855,22 @@ fn copy_tree(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::
         // filled, and is as old as the one it was copied from.
         dest.keep(meta);
     } else if meta.kind == Kind::File {
-        return copy_file(from, meta, dest, progress);
+        return copy_file(from, meta, dest, ask.verify, progress);
     } else {
         return Err(io::Error::other(
             "it is not a file, a folder or a link, so it cannot be copied",
         ));
     }
     Ok(true)
+}
+
+/// How one file or folder of a job is copied.
+#[derive(Debug, Clone, Copy)]
+struct Ask {
+    /// Whether a file only takes the place of one that is older.
+    only_newer: bool,
+    /// Whether each copy is read again and held against its file.
+    verify: bool,
 }
 
 /// How much of a file is copied before the job says how far it is and
@@ -835,7 +898,15 @@ fn part_of(dest: &Spot) -> Spot {
 /// and be stopped. The copy is written under a hidden name beside, and
 /// only when it is whole does it take the place of a file that is
 /// there: a copy that fails or is stopped leaves that file as it was.
-fn copy_file(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::Result<bool> {
+/// With `verify`, the copy is read again from where it went, and held
+/// against the file, before it gets its name.
+fn copy_file(
+    from: &Spot,
+    meta: &Meta,
+    dest: &Spot,
+    verify: bool,
+    progress: &Progress,
+) -> io::Result<bool> {
     let mut read = from.open()?;
     let part = part_of(dest);
     let give_up = |e: Option<io::Error>| {
@@ -872,6 +943,22 @@ fn copy_file(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::
         Ok(false) => return give_up(None),
         Err(e) => return give_up(Some(e)),
     }
+    if verify {
+        match same(from, &part, progress) {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => {
+                return give_up(Some(io::Error::other(format!(
+                    "the copy of {} was read again and is not the same as the file, so it \
+                     was taken away. Copy it once more. If that happens again, the disk or \
+                     the connection may be failing, or the file is being changed while it \
+                     is copied",
+                    from.name()
+                ))));
+            }
+            Ok(None) => return give_up(None),
+            Err(e) => return give_up(Some(e)),
+        }
+    }
     // The copy is as old as the file, and may be used as it may.
     part.keep(meta);
     let placed = match (&part, dest) {
@@ -888,6 +975,41 @@ fn copy_file(from: &Spot, meta: &Meta, dest: &Spot, progress: &Progress) -> io::
         Ok(()) => Ok(true),
         Err(e) => give_up(Some(e)),
     }
+}
+
+/// Reads the file at `from` and its copy at `part` again, and says
+/// whether they are the same, byte for byte. None when it was asked to
+/// stop.
+fn same(from: &Spot, part: &Spot, progress: &Progress) -> io::Result<Option<bool>> {
+    let (mut file, mut copy) = (from.open()?, part.open()?);
+    let (mut a, mut b) = (vec![0u8; PIECE], vec![0u8; PIECE]);
+    loop {
+        if progress.stopped() {
+            return Ok(None);
+        }
+        let (n, m) = (fill(&mut file, &mut a)?, fill(&mut copy, &mut b)?);
+        if n != m || a[..n] != b[..m] {
+            return Ok(Some(false));
+        }
+        if n == 0 {
+            return Ok(Some(true));
+        }
+        progress.checked.fetch_add(n as u64, Relaxed);
+    }
+}
+
+/// Reads until `buffer` is full or the file ends: how many bytes it got.
+fn fill(read: &mut dyn Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut got = 0;
+    while got < buffer.len() {
+        match read.read(&mut buffer[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(got)
 }
 
 /// Reads `read` to its end into `write`, a piece at a time. False when

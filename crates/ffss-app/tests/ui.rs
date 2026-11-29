@@ -385,6 +385,173 @@ fn cut_and_paste_moves_and_asks_about_a_name_that_is_there() {
     assert!(h.state().state.clip.is_none());
 }
 
+/// Cuts `notes.txt` and pastes it into `letters`, where a file of that
+/// name is, so that the question about the name is open.
+fn paste_onto_a_name_that_is_there(h: &mut Harness<'static, FfssApp>) {
+    wait_for(h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::X);
+    h.run_steps(2);
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(h, "to-anna.txt");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    wait_for(h, "This name is already in letters:");
+}
+
+/// Sets when the file at `path` was last changed, in seconds since 1970.
+fn aged(path: impl AsRef<Path>, secs: u64) {
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(secs);
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(at).unwrap();
+}
+
+#[test]
+fn a_name_that_is_there_is_replaced_only_by_a_newer_file() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "newer there").unwrap();
+    aged(at.join("notes.txt"), 1_000_000_000);
+    let mut h = harness(&at);
+    paste_onto_a_name_that_is_there(&mut h);
+    h.get_by_label("Replace older").click();
+    // The one there is newer: it stays, and the one here stays here.
+    wait_for(&mut h, "1 already there and left alone");
+    assert_eq!(text(at.join("letters/notes.txt")), "newer there");
+    assert_eq!(text(at.join("notes.txt")), "buy milk\n");
+    // Once it is older, it is replaced.
+    aged(at.join("letters/notes.txt"), 900_000_000);
+    let from = vec![at.join("notes.txt")];
+    (h.state_mut().state).transfer(from, at.join("letters"), true);
+    wait_for(&mut h, "This name is already in letters:");
+    h.get_by_label("Replace older").click();
+    wait_until(&mut h, "the move", || !at.join("notes.txt").exists());
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+}
+
+#[test]
+fn each_name_that_is_there_is_asked_about_by_itself() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old").unwrap();
+    std::fs::write(at.join("letters/budget.csv"), "old").unwrap();
+    aged(at.join("letters/notes.txt"), 1_000_000_000);
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let from = vec![at.join("budget.csv"), at.join("notes.txt")];
+    (h.state_mut().state).transfer(from, at.join("letters"), false);
+    wait_for(&mut h, "These 2 names are already in letters:");
+    h.get_by_label("Choose for each…").click();
+    wait_for(&mut h, "Choose for each:");
+    // Both files are described, and the newer one is marked.
+    wait_for(&mut h, "(newer) · there: 3 B, 2001-09-0");
+    // All are replaced, but one, which is kept beside the one there.
+    h.get_by_label("Replace all").click();
+    h.run_steps(2);
+    let both: Vec<_> = h.query_all_by_label("Keep both").collect();
+    assert_eq!(both.len(), 2);
+    both[0].click();
+    h.run_steps(2);
+    h.get_by_label("Copy them").click();
+    wait_until(&mut h, "the copy", || {
+        at.join("letters/budget (2).csv").exists() && text(at.join("letters/notes.txt")) != "old"
+    });
+    assert_eq!(text(at.join("letters/budget.csv")), "old");
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    // The one answer for all is a click away again, and Esc leaves it.
+    let from = vec![at.join("notes.txt")];
+    (h.state_mut().state).transfer(from, at.join("letters"), false);
+    wait_for(&mut h, "This name is already in letters:");
+    h.get_by_label("Choose for each…").click();
+    wait_for(&mut h, "If newer");
+    h.get_by_label("One answer for all").click();
+    wait_for(&mut h, "Skip them");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!shown(&h, "Skip them"));
+}
+
+#[test]
+fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
+    use ffss_core::ops::{Clash, Job};
+    let dir = sample();
+    let at = dir.path().to_owned();
+    // Many files, so that the copy is not over before it is paused.
+    std::fs::create_dir(at.join("many")).unwrap();
+    let many: Vec<PathBuf> = (0..200)
+        .map(|n| {
+            let file = at.join(format!("many/{n}.txt"));
+            std::fs::write(&file, "one of many").unwrap();
+            file
+        })
+        .collect();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ShowTasks);
+    wait_for(&mut h, "Nothing is being copied, moved or deleted.");
+    h.get_by_label("One at a time").click();
+    h.run_steps(2);
+    assert!(h.state().state.queue);
+    let state = &mut h.state_mut().state;
+    state.start(Job::Copy {
+        from: many,
+        to: at.join("photos"),
+        how: Clash::Skip.into(),
+    });
+    let first = state.tasks[0].id;
+    state.pause_task(first);
+    state.start(Job::Copy {
+        from: vec![at.join("notes.txt")],
+        to: at.join("letters"),
+        how: Clash::Skip.into(),
+    });
+    wait_for(&mut h, "Waits for the copies before it");
+    wait_for(&mut h, "Paused");
+    // Neither goes on while the first one waits.
+    std::thread::sleep(Duration::from_millis(100));
+    h.run_steps(3);
+    assert!(!at.join("photos/199.txt").exists());
+    assert!(!at.join("letters/notes.txt").exists());
+    h.get_by_label("Resume").click();
+    wait_until(&mut h, "both copies", || {
+        at.join("photos/199.txt").exists() && at.join("letters/notes.txt").exists()
+    });
+    wait_for(&mut h, "Copied 1 item to letters");
+    assert!(!shown(&h, "Waits for the copies before it"));
+    // One that waits can be started at once, or taken off the list.
+    let state = &mut h.state_mut().state;
+    state.clear_tasks();
+    let copy = |name: &str| Job::Copy {
+        from: vec![at.join(name)],
+        to: at.join("photos"),
+        how: Clash::Skip.into(),
+    };
+    state.start(Job::Copy {
+        from: (0..200).map(|n| at.join(format!("many/{n}.txt"))).collect(),
+        to: at.join("letters"),
+        how: Clash::Skip.into(),
+    });
+    let first = state.tasks[0].id;
+    state.pause_task(first);
+    state.start(copy("notes.txt"));
+    wait_for(&mut h, "Start now");
+    h.get_by_label("Start now").click();
+    wait_until(&mut h, "the copy that did not wait", || {
+        at.join("photos/notes.txt").exists()
+    });
+    h.state_mut().state.start(copy("budget.csv"));
+    wait_for(&mut h, "Remove");
+    h.get_by_label("Remove").click();
+    wait_for(&mut h, "Not started: Copy budget.csv to photos");
+    h.get_by_label("Resume").click();
+    wait_until(&mut h, "the first copy", || {
+        at.join("letters/199.txt").exists()
+    });
+    assert!(!at.join("photos/budget.csv").exists());
+}
+
 #[test]
 fn f2_renames_what_the_cursor_is_on() {
     let dir = sample();

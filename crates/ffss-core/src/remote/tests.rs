@@ -54,7 +54,7 @@ fn copy(from: &[PathBuf], to: &Path, clash: Clash) -> Job {
     Job::Copy {
         from: from.to_vec(),
         to: to.to_owned(),
-        clash,
+        how: clash.into(),
     }
 }
 
@@ -256,6 +256,83 @@ fn a_name_that_is_there_is_skipped_kept_beside_or_replaced() {
     assert!(out.errors[0].contains("is a folder there"), "{out:?}");
 }
 
+/// Sets when the file at `path` was last changed, in seconds since 1970.
+fn aged(path: impl AsRef<Path>, secs: u64) {
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(at).unwrap();
+}
+
+#[test]
+fn only_a_newer_file_takes_the_place_of_the_one_on_the_server() {
+    let f = fixture("newer");
+    fs::create_dir(f.disk.join("docs")).unwrap();
+    fs::write(f.disk.join("a.txt"), "newer here").unwrap();
+    fs::write(f.disk.join("docs/b.txt"), "older here").unwrap();
+    fs::write(f.disk.join("docs/new.txt"), "new").unwrap();
+    aged(f.disk.join("a.txt"), 2_000);
+    aged(f.served.join("a.txt"), 1_000);
+    aged(f.disk.join("docs/b.txt"), 1_000);
+    aged(f.served.join("docs/b.txt"), 2_000);
+    let from = [f.disk.join("a.txt"), f.disk.join("docs")];
+    let out = done(copy(&from, &f.far, Clash::Newer));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!((out.done, out.skipped), (2, 1));
+    assert_eq!(text(f.served.join("a.txt")), "newer here");
+    assert_eq!(text(f.served.join("docs/b.txt")), "beta");
+    assert_eq!(text(f.served.join("docs/new.txt")), "new");
+    // The other way, the file on the disk is the newer one and stays.
+    let out = done(copy(&[f.far.join("a.txt")], &f.disk, Clash::Newer));
+    assert_eq!((out.done, out.skipped), (0, 1));
+    // Moved, what did not go stays where it was, with the rest.
+    aged(f.disk.join("docs/b.txt"), 1_000);
+    let out = done(Job::Move {
+        from: vec![f.disk.join("docs")],
+        to: f.far.clone(),
+        how: Clash::Newer.into(),
+    });
+    assert!(out.errors[0].contains("stays here too"), "{out:?}");
+    assert_eq!(text(f.disk.join("docs/b.txt")), "older here");
+    assert_eq!(text(f.served.join("docs/b.txt")), "beta");
+}
+
+#[test]
+fn a_copy_to_a_server_is_read_again_when_asked_to() {
+    let f = fixture("verified");
+    let big: Vec<u8> = (0..700_000u32).map(|i| (i % 239) as u8).collect();
+    fs::write(f.disk.join("big.bin"), &big).unwrap();
+    let progress = Progress::default();
+    let job = Job::Copy {
+        from: vec![f.disk.join("big.bin"), f.disk.join("local.txt")],
+        to: f.far.clone(),
+        how: ops::How {
+            verify: true,
+            ..Clash::Skip.into()
+        },
+    };
+    let out = ops::run(&job, &progress);
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(fs::read(f.served.join("big.bin")).unwrap(), big);
+    let all = big.len() as u64 + 9;
+    assert_eq!(progress.bytes.load(Relaxed), all);
+    assert_eq!(progress.checked.load(Relaxed), all);
+    assert_eq!(progress.part(), 1.0);
+    // And back to the disk.
+    let out = ops::run(
+        &Job::Copy {
+            from: vec![f.far.join("docs")],
+            to: f.disk.clone(),
+            how: ops::How {
+                verify: true,
+                ..Clash::Skip.into()
+            },
+        },
+        &Progress::default(),
+    );
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.disk.join("docs/deep/c.txt")), "gamma");
+}
+
 #[test]
 fn a_copy_that_fails_halfway_leaves_the_file_that_was_there() {
     let f = fixture("failing");
@@ -290,7 +367,7 @@ fn a_move_is_a_rename_on_one_server_and_a_copy_between_machines() {
     let mv = |from: PathBuf, to: PathBuf| Job::Move {
         from: vec![from],
         to,
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     };
     let out = done(mv(f.far.join("a.txt"), f.far.join("docs")));
     assert!(out.is_clean(), "{out:?}");

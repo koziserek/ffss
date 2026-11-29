@@ -581,7 +581,7 @@ mod tests {
         let job = crate::ops::Job::Copy {
             from: vec![path],
             to: to.clone(),
-            clash: crate::ops::Clash::Skip,
+            how: crate::ops::Clash::Skip.into(),
         };
         let out = crate::ops::run(&job, &Default::default());
         assert!(out.is_clean(), "{out:?}");

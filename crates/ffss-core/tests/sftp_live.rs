@@ -90,10 +90,10 @@ fn files_go_to_a_real_server_and_back() {
     fs::write(here.join("tree/ä ö.txt"), "names with spaces and letters").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink("big.bin", here.join("tree/link")).unwrap();
-    let copy = |from: PathBuf, to: &Path, clash| Job::Copy {
+    let copy = |from: PathBuf, to: &Path, clash: Clash| Job::Copy {
         from: vec![from],
         to: to.to_owned(),
-        clash,
+        how: clash.into(),
     };
     let progress = Progress::default();
     let started = std::time::Instant::now();
@@ -157,7 +157,7 @@ fn files_go_to_a_real_server_and_back() {
     done(Job::Move {
         from: vec![up.join("small.txt")],
         to: up.join("empty"),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert!(entry(&up, "small.txt").is_none());
     done(Job::Permissions {
@@ -170,7 +170,7 @@ fn files_go_to_a_real_server_and_back() {
     done(Job::Move {
         from: vec![up.join("empty")],
         to: here.to_owned(),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert_eq!(
         fs::read_to_string(here.join("empty/small.txt")).unwrap(),

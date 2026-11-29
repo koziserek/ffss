@@ -1,7 +1,8 @@
 //! The questions ffss asks before it changes files: a new name, new
 //! names for many files at once, the name of a new folder or file,
 //! whether to delete for good, and what to do about names that are
-//! already where a copy or a move goes. The box that takes a path to go
+//! already where a copy or a move goes: one answer for all of them, or
+//! one for each. The box that takes a path to go
 //! to, the one that takes a program to open a file with, and the
 //! Properties of a file are here as well.
 //!
@@ -13,12 +14,13 @@ use std::path::{Path, PathBuf};
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{Key, RichText, Ui};
-use ffss_core::ops::{self, Clash, Job};
+use ffss_core::ops::{self, Clash, How, Job};
 use ffss_core::remote::{self, Answers, Ask, Server};
+use ffss_core::size;
 use ffss_ui::widgets;
 
-use crate::panes::folder_name;
-use crate::state::{Action, AppState, transfer_job};
+use crate::panes::{self, folder_name};
+use crate::state::{Action, AppState, Side, Sides, transfer_job};
 
 /// A text that is secret while it is typed: a password. It is not
 /// written out where the rest of a question is, as in a note about a
@@ -110,6 +112,12 @@ pub enum Dialog {
         to: PathBuf,
         moving: bool,
         names: Vec<String>,
+        /// What is known of the two that have each name.
+        sides: Vec<Sides>,
+        /// What happens to each name, as chosen so far.
+        each: Vec<Clash>,
+        /// Whether each name is asked about by itself.
+        choosing: bool,
     },
 }
 
@@ -355,7 +363,23 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     to,
                     moving,
                     names,
-                } => clash(ui, from, to, *moving, names),
+                    sides,
+                    each,
+                    choosing,
+                } => {
+                    let about = Clashing {
+                        from,
+                        to,
+                        moving: *moving,
+                        there: names,
+                        sides,
+                        verify: state.verify,
+                    };
+                    match *choosing {
+                        true => clash_each(ui, &about, each, choosing),
+                        false => clash(ui, &about, choosing),
+                    }
+                }
             };
         });
     let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
@@ -894,7 +918,7 @@ fn put_back(ui: &mut Ui, temp: &Path, to: &Path) -> Answer {
             answer = Answer::Do(Action::Start(Job::Copy {
                 from: vec![temp.to_owned()],
                 to: dir.to_owned(),
-                clash: Clash::Replace,
+                how: Clash::Replace.into(),
             }));
         }
         if ui.button("Not now").clicked() {
@@ -935,7 +959,164 @@ fn delete(ui: &mut Ui, paths: &[PathBuf], in_archive: bool) -> Answer {
     answer
 }
 
-fn clash(ui: &mut Ui, from: &[PathBuf], to: &Path, moving: bool, there: &[String]) -> Answer {
+/// A copy or a move that found names already there.
+struct Clashing<'a> {
+    from: &'a [PathBuf],
+    to: &'a Path,
+    moving: bool,
+    /// The names that are there.
+    there: &'a [String],
+    /// What is known of the two that have each of them.
+    sides: &'a [Sides],
+    /// Whether copies are read again, as the user has set.
+    verify: bool,
+}
+
+impl Clashing<'_> {
+    /// Starts the copy or the move, done as `how` says.
+    fn job(&self, how: How) -> Action {
+        let how = How {
+            verify: self.verify,
+            ..how
+        };
+        Action::Start(transfer_job(
+            self.from.to_vec(),
+            self.to.to_owned(),
+            self.moving,
+            how,
+        ))
+    }
+}
+
+/// How large and how old the two that have one name are, in a line:
+/// `Here: 12 KB, 2026-05-03 14:02 (newer) · there: 10 KB, 2026-05-01 09:00`.
+fn sides_text(sides: &Sides) -> String {
+    let side = |side: Side| match (side.size, side.modified) {
+        (Some(size), Some(at)) => format!("{}, {}", size::human(size), panes::when(at)),
+        (Some(size), None) => size::human(size),
+        (None, Some(at)) => panes::when(at),
+        (None, None) => "not known".to_owned(),
+    };
+    let (here, there) = (sides.here.modified, sides.there.modified);
+    let newer = |is: bool| if is { " (newer)" } else { "" };
+    format!(
+        "Here: {}{} · there: {}{}",
+        side(sides.here),
+        newer(here.zip(there).is_some_and(|(here, there)| here > there)),
+        side(sides.there),
+        newer(here.zip(there).is_some_and(|(here, there)| there > here)),
+    )
+}
+
+/// How many rows of names are shown at once when each is asked about.
+const ROWS_SHOWN: f32 = 6.0;
+
+/// The question about names that are there, one answer for each name.
+fn clash_each(
+    ui: &mut Ui,
+    about: &Clashing<'_>,
+    each: &mut [Clash],
+    choosing: &mut bool,
+) -> Answer {
+    let there = about.there;
+    ui.label(match there.len() {
+        1 => format!("This name is already in {}:", folder_name(about.to)),
+        n => format!(
+            "These {n} names are already in {}. Choose for each:",
+            folder_name(about.to)
+        ),
+    });
+    const CHOICES: [(Clash, &str, &str); 4] = [
+        (
+            Clash::Skip,
+            "Skip",
+            "Leave what is there, and leave this where it is",
+        ),
+        (
+            Clash::Replace,
+            "Replace",
+            "It takes the place of the file there. A folder is put into the folder there",
+        ),
+        (
+            Clash::Newer,
+            "If newer",
+            "It takes the place of the file there only when it was changed later. Of a \
+             folder, each file that is newer than the one there",
+        ),
+        (
+            Clash::KeepBoth,
+            "Keep both",
+            "It arrives under another name, as in notes (2).txt",
+        ),
+    ];
+    if there.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("All of them:");
+            for (clash, label, hint) in [
+                (Clash::Skip, "Skip all", CHOICES[0].2),
+                (Clash::Replace, "Replace all", CHOICES[1].2),
+                (Clash::Newer, "All if newer", CHOICES[2].2),
+                (Clash::KeepBoth, "Keep all both", CHOICES[3].2),
+            ] {
+                if ui.button(label).on_hover_text(hint).clicked() {
+                    each.fill(clash);
+                }
+            }
+        });
+    }
+    ui.add_space(4.0);
+    let line = ui.text_style_height(&egui::TextStyle::Body);
+    let row = ui.spacing().interact_size.y.max(line) + ui.spacing().item_spacing.y + line;
+    egui::ScrollArea::vertical()
+        .max_height(ROWS_SHOWN * (row + ui.spacing().item_spacing.y))
+        .auto_shrink([false, true])
+        .show_rows(ui, row, there.len(), |ui, rows| {
+            for n in rows {
+                ui.horizontal(|ui| {
+                    for (clash, label, hint) in CHOICES {
+                        ui.selectable_value(&mut each[n], clash, label)
+                            .on_hover_text(hint);
+                    }
+                    let name = RichText::new(&there[n]).strong();
+                    ui.add(egui::Label::new(name).truncate());
+                });
+                let sides = about.sides.get(n).copied().unwrap_or_default();
+                let known = RichText::new(sides_text(&sides)).weak();
+                ui.add(egui::Label::new(known).truncate());
+            }
+        });
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        let go = if about.moving {
+            "Move them"
+        } else {
+            "Copy them"
+        };
+        if ui.button(go).clicked() {
+            let each = there.iter().cloned().zip(each.iter().copied()).collect();
+            answer = Answer::Do(about.job(How {
+                each,
+                ..How::default()
+            }));
+        }
+        if ui
+            .button("One answer for all")
+            .on_hover_text("Back to one answer for all of these names")
+            .clicked()
+        {
+            *choosing = false;
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+/// The question about names that are there, one answer for all.
+fn clash(ui: &mut Ui, about: &Clashing<'_>, choosing: &mut bool) -> Answer {
+    let (from, to, moving, there) = (about.from, about.to, about.moving, about.there);
     ui.label(match there.len() {
         1 => format!("This name is already in {}:", folder_name(to)),
         n => format!("These {n} names are already in {}:", folder_name(to)),
@@ -951,7 +1132,7 @@ fn clash(ui: &mut Ui, from: &[PathBuf], to: &Path, moving: bool, there: &[String
         });
     }
     let mut answer = Answer::Open;
-    let job = |clash| Action::Start(transfer_job(from.to_vec(), to.to_owned(), moving, clash));
+    let job = |clash: Clash| about.job(clash.into());
     ui.horizontal_wrapped(|ui| {
         let skip = ui
             .button("Skip them")
@@ -971,6 +1152,19 @@ fn clash(ui: &mut Ui, from: &[PathBuf], to: &Path, moving: bool, there: &[String
         );
         if replace.clicked() {
             answer = Answer::Do(job(Clash::Replace));
+        }
+        let older = ui.button("Replace older").on_hover_text(
+            "As Replace, but a file only takes the place of one that was changed earlier. \
+             A file there that is as new or newer stays, and the one here stays where it is",
+        );
+        if older.clicked() {
+            answer = Answer::Do(job(Clash::Newer));
+        }
+        let each = ui.button("Choose for each…").on_hover_text(
+            "Say for each name what happens, and see how large and how old both are",
+        );
+        if each.clicked() {
+            *choosing = true;
         }
         if ui.button("Cancel").clicked() {
             answer = Answer::Cancel;

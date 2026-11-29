@@ -9,28 +9,100 @@
 //! went wrong is in the [`Outcome`].
 //!
 //! Nothing here replaces a file without being told to: a job says what
-//! happens to a name that is already there ([`Clash`]), and
-//! [`clashes`] finds those names before the job starts, so that the user
-//! can be asked once.
+//! happens to a name that is already there ([`Clash`]), for all of them
+//! or for each by itself ([`How`]), and [`clashes`] finds those names
+//! before the job starts, so that the user can be asked once.
+//!
+//! A job that runs can be made to wait and to go on again
+//! ([`Progress::pause`]): it waits where it would look whether it was
+//! asked to stop, so nothing is left half done by the wait.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, SystemTime};
 
 use crate::{archive, copy};
 
 /// What happens when a name is already in the folder copied or moved to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Clash {
     /// Leave what is there, and do not copy or move that one.
+    #[default]
     Skip,
     /// A file takes the place of the file there; a folder is put into
     /// the folder there, and the files in it take the place of theirs.
     Replace,
     /// Give what arrives another name, as in `notes (2).txt`.
     KeepBoth,
+    /// As [`Clash::Replace`], but a file only takes the place of one
+    /// that is older: one that was changed at the same time or later
+    /// stays, and the file that would have replaced it stays where it
+    /// is. So it is for each file of a folder that is put into a folder.
+    Newer,
+}
+
+impl Clash {
+    /// Whether a file that is there may be gone after this.
+    pub fn replaces(self) -> bool {
+        matches!(self, Clash::Replace | Clash::Newer)
+    }
+}
+
+/// How a copy or a move is done.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct How {
+    /// What happens to a name that is already there.
+    pub clash: Clash,
+    /// The names that something else happens to: what the user chose
+    /// for each of them by itself.
+    pub each: Vec<(String, Clash)>,
+    /// Whether each copy is read again from the disk and held against
+    /// the file it was made from, before it gets its name.
+    pub verify: bool,
+}
+
+impl From<Clash> for How {
+    fn from(clash: Clash) -> How {
+        How {
+            clash,
+            ..How::default()
+        }
+    }
+}
+
+impl How {
+    /// What happens to `name` when it is already there.
+    pub fn of(&self, name: &str) -> Clash {
+        (self.each.iter())
+            .find(|(of, _)| of == name)
+            .map_or(self.clash, |(_, clash)| *clash)
+    }
+
+    /// Whether a file that is there may be gone after this, so that the
+    /// job cannot be undone.
+    pub(crate) fn replaces(&self) -> bool {
+        self.clash.replaces() || self.each.iter().any(|(_, clash)| clash.replaces())
+    }
+}
+
+/// How much later a file has to be changed to count as newer. Some
+/// disks keep the time only to two seconds (FAT), so a copy on one may
+/// seem that much older than the file it was made from.
+const SAME_AGE: Duration = Duration::from_secs(2);
+
+/// Whether what was changed at `here` is newer than what was changed at
+/// `there`. A time that is not known is not newer than anything, so
+/// nothing is replaced on a guess.
+pub(crate) fn newer(here: Option<SystemTime>, there: Option<SystemTime>) -> bool {
+    match (here, there) {
+        (Some(here), Some(there)) => {
+            (here.duration_since(there)).is_ok_and(|later| later > SAME_AGE)
+        }
+        _ => false,
+    }
 }
 
 /// One thing asked for.
@@ -39,12 +111,12 @@ pub enum Job {
     Copy {
         from: Vec<PathBuf>,
         to: PathBuf,
-        clash: Clash,
+        how: How,
     },
     Move {
         from: Vec<PathBuf>,
         to: PathBuf,
-        clash: Clash,
+        how: How,
     },
     /// Into the trash of the system, from where they can be taken back.
     Trash(Vec<PathBuf>),
@@ -149,9 +221,25 @@ pub struct Progress {
     pub items_total: AtomicU64,
     /// Set to ask the job to stop.
     pub stop: AtomicBool,
+    /// Set to make the job wait, and cleared to let it go on. It waits
+    /// where it would stop, so a file is not left half copied: the piece
+    /// that is being copied is copied first.
+    pub pause: AtomicBool,
+    /// Bytes of copies that were read again and held against their file,
+    /// of the bytes there are to copy, in a job that does that.
+    pub checked: AtomicU64,
+    /// Whether the job reads its copies again: then it is done when it
+    /// copied and checked every byte.
+    pub checking: AtomicBool,
+    /// How many files inside folders were left because the file there
+    /// is not older. Taken into the outcome when the job ends.
+    pub(crate) left: AtomicU64,
     /// The name being worked on.
     now: Mutex<String>,
 }
+
+/// How often a job that waits looks whether it may go on.
+const PAUSE_LOOK: Duration = Duration::from_millis(50);
 
 impl Progress {
     /// The name being worked on.
@@ -172,12 +260,24 @@ impl Progress {
             0 => None,
             total => Some((done.load(Relaxed) as f32 / total as f32).min(1.0)),
         };
-        part(&self.bytes, &self.bytes_total)
+        let bytes = part(&self.bytes, &self.bytes_total).map(|copied| {
+            match self.checking.load(Relaxed) {
+                // Half of the work is the reading again.
+                true => (copied + part(&self.checked, &self.bytes_total).unwrap_or(0.0)) / 2.0,
+                false => copied,
+            }
+        });
+        bytes
             .or_else(|| part(&self.items, &self.items_total))
             .unwrap_or(0.0)
     }
 
+    /// Whether the job was asked to stop. A job that was asked to wait
+    /// waits here, until it may go on or is asked to stop.
     pub(crate) fn stopped(&self) -> bool {
+        while self.pause.load(Relaxed) && !self.stop.load(Relaxed) {
+            std::thread::sleep(PAUSE_LOOK);
+        }
         self.stop.load(Relaxed)
     }
 }
@@ -333,17 +433,17 @@ pub fn run(job: &Job, progress: &Progress) -> Outcome {
 /// Carries out a job that is all on the disk, adding to `out`.
 pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
     match job {
-        Job::Copy { from, to, clash } => {
-            transfer(from, to, *clash, false, progress, out);
+        Job::Copy { from, to, how } => {
+            transfer(from, to, how, false, progress, out);
             // What was replaced is gone, so only a copy that replaced
             // nothing is undone, by moving the copies to the trash.
-            if *clash != Clash::Replace && !out.made.is_empty() {
+            if !how.replaces() && !out.made.is_empty() {
                 out.undo = Some(Job::Trash(out.made.clone()));
             }
         }
-        Job::Move { from, to, clash } => {
-            let moved = transfer(from, to, *clash, true, progress, out);
-            if *clash != Clash::Replace && !moved.is_empty() {
+        Job::Move { from, to, how } => {
+            let moved = transfer(from, to, how, true, progress, out);
+            if !how.replaces() && !moved.is_empty() {
                 let back = moved.into_iter().map(|(from, to)| (to, from)).collect();
                 out.undo = Some(Job::Restore(back));
             }
@@ -629,8 +729,12 @@ fn restore(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome)
             Ok(_) => Err(format!("{} is there again", name_of(back))),
             Err(_) => match fs::rename(now, back) {
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-                    match copy::tree(now, back, progress, !copy::FLUSHES_DISK) {
-                        Ok(true) => take_away(now, back),
+                    let ask = copy::Ask {
+                        flush_each: !copy::FLUSHES_DISK,
+                        only_newer: false,
+                    };
+                    match copy::Copier::new(progress, false).tree(now, back, ask) {
+                        Ok(true) => take_away(now, back, &[]),
                         Ok(false) => {
                             out.stopped = true;
                             return;
@@ -766,12 +870,16 @@ fn count_in(dir: &Path, progress: &Progress) {
 pub(crate) fn transfer(
     from: &[PathBuf],
     to: &Path,
-    clash: Clash,
+    how: &How,
     moving: bool,
     progress: &Progress,
     out: &mut Outcome,
 ) -> Vec<(PathBuf, PathBuf)> {
     let verb = if moving { "move" } else { "copy" };
+    progress.checking.store(how.verify, Relaxed);
+    // One for the whole job: two names of one file stay two names of
+    // one file, wherever among what is copied they are.
+    let copier = copy::Copier::new(progress, how.verify);
     // The bytes are counted while the first of them are copied already.
     let went = std::thread::scope(|scope| {
         if !moving {
@@ -784,7 +892,7 @@ pub(crate) fn transfer(
                 return went;
             }
             progress.set_now(source);
-            match transfer_one(source, to, clash, moving, progress) {
+            match transfer_one(source, to, how, moving, &copier) {
                 Ok(Moved::Done(made)) => {
                     went.push((source.clone(), made.clone()));
                     out.made.push(made);
@@ -803,6 +911,9 @@ pub(crate) fn transfer(
         }
         went
     });
+    // The files in folders that stayed as they were, since the file
+    // that would have replaced each was not newer.
+    out.skipped += progress.left.swap(0, Relaxed) as usize;
     // A disk that is made to be pulled out has what was copied to it
     // when the job says it is done.
     if !moving
@@ -827,10 +938,11 @@ enum Moved {
 fn transfer_one(
     source: &Path,
     to: &Path,
-    clash: Clash,
+    how: &How,
     moving: bool,
-    progress: &Progress,
+    copier: &copy::Copier,
 ) -> Result<Moved, String> {
+    let progress = copier.progress;
     let raw = source.file_name().ok_or("it has no name to arrive under")?;
     let name = raw.to_string_lossy().into_owned();
     let meta = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
@@ -844,14 +956,23 @@ fn transfer_one(
     }
     let mut dest = to.join(raw);
     let mut merge = false;
+    let mut only_newer = false;
     if let Ok(there) = fs::symlink_metadata(&dest) {
         // A copy into its own folder is a second one by another name.
-        match if here { Clash::KeepBoth } else { clash } {
+        match if here { Clash::KeepBoth } else { how.of(&name) } {
             Clash::Skip => return Ok(Moved::Skipped),
             Clash::KeepBoth => dest = to.join(free_name(to, &name)),
-            Clash::Replace => match (meta.is_dir(), there.is_dir()) {
-                (true, true) => merge = true,
-                (false, false) => {}
+            clash @ (Clash::Replace | Clash::Newer) => match (meta.is_dir(), there.is_dir()) {
+                (true, true) => {
+                    merge = true;
+                    only_newer = clash == Clash::Newer;
+                }
+                (false, false) => {
+                    let is_newer = newer(meta.modified().ok(), there.modified().ok());
+                    if clash == Clash::Newer && !is_newer {
+                        return Ok(Moved::Skipped);
+                    }
+                }
                 (true, false) => {
                     return Err(format!(
                         "{name} is a file there and a folder here, so it was left alone"
@@ -868,7 +989,7 @@ fn transfer_one(
     if moving {
         let renamed = match merge {
             // Each name is moved into the folder that is there.
-            true => move_into(source, &dest, progress),
+            true => move_into(source, &dest, only_newer, progress),
             false => fs::rename(source, &dest).map(|()| true),
         };
         match renamed {
@@ -883,13 +1004,19 @@ fn transfer_one(
         // A move that turned out to be a copy has bytes to count.
         count_under(source, progress);
     }
-    if !copy::tree(source, &dest, progress, moving && !copy::FLUSHES_DISK)
-        .map_err(|e| e.to_string())?
-    {
+    let ask = copy::Ask {
+        flush_each: moving && !copy::FLUSHES_DISK,
+        only_newer,
+    };
+    let whole = copier.tree(source, &dest, ask).map_err(|e| e.to_string());
+    // What was left because the file there is not older stays here,
+    // also when the rest is moved away.
+    let left = copier.take_left();
+    if !whole? {
         return Ok(Moved::Stopped);
     }
     if moving {
-        take_away(source, &dest)?;
+        take_away(source, &dest, &left)?;
     }
     Ok(Moved::Done(dest))
 }
@@ -897,19 +1024,54 @@ fn transfer_one(
 /// Takes `source` away after it was copied to `dest` on another disk,
 /// once the copy is on that disk for good: a power cut must not find
 /// the file gone here and not yet written there.
-fn take_away(source: &Path, dest: &Path) -> Result<(), String> {
+///
+/// The files of `left` were not copied, and stay, with the folders they
+/// are in.
+fn take_away(source: &Path, dest: &Path, left: &[PathBuf]) -> Result<(), String> {
     copy::flush_disk(dest).map_err(|e| {
         format!("it was copied, but it is not sure that the copy is on the disk, so it stays here too: {e}")
     })?;
-    remove(source).map_err(|e| format!("it was copied, but not taken away here: {e}"))
+    let gone = match left {
+        [] => remove(source),
+        left => remove_but(source, &left.iter().map(PathBuf::as_path).collect()).map(|_| ()),
+    };
+    gone.map_err(|e| format!("it was copied, but not taken away here: {e}"))
+}
+
+/// Takes away the folder `dir` with all that is in it but the files of
+/// `keep`, and the folders those are in. Whether `dir` itself is gone.
+fn remove_but(dir: &Path, keep: &std::collections::HashSet<&Path>) -> io::Result<bool> {
+    let mut empty = true;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if keep.contains(path.as_path()) {
+            empty = false;
+        } else if entry.file_type()?.is_dir() {
+            empty &= remove_but(&path, keep)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
+    }
+    if empty {
+        fs::remove_dir(dir)?;
+    }
+    Ok(empty)
 }
 
 /// Moves what is in the folder `source` into the folder `dest` on the
 /// same disk, one name at a time, so that nothing is copied: a name that
 /// is not in `dest` is renamed into it, a folder that is there too is
-/// filled the same way, and a file there is replaced. `source` is taken
-/// away when it is empty. False when it was asked to stop.
-fn move_into(source: &Path, dest: &Path, progress: &Progress) -> io::Result<bool> {
+/// filled the same way, and a file there is replaced: with `only_newer`,
+/// only when it is older, and else the file here stays here. `source` is
+/// taken away when it is empty. False when it was asked to stop.
+fn move_into(
+    source: &Path,
+    dest: &Path,
+    only_newer: bool,
+    progress: &Progress,
+) -> io::Result<bool> {
+    let mut stays = false;
     for entry in fs::read_dir(source)? {
         if progress.stopped() {
             return Ok(false);
@@ -921,9 +1083,11 @@ fn move_into(source: &Path, dest: &Path, progress: &Progress) -> io::Result<bool
         let is_dir = entry.file_type()?.is_dir();
         match fs::symlink_metadata(&to) {
             Ok(there) if there.is_dir() && is_dir => {
-                if !move_into(&from, &to, progress)? {
+                if !move_into(&from, &to, only_newer, progress)? {
                     return Ok(false);
                 }
+                // It is still here when something in it stayed.
+                stays |= fs::symlink_metadata(&from).is_ok();
             }
             Ok(there) if there.is_dir() != is_dir => {
                 let name = entry.file_name().to_string_lossy().into_owned();
@@ -932,11 +1096,20 @@ fn move_into(source: &Path, dest: &Path, progress: &Progress) -> io::Result<bool
                     false => format!("{name} is a folder there and a file here"),
                 }));
             }
+            Ok(there)
+                if only_newer
+                    && !newer(entry.metadata()?.modified().ok(), there.modified().ok()) =>
+            {
+                progress.left.fetch_add(1, Relaxed);
+                stays = true;
+            }
             // Not there, or a file there that a rename replaces.
             _ => fs::rename(&from, &to)?,
         }
     }
-    fs::remove_dir(source)?;
+    if !stays {
+        fs::remove_dir(source)?;
+    }
     Ok(true)
 }
 
@@ -995,7 +1168,7 @@ mod tests {
         let job = Job::Copy {
             from: vec![at.join("a.txt"), at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         };
         assert_eq!(job.title(), "Copy 2 items to to");
         let out = run(&job, &progress);
@@ -1022,10 +1195,10 @@ mod tests {
         fs::write(at.join("to/a.txt"), "old").unwrap();
         let from = vec![at.join("a.txt"), at.join("b.txt")];
         assert_eq!(clashes(&from, &at.join("to")), ["a.txt"]);
-        let copy = |clash| Job::Copy {
+        let copy = |clash: Clash| Job::Copy {
             from: from.clone(),
             to: at.join("to"),
-            clash,
+            how: clash.into(),
         };
 
         let job = copy(Clash::Skip);
@@ -1048,6 +1221,240 @@ mod tests {
         assert_eq!(text(at.join("to/a.txt")), "alpha");
     }
 
+    /// Sets when the file at `path` was last changed, in seconds since
+    /// 1970.
+    fn aged(path: impl AsRef<Path>, secs: u64) {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(at).unwrap();
+    }
+
+    #[test]
+    fn only_a_newer_file_takes_the_place_of_the_one_there() {
+        let dir = sample();
+        let at = dir.path();
+        fs::create_dir(at.join("to/docs")).unwrap();
+        // One there is older, one is newer, one is as old as the file.
+        fs::write(at.join("to/a.txt"), "old").unwrap();
+        fs::write(at.join("to/b.txt"), "newer there").unwrap();
+        fs::write(at.join("to/docs/letter.txt"), "newer there").unwrap();
+        for (path, secs) in [
+            ("a.txt", 2_000),
+            ("to/a.txt", 1_000),
+            ("b.txt", 1_000),
+            ("to/b.txt", 2_000),
+            ("docs/letter.txt", 1_000),
+            ("to/docs/letter.txt", 1_000),
+        ] {
+            aged(at.join(path), secs);
+        }
+        let job = Job::Copy {
+            from: vec![at.join("a.txt"), at.join("b.txt"), at.join("docs")],
+            to: at.join("to"),
+            how: Clash::Newer.into(),
+        };
+        let out = done(job.clone());
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("to/b.txt")), "newer there");
+        // So it is for each file of a folder: the one there stays, and
+        // the one that was not there arrives.
+        assert_eq!(text(at.join("to/docs/letter.txt")), "newer there");
+        assert_eq!(text(at.join("to/docs/tax/2026.csv")), "1,2,3");
+        assert_eq!((out.done, out.skipped), (2, 2));
+        assert_eq!(
+            out.summary(&job),
+            "Copied 2 of 3 items to to; 2 already there and left alone"
+        );
+        // A file may have been replaced, so there is nothing to undo.
+        assert_eq!(out.undo, None);
+    }
+
+    #[test]
+    fn a_time_two_seconds_later_is_not_yet_newer() {
+        let at = |secs| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
+        assert!(newer(at(1_003), at(1_000)));
+        // A disk that keeps time to two seconds makes a copy seem older.
+        assert!(!newer(at(1_002), at(1_000)));
+        assert!(!newer(at(1_000), at(1_000)));
+        assert!(!newer(at(1_000), at(2_000)));
+        // Nothing is replaced on a guess.
+        assert!(!newer(None, at(1_000)) && !newer(at(1_000), None));
+    }
+
+    #[test]
+    fn a_move_of_only_the_newer_leaves_the_others_where_they_are() {
+        let dir = sample();
+        let at = dir.path();
+        fs::create_dir_all(at.join("to/docs/tax")).unwrap();
+        fs::write(at.join("to/docs/letter.txt"), "older there").unwrap();
+        fs::write(at.join("to/docs/tax/2026.csv"), "newer there").unwrap();
+        aged(at.join("docs/letter.txt"), 2_000);
+        aged(at.join("to/docs/letter.txt"), 1_000);
+        aged(at.join("docs/tax/2026.csv"), 1_000);
+        aged(at.join("to/docs/tax/2026.csv"), 2_000);
+        let out = done(Job::Move {
+            from: vec![at.join("docs")],
+            to: at.join("to"),
+            how: Clash::Newer.into(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!((out.done, out.skipped), (1, 1));
+        assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
+        assert!(!at.join("docs/letter.txt").exists());
+        // The one that did not go is still here, in its folders.
+        assert_eq!(text(at.join("to/docs/tax/2026.csv")), "newer there");
+        assert_eq!(text(at.join("docs/tax/2026.csv")), "1,2,3");
+    }
+
+    #[test]
+    fn what_was_copied_is_taken_away_and_what_was_left_stays() {
+        let dir = sample();
+        let at = dir.path();
+        fs::create_dir(at.join("docs/empty")).unwrap();
+        let keep = at.join("docs/tax/2026.csv");
+        take_away(
+            &at.join("docs"),
+            &at.join("to"),
+            std::slice::from_ref(&keep),
+        )
+        .unwrap();
+        assert_eq!(text(&keep), "1,2,3");
+        assert!(!at.join("docs/letter.txt").exists());
+        assert!(!at.join("docs/empty").exists());
+        // With nothing left, all of it goes.
+        fs::remove_file(&keep).unwrap();
+        take_away(&at.join("docs"), &at.join("to"), &[]).unwrap();
+        assert!(!at.join("docs").exists());
+    }
+
+    #[test]
+    fn each_name_that_is_there_can_get_an_answer_of_its_own() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("c.txt"), "gamma").unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(at.join("to").join(name), "old").unwrap();
+        }
+        let how = How {
+            clash: Clash::Skip,
+            each: vec![
+                ("a.txt".into(), Clash::Replace),
+                ("b.txt".into(), Clash::KeepBoth),
+            ],
+            verify: false,
+        };
+        assert_eq!(how.of("a.txt"), Clash::Replace);
+        assert_eq!(how.of("c.txt"), Clash::Skip);
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt"), at.join("b.txt"), at.join("c.txt")],
+            to: at.join("to"),
+            how,
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!((out.done, out.skipped), (2, 1));
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("to/b.txt")), "old");
+        assert_eq!(text(at.join("to/b (2).txt")), "beta");
+        assert_eq!(text(at.join("to/c.txt")), "old");
+        // One of them replaced a file, which cannot be undone.
+        assert_eq!(out.undo, None);
+    }
+
+    #[test]
+    fn a_job_that_is_asked_to_wait_waits_and_goes_on() {
+        let dir = sample();
+        let at = dir.path();
+        let progress = Progress::default();
+        progress.pause.store(true, Relaxed);
+        let job = Job::Copy {
+            from: vec![at.join("a.txt"), at.join("docs")],
+            to: at.join("to"),
+            how: Clash::Skip.into(),
+        };
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| run(&job, &progress));
+            std::thread::sleep(Duration::from_millis(300));
+            // Nothing arrived while it waits.
+            assert!(!running.is_finished());
+            assert!(fs::read_dir(at.join("to")).unwrap().next().is_none());
+            progress.pause.store(false, Relaxed);
+            let out = running.join().unwrap();
+            assert!(out.is_clean(), "{out:?}");
+            assert_eq!(out.done, 2);
+        });
+        assert_eq!(text(at.join("to/docs/tax/2026.csv")), "1,2,3");
+        // One that waits can still be stopped.
+        progress.pause.store(true, Relaxed);
+        progress.stop.store(true, Relaxed);
+        let out = run(&job, &progress);
+        assert!(out.stopped);
+    }
+
+    #[test]
+    fn a_copy_that_is_read_again_is_checked_to_its_last_byte() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "the old one").unwrap();
+        let progress = Progress::default();
+        let job = Job::Copy {
+            from: vec![at.join("a.txt"), at.join("docs")],
+            to: at.join("to"),
+            how: How {
+                clash: Clash::Replace,
+                each: Vec::new(),
+                verify: true,
+            },
+        };
+        let out = run(&job, &progress);
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
+        assert_eq!(progress.bytes.load(Relaxed), 5 + 9 + 5);
+        assert_eq!(progress.checked.load(Relaxed), 5 + 9 + 5);
+        assert_eq!(progress.part(), 1.0);
+        // Half done when all is copied and nothing read again yet.
+        progress.checked.store(0, Relaxed);
+        assert_eq!(progress.part(), 0.5);
+        // Nothing is left under a hidden name.
+        assert_eq!(fs::read_dir(at.join("to")).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_names_of_one_file_are_two_names_of_one_copy() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = sample();
+        let at = dir.path();
+        fs::hard_link(at.join("a.txt"), at.join("docs/same.txt")).unwrap();
+        fs::hard_link(at.join("a.txt"), at.join("docs/tax/same.txt")).unwrap();
+        let progress = Progress::default();
+        let job = Job::Copy {
+            from: vec![at.join("docs"), at.join("a.txt"), at.join("b.txt")],
+            to: at.join("to"),
+            how: Clash::Skip.into(),
+        };
+        let out = run(&job, &progress);
+        assert!(out.is_clean(), "{out:?}");
+        let file = |name: &str| fs::metadata(at.join("to").join(name)).unwrap();
+        // In a folder, and across what was asked for.
+        assert_eq!(file("docs/same.txt").ino(), file("docs/tax/same.txt").ino());
+        assert_eq!(file("docs/same.txt").ino(), file("a.txt").ino());
+        assert_eq!(file("a.txt").nlink(), 3);
+        // The copies are not names of the file they were copied from.
+        assert_ne!(
+            file("a.txt").ino(),
+            fs::metadata(at.join("a.txt")).unwrap().ino()
+        );
+        assert_eq!(text(at.join("to/docs/tax/same.txt")), "alpha");
+        // A file with one name stays a file of its own.
+        assert_eq!(file("b.txt").nlink(), 1);
+        assert_eq!(
+            progress.bytes.load(Relaxed),
+            progress.bytes_total.load(Relaxed)
+        );
+    }
+
     #[test]
     fn replacing_a_folder_fills_it_and_keeps_what_else_is_in_it() {
         let dir = sample();
@@ -1058,7 +1465,7 @@ mod tests {
         let out = done(Job::Copy {
             from: vec![at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         assert!(out.is_clean(), "{out:?}");
         assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
@@ -1069,7 +1476,7 @@ mod tests {
         let out = done(Job::Copy {
             from: vec![at.join("a.txt")],
             to: at.join("to"),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         assert_eq!(out.done, 0);
         assert!(out.errors[0].contains("is a folder there"), "{out:?}");
@@ -1085,7 +1492,7 @@ mod tests {
         let out = done(Job::Copy {
             from,
             to: at.to_owned(),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert_eq!(out.made, [at.join("a (2).txt"), at.join("docs (2)")]);
         assert_eq!(text(at.join("docs (2)/tax/2026.csv")), "1,2,3");
@@ -1099,7 +1506,7 @@ mod tests {
             let out = done(Job::Copy {
                 from: vec![at.join("docs")],
                 to,
-                clash: Clash::Skip,
+                how: Clash::Skip.into(),
             });
             assert_eq!(out.done, 0);
             assert_eq!(
@@ -1112,7 +1519,7 @@ mod tests {
         let out = done(Job::Copy {
             from: vec![at.join("docs")],
             to: at.join("docs-old"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert!(out.is_clean(), "{out:?}");
     }
@@ -1125,7 +1532,7 @@ mod tests {
         let job = Job::Move {
             from: vec![at.join("a.txt"), at.join("b.txt"), at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         };
         let out = done(job.clone());
         assert_eq!((out.done, out.skipped), (2, 1));
@@ -1138,7 +1545,7 @@ mod tests {
         let out = done(Job::Move {
             from: vec![at.join("b.txt")],
             to: at.to_owned(),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         assert_eq!((out.done, out.skipped), (0, 1));
         assert_eq!(text(at.join("b.txt")), "beta");
@@ -1153,7 +1560,7 @@ mod tests {
         let out = done(Job::Move {
             from: vec![at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         assert!(out.is_clean(), "{out:?}");
         assert!(!at.join("docs").exists());
@@ -1174,7 +1581,7 @@ mod tests {
         let out = done(Job::Move {
             from: vec![at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         assert!(out.is_clean(), "{out:?}");
         assert!(!at.join("docs").exists());
@@ -1192,7 +1599,7 @@ mod tests {
         let out = done(Job::Copy {
             from: vec![at.join("a.txt"), at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         assert!(out.is_clean(), "{out:?}");
         assert_eq!(text(at.join("to/a.txt")), "alpha");
@@ -1215,7 +1622,7 @@ mod tests {
         let out = done(Job::Copy {
             from: vec![PathBuf::from("/proc/self/mem")],
             to: at.join("to"),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         assert_eq!(out.errors.len(), 1, "{out:?}");
         assert_eq!(text(at.join("to/mem")), "keep me");
@@ -1236,7 +1643,7 @@ mod tests {
         let out = done(Job::Copy {
             from: vec![at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert!(out.is_clean(), "{out:?}");
         assert_eq!(
@@ -1321,7 +1728,7 @@ mod tests {
         let out = done(Job::Move {
             from: vec![at.join("b.txt"), at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert!(at.join("to/docs/letter.txt").exists());
         let undo = out.undo.expect("an undo");
@@ -1341,11 +1748,11 @@ mod tests {
     fn a_copy_that_replaced_files_cannot_be_undone() {
         let dir = sample();
         let at = dir.path();
-        let copy = |clash| {
+        let copy = |clash: Clash| {
             done(Job::Copy {
                 from: vec![at.join("a.txt")],
                 to: at.join("to"),
-                clash,
+                how: clash.into(),
             })
         };
         assert_eq!(
@@ -1421,7 +1828,7 @@ mod tests {
         let out = done(Job::Copy {
             from: vec![at.join("link")],
             to: at.join("to"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert!(out.is_clean(), "{out:?}");
         assert!(
@@ -1445,7 +1852,7 @@ mod tests {
         let job = Job::Copy {
             from: vec![at.join("a.txt"), at.join("docs")],
             to: at.join("to"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         };
         let out = run(&job, &progress);
         assert!(out.stopped && out.done == 0);
