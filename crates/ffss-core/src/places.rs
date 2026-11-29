@@ -103,9 +103,17 @@ pub fn devices() -> Vec<Place> {
     }
 }
 
-/// The roots of the disks of this machine: [`devices`] without what is
-/// on another machine, and each disk once, whatever names lead to it.
+/// The roots of the disks of this machine, for reading every name on
+/// them: each disk once, whatever names lead to it, and nothing that is
+/// on another machine. On Linux these are all the disks that are
+/// mounted, wherever that is ([`linux_disks`]), and not only the ones
+/// [`devices`] offers to go to: a disk mounted at `/hive` or `/data` is
+/// as much a disk as one in `/media`.
 pub fn local_disks() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Ok(mounts) = std::fs::read_to_string("/proc/mounts") {
+        return read_apart(linux_disks(&mounts));
+    }
     let mut disks: Vec<PathBuf> = Vec::new();
     for place in devices() {
         if is_remote(&place.path) {
@@ -123,13 +131,49 @@ pub fn local_disks() -> Vec<PathBuf> {
     disks
 }
 
+/// Of the places where something is mounted, those to read apart from
+/// one another: a folder, each once, and not one that the reading of
+/// the folder above it goes into anyway. That reading stops where
+/// another disk begins (see `index.rs`), so a place on the same disk as
+/// the folder above it is read with that one: `/nix/store` of NixOS,
+/// which is the disk of `/` mounted once more.
+#[cfg(target_os = "linux")]
+fn read_apart(mounted: Vec<PathBuf>) -> Vec<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut disks = Vec::new();
+    let mut seen = Vec::new();
+    for at in mounted {
+        let Ok(meta) = std::fs::metadata(&at) else {
+            continue;
+        };
+        // The same folder of the same disk, mounted in two places.
+        let same = (meta.dev(), meta.ino());
+        if !meta.is_dir() || seen.contains(&same) {
+            continue;
+        }
+        let above = at.parent().and_then(|above| std::fs::metadata(above).ok());
+        if above.is_some_and(|above| above.dev() == meta.dev()) {
+            continue;
+        }
+        seen.push(same);
+        disks.push(at);
+    }
+    disks
+}
+
+/// One line of `/proc/mounts`: what is mounted, where, and the kind of
+/// file system.
+fn mount_lines(text: &str) -> impl Iterator<Item = (&str, String, &str)> {
+    text.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        Some((words.next()?, unescape(words.next()?), words.next()?))
+    })
+}
+
 /// One line of `/proc/mounts`: where it is mounted, and the kind of file
 /// system.
 fn mounts(text: &str) -> impl Iterator<Item = (String, &str)> {
-    text.lines().filter_map(|line| {
-        let mut words = line.split_whitespace().skip(1);
-        Some((unescape(words.next()?), words.next()?))
-    })
+    mount_lines(text).map(|(_, at, kind)| (at, kind))
 }
 
 /// The kinds of file system that hold the files of another machine and
@@ -153,6 +197,54 @@ const REMOTE: [&str; 15] = [
     "fuse.mount.cifs",
     "fuse.smbnetfs",
 ];
+
+/// The kinds of file system that hold files on the disks of this
+/// machine without being mounted from a device in `/dev`: ZFS, which
+/// names a pool, and those that show folders of other disks as one or
+/// in the clear.
+const ON_DISKS: [&str; 7] = [
+    "zfs",
+    "fuse.mergerfs",
+    "mergerfs",
+    "ecryptfs",
+    "fuse.gocryptfs",
+    "fuse.encfs",
+    "fuse.cryfs",
+];
+
+/// The kinds of file system that are a picture of a disk with a
+/// program in it, mounted by the system to run the program: a snap, an
+/// AppImage.
+const PROGRAMS: [&str; 2] = ["squashfs", "erofs"];
+
+/// Where the system keeps what is not the user's files, though some of
+/// it is mounted from a device.
+const SYSTEMS: [&str; 5] = ["/proc", "/sys", "/dev", "/run", "/snap"];
+
+/// The places of `/proc/mounts` where a disk of this machine is
+/// mounted, wherever that is, with `/` first: what is mounted from a
+/// device or is of a kind that is on disks, and what is mounted where
+/// people look for disks. What is on another machine is left out, and
+/// so are the system's own (`/proc`, a snap). One disk can be in it
+/// under several places.
+pub fn linux_disks(text: &str) -> Vec<PathBuf> {
+    const WHERE: [&str; 3] = ["/media/", "/mnt/", "/run/media/"];
+    let mut disks: Vec<PathBuf> = mount_lines(text)
+        .filter(|(what, at, kind)| {
+            let at = Path::new(at);
+            let looked_for = WHERE.iter().any(|w| at.starts_with(w));
+            let system = SYSTEMS.iter().any(|s| at.starts_with(s)) || PROGRAMS.contains(kind);
+            let disk = what.starts_with("/dev/") || ON_DISKS.contains(kind);
+            at != Path::new("/") && (looked_for || (disk && !system))
+        })
+        .map(|(_, at, _)| PathBuf::from(at))
+        .filter(|at| !linux_remote(text, at))
+        .collect();
+    disks.sort();
+    disks.dedup();
+    disks.insert(0, PathBuf::from("/"));
+    disks
+}
 
 /// The folder gvfs shows its shares in, one folder for each.
 const GVFS: &str = "fuse.gvfsd-fuse";
@@ -397,6 +489,61 @@ server:/export /srv/shared nfs4 rw 0 0
         assert!(!remote("/home/anna"));
         assert!(!remote("/home/anna/nassau"));
         assert!(!remote("/run/user/1000/doc"));
+    }
+
+    #[test]
+    fn a_disk_is_read_wherever_it_is_mounted_and_a_share_is_not() {
+        let mounts = "\
+proc /proc proc rw 0 0
+/dev/nvme0n1p2 / btrfs rw,subvol=/root 0 0
+/dev/nvme0n1p2 /nix/store btrfs ro,subvol=/root 0 0
+/dev/nvme0n1p2 /home btrfs rw,subvol=/home 0 0
+/dev/nvme0n1p1 /boot vfat rw 0 0
+tmpfs /run/user/1000 tmpfs rw 0 0
+/dev/sda1 /hive ext4 rw 0 0
+tank/photos /tank/My\\040photos zfs rw 0 0
+1:2 /pool fuse.mergerfs rw 0 0
+/dev/loop3 /snap/core/1 squashfs ro 0 0
+/dev/loop4 /var/lib/app squashfs ro 0 0
+/dev/sdb1 /run/media/anna/USB vfat rw 0 0
+/dev/sr0 /media/cd squashfs ro 0 0
+//nas/share /mnt/nas cifs rw 0 0
+anna@nas:/srv /hive/nas fuse.sshfs rw 0 0
+overlay /var/lib/docker/overlay2/1/merged overlay rw 0 0
+gvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw 0 0
+";
+        let found = linux_disks(mounts);
+        let found: Vec<_> = found.iter().map(|p| p.to_str().unwrap()).collect();
+        assert_eq!(
+            found,
+            [
+                "/",
+                "/boot",
+                "/hive",
+                "/home",
+                "/media/cd",
+                "/nix/store",
+                "/pool",
+                "/run/media/anna/USB",
+                "/tank/My photos",
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_of_the_disk_above_it_is_not_read_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::write(&b, "").unwrap();
+        // The root is read; a folder on the disk of the one above it is
+        // read with that, a file is no disk, and what is not there is
+        // left out.
+        let root = PathBuf::from("/");
+        let gone = dir.path().join("gone");
+        let mounted = vec![root.clone(), a, b, root.clone(), gone];
+        assert_eq!(read_apart(mounted), [root]);
     }
 
     #[test]
