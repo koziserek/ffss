@@ -1071,7 +1071,7 @@ mod holes {
 
 /// What is noted on a file beside its bytes: its extended attributes.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-mod attributes {
+pub(crate) mod attributes {
     use std::ffi::{CStr, CString};
     use std::io;
     use std::os::unix::ffi::OsStrExt as _;
@@ -1101,6 +1101,25 @@ mod attributes {
             }
         }
         true
+    }
+
+    /// The names of what is noted on `path`, as the system writes
+    /// them: one call to the system. A link is asked itself.
+    pub(crate) fn noted(path: &Path) -> Vec<CString> {
+        c_path(path).map(|path| names(&path)).unwrap_or_default()
+    }
+
+    /// What is noted on `path` under `name`, if anything.
+    pub(crate) fn value(path: &Path, name: &CStr) -> Option<Vec<u8>> {
+        let path = c_path(path).ok()?;
+        sized(|buffer, len| get(&path, name, buffer, len))
+    }
+
+    /// Notes `value` on `path` under `name`. False when the disk did
+    /// not take it.
+    #[cfg(test)]
+    pub(crate) fn note(path: &Path, name: &CStr, value: &[u8]) -> bool {
+        c_path(path).is_ok_and(|path| set(&path, name, value) == 0)
     }
 
     fn c_path(path: &Path) -> Result<CString, std::ffi::NulError> {

@@ -105,6 +105,8 @@ pub enum Action {
     /// Read the folders on screen again.
     Reload,
     ToggleHidden,
+    /// Show the tags and stars of files in the Files pane, or not.
+    ToggleTags,
     /// Open a file with the program the system has for it. One in an
     /// archive is unpacked for that first.
     Open(PathBuf),
@@ -1367,6 +1369,8 @@ pub struct AppState {
     pub actions_row: bool,
     /// The tables of names: see [`Names`].
     pub names: Names,
+    /// The tags and stars of the files that are shown: see `tags`.
+    pub tags: crate::tags::Read,
     /// Set to put the keys into the text box of the Search pane.
     pub search_asked: bool,
     /// The shells of the Terminal panes.
@@ -1544,6 +1548,7 @@ impl Default for AppState {
             desktop: Desktop::default(),
             actions_row: true,
             names: Names::default(),
+            tags: Default::default(),
             search_asked: false,
             terminals: Default::default(),
             wake: Wake::default(),

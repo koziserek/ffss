@@ -1,6 +1,6 @@
 //! What is known about one file or folder, for its Properties: what it
 //! is, how large, when it was made, changed and read, where a link leads,
-//! and who may read, write and run it. Also how a date and the name of a
+//! who may read, write and run it, and its tags. Also how a date and the name of a
 //! user or a group are written and read, for the Properties that change
 //! them.
 
@@ -30,6 +30,8 @@ pub struct Info {
     /// lists one. None on Windows.
     pub owner: Option<String>,
     pub group: Option<String>,
+    /// The tags, the stars and the comment that were given to it.
+    pub tags: crate::tags::Tags,
 }
 
 /// Asks the disk about `path`, or the server it names. A link is
@@ -58,6 +60,7 @@ pub fn of(path: &Path) -> Result<Info, String> {
         mode: mode_of(&meta),
         owner,
         group,
+        tags: crate::tags::of(path),
     })
 }
 

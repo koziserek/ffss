@@ -1053,6 +1053,25 @@ fn properties(
             (Some(owner), Some(group)) => row(ui, "Belongs to", format!("{owner}, group {group}")),
             _ => {}
         }
+        // What other programs gave the file: shown, not changed here.
+        let given = &info.tags;
+        if !given.tags.is_empty() {
+            ui.weak("Tags");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                let colors = ffss_ui::theme::colors(ui.ctx());
+                crate::tags::dots(ui, given, &colors);
+                ui.label(given.names());
+            });
+            ui.end_row();
+        }
+        if given.rating > 0 {
+            let of_five = crate::tags::stars_of_five(given);
+            row(ui, "Stars", format!("{} ({of_five})", given.stars()));
+        }
+        if let Some(comment) = &given.comment {
+            row(ui, "Comment", comment.clone());
+        }
     });
     let jobs = edits.jobs(info);
     match &jobs {

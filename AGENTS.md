@@ -67,6 +67,8 @@ Plasma's service menus),
 `host.rs` (running a program on the system from inside a Flatpak),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
+`tags.rs` (the tags, the stars and the comment that other programs
+noted on a file, read from its extended attributes),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, links, permissions, dates, owner, and putting things back, each a
 `Job` that says how far it is, can be paused and stopped, and whose
@@ -143,7 +145,8 @@ of pane, and the Search pane), `picture.rs` (how a picture lies in a Preview pan
 moved, and how panes anchored to one another share that),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
-`files.rs` (the Files pane), `licences.rs` (the Licences window and the
+`files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
+pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
 asked before files change, and the Properties), `terminal.rs` (the Terminal pane: the grid,
@@ -260,6 +263,10 @@ Each task that changed something becomes a step of `AppState::history`. A job lo
   `ffss-core/tests/pictures`. The decoders are built optimized in a
   debug build too (the workspace's `Cargo.toml`): without that, one
   picture takes a minute.
+- **Tags are asked for one file at a time.** Reading them is a question
+  to the disk for each file (`ffss_core::tags`), so ask for the rows
+  that are drawn (`tags::Read` in the app), never for a whole folder or
+  for the table of names.
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.
