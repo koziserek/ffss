@@ -112,7 +112,8 @@ its own".
 | F2 | Rename; with many selected, rename them all at once |
 | Ctrl+Shift+N | New folder |
 | Ctrl+Alt+N | New empty file |
-| Ctrl+Z | Undo the last change to files |
+| Ctrl+Z | Undo the last change to files; again for the one before it |
+| Ctrl+Shift+Z, Ctrl+Y | Redo what was undone |
 | Alt+Enter | Properties: size, dates, owner, and who may read, write and run it |
 | Delete | Move to the trash |
 | Shift+Delete | Delete for good, after asking |
@@ -207,6 +208,8 @@ cursor here; the star in a Files pane still adds a bookmark.
 | `p` | Copy or move them into this folder |
 | `D` | Move to the trash |
 | `r` | Rename |
+| `u` `U` | Undo the last change to files, and do it again |
+| `g-` `g+` | The change made before this one and the one after it, on any branch |
 | `/` | Find a name. Enter stays on it, Esc goes back |
 | `n`, `N` | The next name that was found, and the one before |
 | `f` | List only the names that contain a text |
@@ -289,6 +292,14 @@ be pasted in any other, also in another workspace or window.
   macOS cannot be asked from outside the Finder). A copy is undone by
   moving the copies to the trash. What replaced files cannot be undone,
   and neither can deleting for good.
+- Undo goes back as far as the changes of this run of ffss go, one at a
+  time, and Ctrl+Shift+Z does them again. A change made after an undo
+  does not throw away what was undone: that stays on a branch of its
+  own, as in the undo tree of vim. Edit > Earlier change and Later
+  change go through all changes in the order they were made, across the
+  branches, so every one of them can be gone back to. Undo passes over
+  a change that cannot be undone and takes back the one before it. The
+  history starts empty each time ffss starts.
 - With many files selected, F2 renames them at once: a text in each name
   is replaced, or the whole name but its ending, and `{n}` numbers them.
   Names may change places.

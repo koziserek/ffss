@@ -19,6 +19,7 @@ pub mod contents;
 mod copy;
 pub mod disks;
 pub mod hardlinks;
+pub mod history;
 pub mod host;
 pub mod index;
 pub mod info;

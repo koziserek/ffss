@@ -369,6 +369,7 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
                 return None;
             }
             restore(paths, progress, &mut out);
+            out.undo = ops::restored(paths, &out.made);
         }
         Job::NewFolder { dir, name } => {
             at(dir)?;

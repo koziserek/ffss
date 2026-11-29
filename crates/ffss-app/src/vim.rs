@@ -20,6 +20,8 @@
 //! | `p` | Paste |
 //! | `D` | Move to the trash |
 //! | `r` | Rename |
+//! | `u` `U` | Undo the last change to files, and do it again |
+//! | `g-` `g+` | The change made before this one and the one after it, on any branch |
 //! | `/` | Find a name; `n` and `N` go to the next and the one before |
 //! | `f` | List only the names that contain a text |
 //! | `.` `zh` | Show or hide hidden files |
@@ -64,6 +66,12 @@ pub enum Ask {
     Paste,
     Trash,
     Rename,
+    Undo,
+    Redo,
+    /// The change to files made before the one they are at, and the
+    /// one made after it.
+    Earlier,
+    Later,
     /// Open the box a name to find is typed into.
     Find,
     /// The next name that holds what was found last.
@@ -130,6 +138,8 @@ impl Keys {
                 None => Ask::First,
             },
             (Some('g'), 'h') => Ask::Home,
+            (Some('g'), '-') => Ask::Earlier,
+            (Some('g'), '+') => Ask::Later,
             (Some('z'), 'h') => Ask::Hidden,
             (Some(_), _) => return None,
             (None, 'j') => Ask::Down(times),
@@ -158,6 +168,8 @@ impl Keys {
             }
             (None, 'D') => Ask::Trash,
             (None, 'r') => Ask::Rename,
+            (None, 'u') => Ask::Undo,
+            (None, 'U') => Ask::Redo,
             (None, '/') => Ask::Find,
             (None, 'n') => Ask::Next,
             (None, 'N') => Ask::Previous,
@@ -253,6 +265,10 @@ mod tests {
         assert_eq!(
             typed(&mut k, "hlHL"),
             [Ask::PreviousPane, Ask::NextPane, Ask::Back, Ask::Forward]
+        );
+        assert_eq!(
+            typed(&mut k, "uUg-g+"),
+            [Ask::Undo, Ask::Redo, Ask::Earlier, Ask::Later]
         );
         // A zero alone is no count, and a count does not outlive its key.
         assert_eq!(typed(&mut k, "0j"), [Ask::Down(1)]);

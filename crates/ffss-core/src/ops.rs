@@ -142,7 +142,8 @@ pub enum Job {
     /// may become `b` while `b` becomes `a`.
     RenameMany(Vec<(PathBuf, String)>),
     /// Each first path goes back to be the second: what undoes a rename
-    /// or a move. Nothing that is at the second path is replaced.
+    /// or a move, and does it again after that. Nothing that is at the
+    /// second path is replaced.
     Restore(Vec<(PathBuf, PathBuf)>),
     /// Out of the trash, back to where each was.
     Untrash(Vec<PathBuf>),
@@ -221,10 +222,10 @@ impl Job {
             Job::NewFile { name, .. } => format!("New file {name}"),
             Job::RenameMany(names) => format!("Rename {} items", names.len()),
             Job::Restore(paths) => match paths.as_slice() {
-                [(_, back)] => format!("Undo: put {} back", name_of(back)),
-                many => format!("Undo: put {} items back", many.len()),
+                [(_, back)] => format!("Put {} back", name_of(back)),
+                many => format!("Put {} items back", many.len()),
             },
-            Job::Untrash(paths) => format!("Undo: take {} out of the trash", items(paths)),
+            Job::Untrash(paths) => format!("Take {} out of the trash", items(paths)),
             Job::Permissions { path, .. } => format!("Change who may use {}", name_of(path)),
             Job::Pack { from, to } => format!("Pack {} into {}", items(from), name_of(to)),
             Job::Link { from, to, hard } => format!(
@@ -356,6 +357,8 @@ pub struct Outcome {
     /// Whether it was stopped before the end.
     pub stopped: bool,
     /// The job that undoes what this one did, when it can be undone.
+    /// The job named here names in turn the one that does it again:
+    /// see [`crate::history`].
     pub undo: Option<Job>,
 }
 
@@ -851,6 +854,22 @@ fn rename_many(names: &[(PathBuf, String)], progress: &Progress, out: &mut Outco
 /// Puts each first path back at the second, without replacing anything
 /// that is there now.
 fn restore(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome) {
+    restore_each(paths, progress, out);
+    out.undo = restored(paths, &out.made);
+}
+
+/// The job that takes back a [`Job::Restore`] of `paths`, of which
+/// `made` are where they went: each of those goes to where it came from,
+/// the last one first.
+pub(crate) fn restored(paths: &[(PathBuf, PathBuf)], made: &[PathBuf]) -> Option<Job> {
+    let again: Vec<_> = (paths.iter().rev())
+        .filter(|(_, back)| made.contains(back))
+        .map(|(now, back)| (back.clone(), now.clone()))
+        .collect();
+    (!again.is_empty()).then_some(Job::Restore(again))
+}
+
+fn restore_each(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome) {
     for (now, back) in paths {
         if progress.stopped() {
             out.stopped = true;
@@ -925,6 +944,8 @@ fn untrash(paths: &[PathBuf], out: &mut Outcome) {
     match trash::os_limited::restore_all(found) {
         Ok(()) => {
             out.done += n;
+            // They go back to the trash the way they came.
+            out.undo = Some(Job::Trash(made.clone()));
             out.made.extend(made);
         }
         Err(e) => out
@@ -2057,6 +2078,12 @@ mod tests {
         let out = done(out.undo.expect("an undo"));
         assert!(out.is_clean(), "{out:?}");
         assert_eq!(text(at.join("a.txt")), "alpha");
+        // What undid it says what does it again, and so on.
+        let out = done(out.undo.expect("a redo"));
+        assert_eq!(text(at.join("first.txt")), "alpha");
+        assert!(!at.join("a.txt").exists());
+        done(out.undo.expect("an undo again"));
+        assert_eq!(text(at.join("a.txt")), "alpha");
         let out = done(Job::Move {
             from: vec![at.join("b.txt"), at.join("docs")],
             to: at.join("to"),
@@ -2074,6 +2101,11 @@ mod tests {
         );
         assert_eq!(text(at.join("docs/letter.txt")), "Dear Anna");
         assert_eq!(text(at.join("b.txt")), "new");
+        // Done again, only what went back is moved once more.
+        assert_eq!(
+            out.undo,
+            Some(Job::Restore(vec![(at.join("docs"), at.join("to/docs"))]))
+        );
     }
 
     #[test]

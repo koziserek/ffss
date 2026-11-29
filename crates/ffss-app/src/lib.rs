@@ -1279,6 +1279,9 @@ impl FfssApp {
                 None => self.state.info("No folder is shown to make a file in"),
             },
             Action::Undo => self.state.undo(),
+            Action::Redo => self.state.redo(),
+            Action::HistoryEarlier => self.state.history_earlier(),
+            Action::HistoryLater => self.state.history_later(),
             Action::AskOpenWith => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
                     .state
@@ -1457,11 +1460,19 @@ impl FfssApp {
                 }
             });
             ui.menu_button("Edit", |ui| {
-                let undo = match &s.undo {
-                    Some(job) => format!("Undo: {}", job.title().trim_start_matches("Undo: ")),
+                let steps = s.history.steps();
+                let undo = match s.history.to_undo() {
+                    Some(step) => format!("Undo: {}", steps[step].title),
                     None => "Undo".to_owned(),
                 };
+                let redo = match s.history.to_redo() {
+                    Some(step) => format!("Redo: {}", steps[step].title),
+                    None => "Redo".to_owned(),
+                };
                 menu_item(ui, s, Cmd::Undo, undo);
+                menu_item(ui, s, Cmd::Redo, redo);
+                menu_item(ui, s, Cmd::HistoryEarlier, "Earlier change");
+                menu_item(ui, s, Cmd::HistoryLater, "Later change");
                 ui.separator();
                 menu_item(ui, s, Cmd::Copy, "Copy");
                 menu_item(ui, s, Cmd::Cut, "Cut");

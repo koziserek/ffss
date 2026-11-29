@@ -65,7 +65,9 @@ in its raw file),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, links, permissions, dates, owner, and putting things back, each a
 `Job` that says how far it is, can be paused and stopped, and whose
-`Outcome` says which job undoes it), `trashed.rs` (what is in the trash,
+`Outcome` says which job undoes it), `history.rs` (the changes of one
+run as a tree of steps: which job is next on the way to a step, for
+Undo, Redo and going to another branch), `trashed.rs` (what is in the trash,
 and taking things out of it), `disks.rs` (the room of a disk, and
 ejecting one), `admin.rs` (a job done as the administrator, by a second
 ffss that the system starts after asking for the password), `copy.rs`
@@ -201,7 +203,9 @@ key, of pasted text and of the mouse).
   and can be stopped. Nothing replaces a file without a question first,
   and a file is only ever replaced by a rename of a whole copy over it
   (`part_name` and `put_in_place` in `ops.rs`), never by writing into
-  it. A new job that can be undone sets `Outcome::undo`. A job looks
+  it. A new job that can be undone sets `Outcome::undo`, and the job it
+names there sets it too, to what does the change again: Redo runs that.
+Each task that changed something becomes a step of `AppState::history`. A job looks
   whether it was asked to stop with `Progress::stopped`, and often:
   that is also where a paused job waits.
 - **Names are bytes.** A name on Linux need not be UTF-8. Make a path to
