@@ -480,6 +480,7 @@ fn a_file_on_a_server_is_previewed_described_and_fetched() {
     let text_of = crate::preview::Preview::Text {
         text: "beta".into(),
         more: false,
+        look: Default::default(),
     };
     assert_eq!(preview, text_of);
     let info = crate::info::of(&f.far.join("docs")).unwrap();

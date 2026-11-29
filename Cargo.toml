@@ -49,3 +49,15 @@ opt-level = 3
 
 [profile.dev.package.jxl-grid]
 opt-level = 3
+
+# The grammars of code are read from a packed table and held against a
+# text by many regular expressions: both are too slow to try a change
+# with when they are built without optimizing.
+[profile.dev.package.syntect]
+opt-level = 3
+
+[profile.dev.package.fancy-regex]
+opt-level = 3
+
+[profile.dev.package.bincode]
+opt-level = 3

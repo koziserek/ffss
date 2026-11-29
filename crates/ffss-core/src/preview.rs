@@ -5,10 +5,18 @@
 //! and with many more of its pixels when the user looks closer
 //! ([`picture`]). `preview/decode.rs` tells which kinds of picture are
 //! read, and reads them.
+//!
+//! A text says more than its letters where it is written in a language:
+//! [`Look`] has how its language reads it (`preview/code.rs`), the page
+//! a Markdown file describes (`preview/markdown.rs`) and the tree an XML
+//! file is (`preview/xml.rs`).
 
 mod avif;
+pub mod code;
 mod decode;
+pub mod markdown;
 mod raw;
+pub mod xml;
 
 use std::io::Read as _;
 use std::path::Path;
@@ -17,19 +25,95 @@ use std::sync::Arc;
 /// How much of a file a preview reads.
 pub const HEAD: usize = 64 * 1024;
 
+/// How much it reads of a file that is shown as more than its text: a
+/// page or a tree is only whole when the file is.
+pub const LONG: usize = 1024 * 1024;
+
 /// What a preview shows of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
-    /// The text the file starts with, and whether the file goes on after it.
+    /// The text the file starts with, whether the file goes on after
+    /// it, and what the text is beyond its letters.
     Text {
-        text: String,
+        text: Arc<str>,
         more: bool,
+        look: Look,
     },
     /// Not text: its first [`BYTES`] bytes, to be shown as numbers.
     Binary(Vec<u8>),
     Empty,
     /// A picture, made at most [`SIDE`] pixels wide and high.
     Image(Picture),
+}
+
+/// What a text is beyond its letters. Each part is there for a text
+/// that it fits, and all are missing for a plain one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Look {
+    /// How the language of the text reads it, to colour it by.
+    pub code: Option<Arc<code::Code>>,
+    /// The page a Markdown file describes.
+    pub page: Option<Arc<markdown::Page>>,
+    /// The tree an XML file is. Missing for one that is not read to its
+    /// end, and for one with a mistake in it.
+    pub tree: Option<Arc<xml::Tree>>,
+}
+
+impl Look {
+    /// What the text of a file called `name` is beyond its letters.
+    /// `more` says that the file goes on after `text`.
+    pub fn of(name: &str, text: &str, more: bool) -> Look {
+        let page = is_markdown(name).then(|| Arc::new(markdown::page(text)));
+        let tree = (!more && xml::is_xml(name, text))
+            .then(|| xml::tree(text).ok().map(Arc::new))
+            .flatten();
+        Look {
+            code: code::of_file(name, text).map(Arc::new),
+            page,
+            tree,
+        }
+    }
+}
+
+/// Whether a file called `name` is a Markdown file, by what its name
+/// ends in.
+pub fn is_markdown(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    matches!(
+        ending.as_deref(),
+        Some("md" | "markdown" | "mdown" | "mkd" | "mkdn")
+    )
+}
+
+/// How much of the file at `path` a preview reads: more of one that is
+/// shown as a page or a tree, told by its name.
+fn head_of(path: &Path) -> usize {
+    let name = name_of(path);
+    match is_markdown(&name) || xml::is_xml(&name, "<") {
+        true => LONG,
+        false => HEAD,
+    }
+}
+
+/// The name of the file at `path`, for telling what it is.
+fn name_of(path: &Path) -> String {
+    (path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// What a preview shows of the file at `path` that starts with `head`:
+/// as [`of_bytes`], and a text with its [`Look`].
+fn of_file(path: &Path, mut head: Vec<u8>, most: usize) -> Preview {
+    let more = head.len() > most;
+    head.truncate(most);
+    match of_bytes(&head, more) {
+        Preview::Text { text, more, .. } => {
+            let look = Look::of(&name_of(path), &text, more);
+            Preview::Text { text, more, look }
+        }
+        other => other,
+    }
 }
 
 /// How many bytes of a file that is not text a preview keeps.
@@ -54,8 +138,8 @@ pub struct Picture {
     pub kind: &'static str,
 }
 
-/// Reads the first [`HEAD`] bytes of the file at `path`, or the picture
-/// it is.
+/// Reads the first [`HEAD`] bytes of the file at `path` ([`LONG`] of a
+/// Markdown or XML file), or the picture it is.
 pub fn read(path: &Path) -> Result<Preview, String> {
     read_if(path, &mut || true).map(|read| read.expect("nothing said no"))
 }
@@ -65,23 +149,17 @@ pub fn read(path: &Path) -> Result<Preview, String> {
 /// when it said no.
 pub fn read_if(path: &Path, go: &mut dyn FnMut() -> bool) -> Result<Option<Preview>, String> {
     // A file on a server: its start is all that is fetched.
-    if let Some(head) = crate::remote::head(path, HEAD + 1) {
-        let mut head = head?;
-        let more = head.len() > HEAD;
-        head.truncate(HEAD);
-        return Ok(Some(of_bytes(&head, more)));
+    let most = head_of(path);
+    if let Some(head) = crate::remote::head(path, most + 1) {
+        return Ok(Some(of_file(path, head?, most)));
     }
     let failed = |e: std::io::Error| format!("Could not read {}: {e}", path.display());
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         // It may be a file in an archive.
         Err(e) => {
-            return match crate::archive::head(path, HEAD + 1)? {
-                Some(mut head) => {
-                    let more = head.len() > HEAD;
-                    head.truncate(HEAD);
-                    Ok(Some(of_bytes(&head, more)))
-                }
+            return match crate::archive::head(path, most + 1)? {
+                Some(head) => Ok(Some(of_file(path, head, most))),
                 None => Err(failed(e)),
             };
         }
@@ -89,7 +167,7 @@ pub fn read_if(path: &Path, go: &mut dyn FnMut() -> bool) -> Result<Option<Previ
     let mut head = Vec::with_capacity(HEAD);
     // One byte more than is shown tells whether the file goes on.
     (&file)
-        .take(HEAD as u64 + 1)
+        .take(most as u64 + 1)
         .read_to_end(&mut head)
         .map_err(failed)?;
     if let Some(kind) = kind_of(path, &head, &file) {
@@ -101,9 +179,7 @@ pub fn read_if(path: &Path, go: &mut dyn FnMut() -> bool) -> Result<Option<Previ
             return Ok(Some(Preview::Image(picture)));
         }
     }
-    let more = head.len() > HEAD;
-    head.truncate(HEAD);
-    Ok(Some(of_bytes(&head, more)))
+    Ok(Some(of_file(path, head, most)))
 }
 
 /// The picture in the file at `path` with up to `most` pixels, for a
@@ -193,7 +269,8 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// What a preview shows of a file that starts with `head`.
+/// What a preview shows of a file that starts with `head`. A text is
+/// plain: [`Look::of`] says more of one whose name is known.
 pub fn of_bytes(head: &[u8], more: bool) -> Preview {
     if head.is_empty() {
         return Preview::Empty;
@@ -204,14 +281,16 @@ pub fn of_bytes(head: &[u8], more: bool) -> Preview {
     }
     match std::str::from_utf8(head) {
         Ok(text) => Preview::Text {
-            text: text.to_owned(),
+            text: text.into(),
             more,
+            look: Look::default(),
         },
         // The cut may have fallen inside a character of several bytes:
         // what is before it is still text.
         Err(e) if more && e.error_len().is_none() => {
-            let text = String::from_utf8_lossy(&head[..e.valid_up_to()]).into_owned();
-            Preview::Text { text, more }
+            let text = String::from_utf8_lossy(&head[..e.valid_up_to()]).into();
+            let look = Look::default();
+            Preview::Text { text, more, look }
         }
         // Text in an older encoding: shown with what cannot be read
         // replaced, when most of it can be.
@@ -219,7 +298,11 @@ pub fn of_bytes(head: &[u8], more: bool) -> Preview {
             let text = String::from_utf8_lossy(head).into_owned();
             let bad = text.chars().filter(|c| *c == '\u{fffd}').count();
             match bad * 10 < text.chars().count() {
-                true => Preview::Text { text, more },
+                true => Preview::Text {
+                    text: text.into(),
+                    more,
+                    look: Look::default(),
+                },
                 false => binary(head),
             }
         }
@@ -235,6 +318,7 @@ mod tests {
         let text = |t: &str, more| Preview::Text {
             text: t.into(),
             more,
+            look: Look::default(),
         };
         assert_eq!(of_bytes(b"", false), Preview::Empty);
         assert_eq!(of_bytes(b"hello\n", false), text("hello\n", false));
@@ -456,13 +540,56 @@ mod tests {
         let path = dir.path().join("long.txt");
         std::fs::write(&path, "x".repeat(HEAD + 10)).unwrap();
         match read(&path).unwrap() {
-            Preview::Text { text, more } => {
+            Preview::Text { text, more, look } => {
                 assert_eq!(text.len(), HEAD);
                 assert!(more);
+                assert_eq!(look, Look::default());
             }
             other => panic!("{other:?}"),
         }
         let said = read(&dir.path().join("gone")).unwrap_err();
         assert!(said.starts_with("Could not read"), "{said}");
+    }
+
+    #[test]
+    fn a_text_in_a_language_says_what_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let look = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            match read(&path).unwrap() {
+                Preview::Text { look, .. } => look,
+                other => panic!("{other:?}"),
+            }
+        };
+        let rust = look("a.rs", "fn main() {}\n");
+        assert_eq!(rust.code.as_ref().map(|code| code.language), Some("Rust"));
+        assert!(rust.page.is_none() && rust.tree.is_none());
+        let page = look("README.MD", "# Hello\n");
+        assert_eq!(page.page.as_ref().map(|page| page.blocks.len()), Some(1));
+        assert!(page.code.is_some() && page.tree.is_none());
+        let tree = look("a.svg", "<svg><rect/></svg>");
+        assert_eq!(tree.tree.as_ref().map(|tree| tree.nodes.len()), Some(2));
+        assert!(tree.code.is_some());
+        // XML with a mistake is text, coloured as far as it goes.
+        let broken = look("b.xml", "<a><b></a>");
+        assert!(broken.tree.is_none() && broken.code.is_some());
+        assert_eq!(look("notes.txt", "buy milk\n"), Look::default());
+    }
+
+    #[test]
+    fn more_is_read_of_a_page_and_of_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let read_len = |name: &str, len: usize| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "x\n".repeat(len / 2)).unwrap();
+            match read(&path).unwrap() {
+                Preview::Text { text, more, .. } => (text.len(), more),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(read_len("long.md", HEAD * 2), (HEAD * 2, false));
+        assert_eq!(read_len("long.md", LONG + 10), (LONG, true));
+        assert_eq!(read_len("long.txt", HEAD * 2), (HEAD, true));
     }
 }

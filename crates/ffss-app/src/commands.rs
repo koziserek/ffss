@@ -181,6 +181,9 @@ pub enum Cmd {
     /// both show their pictures at the same zoom and place, or let it
     /// go again.
     ToggleAnchor,
+    /// Show a Markdown or XML file as its text in the Preview pane last
+    /// clicked, or as the page or the tree it is again.
+    ToggleAsText,
 }
 
 impl Command for Cmd {
@@ -285,6 +288,7 @@ impl Command for Cmd {
         v.extend([Cmd::ToggleLink, Cmd::ChooseLink]);
         v.extend(Zoom::ALL.into_iter().map(Cmd::PictureZoom));
         v.push(Cmd::ToggleAnchor);
+        v.push(Cmd::ToggleAsText);
         v
     }
 
@@ -380,6 +384,7 @@ impl Command for Cmd {
             Cmd::PictureZoom(Zoom::In) => "picture.zoom_in".into(),
             Cmd::PictureZoom(Zoom::Out) => "picture.zoom_out".into(),
             Cmd::ToggleAnchor => "pane.anchor.toggle".into(),
+            Cmd::ToggleAsText => "preview.as_text.toggle".into(),
         }
     }
 
@@ -492,6 +497,9 @@ impl Command for Cmd {
             Cmd::PictureZoom(Zoom::Out) => "Picture: zoom out".into(),
             Cmd::ToggleAnchor => {
                 "Preview: same zoom and place as the other Preview pane, or on its own".into()
+            }
+            Cmd::ToggleAsText => {
+                "Preview: show a Markdown or XML file as its text, or as a page or a tree".into()
             }
         }
     }
@@ -678,6 +686,7 @@ impl Cmd {
             Cmd::ChooseLink => Action::ChooseLink,
             Cmd::PictureZoom(zoom) => Action::PictureZoom(zoom),
             Cmd::ToggleAnchor => Action::ToggleAnchor,
+            Cmd::ToggleAsText => Action::ToggleAsText,
         }
     }
 }
