@@ -730,6 +730,37 @@ between an archive and a server; a server that asks more than a password
 when signing in, or whose key is signed by a certificate, cannot be
 signed in to. WebDAV is to come.
 
+## The setup in a file
+
+Edit > Export setup… writes everything you arranged and chose to one
+file, `ffss-setup.json`, to keep it or to take it to another machine:
+
+- the workspaces, the windows beside the main one and the drawers, with
+  every pane and what it shows;
+- which bars show, and which kinds of pane are offered;
+- the bookmarks;
+- the keys you gave to commands;
+- the theme in use, your own themes, the font and the zoom;
+- the settings: vim keys, where a search starts, what a swipe does,
+  whether copies wait for one another and are checked, and how much room
+  the kept files may take.
+
+Left out is what belongs to one machine or one run: the folders shown
+lately, the programs files were opened with, the history of changes and
+the files kept for Undo. Passwords are never written anywhere.
+
+Edit > Import setup… reads such a file and lists what each part of it
+holds. Tick the parts to take: each takes the place of what is here
+now, except that your own themes stay beside the ones of the file. With
+the cursor on a `.json` file, that file is read at once. "Put back what
+was before" undoes what the file changed, until ffss is closed.
+
+A file from an older ffss lacks parts and settings, which then stay as
+they are. A file from a later ffss may have parts this version does not
+know: they are named and left in the file, and the rest is offered. A
+file that is there already is replaced only after a question. Both
+commands are in the command search (F3) too.
+
 ## What is not there yet
 
 Files can be dragged out into other programs only on Wayland (see

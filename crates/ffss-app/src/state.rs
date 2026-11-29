@@ -75,6 +75,10 @@ pub enum Action {
     NewPane,
     OpenShortcuts,
     OpenThemes,
+    /// Open the window that writes the setup to a file, or takes one
+    /// from a file.
+    AskExportSetup,
+    AskImportSetup,
     /// Open the window with the licences.
     OpenLicences,
     /// Open the window that writes an issue or an idea.

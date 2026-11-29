@@ -148,6 +148,8 @@ of pane, and the Search pane), `picture.rs` (how a picture lies in a Preview pan
 moved, and how panes anchored to one another share that),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
+`setup.rs` (the whole setup written to one file and taken from one: the
+format of the file, reading it part by part, and the window for both),
 `files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
 pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
@@ -285,6 +287,10 @@ only `main.rs` does: a test says its own folder. A job looks
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.
+  What the user chose also goes into the setup that Edit > Export setup
+  writes (`setup.rs` of the app): add it to the section it fits, as a
+  field that may be missing, so that a file from before still reads.
+  What belongs to one machine or one run stays out of that file.
 - **UI tests** are in `crates/ffss-app/tests/ui.rs`, driven through
   AccessKit with `egui_kittest`; no display is needed. They find widgets
   by their label, so a label is part of the test. A new pane or dialog

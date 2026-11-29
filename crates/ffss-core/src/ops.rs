@@ -1540,6 +1540,26 @@ pub(crate) fn part_name(dest: &Path) -> PathBuf {
         .expect("a number that is free")
 }
 
+/// Writes a new file `dest` of `bytes`, whole or not at all: the bytes
+/// go to a hidden name beside it, which is renamed over `dest` once they
+/// reached the disk. A file that is there is replaced only then, so the
+/// caller asks the user first.
+pub fn write_whole(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    let part = part_name(dest);
+    let written = (|| {
+        let mut file = fs::File::create_new(&part)?;
+        file.write_all(bytes)?;
+        // It takes the place of another file: see `copy`.
+        file.sync_all()?;
+        fs::rename(&part, dest)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    written
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
