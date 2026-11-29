@@ -11,13 +11,16 @@
 //! administrator by [`admin`]. What the desktop of a Linux machine offers
 //! for a file, its programs and its actions, is read by [`offers`].
 //! The tags, the stars and the comment that other programs gave a file
-//! are read by [`tags`].
+//! are read by [`tags`]. A table of the user's that says something by
+//! the kind of a file, such as the program that opens it, is asked by
+//! [`by_kind`].
 //!
 //! The app only asks for these and shows the result, so that anything it
 //! can do can later be done the same from a command line.
 
 pub mod admin;
 pub mod archive;
+pub mod by_kind;
 pub mod contents;
 mod copy;
 pub mod desktop;

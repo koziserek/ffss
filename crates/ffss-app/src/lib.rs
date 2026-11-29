@@ -23,6 +23,7 @@ pub mod commands;
 pub mod dialogs;
 pub mod files;
 pub mod history;
+pub mod kinds;
 pub mod licences;
 pub mod panes;
 pub mod picture;
@@ -243,6 +244,12 @@ struct Saved {
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
+    /// The program that opens a kind of file, where the user chose one.
+    #[serde(default)]
+    openers: Vec<ffss_core::by_kind::Rule>,
+    /// The colour the names of a kind of file are shown in.
+    #[serde(default)]
+    name_colors: Vec<ffss_core::by_kind::Rule>,
     /// Whether focus mode was on. The window's being full screen is kept
     /// as well, so the two start together again.
     #[serde(default)]
@@ -277,6 +284,7 @@ pub struct FfssApp {
     pub shortcuts_window: ShortcutsWindow<Cmd>,
     pub themes_window: ThemesWindow,
     pub licences_window: LicencesWindow,
+    pub kinds_window: kinds::KindsWindow,
     pub setup_window: setup::SetupWindow,
     pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
@@ -326,6 +334,7 @@ impl FfssApp {
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
             licences_window: LicencesWindow::default(),
+            kinds_window: Default::default(),
             setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
@@ -367,6 +376,7 @@ impl FfssApp {
             state.keep_history = s.keep_history;
             state.history_days = s.history_days;
             state.programs = s.programs;
+            state.kinds.set(s.openers, s.name_colors);
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
                 // The window comes back full screen by itself, and was
@@ -1028,6 +1038,7 @@ impl FfssApp {
             }
             Action::OpenThemes => self.themes_window.toggle(),
             Action::OpenLicences => self.licences_window.toggle(),
+            Action::OpenKinds => self.kinds_window.toggle(),
             Action::AskExportSetup => self.ask_export_setup(),
             Action::AskImportSetup => self.ask_import_setup(),
             Action::OpenReport => self.report_window.toggle(),
@@ -1397,7 +1408,11 @@ impl FfssApp {
                 }
                 None => self.state.info("The cursor is on nothing to open"),
             },
-            Action::OpenWith { path, program } => self.state.open_with(&path, program),
+            Action::OpenWith {
+                path,
+                program,
+                always,
+            } => self.state.open_with(&path, program, always),
             Action::StartWith { run, files } => self.state.start_with(&run, &files),
             Action::AskProperties => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
@@ -1631,6 +1646,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::ImportSetup, "Import setup…");
                 ui.separator();
                 menu_item(ui, s, Cmd::Shortcuts, "Keyboard shortcuts…");
+                menu_item(ui, s, Cmd::FileTypes, "File types…");
                 let mut on = s.vim;
                 let r = ui.checkbox(&mut on, "Vim keys").on_hover_text(VIM_HINT);
                 if r.changed() {
@@ -1899,6 +1915,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
+            || self.kinds_window.open
             || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
@@ -2066,6 +2083,7 @@ impl eframe::App for FfssApp {
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
+            || self.kinds_window.open
             || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
@@ -2190,6 +2208,7 @@ impl eframe::App for FfssApp {
             theme::apply(&ctx, self.themes.current());
         }
         self.licences_window.show(&ctx);
+        self.kinds_window.show(&ctx, &mut self.state);
         if let Some(asked) = self.setup_window.show(&ctx, &self.state.wake) {
             self.setup_asked(&ctx, asked);
         }
@@ -2256,6 +2275,8 @@ impl eframe::App for FfssApp {
             keep_history: self.state.keep_history,
             history_days: self.state.history_days,
             programs: self.state.programs.clone(),
+            openers: self.state.kinds.openers().to_vec(),
+            name_colors: self.state.kinds.colors().to_vec(),
             focus: self.state.shell.only_panes,
             hidden: self.state.shell.hidden,
         };

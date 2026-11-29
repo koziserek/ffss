@@ -895,6 +895,14 @@ fn shown_on(color: Color32, on: &[Color32], least: f32, to: Color32) -> Color32 
         .unwrap_or(to)
 }
 
+/// `color` as text on each of `on`: itself where it is well read there,
+/// and else moved towards `text`, the colour of text on them, as far
+/// as it takes. For a colour that a user chose for a thing of their
+/// own, which no theme knows of.
+pub fn readable(color: Color32, on: &[Color32], text: Color32) -> Color32 {
+    shown_on(color, on, 4.5, text)
+}
+
 impl Palette {
     /// The theme of the scheme: each slot gets the colour of the palette
     /// that has its meaning. Text and lines are moved towards the text

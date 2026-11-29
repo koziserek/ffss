@@ -4119,6 +4119,182 @@ fn an_xml_file_is_previewed_as_a_tree_that_folds() {
     assert!(!shown(&h, UNFOLD_ALL));
 }
 
+/// Types `text` into the text box called `label`, as after a click
+/// into it.
+fn type_into(h: &mut Harness<'static, FfssApp>, label: &str, text: &str) {
+    h.get_by_label(label).focus();
+    h.run_steps(3);
+    h.get_by_label(label).type_text(text);
+    h.run_steps(3);
+}
+
+/// A program made for a test: started with a file, it leaves an empty
+/// file beside it whose name ends in `.<mark>`. Not for macOS, where a
+/// program is named as an application and not as a command, so the
+/// tests that open a file with one are not run there.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn marking_program(at: &Path, mark: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let program = at.join(format!("mark-{mark}"));
+    std::fs::write(&program, format!("#!/bin/sh\n: > \"$1.{mark}\"\n")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+/// Puts the cursor on the row `name` of the list and presses Enter.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_row(h: &mut Harness<'static, FfssApp>, name: &str) {
+    click_row(h, name);
+    h.key_press(Key::Enter);
+}
+
+/// Puts the cursor on the row `name` of the list.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn click_row(h: &mut Harness<'static, FfssApp>, name: &str) {
+    let row = middle_of(h, name);
+    h.hover_at(row);
+    h.run_steps(2);
+    let click = |pressed| egui::Event::PointerButton {
+        pos: row,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(click(true));
+    h.event(click(false));
+    h.run_steps(3);
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_row_of_file_types_names_the_program_a_file_is_opened_with() {
+    let dir = sample();
+    let tools = tempfile::tempdir().unwrap();
+    let program = marking_program(tools.path(), "seen");
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.get_by_label("Edit").click();
+    h.run_steps(3);
+    h.get_by_label_contains("File types").click();
+    wait_for(&mut h, "No rows yet.");
+    h.get_by_label("Add a row").click();
+    h.run_steps(3);
+    type_into(&mut h, "Files of row 1", "csv");
+    h.run_steps(3);
+    type_into(&mut h, "Program of row 1", &program);
+    h.run_steps(3);
+    // What the table says about a name is told before a file is opened.
+    type_into(&mut h, "Try a name", "sums.CSV");
+    wait_for(&mut h, "Row 1 opens it with");
+    {
+        let rows = h.state().state.kinds.openers();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].kinds.as_str(), rows[0].value.as_str()),
+            ("csv", program.as_str())
+        );
+    }
+    // The window is closed, and the file opened as any file is.
+    h.state_mut().run(Action::OpenKinds);
+    h.run_steps(3);
+    open_row(&mut h, "budget.csv");
+    wait_for(&mut h, "budget.csv.seen");
+    assert!(dir.path().join("budget.csv.seen").exists());
+    // A row can be taken away again.
+    h.state_mut().run(Action::OpenKinds);
+    wait_for(&mut h, "Remove");
+    h.get_by_label("Remove").click();
+    wait_for(&mut h, "No rows yet.");
+    assert!(h.state().state.kinds.openers().is_empty());
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_row_for_a_type_opens_with_a_program_of_the_desktop() {
+    use ffss_core::by_kind::Rule;
+    let dir = sample();
+    let desk = tempfile::tempdir().unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let program = marking_program(tools.path(), "first");
+    let mut h = harness(dir.path());
+    let _ = (h.state().state.desktop.sources).set(desktop(desk.path()));
+    // The first row that names a file counts: the one for the name of
+    // one file, above the one for every text file.
+    let rows = vec![
+        Rule::new("notes.*", &program),
+        Rule::new("text/plain", "editor.desktop"),
+    ];
+    h.state_mut().state.kinds.set(rows, Vec::new());
+    wait_for(&mut h, "budget.csv");
+    // A file with no end to its name is text by what is in it.
+    std::fs::write(dir.path().join("README"), "Read me first.\n").unwrap();
+    wait_for(&mut h, "README");
+    open_row(&mut h, "README");
+    wait_for(&mut h, "README.edited");
+    open_row(&mut h, "notes.txt");
+    wait_for(&mut h, "notes.txt.first");
+    assert!(!dir.path().join("notes.txt.edited").exists());
+    // The window offers the programs of the desktop by their names.
+    h.state_mut().run(Action::OpenKinds);
+    wait_for(&mut h, "An editor");
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn open_with_can_be_kept_for_every_file_of_the_kind() {
+    let dir = sample();
+    let tools = tempfile::tempdir().unwrap();
+    let program = marking_program(tools.path(), "kept");
+    std::fs::write(dir.path().join("other.csv"), "a,b\n").unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    click_row(&mut h, "budget.csv");
+    h.state_mut().run(Action::AskOpenWith);
+    wait_for(&mut h, "Always open files that end in .csv with it");
+    h.get_by_label("Always open files that end in .csv with it")
+        .click();
+    h.run_steps(3);
+    type_into(&mut h, "Program", &program);
+    h.run_steps(3);
+    h.get_by_label("Open").click();
+    wait_for(&mut h, "budget.csv.kept");
+    {
+        let rows = h.state().state.kinds.openers();
+        assert_eq!(
+            (rows[0].kinds.as_str(), rows[0].value.as_str()),
+            ("*.csv", program.as_str())
+        );
+    }
+    // Another file of the kind is opened with it by Enter alone.
+    open_row(&mut h, "other.csv");
+    wait_for(&mut h, "other.csv.kept");
+}
+
+#[test]
+fn the_colours_of_file_types_are_chosen_row_by_row() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::OpenKinds);
+    wait_for(&mut h, "Colours");
+    h.get_by_label("Colours").click();
+    wait_for(&mut h, "Add the usual colours");
+    h.get_by_label("Add the usual colours").click();
+    wait_for(&mut h, "Files of row 7");
+    // A second click adds nothing that is there.
+    h.get_by_label("Add the usual colours").click();
+    h.run_steps(3);
+    assert_eq!(h.state().state.kinds.colors().len(), 7);
+    assert!(shown(&h, "Colour of row 1: Blue") && shown(&h, "Colour of row 2: Magenta"));
+    // Folders are the first row, pictures the second.
+    type_into(&mut h, "Try a name", "beach.png");
+    wait_for(&mut h, "Row 2 shows it like this:");
+    // The list is still drawn with the table in use.
+    h.state_mut().run(Action::OpenKinds);
+    h.run_steps(3);
+    assert!(shown(&h, "letters") && shown(&h, "budget.csv"));
+}
+
 #[test]
 fn the_setup_is_written_to_a_file_and_taken_from_it_again() {
     use ffss_app::setup::FILE_NAME;

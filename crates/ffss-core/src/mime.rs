@@ -281,6 +281,133 @@ impl Types {
     }
 }
 
+/// The type that the end of `name` is known for everywhere, for a
+/// machine whose desktop has no tables of types, and for none at all
+/// (macOS, Windows): the common kinds of file only, by what follows the
+/// last dot. The names of the types are the ones the desktops of Linux
+/// use.
+pub fn usual(name: &str) -> Option<&'static str> {
+    let (_, end) = name.rsplit_once('.')?;
+    let end = end.to_lowercase();
+    USUAL
+        .binary_search_by(|(known, _)| (*known).cmp(end.as_str()))
+        .ok()
+        .map(|at| USUAL[at].1)
+}
+
+/// The ends of names [`usual`] knows, in the order of the alphabet.
+const USUAL: &[(&str, &str)] = &[
+    ("7z", "application/x-7z-compressed"),
+    ("aac", "audio/aac"),
+    ("avi", "video/x-msvideo"),
+    ("avif", "image/avif"),
+    ("bat", "application/x-bat"),
+    ("bmp", "image/bmp"),
+    ("bz2", "application/x-bzip2"),
+    ("c", "text/x-csrc"),
+    ("cc", "text/x-c++src"),
+    ("conf", "text/plain"),
+    ("cpp", "text/x-c++src"),
+    ("cs", "text/x-csharp"),
+    ("css", "text/css"),
+    ("csv", "text/csv"),
+    ("deb", "application/vnd.debian.binary-package"),
+    ("dmg", "application/x-apple-diskimage"),
+    ("doc", "application/msword"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    ("epub", "application/epub+zip"),
+    ("exe", "application/x-ms-dos-executable"),
+    ("flac", "audio/flac"),
+    ("gif", "image/gif"),
+    ("go", "text/x-go"),
+    ("gz", "application/gzip"),
+    ("h", "text/x-chdr"),
+    ("heic", "image/heic"),
+    ("hpp", "text/x-c++hdr"),
+    ("htm", "text/html"),
+    ("html", "text/html"),
+    ("ico", "image/vnd.microsoft.icon"),
+    ("ini", "text/plain"),
+    ("iso", "application/x-cd-image"),
+    ("java", "text/x-java"),
+    ("jpeg", "image/jpeg"),
+    ("jpg", "image/jpeg"),
+    ("js", "text/javascript"),
+    ("json", "application/json"),
+    ("jxl", "image/jxl"),
+    ("kt", "text/x-kotlin"),
+    ("log", "text/x-log"),
+    ("lua", "text/x-lua"),
+    ("m4a", "audio/mp4"),
+    ("m4v", "video/mp4"),
+    ("md", "text/markdown"),
+    ("mkv", "video/x-matroska"),
+    ("mov", "video/quicktime"),
+    ("mp3", "audio/mpeg"),
+    ("mp4", "video/mp4"),
+    ("mpeg", "video/mpeg"),
+    ("mpg", "video/mpeg"),
+    ("msi", "application/x-msi"),
+    ("odp", "application/vnd.oasis.opendocument.presentation"),
+    ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+    ("odt", "application/vnd.oasis.opendocument.text"),
+    ("oga", "audio/ogg"),
+    ("ogg", "audio/ogg"),
+    ("ogv", "video/ogg"),
+    ("opus", "audio/ogg"),
+    ("otf", "font/otf"),
+    ("pdf", "application/pdf"),
+    ("php", "application/x-php"),
+    ("pl", "application/x-perl"),
+    ("png", "image/png"),
+    ("ppt", "application/vnd.ms-powerpoint"),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ("ps1", "application/x-powershell"),
+    ("py", "text/x-python"),
+    ("rar", "application/vnd.rar"),
+    ("rb", "application/x-ruby"),
+    ("rpm", "application/x-rpm"),
+    ("rs", "text/rust"),
+    ("rtf", "application/rtf"),
+    ("sh", "application/x-shellscript"),
+    ("sql", "application/sql"),
+    ("svg", "image/svg+xml"),
+    ("swift", "text/x-swift"),
+    ("tar", "application/x-tar"),
+    ("tgz", "application/x-compressed-tar"),
+    ("tif", "image/tiff"),
+    ("tiff", "image/tiff"),
+    ("toml", "application/toml"),
+    ("ts", "text/x-typescript"),
+    ("tsv", "text/tab-separated-values"),
+    ("ttf", "font/ttf"),
+    ("txt", "text/plain"),
+    ("wav", "audio/x-wav"),
+    ("webm", "video/webm"),
+    ("webp", "image/webp"),
+    ("wma", "audio/x-ms-wma"),
+    ("wmv", "video/x-ms-wmv"),
+    ("woff", "font/woff"),
+    ("woff2", "font/woff2"),
+    ("xls", "application/vnd.ms-excel"),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    ("xml", "application/xml"),
+    ("xz", "application/x-xz"),
+    ("yaml", "application/yaml"),
+    ("yml", "application/yaml"),
+    ("zip", "application/zip"),
+    ("zst", "application/zstd"),
+];
+
 /// The type of something that is neither a file nor a folder.
 fn special(meta: &fs::Metadata) -> &'static str {
     #[cfg(unix)]
@@ -662,5 +789,15 @@ mod tests {
                 .line("text/x-python")
                 .contains(&"text/plain".to_owned())
         );
+    }
+
+    #[test]
+    fn the_usual_ends_of_names_say_a_type_without_a_desktop() {
+        assert_eq!(usual("Beach.JPG"), Some("image/jpeg"));
+        assert_eq!(usual("notes.tar.gz"), Some("application/gzip"));
+        assert_eq!(usual("README"), None);
+        assert_eq!(usual("odd.zzz"), None);
+        // The ends are looked up in halves, which needs them in order.
+        assert!(USUAL.windows(2).all(|pair| pair[0].0 < pair[1].0));
     }
 }
