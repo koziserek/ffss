@@ -20,7 +20,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
 | Places | The bookmarks, the home folder, its usual folders, the disks, and what is mounted from other machines. |
-| Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
+| Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be paused, resumed and stopped, and copies can be made to run one at a time. |
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 | Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
@@ -209,6 +209,38 @@ be pasted in any other, also in another workspace or window.
   anything is copied: skip those, keep both (`notes (2).txt`), or
   replace. Replacing a folder fills the folder that is there and keeps
   what else is in it.
+- **Replace older** replaces a file only when the one that arrives was
+  changed later, by more than two seconds (some disks keep the time no
+  finer). A file there that is as new or newer stays, and so does the
+  one that would have replaced it, also in a move. In a folder that is
+  put into a folder, that is decided for each file. Where an archive is
+  part of the copy it works for files, not for a folder into a folder.
+- **Choose for each…** lists the names that are there, with how large
+  and how old both files are, and takes an answer for each: skip,
+  replace, replace if newer, or keep both.
+- **A task can be paused** and resumed in the Tasks pane, and
+  *Edit > Pause or resume the tasks* does it for all that run. A paused
+  copy waits after the piece it is copying, so nothing is left half
+  written.
+- **One at a time** (in the Tasks pane, or *Edit > Copy one at a time*)
+  makes a copy or a move wait until the ones before it are done, which
+  is faster on a disk that turns or over a slow connection. What waits
+  is listed, and can be started at once or taken off the list.
+- **Verify copies** (in the Tasks pane or the Edit menu) makes each
+  copy reach the disk, reads it again from there and compares it with
+  the file, byte for byte, before it gets its name. A copy that differs
+  is taken away and said. This takes about as long again as the copy.
+  It is done on disks and on servers. What is unpacked from an archive
+  is not read again: the archive's own checksums are checked as it is
+  unpacked.
+- A copy keeps the age and the permissions of a file, and on Linux and
+  macOS also what else is noted on it (extended attributes, among them
+  the access control list; not the SELinux label, which the folder it
+  arrives in gives), the holes of a sparse file, and hard links: two
+  names of one file that are copied in one task are two names of one
+  file again. On Windows the system's copy takes a file's other streams
+  along; holes and hard links are not kept there yet. A disk that
+  cannot keep one of these gets the bytes without it.
 - Delete moves to the trash of the system. Only Shift+Delete deletes for
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.

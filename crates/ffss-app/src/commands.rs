@@ -88,6 +88,12 @@ pub enum Cmd {
     /// Name a server to show the files of.
     Connect,
     ShowTasks,
+    /// Make every running task wait, or let them go on.
+    PauseTasks,
+    /// Whether a copy waits for the copies before it.
+    QueueCopies,
+    /// Whether copies are read again and held against their files.
+    VerifyCopies,
     /// Search the names of all files for a text.
     SearchNames,
     /// Open a Terminal pane in the folder of the Files pane.
@@ -176,6 +182,9 @@ impl Command for Cmd {
             Cmd::Filter,
             Cmd::TerminalHere,
             Cmd::ShowTasks,
+            Cmd::PauseTasks,
+            Cmd::QueueCopies,
+            Cmd::VerifyCopies,
             Cmd::SearchNames,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
@@ -240,6 +249,9 @@ impl Command for Cmd {
             Cmd::DeselectPattern => "select.pattern.out".into(),
             Cmd::Filter => "filter".into(),
             Cmd::ShowTasks => "show_tasks".into(),
+            Cmd::PauseTasks => "tasks.pause".into(),
+            Cmd::QueueCopies => "tasks.queue".into(),
+            Cmd::VerifyCopies => "tasks.verify".into(),
             Cmd::SearchNames => "search.names".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::Bookmark => "bookmark".into(),
@@ -312,6 +324,13 @@ impl Command for Cmd {
             Cmd::DeselectPattern => "Deselect by pattern, as in *.jpg…".into(),
             Cmd::Filter => "Filter: list only the names that match a text or a pattern".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
+            Cmd::PauseTasks => "Tasks: pause all that run, or let them go on".into(),
+            Cmd::QueueCopies => {
+                "Copy one at a time: a copy waits for those before it, on or off".into()
+            }
+            Cmd::VerifyCopies => {
+                "Verify copies: read each copy again and compare it, on or off".into()
+            }
             Cmd::SearchNames => "Search the names of all your files…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
@@ -465,6 +484,9 @@ impl Cmd {
             Cmd::DeselectPattern => Action::AskSelect { add: false },
             Cmd::Filter => Action::AskFilter,
             Cmd::ShowTasks => Action::ShowTasks,
+            Cmd::PauseTasks => Action::PauseTasks,
+            Cmd::QueueCopies => Action::ToggleQueue,
+            Cmd::VerifyCopies => Action::ToggleVerify,
             Cmd::SearchNames => Action::ShowSearch,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::Bookmark => Action::ToggleBookmark,
