@@ -8,7 +8,8 @@
 //! be looked for inside the files that were found: see [`contents`]. What
 //! is in the trash is listed by [`trashed`], a disk is asked for its room
 //! and ejected by [`disks`], and what a user may not do is done as the
-//! administrator by [`admin`].
+//! administrator by [`admin`]. What the desktop of a Linux machine offers
+//! for a file, its programs and its actions, is read by [`offers`].
 //!
 //! The app only asks for these and shows the result, so that anything it
 //! can do can later be done the same from a command line.
@@ -17,6 +18,7 @@ pub mod admin;
 pub mod archive;
 pub mod contents;
 mod copy;
+pub mod desktop;
 pub mod disks;
 pub mod hardlinks;
 pub mod history;
@@ -24,6 +26,8 @@ pub mod host;
 pub mod index;
 pub mod info;
 pub mod list;
+pub mod mime;
+pub mod offers;
 pub mod open;
 pub mod ops;
 pub mod pattern;

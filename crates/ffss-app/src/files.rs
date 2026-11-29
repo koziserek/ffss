@@ -48,6 +48,12 @@
 //! an icon of its own, and its menu lists the other names to go to. On
 //! Linux and macOS they are looked for while the menu is open: see
 //! `ffss_core::hardlinks`.
+//!
+//! The menu of a row also has what the desktop offers for the files it
+//! is about, where there is one (`ffss_core::offers`): the programs that
+//! open them, and the actions other programs added for them. They are
+//! looked up when the menu opens, in the background, and are in the menu
+//! a moment after it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -689,6 +695,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // search for them as it was when the frame began.
     let mut names_of: Option<PathBuf> = None;
     let names_now = (state.other_names.as_ref()).map(|n| (n.path.clone(), n.search.clone()));
+    // The files a menu asks the desktop about in this frame, and what
+    // was found for the files asked about before.
+    let mut offers_of: Option<Vec<PathBuf>> = None;
+    let offers_now = (state.offered.as_ref()).map(|o| (o.files.clone(), o.found.clone()));
+    // The desktop's programs cannot reach into an archive or a server.
+    let on_disk = !archive::is_inside(&pane.dir) && !ffss_core::remote::is_inside(&pane.dir);
+    let has_desktop = on_disk && state.desktop.is_there();
+    let has_actions = state.actions_row;
     let row = row_height(ui);
     // The size and the date are as wide as their longest text; the name
     // takes the rest, and is cut where it does not fit.
@@ -825,6 +839,22 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                             go_into = Some(path.clone());
                         }
                     }
+                    if has_desktop {
+                        // The menu is about the selection if this entry
+                        // is part of it, else about this entry alone.
+                        let files: Vec<PathBuf> = match pane.selected.contains(&entry.name) {
+                            true => (entries.iter())
+                                .filter(|e| pane.selected.contains(&e.name))
+                                .map(|e| e.path_in(&pane.dir))
+                                .collect(),
+                            false => vec![path.clone()],
+                        };
+                        let found = (offers_now.as_ref())
+                            .filter(|(of, _)| *of == files)
+                            .and_then(|(_, found)| found.get());
+                        asked.extend(offered(ui, found, &files, has_actions));
+                        offers_of = Some(files);
+                    }
                     if entry.names > 1 {
                         names_of = Some(path.clone());
                         let search = (names_now.as_ref())
@@ -883,6 +913,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     pane.sort = sort;
     if let Some(path) = names_of {
         state.other_names(&path, ui.ctx().cumulative_frame_nr());
+    }
+    if let Some(files) = offers_of {
+        state.offers(files, ui.ctx().cumulative_frame_nr());
     }
     if let Some(i) = drag_from {
         // The selection goes along when the row is part of it, else the
@@ -1190,6 +1223,88 @@ fn marks(
     );
     painter.rect(at, size.y / 2.0, fill, stroke, egui::StrokeKind::Inside);
     painter.galley(at.center() - galley.size() / 2.0, galley, text);
+}
+
+/// The part of a menu with what the desktop offers for `files`: the
+/// programs that open them, and the actions other programs added for
+/// them (the latter only with `actions`: a desktop may have none at
+/// all). What was picked is to be started with the files.
+///
+/// Both menus are there from the first frame, also while `offers` is
+/// still looked up: a row that came a moment later would move the rows
+/// under it away from the pointer.
+fn offered(
+    ui: &mut Ui,
+    offers: Option<&ffss_core::offers::Offers>,
+    files: &[PathBuf],
+    actions: bool,
+) -> Option<Action> {
+    let mut picked: Option<&ffss_core::offers::Run> = None;
+    let mut another = false;
+    let looking = |ui: &mut Ui| {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.weak("Looking…");
+        });
+    };
+    long_list::submenu(ui, "Open with", |ui| {
+        match offers {
+            None => looking(ui),
+            Some(offers) if offers.programs.is_empty() => {}
+            Some(offers) => {
+                let names: Vec<&str> = offers.programs.iter().map(|p| p.name.as_str()).collect();
+                if let Some(i) = long_list::pick(ui, "open-with", &names) {
+                    picked = Some(&offers.programs[i]);
+                }
+                ui.separator();
+            }
+        }
+        if ui.button("Another program…").clicked() {
+            another = true;
+            ui.close();
+        }
+    });
+    if actions {
+        ui.menu_button("Actions", |ui| {
+            let Some(offers) = offers else {
+                return looking(ui);
+            };
+            if offers.actions.is_empty() {
+                ui.weak("The desktop has none for this");
+            }
+            // The menus inside the menu, each where its first action is.
+            let mut done: Vec<&str> = Vec::new();
+            for action in &offers.actions {
+                match action.submenu.as_deref() {
+                    None => {
+                        if ui.button(&action.run.name).clicked() {
+                            picked = Some(&action.run);
+                        }
+                    }
+                    Some(name) if done.contains(&name) => {}
+                    Some(name) => {
+                        done.push(name);
+                        ui.menu_button(name, |ui| {
+                            let inside = (offers.actions.iter())
+                                .filter(|a| a.submenu.as_deref() == Some(name));
+                            for action in inside {
+                                if ui.button(&action.run.name).clicked() {
+                                    picked = Some(&action.run);
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+    if another {
+        return Some(Cmd::OpenWith.action());
+    }
+    picked.map(|run| Action::StartWith {
+        run: run.clone(),
+        files: files.to_vec(),
+    })
 }
 
 /// Whether `entry` is a file that its name says is an archive, which

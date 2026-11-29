@@ -6,6 +6,7 @@
 //! of the system through `flatpak-spawn --host`, which the Flatpak of ffss
 //! is allowed to call. Outside a Flatpak a program runs as it is.
 
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -25,6 +26,51 @@ pub fn command(program: &str) -> Command {
         c
     } else {
         Command::new(program)
+    }
+}
+
+/// A command that has the system's shell run `line`, in the folder
+/// `dir` if one is given, also from a Flatpak.
+pub fn sh(line: &OsStr, dir: Option<&Path>) -> Command {
+    if !in_flatpak() {
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c").arg(line);
+        if let Some(dir) = dir {
+            c.current_dir(dir);
+        }
+        return c;
+    }
+    let mut c = Command::new("flatpak-spawn");
+    c.args(["--host", "--watch-bus"]);
+    if let Some(dir) = dir.and_then(system_path) {
+        let mut arg = OsString::from("--directory=");
+        arg.push(dir);
+        c.arg(arg);
+    }
+    c.args(["--", "/bin/sh", "-c"]).arg(line);
+    c
+}
+
+/// What the system's shell prints for `line`, asked from a Flatpak: the
+/// settings of the system are not those of the sandbox. `None` when the
+/// system could not be asked.
+pub fn asked(line: &str) -> Option<String> {
+    let out = sh(OsStr::new(line), None)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    (out.status.success()).then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The path the sandbox has for the folder that the system calls `dir`:
+/// the reverse of what a command is given. The system's /usr and /etc
+/// are under /run/host in a Flatpak; everything else is where it is.
+pub fn sandbox_path(dir: &Path) -> std::path::PathBuf {
+    let moved = ["/usr", "/etc", "/bin", "/lib", "/sbin"];
+    match in_flatpak() && moved.iter().any(|m| dir.starts_with(m)) {
+        true => Path::new("/run/host").join(dir.strip_prefix("/").unwrap_or(dir)),
+        false => dir.to_path_buf(),
     }
 }
 

@@ -1103,6 +1103,115 @@ fn a_file_with_hard_links_lists_its_other_names_to_go_to() {
     assert_eq!(picked, Some(at.join("letters/kept.txt")));
 }
 
+/// A desktop made for a test: a program that opens text files, and a
+/// service menu with one action for any file and one for pictures. What
+/// they do is leave a file beside the one they were started with.
+#[cfg(unix)]
+fn desktop(at: &Path) -> ffss_core::offers::Sources {
+    let write = |path: &str, text: &str| {
+        let path = at.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "share/mime/globs2",
+        "50:text/plain:*.txt\n50:image/png:*.png\n",
+    );
+    write(
+        "share/applications/editor.desktop",
+        "[Desktop Entry]\nType=Application\nName=An editor\nMimeType=text/plain;\n\
+         Exec=sh -c ': > \"$1.edited\"' _ %f\n",
+    );
+    write(
+        "share/kio/servicemenus/mark.desktop",
+        "[Desktop Entry]\nType=Service\nMimeType=all/allfiles;\nActions=mark;\n\
+         X-KDE-Submenu=Marks\n\
+         [Desktop Action mark]\nName=Mark as done\nExec=touch %f.done\n",
+    );
+    write(
+        "share/kio/servicemenus/resize.desktop",
+        "[Desktop Entry]\nType=Service\nMimeType=image/*;\nActions=half;\n\
+         [Desktop Action half]\nName=To half the size\nExec=true %f\n",
+    );
+    ffss_core::offers::Sources {
+        data: vec![at.join("share")],
+        ..Default::default()
+    }
+}
+
+/// Opens the menu of the row `name` with the right button.
+#[cfg(unix)]
+fn menu_of(h: &mut Harness<'static, FfssApp>, name: &str) {
+    let row = middle_of(h, name);
+    h.hover_at(row);
+    h.run_steps(2);
+    let click = |pressed| egui::Event::PointerButton {
+        pos: row,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(click(true));
+    h.event(click(false));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_menu_of_a_file_runs_an_action_of_the_desktop() {
+    let dir = sample();
+    let desk = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    let _ = (h.state().state.desktop.sources).set(desktop(desk.path()));
+    wait_for(&mut h, "notes.txt");
+    menu_of(&mut h, "notes.txt");
+    wait_for(&mut h, "Actions");
+    h.get_by_label("Actions").click();
+    wait_for(&mut h, "Marks");
+    // Only what is for a text file.
+    assert!(!shown(&h, "To half the size"));
+    h.get_by_label("Marks").click();
+    wait_for(&mut h, "Mark as done");
+    h.get_by_label("Mark as done").click();
+    // The action ran with the file, and the menu is closed.
+    wait_for(&mut h, "notes.txt.done");
+    assert!(dir.path().join("notes.txt.done").exists());
+    assert!(!shown(&h, "Mark as done"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_menu_of_a_file_lists_the_programs_that_open_it() {
+    let dir = sample();
+    let desk = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("blob.bin"), [0u8, 1, 2]).unwrap();
+    let mut h = harness(dir.path());
+    let _ = (h.state().state.desktop.sources).set(desktop(desk.path()));
+    wait_for(&mut h, "notes.txt");
+    // Nothing is listed for a kind of file no program is for.
+    menu_of(&mut h, "blob.bin");
+    wait_for(&mut h, "Actions");
+    h.get_by_label("Open with").click();
+    wait_for(&mut h, "Another program…");
+    for _ in 0..50 {
+        h.run_steps(3);
+        if !shown(&h, "Looking…") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!shown(&h, "Looking…") && !shown(&h, "An editor"));
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    menu_of(&mut h, "notes.txt");
+    wait_for(&mut h, "Actions");
+    h.get_by_label("Open with").click();
+    wait_for(&mut h, "An editor");
+    assert!(shown(&h, "Another program…"));
+    h.get_by_label("An editor").click();
+    wait_for(&mut h, "notes.txt.edited");
+    assert!(dir.path().join("notes.txt.edited").exists());
+}
+
 #[test]
 fn the_licences_window_shows_ffss_s_licence_and_each_component_s() {
     use egui::accesskit::Role;

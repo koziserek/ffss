@@ -305,6 +305,15 @@ be pasted in any other, also in another workspace or window.
   Names may change places.
 - Open with (File menu, or the menu of a row) opens a file with a
   program you name; the last ones are offered again.
+- On Linux the menu of a row also has what the desktop offers for the
+  file, or for all the files that are selected. **Open with** lists the
+  programs that open that kind of file, the one the desktop opens it
+  with first, and under them Another program…, which asks for a name. **Actions** lists what other programs added for it as a
+  service menu of KDE Plasma (a `.desktop` file in
+  `~/.local/share/kio/servicemenus` or `/usr/share/kio/servicemenus`),
+  as Dolphin does. Not listed: a program that runs in a terminal, and
+  the actions that Dolphin gets from plugins instead of such files, as
+  Ark's Compress and Extract are.
 - On Linux a name need not be UTF-8. Such a name is shown with `�`
   where it cannot be read, and is copied, moved and renamed as the disk
   has it.
@@ -768,6 +777,8 @@ sandbox gives ffss:
 - the system's programs, through `flatpak-spawn --host`
   (`--talk-name=org.freedesktop.Flatpak`). The Terminal pane runs your
   shell on the system, and Open with runs the program you name there.
+  So do the programs and actions of the desktop that the menu of a row
+  lists.
   This is a way out of the sandbox, which Flathub accepts only with a
   reason given.
 - opening a file with its usual program, which goes through the

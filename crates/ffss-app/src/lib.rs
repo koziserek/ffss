@@ -1293,6 +1293,7 @@ impl FfssApp {
                 None => self.state.info("The cursor is on nothing to open"),
             },
             Action::OpenWith { path, program } => self.state.open_with(&path, program),
+            Action::StartWith { run, files } => self.state.start_with(&run, &files),
             Action::AskProperties => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
                     .state
@@ -1930,6 +1931,7 @@ impl eframe::App for FfssApp {
         let polled = self.state.diagnostics.start();
         self.state.poll();
         self.state.end_other_names(ctx.cumulative_frame_nr());
+        self.state.end_offers(ctx.cumulative_frame_nr());
         (self.state.diagnostics).stop(polled, || "what arrived from the background".into());
         for said in crash::frame(&ctx) {
             self.state.error(said);
