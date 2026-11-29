@@ -18,6 +18,7 @@ use ffss_app::FfssApp;
 use ffss_app::panes::PaneKind;
 use ffss_app::state::Action;
 use ffss_core::ops::Job;
+use ffss_core::trashed;
 use ffss_ui::shell::Ask;
 
 /// Set for the program the test starts, which does the work.
@@ -41,6 +42,26 @@ fn the_trash_pane_lists_puts_back_and_deletes_for_good() {
         "{said}\n{}",
         String::from_utf8_lossy(&ran.stderr)
     );
+    if let Ok(why) = std::fs::read_to_string(dir.path().join(NOT_RUN)) {
+        // Past the capture of the test's output, so that it is seen.
+        use std::io::Write as _;
+        let said = format!("\nThe Trash pane was not tried: {why}\n");
+        std::io::stderr().write_all(said.as_bytes()).unwrap();
+    }
+}
+
+/// Written by the program the test starts when it may not go on.
+const NOT_RUN: &str = "not run";
+
+/// What is in the trash that this test did not put there. A home of its
+/// own moves only the trash of the home: a drive mounted elsewhere keeps
+/// a trash of its own (`.Trash-1000` at its top), which is listed too,
+/// and none of it may be touched.
+fn not_ours(base: &Path) -> Vec<String> {
+    (trashed::list().unwrap().into_iter())
+        .filter(|item| !item.folder.starts_with(base))
+        .map(|item| item.folder.join(&item.name).display().to_string())
+        .collect()
 }
 
 fn shown(h: &Harness<'static, FfssApp>, text: &str) -> bool {
@@ -86,6 +107,18 @@ fn inside() {
         return;
     };
     let base = Path::new(&base);
+    // The test deletes from the trash and empties it: with anything in it
+    // already, from another drive, it does not start.
+    let others = not_ours(base);
+    if !others.is_empty() {
+        let why = format!(
+            "a trash on another drive holds {} (and {} more), which this test must not delete",
+            others[0],
+            others.len() - 1
+        );
+        std::fs::write(base.join(NOT_RUN), why).unwrap();
+        return;
+    }
     let work = base.join("work");
     std::fs::create_dir_all(&work).unwrap();
     for name in ["apple.txt", "pear.txt", "plum.txt"] {
@@ -170,7 +203,9 @@ fn inside() {
     wait_for(&mut h, "The trash is empty.");
     assert!(!work.join("plum.txt").exists());
 
-    // Emptying the whole trash asks too.
+    // Emptying the whole trash asks too. It empties every trash, so
+    // nothing else may have come into one since the start.
+    assert_eq!(not_ours(base), Vec::<String>::new());
     let again = [work.join("apple.txt"), work.join("pear.txt")];
     h.state_mut().run(Action::Start(Job::Trash(again.to_vec())));
     wait_for(&mut h, "2 items.");
