@@ -5,9 +5,9 @@ members = ["crates/ffss-core", "crates/ffss-ui", "crates/ffss-term", "crates/ffs
 # The crates of this workspace, for each other: the one place their version
 # is written as a requirement.
 [workspace.dependencies]
-ffss-core = { version = "0.8.0", path = "crates/ffss-core", default-features = false }
-ffss-ui = { version = "0.8.0", path = "crates/ffss-ui" }
-ffss-term = { version = "0.8.0", path = "crates/ffss-term" }
+ffss-core = { version = "0.9.0", path = "crates/ffss-core", default-features = false }
+ffss-ui = { version = "0.9.0", path = "crates/ffss-ui" }
+ffss-term = { version = "0.9.0", path = "crates/ffss-term" }
 
 # The released program carries no symbol tables: nobody reads them. The
 # price is a panic's backtrace with addresses in place of names.
