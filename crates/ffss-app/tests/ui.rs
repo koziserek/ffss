@@ -541,6 +541,10 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
     wait_until(&mut h, "the copy that did not wait", || {
         at.join("photos/notes.txt").exists()
     });
+    // Its task has ended too: the file is there a moment before the
+    // task says so, and what it says then would take the place of what
+    // the status line says next.
+    wait_for(&mut h, "Copied 1 item to photos");
     h.state_mut().state.start(copy("budget.csv"));
     wait_for(&mut h, "Remove");
     h.get_by_label("Remove").click();
