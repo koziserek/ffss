@@ -3,6 +3,7 @@
 //! entry shows them.
 
 use egui::{Key, KeyboardShortcut, Modifiers};
+use ffss_ui::drawers::Edge;
 use ffss_ui::keymap::Command;
 use ffss_ui::layout::PaneOp;
 use ffss_ui::pane::Kind as _;
@@ -149,6 +150,10 @@ pub enum Cmd {
     MoveToNewWindow,
     /// Move the pane last clicked back into the main window.
     MoveToMainWindow,
+    /// Show the drawer at an edge of the main window, or hide it.
+    ToggleDrawer(Edge),
+    /// Move the pane last clicked into a drawer, as a tab of it.
+    MoveToDrawer(Edge),
     /// Lock the Parent, Preview or Places pane last clicked to the Files
     /// pane it goes by now, or let it follow the one last used again.
     ToggleLink,
@@ -232,6 +237,9 @@ impl Command for Cmd {
             Cmd::SearchPanes,
             Cmd::NewPane,
             Cmd::ResetLayout,
+            Cmd::ToggleDrawer(Edge::Left),
+            Cmd::ToggleDrawer(Edge::Right),
+            Cmd::ToggleDrawer(Edge::Bottom),
             Cmd::FocusMode,
             Cmd::ToggleBar(Bar::Status),
             Cmd::ToggleBar(Bar::Workspaces),
@@ -251,6 +259,7 @@ impl Command for Cmd {
         v.extend(PaneKind::all().iter().copied().map(Cmd::AddPane));
         v.extend(PaneOp::ALL.into_iter().map(Cmd::Pane));
         v.extend([Cmd::MoveToNewWindow, Cmd::MoveToMainWindow]);
+        v.extend(Edge::ALL.into_iter().map(Cmd::MoveToDrawer));
         v.extend([Cmd::ToggleLink, Cmd::ChooseLink]);
         v.extend(Zoom::ALL.into_iter().map(Cmd::PictureZoom));
         v.push(Cmd::ToggleAnchor);
@@ -333,6 +342,8 @@ impl Command for Cmd {
             Cmd::Pane(op) => op.id().into(),
             Cmd::MoveToNewWindow => "pane.to_new_window".into(),
             Cmd::MoveToMainWindow => "pane.to_main_window".into(),
+            Cmd::ToggleDrawer(edge) => format!("drawer.{}", edge.id()),
+            Cmd::MoveToDrawer(edge) => format!("pane.to_drawer.{}", edge.id()),
             Cmd::ToggleLink => "pane.link.toggle".into(),
             Cmd::ChooseLink => "pane.link.choose".into(),
             Cmd::PictureZoom(Zoom::Fit) => "picture.fit".into(),
@@ -433,6 +444,8 @@ impl Command for Cmd {
             Cmd::Pane(op) => op.label().into(),
             Cmd::MoveToNewWindow => "Pane: move to a new window".into(),
             Cmd::MoveToMainWindow => "Pane: move to the main window".into(),
+            Cmd::ToggleDrawer(edge) => format!("Drawer: show or hide the {}", edge.label()),
+            Cmd::MoveToDrawer(edge) => format!("Pane: move to the {}", edge.label()),
             Cmd::ToggleLink => {
                 "Pane: lock to the Files pane it shows now, or follow the one last used".into()
             }
@@ -514,6 +527,12 @@ impl Command for Cmd {
             Cmd::Zoom(Step::In) => vec![ks(cmd, Key::Plus), ks(cmd, Key::Equals)],
             Cmd::Zoom(Step::Out) => vec![ks(cmd, Key::Minus)],
             Cmd::Zoom(Step::Reset) => vec![ks(cmd, Key::Num0)],
+            // The arrow that points at the drawer's edge. With Shift, so
+            // that a terminal in a drawer is hidden by the keys that
+            // showed it.
+            Cmd::ToggleDrawer(Edge::Left) => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowLeft)],
+            Cmd::ToggleDrawer(Edge::Right) => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowRight)],
+            Cmd::ToggleDrawer(Edge::Bottom) => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowDown)],
             // With Shift, so that it also works from a terminal.
             Cmd::FocusMode => vec![ks(cmd | Modifiers::SHIFT, Key::F)],
             // What Ctrl does to the whole interface, Alt does to a picture.
@@ -605,6 +624,11 @@ impl Cmd {
             Cmd::MoveToMainWindow => Action::Shell(Ask::MovePane {
                 tile: None,
                 to: MoveTo::Main,
+            }),
+            Cmd::ToggleDrawer(edge) => Action::Shell(Ask::ToggleDrawer(edge)),
+            Cmd::MoveToDrawer(edge) => Action::Shell(Ask::MovePane {
+                tile: None,
+                to: MoveTo::Drawer(edge),
             }),
             Cmd::ToggleLink => Action::ToggleLink,
             Cmd::ChooseLink => Action::ChooseLink,

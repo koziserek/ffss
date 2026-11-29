@@ -12,6 +12,17 @@ own. Workspaces keep a layout each, and the app comes with three:
   cursor, side by side.
 - **Two panes**: Places and two Files panes.
 
+The main window also has three drawers, at its left, right and bottom
+edge: a panel of tabs that slides in when asked for and out again, and
+pushes the workspace aside while it shows. Ctrl+Shift with the arrow that
+points at an edge shows or hides its drawer; View has the same entries.
+A pane goes into a drawer from its ☰ menu ("Move to left drawer"), and
+an empty drawer offers the kinds of pane to start with. A drawer is there
+whichever workspace shows, and in focus mode. A Terminal in the bottom
+drawer takes the keys as it slides in, so the keys that show it are
+followed by a command. Drag a drawer's inner edge to size it, and all the
+way to its edge of the window to close it.
+
 ## The panes
 
 | Pane | What it shows |
@@ -114,6 +125,7 @@ its own".
 | Ctrl+1 to Ctrl+9 | Go to the workspace with that number |
 | Ctrl+Alt+PageDown, Ctrl+Alt+PageUp | The next workspace, and the one before |
 | Ctrl+PageDown, Ctrl+PageUp | The next tab of the panel, and the one before |
+| Ctrl+Shift+← → ↓ | Show or hide the left, right or bottom drawer |
 | Ctrl+Shift+F | Focus mode: the window full screen with only the panes. The same keys, or Esc, bring the bars back |
 | Ctrl+, | Change the shortcuts |
 
@@ -386,6 +398,8 @@ archive opens the same way, as deep as they go.
 - **Edit > Pack into an archive…** makes a new one of what is selected.
   The ending of its name says which kind: `.zip`, `.7z`, `.tar`,
   `.tar.gz`, `.tar.xz`, `.tar.zst` or `.tar.bz2`, to be chosen there.
+  A password typed there locks a new ZIP archive (with AES) or a new 7z
+  archive, whose names are locked too. The other kinds have no lock.
 - **A change to a ZIP archive is quick**: what stays is copied as it is
   packed. A 7z archive and a packed TAR archive are unpacked and packed
   again whole, so a change to a large one takes as long as packing it
@@ -412,8 +426,6 @@ archive opens the same way, as deep as they go.
 All of it is read by libraries written in Rust: nothing has to be
 installed for any kind. What is not there yet:
 
-- A new archive cannot be given a password: files are locked only when
-  they come into an archive that is locked already.
 - Links inside an archive are listed and left where they are.
 - 7z archives packed with zstd, which only a variant of 7-Zip writes.
 
@@ -518,8 +530,9 @@ that, each without reading the disk for the answer:
   year's large PDF files. The three lists in the pane set a kind, a size
   and a date without typing.
 
-  **Text inside files** lists the files that have a text in them, with
-  the first line that has it. Nothing is kept of what is in your files:
+  **Inside files** opens a box for a text, and lists the files that
+  have it in them, with the first line that has it. It is off until you
+  tick it, since it is much slower than a search of names. Nothing is kept of what is in your files:
   they are read from the disk when you ask, and only the files that the
   name, the size, the date and the kind ask for. So ask for those as
   well, since reading every file of a home folder takes a while. The
@@ -544,10 +557,20 @@ mounted from another machine is not read, since that can take hours; on
 macOS and Windows ffss cannot tell such a disk from one of its own, and
 reads it.
 
-The names are read again after ffss copied, moved, renamed or deleted
-something, and when you press F5. What another program changed in a
-folder that is not on screen is seen at the next reading, so a search
-can list a file that is gone by now: ffss says so when you click it.
+The names follow the disk from then on. A file that any program makes,
+renames, writes to or deletes is in the search a moment later, and in
+the sizes of the folders above it, wherever it is: its folder does not
+have to be on screen. F5 reads all the names again.
+
+On Linux the system lets a user watch only so many folders at once
+(`fs.inotify.max_user_watches`, a share of the memory unless it was
+set), for all their programs together. ffss takes half of that at most,
+for the folders nearest your home folder first, and says so once when
+that is not all of them. It looks at the others every half minute, so
+a file that came or went there is found a little later, and one that
+only grew at the next reading of all names. To have every folder
+watched, raise the limit, for example with
+`sudo sysctl fs.inotify.max_user_watches=1048576`.
 
 The names are kept in a file between runs, so that the search works as
 soon as the window is there, before the disk was read again. The file is

@@ -69,6 +69,9 @@ pub struct Place {
     pub has_neighbour: bool,
     /// Some panels are hidden because one is maximized.
     pub maximized: bool,
+    /// The pane is in a drawer, which is one panel of tabs: it is not
+    /// split, maximized or merged there. Set by the one who draws it.
+    pub tabs_only: bool,
 }
 
 pub fn place<P: Clone>(tree: &Tree<P>, pane: TileId) -> Place {
@@ -81,6 +84,7 @@ pub fn place<P: Clone>(tree: &Tree<P>, pane: TileId) -> Place {
         tabs,
         has_neighbour: group.is_some_and(|g| neighbour(tree, g).is_some()),
         maximized: is_maximized(tree),
+        tabs_only: false,
     }
 }
 

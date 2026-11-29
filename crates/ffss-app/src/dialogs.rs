@@ -129,6 +129,10 @@ pub enum Dialog {
         dir: PathBuf,
         from: Vec<PathBuf>,
         name: String,
+        /// The password the archive is locked with, if one is typed,
+        /// and the same again, against a slip of the fingers.
+        password: Secret,
+        again: Secret,
         fresh: bool,
     },
     /// A file that was opened out of an archive was changed by its
@@ -290,6 +294,8 @@ impl Dialog {
             dir,
             from,
             name: format!("{stem}.zip"),
+            password: Secret::default(),
+            again: Secret::default(),
             fresh: true,
         }
     }
@@ -461,6 +467,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     dir,
                     from,
                     name,
+                    password,
+                    again,
                     fresh,
                 } => {
                     ui.label(match from.as_slice() {
@@ -468,7 +476,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         many => format!("Name of the archive for these {} items:", many.len()),
                     });
                     kinds(ui, name);
-                    match name_box(ui, name, fresh, "Pack", true) {
+                    let ok = new_password(ui, name, &mut password.0, &mut again.0);
+                    match name_box(ui, name, fresh, "Pack", ok) {
                         Answer::Do(_) => {
                             // An archive is known by its ending: one
                             // without is a ZIP archive.
@@ -476,10 +485,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                                 Some(_) => name.clone(),
                                 None => format!("{name}.zip"),
                             };
-                            Answer::Do(Action::Start(Job::Pack {
+                            let job = Job::Pack {
                                 from: from.clone(),
                                 to: dir.join(name),
-                            }))
+                            };
+                            again.0.clear();
+                            Answer::Do(Action::Pack(job, std::mem::take(password)))
                         }
                         other => other,
                     }
@@ -562,6 +573,45 @@ fn kinds(ui: &mut Ui, name: &mut String) {
         }
     });
     ui.add_space(2.0);
+}
+
+/// The boxes for the password of a new archive, which may be left
+/// empty: then the archive is not locked. False while what is typed
+/// cannot be used: the two are not the same, or the kind has no lock.
+fn new_password(ui: &mut Ui, name: &str, password: &mut String, again: &mut String) -> bool {
+    let secret = |ui: &mut Ui, text: &mut String, label: &'static str| {
+        let r = ui.add(
+            egui::TextEdit::singleline(text)
+                .password(true)
+                .desired_width(f32::INFINITY),
+        );
+        r.widget_info(move || egui::WidgetInfo::labeled(egui::Role::TextInput, true, label));
+    };
+    ui.weak("A password to lock it with, or none:");
+    secret(ui, password, "Password");
+    if password.is_empty() {
+        again.clear();
+        ui.add_space(2.0);
+        return true;
+    }
+    ui.weak("The password again:");
+    secret(ui, again, "Password again");
+    // A name without an ending is a ZIP archive.
+    let lockable = matches!(made_ending(name), None | Some(".zip" | ".7z"));
+    let wrong = match (lockable, password == again) {
+        (false, _) => Some("Only a ZIP or a 7z archive can be locked with a password."),
+        (true, false) if !again.is_empty() => Some("The two are not the same."),
+        _ => None,
+    };
+    match wrong {
+        Some(why) => drop(ui.colored_label(ui.visuals().error_fg_color, why)),
+        None => drop(ui.weak(
+            "Without it the archive cannot be opened, and nothing brings it back. \
+             ffss keeps it until it is closed, and writes it nowhere.",
+        )),
+    }
+    ui.add_space(2.0);
+    lockable && password == again
 }
 
 /// The password of an archive that is locked with one.

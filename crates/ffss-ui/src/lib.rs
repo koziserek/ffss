@@ -11,7 +11,8 @@
 //!
 //! and gets the rest: the tile tree and the ☰ menu of a pane
 //! ([`shell`], [`layout`]), workspaces and windows of their own
-//! ([`desk`], [`windows`]), the search box ([`palette`]), a list to pick
+//! ([`desk`], [`windows`]), drawers that slide in from the edges of the
+//! main window ([`drawers`]), the search box ([`palette`]), a list to pick
 //! from by number ([`numbered`]), the shortcuts
 //! window ([`shortcuts`]), themes and their window ([`theme`],
 //! [`themes`]), fonts and zoom ([`fonts`], [`ui_zoom`]), and what keeps
@@ -24,6 +25,7 @@ pub mod app;
 pub mod crash;
 pub mod desk;
 pub mod diagnostics;
+pub mod drawers;
 pub mod folders;
 pub mod fonts;
 pub mod grip;

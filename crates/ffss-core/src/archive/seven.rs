@@ -8,7 +8,8 @@
 //!
 //! An archive that is locked with a password is written locked again,
 //! with the same password, and with its list of names locked if it was.
-//! The password has to be known for any change.
+//! The password has to be known for any change. A new archive that is
+//! given a password has its files and its list of names locked.
 
 use std::fs;
 use std::io::Read;
@@ -71,7 +72,9 @@ pub(super) fn edit(
     let locked = |e: sevenz_rust2::Error| seven_z_said(e, lock);
     // The list of names is locked when it does not open without a
     // password; a file is locked when its packed run is.
-    let names_locked = Archive::open_with_password(file, &Password::empty()).is_err();
+    // One that is being made with a password has both locked.
+    let names_locked =
+        lock.new_and_locked() || Archive::open_with_password(file, &Password::empty()).is_err();
     let mut old = ArchiveReader::open(file, seven_z_password(lock)).map_err(locked)?;
     let files = old.archive().files.len();
     let any_locked = names_locked || (0..files).any(|i| old.archive().is_file_encrypted(i));

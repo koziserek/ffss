@@ -76,7 +76,10 @@ bytes (extended attributes, holes, hard links), and reading a copy
 again to check it), `hardlinks.rs` (how many names a file
 has, and where the others are), `index.rs` (every name under a folder
 in one table in memory: the search for a part of a name, the size of a
-folder, the other names of a file), and in `index/query.rs` what a search
+folder, the other names of a file; in `index/follow.rs` the thread that
+keeps the table in step with the disk, in `index/change.rs` what it
+changes a table with, in `index/inotify.rs` how Linux tells what
+changed), and in `index/query.rs` what a search
 can ask of a name beyond a part of it: patterns, a regular expression,
 and limits on size, date and kind), `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
@@ -110,6 +113,7 @@ by `FFSS_SFTP`, and is not run otherwise.
 In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
 drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 (changes to a tree), `windows.rs` (panes in windows of their own),
+`drawers.rs` (panes that slide in from an edge of the main window),
 `app.rs` (the app's name, version and icon, given by the app),
 `keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `numbered.rs`
 (a list to pick from by number, as the bookmarks are), `theme.rs`,
@@ -171,13 +175,21 @@ key, of pasted text and of the mouse).
   nothing tells what is changed there from elsewhere.
 - **Never ask the disk what the table of names knows, and never trust
   the table with a file.** `AppState::names` holds an `index::Index` of
-  the home folder, read in the background and again after each task.
+  the home folder, read in the background and kept in step with the
+  disk from then on (`index::Follow`).
   Show what it says (a search, a folder's size, a file's other names),
   and ask the disk about a path before acting on it: the table can be
   behind. A search is one pass over all names (`Index::search`, and
   `Index::matching` for patterns and limits); do not add a second
   structure that has to be kept in step with them. What is in files is
   never kept: `contents.rs` reads the files when a search asks.
+- **A table of names changes while it is looked at.** Its columns are
+  behind a lock: take them once (`Index::table`) for one pass over the
+  rows, and never hold them while the disk is read. A row keeps its
+  number, new rows come at the end, and a row whose name went stays,
+  marked `GONE`: whatever goes through the rows passes over those.
+  Only `index/change.rs` changes a table, and only on what the disk
+  said just before (`index/follow.rs`).
 - **A flush costs more than a copy.** `copy.rs` makes a file reach the
   disk only where it is lost otherwise: before it replaces another, and
   before a move takes away where it came from. Keep that when adding a

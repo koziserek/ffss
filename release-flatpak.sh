@@ -96,6 +96,8 @@ main() {
     mkdir -p "$pages"
     if git fetch --quiet origin gh-pages 2>/dev/null; then
       git archive FETCH_HEAD | tar -x -C "$pages"
+      # git keeps no empty folder, and OSTree stops without these.
+      mkdir -p "$pages"/repo/refs/{heads,remotes,mirrors} "$pages"/repo/{tmp,state,extensions}
       echo "Adding $version to the versions already there."
     else
       echo "There is no gh-pages branch yet; this starts it."

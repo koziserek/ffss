@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use egui::Ui;
 use egui_tiles::{TileId, Tiles, UiResponse};
 
+use crate::drawers::Edge;
 use crate::layout::{self, PaneOp, Place};
 use crate::pane::{self, Kind, Modules, Pane, PaneNames};
 use crate::windows::{self, MoveTo};
@@ -33,8 +34,12 @@ pub enum Ask<K> {
     /// A new pane of `kind`, as a tab of the panel `into`, or of the
     /// biggest panel of the workspace that shows.
     AddPane { kind: K, into: Option<TileId> },
-    /// Move a pane to another window.
+    /// A new pane of `kind` in the drawer at `edge`, which then shows.
+    AddToDrawer { edge: Edge, kind: K },
+    /// Move a pane to another window, or to a drawer.
     MovePane { tile: Option<TileId>, to: MoveTo },
+    /// Show the drawer at an edge of the main window, or hide it.
+    ToggleDrawer(Edge),
     /// Show a workspace, and the pane of `tile` in it or in the window
     /// the pane has to itself.
     GoTo {
@@ -147,6 +152,7 @@ pub enum ShellCmd<K> {
     AddPane(K),
     MoveToNewWindow,
     MoveToMainWindow,
+    MoveToDrawer(Edge),
 }
 
 /// What the panes of every window share with the interface: which pane
@@ -230,6 +236,8 @@ pub struct TreeBehavior<'a, P: Pane, H: Host<P>> {
     pub no_tabs: bool,
     /// Draw no lines of controls over the panes.
     pub no_tools: bool,
+    /// The tree is a drawer's: one panel of tabs, which is not split.
+    pub tabs_only: bool,
     kind: std::marker::PhantomData<P>,
 }
 
@@ -248,6 +256,7 @@ impl<'a, P: Pane, H: Host<P>> TreeBehavior<'a, P, H> {
             places,
             no_tabs: false,
             no_tools: false,
+            tabs_only: false,
             kind: std::marker::PhantomData,
         }
     }
@@ -362,7 +371,8 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
         if button_response.clicked() {
             self.host.shell().focused_pane = tile;
         }
-        if button_response.double_clicked() {
+        // A drawer is one panel: there is nothing to hide for it.
+        if button_response.double_clicked() && !self.tabs_only {
             let op = PaneOp::ToggleMaximize;
             self.host.shell().ask(Ask::Pane { op, tile });
         }
@@ -418,7 +428,9 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
                 } else {
                     "Maximize"
                 };
-                item(ui, PaneOp::ToggleMaximize, maximize);
+                if !self.tabs_only {
+                    item(ui, PaneOp::ToggleMaximize, maximize);
+                }
                 item(ui, PaneOp::Close, "Close tab");
             });
         button_response
@@ -454,7 +466,8 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
             );
             return UiResponse::None;
         }
-        let place = self.places.get(&tile_id).copied().unwrap_or_default();
+        let mut place = self.places.get(&tile_id).copied().unwrap_or_default();
+        place.tabs_only = self.tabs_only;
 
         // The ☰ button keeps the top right corner, whatever the toolbar
         // beside it does.
@@ -650,32 +663,35 @@ fn pane_menu<P: Pane, H: Host<P>>(ui: &mut Ui, host: &mut H, tile: TileId, place
             });
         }
     };
-    let what = if place.tabs > 1 {
-        "Move this tab into a new panel"
-    } else {
-        "Open a copy of this pane in a new panel"
-    };
-    item(
-        ui,
-        PaneOp::SplitRight,
-        "Split right",
-        true,
-        &format!("{what} to the right"),
-    );
-    item(
-        ui,
-        PaneOp::SplitDown,
-        "Split down",
-        true,
-        &format!("{what} below"),
-    );
-    let (label, hover) = if place.maximized {
-        ("Restore layout", "Show all panels again")
-    } else {
-        ("Maximize", "Show only this panel, until restored")
-    };
-    item(ui, PaneOp::ToggleMaximize, label, true, hover);
-    ui.separator();
+    // A drawer holds tabs only: its panes are not split or maximized.
+    if !place.tabs_only {
+        let what = if place.tabs > 1 {
+            "Move this tab into a new panel"
+        } else {
+            "Open a copy of this pane in a new panel"
+        };
+        item(
+            ui,
+            PaneOp::SplitRight,
+            "Split right",
+            true,
+            &format!("{what} to the right"),
+        );
+        item(
+            ui,
+            PaneOp::SplitDown,
+            "Split down",
+            true,
+            &format!("{what} below"),
+        );
+        let (label, hover) = if place.maximized {
+            ("Restore layout", "Show all panels again")
+        } else {
+            ("Maximize", "Show only this panel, until restored")
+        };
+        item(ui, PaneOp::ToggleMaximize, label, true, hover);
+        ui.separator();
+    }
     item(
         ui,
         PaneOp::Duplicate,
@@ -683,13 +699,15 @@ fn pane_menu<P: Pane, H: Host<P>>(ui: &mut Ui, host: &mut H, tile: TileId, place
         true,
         "Open a copy of this pane as another tab here",
     );
-    item(
-        ui,
-        PaneOp::MergeNeighbour,
-        "Merge with next panel",
-        place.has_neighbour && !place.maximized,
-        "Take the panes of the panel next to this one in as tabs",
-    );
+    if !place.tabs_only {
+        item(
+            ui,
+            PaneOp::MergeNeighbour,
+            "Merge with next panel",
+            place.has_neighbour && !place.maximized,
+            "Take the panes of the panel next to this one in as tabs",
+        );
+    }
     ui.separator();
     item(
         ui,
@@ -699,19 +717,21 @@ fn pane_menu<P: Pane, H: Host<P>>(ui: &mut Ui, host: &mut H, tile: TileId, place
         "Close every other tab of this panel",
     );
     item(ui, PaneOp::Close, "Close", true, "Close this pane");
-    if windows::CAN_DETACH {
-        ui.separator();
-        window_items(ui, host, tile);
-    }
+    ui.separator();
+    window_items(ui, host, tile);
 }
 
-/// The ☰ menu's entries that move the pane to another window: a new one,
-/// and each one that is open.
+/// The ☰ menu's entries that move the pane somewhere else: to a new
+/// window and each one that is open, and to each drawer.
 fn window_items<P: Pane, H: Host<P>>(ui: &mut Ui, host: &mut H, tile: TileId) {
     let here = windows::window_of(tile);
-    let mut targets = vec![(MoveTo::NewWindow, "Move to new window".to_owned())];
+    let mut targets = Vec::new();
+    if windows::CAN_DETACH {
+        targets.push((MoveTo::NewWindow, "Move to new window".to_owned()));
+    }
+    let open = windows::CAN_DETACH.then(|| host.shell().windows.clone());
     let open: Vec<u64> = std::iter::once(windows::MAIN)
-        .chain(host.shell().windows.iter().copied())
+        .chain(open.unwrap_or_default())
         .collect();
     for w in open.into_iter().filter(|w| *w != here) {
         let to = if w == windows::MAIN {
@@ -721,18 +741,33 @@ fn window_items<P: Pane, H: Host<P>>(ui: &mut Ui, host: &mut H, tile: TileId) {
         };
         targets.push((to, format!("Move to {}", windows::label(w))));
     }
+    for edge in Edge::ALL.into_iter().filter(|e| e.window() != here) {
+        targets.push((MoveTo::Drawer(edge), format!("Move to {}", edge.label())));
+    }
     for (to, label) in targets {
         let keys = match to {
             MoveTo::NewWindow => host.keys(ShellCmd::MoveToNewWindow),
             MoveTo::Main => host.keys(ShellCmd::MoveToMainWindow),
+            MoveTo::Drawer(edge) => host.keys(ShellCmd::MoveToDrawer(edge)),
             MoveTo::Window(_) => String::new(),
         };
         let mut b = egui::Button::new(label);
         if !keys.is_empty() {
             b = b.shortcut_text(keys);
         }
-        let hover =
-            "The pane leaves this window. Closing its new window brings it back to the main one.";
+        let hover = match to {
+            MoveTo::Drawer(_) => {
+                "The pane becomes a tab of that drawer, which slides in from its edge of the \
+                 main window and out again."
+            }
+            MoveTo::Main if Edge::of_window(here).is_some() => {
+                "The pane leaves the drawer for the workspace that shows."
+            }
+            _ => {
+                "The pane leaves this window. Closing its new window brings it back to the \
+                 main one."
+            }
+        };
         if ui.add(b).on_hover_text(hover).clicked() {
             host.shell().ask(Ask::MovePane {
                 tile: Some(tile),
