@@ -411,10 +411,20 @@ mounted from another machine is not read, since that can take hours; on
 macOS and Windows ffss cannot tell such a disk from one of its own, and
 reads it.
 
-The names are read again after ffss copied, moved, renamed or deleted
-something, and when you press F5. What another program changed in a
-folder that is not on screen is seen at the next reading, so a search
-can list a file that is gone by now: ffss says so when you click it.
+The names follow the disk from then on. A file that any program makes,
+renames, writes to or deletes is in the search a moment later, and in
+the sizes of the folders above it, wherever it is: its folder does not
+have to be on screen. F5 reads all the names again.
+
+On Linux the system lets a user watch only so many folders at once
+(`fs.inotify.max_user_watches`, a share of the memory unless it was
+set), for all their programs together. ffss takes half of that at most,
+for the folders nearest your home folder first, and says so once when
+that is not all of them. It looks at the others every half minute, so
+a file that came or went there is found a little later, and one that
+only grew at the next reading of all names. To have every folder
+watched, raise the limit, for example with
+`sudo sysctl fs.inotify.max_user_watches=1048576`.
 
 The names are kept in a file between runs, so that the search works as
 soon as the window is there, before the disk was read again. The file is

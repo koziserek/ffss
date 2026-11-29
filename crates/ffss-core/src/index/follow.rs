@@ -99,6 +99,7 @@ const MANY: usize = 64;
 /// all.
 pub(super) const COVERED: i32 = -1;
 /// A folder that the system did not let be watched.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) const REFUSED: i32 = -2;
 
 /// Whether a name the system tells is, byte for byte, the name the disk
@@ -184,11 +185,11 @@ impl Begun {
 enum Source {
     /// Each folder is watched by itself.
     #[cfg(target_os = "linux")]
-    Watches(super::inotify::Inotify),
+    Watches(Box<super::inotify::Inotify>),
     /// The system watches everything under the root. Not how Linux is
     /// followed, where only the tests take this way.
     #[cfg_attr(target_os = "linux", allow(dead_code))]
-    Told(Told),
+    Told(Box<Told>),
     /// Nothing tells here.
     Deaf,
 }
@@ -198,11 +199,12 @@ impl Source {
         #[cfg(target_os = "linux")]
         {
             let _ = root;
-            super::inotify::Inotify::open(None).map_or(Source::Deaf, Source::Watches)
+            super::inotify::Inotify::open(None)
+                .map_or(Source::Deaf, |watches| Source::Watches(Box::new(watches)))
         }
         #[cfg(not(target_os = "linux"))]
         {
-            Told::begin(root).map_or(Source::Deaf, Source::Told)
+            Told::begin(root).map_or(Source::Deaf, |told| Source::Told(Box::new(told)))
         }
     }
 
@@ -212,7 +214,10 @@ impl Source {
         match self {
             #[cfg(target_os = "linux")]
             Source::Watches(watches) => watches.watch(dir),
-            _ => COVERED,
+            _ => {
+                let _ = dir;
+                COVERED
+            }
         }
     }
 
@@ -307,6 +312,7 @@ impl Dirty {
     }
 
     /// The folder `dir` is to be read again.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(super) fn all(&mut self, dir: u32) {
         self.dirs.insert(dir, Names::All);
     }
@@ -563,16 +569,25 @@ impl Follower {
                 Looked::Skip => {}
             }
         }
-        // The folders that went, by their inode: one of them may be a
-        // folder that came, under another name or in another folder.
+        // The folders that went, and those under them, by their inode:
+        // one of them may be a folder that came, under another name or
+        // in another folder.
         let mut went: HashMap<u64, (u32, i64)> = HashMap::new();
-        {
+        let folder_came = |diff: &Diff| diff.came.iter().any(|(_, into)| *into);
+        if diffs.iter().any(folder_came) {
             let table = self.table.table();
-            for row in diffs.iter().flat_map(|diff| &diff.gone) {
-                let at = *row as usize;
+            let mut rows: Vec<u32> = (diffs.iter().flat_map(|diff| &diff.gone))
+                .copied()
+                .collect();
+            let mut done = 0;
+            while done < rows.len() {
+                let row = rows[done];
+                let at = row as usize;
                 if table.flags[at] == FOLDER && table.count[at] > 0 && table.inode[at] != 0 {
-                    went.insert(table.inode[at], (*row, table.modified[at]));
+                    went.insert(table.inode[at], (row, table.modified[at]));
+                    rows.extend(table.entries(row));
                 }
+                done += 1;
             }
         }
         for diff in &mut diffs {
@@ -1000,6 +1015,16 @@ mod tests {
         fs::write(f.at("kept/papers/tax/2027.csv"), "1").unwrap();
         f.until("2027 is there", |_| f.has("kept/papers/tax/2027.csv"));
         assert_eq!(f.index.size(f.index.find(&f.at("kept")).unwrap()), 6);
+        // Moved out of a folder that is deleted in the same moment.
+        fs::rename(f.at("kept/papers/tax"), f.at("taxes")).unwrap();
+        fs::remove_dir_all(f.at("kept")).unwrap();
+        f.until("kept is gone", |_| {
+            f.has("taxes/2027.csv") && !f.has("kept")
+        });
+        assert_eq!(f.index.find(&f.at("taxes/2026.csv")), Some(row));
+        assert_eq!(f.index.size(0), 5 + 6);
+        let fresh = Index::build(f.dir.path(), &Building::default()).unwrap();
+        assert_eq!(f.index.len(), fresh.len());
     }
 
     #[test]
@@ -1057,7 +1082,9 @@ mod tests {
     /// the tests run on.
     #[test]
     fn a_system_that_watches_a_whole_folder_is_followed_too() {
-        let told = |root: &Path| Told::begin(root).map_or(Source::Deaf, Source::Told);
+        let told = |root: &Path| {
+            Told::begin(root).map_or(Source::Deaf, |told| Source::Told(Box::new(told)))
+        };
         let f = followed_with(sample(), told).settled();
         fs::create_dir_all(f.at("music/album")).unwrap();
         fs::write(f.at("music/album/song.flac"), "flac").unwrap();
@@ -1078,7 +1105,8 @@ mod tests {
     fn folders_the_system_does_not_let_be_watched_are_looked_at_instead() {
         // Room for the root and one folder more.
         let few = |_: &Path| {
-            super::super::inotify::Inotify::open(Some(2)).map_or(Source::Deaf, Source::Watches)
+            super::super::inotify::Inotify::open(Some(2))
+                .map_or(Source::Deaf, |watches| Source::Watches(Box::new(watches)))
         };
         let dir = sample();
         fs::create_dir_all(dir.path().join("docs/tax/more/and more")).unwrap();

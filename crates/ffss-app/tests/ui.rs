@@ -1532,6 +1532,40 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
     );
 }
 
+/// As [`wait_for`], for as long as the system may take to tell of a
+/// file that changed.
+fn wait_long_for(h: &mut Harness<'static, FfssApp>, text: &str) {
+    for _ in 0..15 {
+        h.run_steps(3);
+        if h.query_all_by_label_contains(text).next().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    wait_for(h, text);
+}
+
+#[test]
+fn a_search_shows_what_another_program_does_to_files_as_it_happens() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "anna");
+    wait_for(&mut h, "1 found");
+    // Made in a folder that no pane shows, and by nothing the app did.
+    std::fs::create_dir(at.join("photos/2027")).unwrap();
+    std::fs::write(at.join("photos/2027/anna at the sea.jpg"), "jpeg").unwrap();
+    wait_long_for(&mut h, "2 found");
+    assert!(shown(&h, "anna at the sea.jpg"));
+    std::fs::remove_dir_all(at.join("photos/2027")).unwrap();
+    wait_long_for(&mut h, "1 found");
+    assert!(!shown(&h, "anna at the sea.jpg"));
+}
+
 #[test]
 fn a_search_is_switched_between_the_home_folder_and_all_disks() {
     let dir = sample();

@@ -124,7 +124,9 @@ impl Table {
         let mut done = 0;
         while done < all.len() {
             let dir = all[done];
-            all.extend(self.entries(dir));
+            // Not one that was moved elsewhere and is still listed here.
+            let there = |entry: &u32| self.flags[*entry as usize] & GONE == 0;
+            all.extend(self.entries(dir).filter(there));
             done += 1;
         }
         // The files with several names one by one: another name of
@@ -249,7 +251,7 @@ impl Table {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Building, Index, LINK, entry_of};
+    use super::super::{Building, Index, entry_of};
     use super::*;
     use std::fs;
     use std::path::Path;
@@ -468,7 +470,7 @@ mod tests {
         let index = built(at);
         std::os::unix::fs::symlink(at.join("docs"), at.join("to-docs")).unwrap();
         let entry = read(&at.join("to-docs"));
-        assert_eq!(entry.flags & LINK, LINK);
+        assert_eq!(entry.flags & super::super::LINK, super::super::LINK);
         index
             .change(&AtomicBool::new(false))
             .unwrap()
