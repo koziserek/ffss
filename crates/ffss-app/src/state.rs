@@ -40,6 +40,7 @@ use egui_tiles::TileId;
 use ffss_core::disks::{Disk, Space};
 use ffss_core::history::{History, Next, Way};
 use ffss_core::index::Index;
+use ffss_core::journal;
 use ffss_core::kept::{self, Limits, Usage};
 use ffss_core::offers::{self, Catalog, Offers};
 use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
@@ -149,7 +150,15 @@ pub enum Action {
     /// may take.
     AskKept,
     /// The kept files of a disk may take this much room from now on.
-    SetKeptLimits(Limits),
+    SetKept {
+        limits: Limits,
+        /// Whether the history is kept when ffss closes, and for how
+        /// many days a change stays in it then.
+        keep: bool,
+        days: Option<u32>,
+    },
+    /// Keep the history when ffss closes, or do not.
+    ToggleKeepHistory,
     /// Let go of all kept files now.
     FreeKept,
     /// Ask which program to open what the cursor is on with.
@@ -418,6 +427,10 @@ pub const RECENT_KEPT: usize = 30;
 /// How many finished tasks the list keeps.
 const TASKS_KEPT: usize = 50;
 
+/// How many days a change stays in a history that is kept, until the
+/// user says otherwise.
+pub const DAYS_KEPT: Option<u32> = Some(30);
+
 /// How many programs Open with offers that files were opened with.
 const PROGRAMS_KEPT: usize = 10;
 
@@ -509,6 +522,8 @@ enum Arrived {
     /// How much room the kept files take on each disk. With limits,
     /// what takes more than they allow is let go of.
     Kept(Vec<Usage>, Option<Limits>),
+    /// The history that the last run kept, if it kept one.
+    History(Option<History>),
     /// The names that are already in `to`, found before a copy or move,
     /// each with what is known of the two that have it.
     Checked {
@@ -1362,6 +1377,11 @@ pub struct AppState {
     pub history_picked: Option<usize>,
     /// How much room the files kept for Undo may take on a disk.
     pub kept_limits: Limits,
+    /// Whether the history is kept when ffss closes, for the next time.
+    pub keep_history: bool,
+    /// How many days a change stays in a history that is kept. None is
+    /// for as long as the history is.
+    pub history_days: Option<u32>,
     /// How much they took on each disk when that was asked last.
     pub kept: Vec<Usage>,
     /// The programs files were opened with lately, the last one first.
@@ -1571,6 +1591,8 @@ impl Default for AppState {
             bound_for: None,
             history_picked: None,
             kept_limits: Limits::default(),
+            keep_history: false,
+            history_days: DAYS_KEPT,
             kept: Vec::new(),
             programs: Vec::new(),
             patterns: Vec::new(),
@@ -1878,6 +1900,7 @@ impl AppState {
                         self.make_room(&limits);
                     }
                 }
+                Arrived::History(history) => self.take_history(history),
                 Arrived::Info(path, info) => match &mut self.dialog {
                     Some(Dialog::Properties {
                         path: of,
@@ -2318,10 +2341,78 @@ impl AppState {
         }
         diagnostics::count_background();
         std::thread::spawn(move || kept::free(&free));
+        self.save_history();
         self.info(match gave_up {
             0 => "Freed kept files that no change needed any more".to_owned(),
             1 => "Freed the files kept for 1 change: it cannot be undone any more".to_owned(),
             n => format!("Freed the files kept for {n} changes: they cannot be undone any more"),
+        });
+    }
+
+    /// Writes the history for the next run, in the background, when
+    /// the user has it kept.
+    fn save_history(&mut self) {
+        if !self.keep_history {
+            return;
+        }
+        let (history, turn) = (self.history.clone(), journal::turn());
+        diagnostics::count_background();
+        std::thread::spawn(move || journal::save(&history, turn));
+    }
+
+    /// Reads the history that the last run kept, in the background.
+    pub fn load_history(&mut self) {
+        let (tx, wake, days) = (
+            self.folders.tx.clone(),
+            self.wake.clone(),
+            self.history_days,
+        );
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let _ = tx.send(Arrived::History(journal::load(days)));
+            wake.call();
+        });
+    }
+
+    /// Takes on the history of the last run, unless files were changed
+    /// before it was read: then that of this run counts.
+    fn take_history(&mut self, history: Option<History>) {
+        let Some(history) = history else {
+            return;
+        };
+        let changes = history.steps().len() - 1;
+        if changes == 0 || self.history.steps().len() > 1 || self.moving.is_some() {
+            return;
+        }
+        self.history = history;
+        self.history_picked = None;
+        self.info(match changes {
+            1 => "The history of last time is here: 1 change to go back to".to_owned(),
+            n => format!("The history of last time is here: {n} changes to go back to"),
+        });
+        self.save_history();
+        self.measure_kept(Some(self.kept_limits));
+    }
+
+    /// Keeps the history when ffss closes from now on, or stops
+    /// keeping it: then the next run starts with none.
+    pub fn set_keep_history(&mut self, keep: bool, days: Option<u32>) {
+        let changed = keep != self.keep_history;
+        self.history_days = days;
+        if !changed {
+            return;
+        }
+        self.keep_history = keep;
+        if keep {
+            self.save_history();
+        } else {
+            let turn = journal::turn();
+            diagnostics::count_background();
+            std::thread::spawn(move || journal::forget(turn));
+        }
+        self.info(match keep {
+            true => "The history is kept when ffss closes, and is here the next time",
+            false => "The history starts empty the next time ffss starts",
         });
     }
 
@@ -2999,6 +3090,7 @@ impl AppState {
             }
             None => {}
         }
+        self.save_history();
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();
         // A rename or a new folder that went well is over with its line

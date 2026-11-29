@@ -76,7 +76,8 @@ file, links, permissions, dates, owner, and putting things back, each a
 move replaces, kept in a hidden folder of their disk so that the change
 can be undone, and taken away when a later run starts), `history.rs` (the changes of one
 run as a tree of steps: which job is next on the way to a step, for
-Undo, Redo and going to another branch), `trashed.rs` (what is in the trash,
+Undo, Redo and going to another branch), `journal.rs` (that tree kept in
+a file for the next run, when the user wants it), `trashed.rs` (what is in the trash,
 and taking things out of it), `disks.rs` (the room of a disk, and
 ejecting one), `admin.rs` (a job done as the administrator, by a second
 ffss that the system starts after asking for the password), `copy.rs`
@@ -220,7 +221,11 @@ key, of pasted text and of the mouse).
 names there sets it too, to what does the change again: Redo runs that.
 Each task that changed something becomes a step of `AppState::history`.
 The History pane (`history.rs` of the app) draws `History::rows` and
-goes to a step with `Action::HistoryGo`.
+goes to a step with `Action::HistoryGo`. When the user has the history
+kept (`AppState::keep_history`), `journal.rs` of the core writes it
+after each change and reads it when the app starts; the runs whose
+kept files it needs are spared by `kept::sweep` and taken on with
+`kept::adopt`.
 A job that replaces or makes files takes a `kept::Keeper` along: it
 keeps what is replaced (`keep`), is told what is made and moved, and
 names the undo. `History::make_room` lets go of kept files over the

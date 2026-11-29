@@ -9,7 +9,7 @@ fn main() -> eframe::Result {
     }
     // From here on, a file that a copy or a move replaces is kept, so
     // that the change can be undone. What an earlier run kept is taken
-    // away: the history of changes starts empty with each run.
+    // away, unless the user has the history kept for the next run.
     ffss_core::kept::set_root(ffss_core::kept::Root::Auto);
     std::thread::spawn(ffss_core::kept::sweep);
     ffss_app::introduce();

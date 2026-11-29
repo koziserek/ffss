@@ -78,12 +78,29 @@ fn kept_files_are_shown_limited_and_freed() {
     h.state_mut().state.dialog = Some(ffss_app::dialogs::Dialog::Kept {
         gigabytes: "50".into(),
         percent: String::new(),
+        keep: false,
+        days: "30".into(),
     });
     h.run_steps(2);
     h.get_by_label("Apply").click();
     h.run_steps(3);
     let limits = h.state().state.kept_limits;
     assert_eq!((limits.gigabytes, limits.percent), (Some(50), None));
+    // The same question has the history kept for the next time, and
+    // says for how many days.
+    h.state_mut().state.dialog = Some(ffss_app::dialogs::Dialog::Kept {
+        gigabytes: "50".into(),
+        percent: String::new(),
+        keep: false,
+        days: "7".into(),
+    });
+    h.run_steps(2);
+    h.get_by_label("Keep the history when ffss closes").click();
+    h.run_steps(2);
+    h.get_by_label("Apply").click();
+    wait_for(&mut h, "The history is kept when ffss closes");
+    assert!(h.state().state.keep_history);
+    assert_eq!(h.state().state.history_days, Some(7));
     // It is far from that, so the file stays kept.
     h.run_steps(10);
     assert!(holds(&aside, "notes.txt"));

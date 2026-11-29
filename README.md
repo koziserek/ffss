@@ -298,7 +298,8 @@ be pasted in any other, also in another workspace or window.
   copy in its place, so Redo is as quick. The kept files are in
   `ffss/kept` in the folder of your data (`~/.local/share` on Linux),
   and for another disk in `.ffss-kept-<user>` at the top of it, beside
-  its trash. They are taken away the next time ffss starts. On a disk of
+  its trash. They are taken away the next time ffss starts, unless the
+  history is kept (see below). On a disk of
   another machine, and on a disk where that folder cannot be made,
   nothing is kept: what is replaced there is gone, and the change shows
   in the history as one that cannot be undone. So does a folder moved
@@ -317,6 +318,16 @@ be pasted in any other, also in another workspace or window.
   branches, so every one of them can be gone back to. Undo passes over
   a change that cannot be undone and takes back the one before it. The
   history starts empty each time ffss starts.
+- Unless you have it kept: Edit > Keep history across restarts (also a
+  checkbox in the History pane and in Edit > Kept files…) writes the
+  history down after each change, and leaves the kept files where they
+  are, so that the next time ffss starts everything can still be
+  undone and done again. A change is forgotten after 30 days, or after
+  as many as you say in Kept files…; leave the days empty to forget
+  none. ffss does not look whether the files were changed by something
+  else in between: an undo that no longer fits fails and says so, and
+  replaces nothing. With two ffss open at once, the history of the one
+  that changed files last is the one that is kept.
 - The History pane (View > History, or the kind of any pane) draws all
   of that as a tree, the newest change first: each branch has a line of
   its own that runs down to the change it started from. The dot of the

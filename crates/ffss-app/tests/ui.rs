@@ -1900,6 +1900,54 @@ fn the_history_pane_draws_the_branches_and_goes_to_the_change_that_is_picked() {
 }
 
 #[test]
+fn a_history_that_is_kept_is_there_again_the_next_time() {
+    use ffss_core::journal;
+    use ffss_core::ops::Job;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleKeepHistory);
+    wait_for(&mut h, "The history is kept when ffss closes");
+    for (from, to) in [("notes.txt", "a.txt"), ("a.txt", "b.txt")] {
+        h.state_mut().state.start(Job::Rename {
+            path: at.join(from),
+            name: to.to_owned(),
+        });
+        wait_for(&mut h, &format!("Renamed to {to}"));
+    }
+    h.state_mut().run(Action::Undo);
+    wait_for(&mut h, "Undone: Rename a.txt to b.txt");
+    // It is written beside the kept files, as it is now.
+    let file = ffss_core::kept::home().unwrap().join("history.json");
+    wait_until(&mut h, "the history in its file", || {
+        journal::load(None).is_some_and(|history| history.at() == 1)
+    });
+    drop(h);
+
+    // The next time, with the history kept, it is read again, and what
+    // was undone is done again from it.
+    let mut h = harness(&at);
+    wait_for(&mut h, "a.txt");
+    assert_eq!(h.state().state.history.steps().len(), 1);
+    h.state_mut().state.keep_history = true;
+    h.state_mut().state.load_history();
+    wait_for(&mut h, "The history of last time is here: 2 changes");
+    h.state_mut().run(Action::ShowHistory);
+    wait_for(&mut h, "Rename notes.txt to a.txt");
+    h.state_mut().run(Action::Redo);
+    wait_for(&mut h, "Done again: Rename a.txt to b.txt");
+    assert!(at.join("b.txt").exists() && !at.join("a.txt").exists());
+
+    // Not kept any more: the file goes, and the next time starts empty.
+    h.get_by_label("Keep when ffss closes").click();
+    wait_for(&mut h, "The history starts empty the next time");
+    wait_until(&mut h, "the file to go", || !file.exists());
+    assert!(!h.state().state.keep_history);
+    assert!(journal::load(None).is_none());
+}
+
+#[test]
 fn a_change_that_cannot_be_undone_is_gone_past_by_undo() {
     use ffss_core::ops::Job;
     let dir = sample();

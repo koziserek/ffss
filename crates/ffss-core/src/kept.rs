@@ -20,7 +20,10 @@
 //! holds a lock on a file beside it for as long as it runs. A run that
 //! starts later finds the folders whose lock nobody holds and takes
 //! them away ([`sweep`]): the history of changes starts empty with each
-//! run, so nothing could ask for those files again.
+//! run, so nothing could ask for those files again. When the user has
+//! the history kept for the next run ([`crate::journal`]), the runs it
+//! needs the files of are named in a list ([`spare`]) that the sweep
+//! leaves alone, and the next run goes on using them ([`adopt`]).
 //!
 //! The kept files of one disk take no more room than the user allows
 //! ([`Limits`]). [`usage`] says how much they take, and
@@ -171,12 +174,13 @@ pub fn sweep() {
     let Ok(entries) = fs::read_dir(&run.home) else {
         return;
     };
+    let spared = spared(&run.home);
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".lock")) else {
             continue;
         };
-        if id == run.id {
+        if id == run.id || spared.iter().any(|run| run == id) {
             continue;
         }
         // A run that is not over holds the lock.
@@ -203,6 +207,92 @@ pub fn sweep() {
         // Let go of first: Windows takes no file away that is open.
         drop(lock);
         let _ = fs::remove_file(entry.path());
+    }
+}
+
+/// The folder that the notes on the kept files are in, and the history
+/// when it is kept from one run to the next: a folder of the user's
+/// data, or the one folder that a test keeps everything in.
+pub fn home() -> Option<PathBuf> {
+    match root() {
+        Root::Auto => run().map(|run| run.home.clone()),
+        Root::At(all) => fs::create_dir_all(&all).is_ok().then_some(all),
+        Root::Off => None,
+    }
+}
+
+/// The list of the runs that [`sweep`] leaves alone though they are
+/// over, one in a line.
+fn spared_list(home: &Path) -> PathBuf {
+    home.join("spared")
+}
+
+fn spared(home: &Path) -> Vec<String> {
+    let list = fs::read_to_string(spared_list(home)).unwrap_or_default();
+    list.lines().map(str::to_owned).collect()
+}
+
+/// The runs of earlier whose kept files this run goes on using.
+static ADOPTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// This run and the runs before it whose kept files it goes on using:
+/// what a history that is kept for the next run has to name.
+pub fn runs() -> Vec<String> {
+    let mut runs: Vec<String> = match root() {
+        Root::Auto => run().map(|run| run.id.clone()).into_iter().collect(),
+        _ => Vec::new(),
+    };
+    runs.extend(ADOPTED.lock().map(|a| a.clone()).unwrap_or_default());
+    runs
+}
+
+/// Says which runs a later run leaves the kept files of, though the
+/// runs are over: those that a kept history still needs. None spares
+/// nothing.
+pub fn spare(runs: &[String]) {
+    let Some(home) = home() else {
+        return;
+    };
+    let _ = match runs.is_empty() {
+        true => fs::remove_file(spared_list(&home)),
+        false => fs::write(spared_list(&home), runs.join("\n") + "\n"),
+    };
+}
+
+/// Goes on using the kept files of these earlier runs, for a history
+/// read from the last run: they count as kept by this one from now on.
+/// A run that has nothing kept any more is left to [`sweep`].
+pub fn adopt(runs: &[String]) {
+    let Some(home) = home() else {
+        return;
+    };
+    for id in runs {
+        // The name of a run, and nothing that leads elsewhere.
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            continue;
+        }
+        let list = fs::read_to_string(list_of(&home, id)).unwrap_or_default();
+        let has_some = |dir: &&Path| {
+            dir.file_name().and_then(|n| n.to_str()) == Some(id)
+                && fs::read_dir(dir).is_ok_and(|mut inside| inside.next().is_some())
+        };
+        let dirs: Vec<PathBuf> = (list.lines().map(Path::new))
+            .filter(has_some)
+            .map(Path::to_owned)
+            .collect();
+        if dirs.is_empty() {
+            continue;
+        }
+        if let (Ok(mut all), Ok(mut adopted)) = (FOLDERS.lock(), ADOPTED.lock()) {
+            if !adopted.contains(id) {
+                adopted.push(id.clone());
+            }
+            for dir in dirs {
+                if !all.contains(&dir) {
+                    all.push(dir);
+                }
+            }
+        }
     }
 }
 

@@ -27,6 +27,7 @@ pub mod history;
 pub mod host;
 pub mod index;
 pub mod info;
+pub mod journal;
 pub mod kept;
 pub mod list;
 pub mod mime;

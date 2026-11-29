@@ -32,6 +32,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
+
 use crate::kept;
 use crate::ops::Job;
 
@@ -44,7 +46,7 @@ pub enum Way {
 
 /// One change to files, where it is in the tree, and how it is taken
 /// back or done again.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Step {
     /// What it did: `Move 3 items to docs`.
     pub title: String,
@@ -144,7 +146,7 @@ pub struct Row {
 }
 
 /// The tree of the changes, and the step the files are at.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct History {
     /// In the order they were made. The first is the start, before any
     /// change.
@@ -227,6 +229,79 @@ impl History {
             });
         }
         rows
+    }
+
+    /// Whether it is a tree as [`History::record`] builds one: what is
+    /// read from a file may be anything.
+    pub fn is_sound(&self) -> bool {
+        let n = self.steps.len();
+        let step_is_sound = |(id, step): (usize, &Step)| {
+            let under = match step.parent {
+                None => id == 0,
+                Some(parent) => parent < id && self.steps[parent].children.contains(&id),
+            };
+            let over = |child: &usize| *child < n && self.steps[*child].parent == Some(id);
+            under && step.children.iter().all(over) && step.last.is_none_or(|l| over(&l))
+        };
+        n > 0 && self.at < n && self.steps.iter().enumerate().all(step_is_sound)
+    }
+
+    /// Forgets the steps made before `before`, and says which kept
+    /// things nothing needs any more. The steps that stay and were made
+    /// after a forgotten one start from the start. An undone step
+    /// whose own start is forgotten goes too, with all made after it:
+    /// what the files were like when it was done is not known any more.
+    pub fn forget(&mut self, before: SystemTime) -> Vec<PathBuf> {
+        let n = self.steps.len();
+        let mut gone = vec![false; n];
+        for id in 1..n {
+            let step = &self.steps[id];
+            let parent = step.parent.unwrap_or(0);
+            let cut_off = gone[parent] && (step.undone || self.steps[parent].undone);
+            gone[id] = step.when < before || cut_off;
+        }
+        if !gone.contains(&true) {
+            return Vec::new();
+        }
+        let mut new_id = vec![0; n];
+        let mut next = 0;
+        for id in 0..n {
+            new_id[id] = next;
+            next += usize::from(!gone[id]);
+        }
+        let stays = |id: &usize| !gone[*id];
+        let mut free = Vec::new();
+        let mut steps: Vec<Step> = Vec::with_capacity(next);
+        for (id, mut step) in std::mem::take(&mut self.steps).into_iter().enumerate() {
+            if gone[id] {
+                free.extend(step.held());
+                continue;
+            }
+            // What it was made after is forgotten: it starts from the start.
+            let moved = step.parent.is_some_and(|parent| gone[parent]);
+            step.parent = step.parent.map(|parent| match moved {
+                true => 0,
+                false => new_id[parent],
+            });
+            if moved {
+                steps[0].children.push(new_id[id]);
+            }
+            step.children = (step.children.iter().filter(|c| stays(c)))
+                .map(|child| new_id[*child])
+                .collect();
+            step.last = step.last.filter(stays).map(|last| new_id[last]);
+            steps.push(step);
+        }
+        steps[0].children.sort_unstable();
+        self.at = match gone[self.at] {
+            true => 0,
+            false => new_id[self.at],
+        };
+        self.steps = steps;
+        // A kept thing that a step which stays needs too is not free.
+        let needed: HashSet<PathBuf> = self.steps.iter().flat_map(Step::held).collect();
+        free.retain(|slot| !needed.contains(slot));
+        free
     }
 
     /// How many steps are undone and how many are done again on the
@@ -831,6 +906,60 @@ mod tests {
         let gone = m.history.record("Delete".into(), None);
         assert_eq!(m.history.way_to(a), (2, 0));
         assert_eq!(m.history.way_to(gone), (0, 0));
+    }
+
+    #[test]
+    fn old_steps_are_forgotten_and_what_was_made_after_them_stays() {
+        use std::time::Duration;
+        let mut m = Model::new();
+        let (a, _b, _c) = (m.record(), m.record(), m.record());
+        m.go(a);
+        let (_d, e) = (m.record(), m.record());
+        // One made each second, and the first two are too old.
+        let start = SystemTime::UNIX_EPOCH;
+        for (id, step) in m.history.steps.iter_mut().enumerate() {
+            step.when = start + Duration::from_secs(id as u64);
+        }
+        assert!(m.history.forget(start).is_empty());
+        assert_eq!(m.history.steps().len(), 6);
+        m.history.forget(start + Duration::from_millis(2500));
+        // The third was undone and what it was made after is gone: it
+        // goes too. The line the files are on starts from the start.
+        let titles: Vec<&str> = (m.history.steps().iter())
+            .map(|step| step.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Start", "step 4", "step 5"]);
+        assert!(m.history.is_sound());
+        assert_eq!(m.history.at(), 2);
+        assert_eq!(m.history.steps()[1].parent, Some(0));
+        assert_eq!(m.history.steps()[0].children, [1]);
+        assert_eq!(m.history.way_to(0), (2, 0));
+        assert_eq!(e, 5);
+        // All of them are forgotten in the end, and the start stays.
+        m.history.forget(start + Duration::from_secs(60));
+        assert_eq!(m.history.steps().len(), 1);
+        assert_eq!(m.history.at(), 0);
+        assert!(m.history.is_sound());
+    }
+
+    #[test]
+    fn a_history_is_written_and_read_again_as_it_was() {
+        let mut m = Model::new();
+        let (a, _b) = (m.record(), m.record());
+        m.go(a);
+        m.record();
+        let text = serde_json::to_string(&m.history).unwrap();
+        let mut read: History = serde_json::from_str(&text).unwrap();
+        assert!(read.is_sound());
+        assert_eq!(read.at(), m.history.at());
+        assert_eq!(read.rows(), m.history.rows());
+        assert_eq!(read.way_to(2), m.history.way_to(2));
+        // One that leads nowhere is not taken for a tree.
+        read.at = 9;
+        assert!(!read.is_sound());
+        read.at = 0;
+        read.steps[1].parent = Some(2);
+        assert!(!read.is_sound());
     }
 
     #[test]
