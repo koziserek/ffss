@@ -39,6 +39,7 @@ use crate::commands::Cmd;
 use crate::files;
 use crate::picture::{Drawn, Room, View, Zoom};
 use crate::state::{Action, AppState, Folder, Select, Shown, Task};
+use crate::tags;
 use crate::terminal::TerminalPane;
 use crate::vim;
 
@@ -322,6 +323,10 @@ pub struct FilesPane {
     /// Whether hidden files are listed too.
     #[serde(default)]
     pub hidden: bool,
+    /// Whether the tags and stars of files have a column. Saved only
+    /// where the user changed it.
+    #[serde(default = "tags::usual", skip_serializing_if = "tags_as_usual")]
+    pub tags: bool,
     /// The folders shown before this one, the last one last, and the ones
     /// gone back from.
     #[serde(skip)]
@@ -359,6 +364,10 @@ pub struct FilesPane {
     pub ask_filter: bool,
 }
 
+fn tags_as_usual(shown: &bool) -> bool {
+    *shown == tags::usual()
+}
+
 impl FilesPane {
     pub fn at(dir: PathBuf) -> Self {
         FilesPane {
@@ -366,6 +375,7 @@ impl FilesPane {
             filter: String::new(),
             sort: Sort::default(),
             hidden: false,
+            tags: tags::usual(),
             back: Vec::new(),
             forward: Vec::new(),
             cursor: None,

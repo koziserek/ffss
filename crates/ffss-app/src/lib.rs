@@ -26,6 +26,7 @@ pub mod licences;
 pub mod panes;
 pub mod picture;
 pub mod state;
+pub mod tags;
 pub mod terminal;
 pub mod vim;
 
@@ -1039,6 +1040,13 @@ impl FfssApp {
                 },
                 "",
             ),
+            Action::ToggleTags => self.in_files(
+                |f| {
+                    f.tags = !f.tags;
+                    true
+                },
+                "",
+            ),
             Action::Open(path) => self.state.open(path),
             Action::OpenAsFolder => match self.state.picked.clone() {
                 Some((path, _)) => self.run(Action::Go {
@@ -1517,6 +1525,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             });
             ui.menu_button("View", |ui| {
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
+                menu_item(ui, s, Cmd::ToggleTags, "Show tags and stars");
                 menu_item(ui, s, Cmd::Filter, "Filter the names…");
                 ui.separator();
                 ui.menu_button("Add pane", |ui| {

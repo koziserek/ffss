@@ -37,6 +37,8 @@ pub enum Cmd {
     Reload,
     /// List hidden files too, or leave them out.
     ToggleHidden,
+    /// Show the tags and stars of files in the list, or not.
+    ToggleTags,
     ShowMessages,
     /// Note what is selected, to paste a copy of it.
     Copy,
@@ -175,6 +177,7 @@ impl Command for Cmd {
             Cmd::Bookmark,
             Cmd::Reload,
             Cmd::ToggleHidden,
+            Cmd::ToggleTags,
             Cmd::Copy,
             Cmd::Cut,
             Cmd::Paste,
@@ -251,6 +254,7 @@ impl Command for Cmd {
             Cmd::PreviousFilesPane => "go.previous_files_pane".into(),
             Cmd::Reload => "reload".into(),
             Cmd::ToggleHidden => "show_hidden".into(),
+            Cmd::ToggleTags => "show_tags".into(),
             Cmd::ShowMessages => "show_messages".into(),
             Cmd::Copy => "copy".into(),
             Cmd::Cut => "cut".into(),
@@ -333,6 +337,7 @@ impl Command for Cmd {
             Cmd::PreviousFilesPane => "Go to the Files pane before".into(),
             Cmd::Reload => "Read the folder again".into(),
             Cmd::ToggleHidden => "Show hidden files".into(),
+            Cmd::ToggleTags => "Show tags and stars".into(),
             Cmd::ShowMessages => "Show what the status line said".into(),
             Cmd::Copy => "Copy the selected files".into(),
             Cmd::Cut => "Cut the selected files, to move them".into(),
@@ -510,6 +515,7 @@ impl Cmd {
             Cmd::PreviousFilesPane => Action::StepFilesPane { forward: false },
             Cmd::Reload => Action::Reload,
             Cmd::ToggleHidden => Action::ToggleHidden,
+            Cmd::ToggleTags => Action::ToggleTags,
             Cmd::ShowMessages => Action::ShowMessages,
             Cmd::Copy => Action::Copy,
             Cmd::Cut => Action::Cut,

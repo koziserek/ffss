@@ -311,6 +311,22 @@ be pasted in any other, also in another workspace or window.
   the group a file belongs to, each by name or by number. Giving a file
   to another user is for the administrator: see below.
 
+## Tags and stars
+
+On Linux and macOS the list of a Files pane has a column for the tags
+and stars that other programs gave a file: Dolphin and the other
+programs of Linux desktops, and Finder on a Mac, whose tags keep their
+colour as a dot. The pointer over the column tells them in full, with
+the comment of the file, and so do the Properties (Alt+Enter). View >
+Show tags and stars takes the column away from a pane and brings it
+back. A pane too narrow to keep room for the names leaves it out by
+itself.
+
+ffss reads them from the disk for the rows that are shown, and shows
+them. It does not change them yet, and a search does not look at them.
+A file in an archive or on a server has none here, and Windows keeps
+none.
+
 ## The trash
 
 The Trash pane (File > Trash) lists what is in the trash of the system,

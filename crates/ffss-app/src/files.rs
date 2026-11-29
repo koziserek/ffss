@@ -66,11 +66,16 @@ use ffss_ui::{fonts, long_list, widgets};
 use crate::commands::Cmd;
 use crate::panes::{FilesPane, counted, entry_icon, when};
 use crate::state::{Action, AppState, Dragged, Folder, Select, drop_on};
+use crate::tags;
 use crate::vim::{self, Ask};
 
 /// How long a pause may be between two letters of a name typed to jump
 /// to it, in seconds. After it the next letter starts a new name.
 const TYPING_PAUSE: f64 = 1.0;
+
+/// How wide the names of a list stay at least for the tags to have a
+/// column beside them.
+const NAME_BESIDE_TAGS: f32 = 120.0;
 
 /// The start of a name that is being typed to jump to it, and when its
 /// last letter came.
@@ -699,6 +704,15 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             .ceil()
     };
     let (size_width, date_width) = (wide(ui, "1023.9 MB"), wide(ui, "2026-11-28 23:59"));
+    // The tags have a column where the pane shows them: wide enough
+    // for five stars and a tag, and the rest is told under the
+    // pointer. A pane too narrow to keep room for the names beside it
+    // leaves the column out.
+    let tags_width = wide(ui, "★★★★★ holiday");
+    let room = ui.available_width() - size_width - date_width - tags_width;
+    let with_tags = pane.tags && room >= NAME_BESIDE_TAGS;
+    let (tags_of, wake) = (&state.tags, &state.wake);
+    let colors = ffss_ui::theme::colors(ui.ctx());
     let list_font = fonts::list_font(ui.style());
     let mut table = TableBuilder::new(ui)
         .id_salt(("files", tile))
@@ -709,6 +723,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         .column(Column::remainder().at_least(80.0).clip(true))
         .column(Column::exact(size_width))
         .column(Column::exact(date_width));
+    if with_tags {
+        table = table.column(Column::exact(tags_width));
+    }
     if std::mem::take(&mut pane.reveal)
         && let Some(i) = at
     {
@@ -722,6 +739,14 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 (SortBy::Modified, "Changed"),
             ] {
                 header.col(|ui| heading(ui, &mut sort, by, label));
+            }
+            if with_tags {
+                header.col(|ui| {
+                    ui.label(RichText::new("Tags").strong()).on_hover_text(
+                        "The tags and stars that other programs gave a file. \
+                         View > Show tags and stars takes the column away",
+                    );
+                });
             }
         })
         .body(|body| {
@@ -781,6 +806,24 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     let text = RichText::new(text).color(weak(ui)).font(list_font.clone());
                     ui.add(egui::Label::new(text).selectable(false));
                 });
+                if with_tags {
+                    row.col(|ui| {
+                        // Asked for here, so only for the rows that
+                        // are drawn.
+                        let given = tags_of.of(&listing, entry, wake);
+                        let Some(given) = given.filter(|given| !given.is_empty()) else {
+                            return;
+                        };
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        tags::dots(ui, &given, &colors);
+                        let text = [given.stars(), given.names()];
+                        let text = text.iter().filter(|part| !part.is_empty());
+                        let text = text.cloned().collect::<Vec<_>>().join(" ");
+                        let text = RichText::new(text).color(weak(ui)).font(list_font.clone());
+                        ui.add(egui::Label::new(text).selectable(false).truncate())
+                            .on_hover_text(tags::in_words(&given));
+                    });
+                }
                 let r = row.response();
                 if r.clicked() {
                     clicked = Some(i);
