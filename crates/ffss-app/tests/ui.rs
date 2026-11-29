@@ -2285,3 +2285,150 @@ fn zero_unfolds_into_the_other_files_panes_to_show_the_folder_of_one() {
         Some(photos.as_path())
     );
 }
+
+/// Copies `name` of the sample folder and goes into its folder `photos`.
+fn copy_and_go_into_photos(h: &mut Harness<'static, FfssApp>, at: &Path, name: &str) {
+    wait_for(h, "budget.csv");
+    h.state_mut().run(Action::GoToPath(at.join(name)));
+    wait_until(h, "the cursor", || true);
+    for _ in 0..200 {
+        h.run_steps(3);
+        if h.state().state.targets == [at.join(name)] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.state().state.targets, [at.join(name)]);
+    h.state_mut().run(Action::Copy);
+    h.run_steps(2);
+    h.state_mut().run(Action::Go {
+        tile: None,
+        to: at.join("photos"),
+    });
+    for _ in 0..200 {
+        h.run_steps(3);
+        if h.state().state.active_dir.as_deref() == Some(at.join("photos").as_path()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("photos is not shown");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_was_copied_is_pasted_as_a_link_that_leads_to_it() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    copy_and_go_into_photos(&mut h, &at, "notes.txt");
+    h.state_mut().run(Action::PasteLink { hard: false });
+    wait_for(&mut h, "Made a link to 1 item in photos");
+    let link = at.join("photos/notes.txt");
+    assert_eq!(std::fs::read_link(&link).unwrap(), at.join("notes.txt"));
+    assert_eq!(text(&link), "buy milk\n");
+    // The command is found by its name, as every command is.
+    use ffss_ui::keymap::Command as _;
+    let labels: Vec<String> = ffss_app::commands::Cmd::all()
+        .into_iter()
+        .map(|c| c.label())
+        .collect();
+    assert!(labels.iter().any(|l| l.starts_with("Paste a link")));
+    assert!(labels.iter().any(|l| l.starts_with("Paste a hard link")));
+}
+
+#[test]
+fn what_was_copied_is_pasted_as_a_second_name_of_the_same_file() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    copy_and_go_into_photos(&mut h, &at, "notes.txt");
+    h.state_mut().run(Action::PasteLink { hard: true });
+    wait_for(&mut h, "Made a link to 1 item in photos");
+    // What is written under one name is read under the other.
+    std::fs::write(at.join("photos/notes.txt"), "buy bread\n").unwrap();
+    assert_eq!(text(at.join("notes.txt")), "buy bread\n");
+}
+
+#[test]
+fn properties_change_the_date_a_file_was_changed() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let notes = at.join("notes.txt");
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::ALT, Key::Enter);
+    wait_for(&mut h, "9 B (9 bytes)");
+    // What is no date is said, and cannot be applied.
+    let typed = |h: &mut Harness<'static, FfssApp>, date: &str| {
+        let Some(ffss_app::dialogs::Dialog::Properties { edits, .. }) =
+            &mut h.state_mut().state.dialog
+        else {
+            panic!("the Properties are not open");
+        };
+        edits.modified = date.to_owned();
+        h.run_steps(2);
+    };
+    assert!(shown(&h, "Date changed"));
+    typed(&mut h, "last week");
+    wait_for(&mut h, "Changed is not a date");
+    typed(&mut h, "2001-09-09 03:46:40");
+    assert!(!shown(&h, "Changed is not a date"));
+    h.get_by_label("Apply").click();
+    wait_for(&mut h, "Changed the dates of notes.txt");
+    let then = ffss_core::info::when_typed("2001-09-09 03:46:40").unwrap();
+    assert_eq!(std::fs::metadata(&notes).unwrap().modified().unwrap(), then);
+    // And it is undone.
+    h.state_mut().run(Action::Undo);
+    wait_until(&mut h, "the date to go back", || {
+        std::fs::metadata(&notes).unwrap().modified().unwrap() != then
+    });
+}
+
+#[test]
+fn the_trash_pane_lists_the_trash_and_asks_before_it_is_emptied() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ShowTrash);
+    // The trash is of whoever runs the tests, so it is only looked at.
+    wait_for(&mut h, "Empty the trash…");
+    assert!(shown(&h, "Put back"));
+    h.state_mut().run(Action::AskEmptyTrash);
+    wait_for(&mut h, "Delete everything in the trash, for good?");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!shown(&h, "Delete everything in the trash, for good?"));
+    assert_eq!(h.state().state.running(), 0);
+}
+
+#[test]
+fn what_the_user_may_not_do_is_asked_about_before_the_administrator_does_it() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let job = ffss_core::ops::Job::Delete(vec![at.join("notes.txt")]);
+    h.state_mut().state.dialog = Some(ffss_app::dialogs::Dialog::AsAdmin {
+        job,
+        why: "Could not delete notes.txt: Permission denied (os error 13)".into(),
+    });
+    wait_for(&mut h, "The administrator of this computer may.");
+    assert!(shown(&h, "Delete notes.txt"));
+    assert!(shown(&h, "Do it as the administrator"));
+    // Nothing is done until it is said.
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(at.join("notes.txt").exists());
+    assert_eq!(h.state().state.running(), 0);
+}
+
+#[test]
+fn the_status_line_says_how_much_room_the_disk_has() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    wait_for(&mut h, " free");
+}

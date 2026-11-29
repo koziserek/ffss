@@ -1,6 +1,7 @@
-//! What is done to files: copy, move, to the trash, delete for good,
-//! rename, a new folder or file, permissions, and the undoing of each
-//! of these that can be undone.
+//! What is done to files: copy, move, to the trash and out of it, delete
+//! for good, rename, a new folder or file, a link, permissions, dates
+//! and owner, the ejecting of a disk, and the undoing of each of these
+//! that can be undone.
 //!
 //! Each is a [`Job`], and [`run`] carries one out. It is made to run on a
 //! thread of its own: it says how far it is through a [`Progress`], which
@@ -18,11 +19,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::time::SystemTime;
 
-use crate::{archive, copy};
+use serde::{Deserialize, Serialize};
+
+use crate::{archive, copy, trashed};
 
 /// What happens when a name is already in the folder copied or moved to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Clash {
     /// Leave what is there, and do not copy or move that one.
     Skip,
@@ -34,7 +38,7 @@ pub enum Clash {
 }
 
 /// One thing asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Job {
     Copy {
         from: Vec<PathBuf>,
@@ -83,6 +87,39 @@ pub enum Job {
         from: Vec<PathBuf>,
         to: PathBuf,
     },
+    /// A link in the folder `to` to each of `from`, under the name it
+    /// has. A link leads to the path of what it is a link to, and is
+    /// left leading nowhere when that goes. A hard link is a second name
+    /// of the same file, on the same disk: the file is there for as
+    /// long as one of its names is.
+    Link {
+        from: Vec<PathBuf>,
+        to: PathBuf,
+        hard: bool,
+    },
+    /// When it was changed and when it was read last. One that is None
+    /// stays as it is.
+    Dates {
+        path: PathBuf,
+        modified: Option<SystemTime>,
+        accessed: Option<SystemTime>,
+    },
+    /// The user and the group it belongs to, each by name or by number.
+    /// One that is None stays as it is. Not on Windows.
+    Owner {
+        path: PathBuf,
+        user: Option<String>,
+        group: Option<String>,
+    },
+    /// These things of the trash, back to where each was.
+    PutBack(Vec<trashed::Item>),
+    /// These things of the trash, gone for good.
+    Purge(Vec<trashed::Item>),
+    /// Everything in the trash, gone for good.
+    EmptyTrash,
+    /// The disk this path is on, made ready to be taken out: nothing of
+    /// it is in use any more, and all that was written to it is on it.
+    Eject(PathBuf),
 }
 
 /// `3 items`, or the name when it is one.
@@ -119,20 +156,40 @@ impl Job {
             Job::Untrash(paths) => format!("Undo: take {} out of the trash", items(paths)),
             Job::Permissions { path, .. } => format!("Change who may use {}", name_of(path)),
             Job::Pack { from, to } => format!("Pack {} into {}", items(from), name_of(to)),
+            Job::Link { from, to, hard } => format!(
+                "Make a {} to {} in {}",
+                if *hard { "hard link" } else { "link" },
+                items(from),
+                name_of(to)
+            ),
+            Job::Dates { path, .. } => format!("Change the dates of {}", name_of(path)),
+            Job::Owner { path, .. } => format!("Change who {} belongs to", name_of(path)),
+            Job::PutBack(found) => format!("Take {} out of the trash", trashed::items(found)),
+            Job::Purge(found) => format!("Delete {} from the trash", trashed::items(found)),
+            Job::EmptyTrash => "Empty the trash".to_owned(),
+            Job::Eject(path) => format!("Eject {}", name_of(path)),
         }
     }
 
     /// How many things it works on.
     fn count(&self) -> usize {
         match self {
-            Job::Copy { from, .. } | Job::Move { from, .. } | Job::Pack { from, .. } => from.len(),
+            Job::Copy { from, .. }
+            | Job::Move { from, .. }
+            | Job::Pack { from, .. }
+            | Job::Link { from, .. } => from.len(),
             Job::Trash(paths) | Job::Delete(paths) | Job::Untrash(paths) => paths.len(),
             Job::RenameMany(names) => names.len(),
             Job::Restore(paths) => paths.len(),
+            Job::PutBack(found) | Job::Purge(found) => found.len(),
             Job::Rename { .. }
             | Job::NewFolder { .. }
             | Job::NewFile { .. }
-            | Job::Permissions { .. } => 1,
+            | Job::Permissions { .. }
+            | Job::Dates { .. }
+            | Job::Owner { .. }
+            | Job::EmptyTrash
+            | Job::Eject(_) => 1,
         }
     }
 }
@@ -160,8 +217,12 @@ impl Progress {
     }
 
     pub(crate) fn set_now(&self, path: &Path) {
+        self.set_now_text(&name_of(path));
+    }
+
+    pub(crate) fn set_now_text(&self, text: &str) {
         if let Ok(mut now) = self.now.lock() {
-            *now = name_of(path);
+            *now = text.to_owned();
         }
     }
 
@@ -183,7 +244,7 @@ impl Progress {
 }
 
 /// How a job ended.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
     /// What is there now that was not before, or under another name.
     pub made: Vec<PathBuf>,
@@ -210,11 +271,25 @@ impl Outcome {
             (Job::Permissions { path, .. }, true) => {
                 format!("Changed who may use {}", name_of(path))
             }
+            (Job::Dates { path, .. }, true) => {
+                format!("Changed the dates of {}", name_of(path))
+            }
+            (Job::Owner { path, .. }, true) => {
+                format!("Changed who {} belongs to", name_of(path))
+            }
+            (Job::EmptyTrash, true) => "Emptied the trash".to_owned(),
+            (Job::Eject(path), true) => {
+                format!("{} can be taken out now", name_of(path))
+            }
             (
                 Job::Rename { .. }
                 | Job::NewFolder { .. }
                 | Job::NewFile { .. }
-                | Job::Permissions { .. },
+                | Job::Permissions { .. }
+                | Job::Dates { .. }
+                | Job::Owner { .. }
+                | Job::EmptyTrash
+                | Job::Eject(_),
                 false,
             ) => String::new(),
             (job, all) => {
@@ -222,10 +297,12 @@ impl Outcome {
                     Job::Copy { to, .. } => ("Copied", format!(" to {}", name_of(to))),
                     Job::Move { to, .. } => ("Moved", format!(" to {}", name_of(to))),
                     Job::Pack { to, .. } => ("Packed", format!(" into {}", name_of(to))),
+                    Job::Link { to, .. } => ("Made a link to", format!(" in {}", name_of(to))),
                     Job::Trash(_) => ("Moved", " to the trash".to_owned()),
                     Job::RenameMany(_) => ("Renamed", String::new()),
                     Job::Restore(_) => ("Put back", String::new()),
-                    Job::Untrash(_) => ("Took", " out of the trash".to_owned()),
+                    Job::Untrash(_) | Job::PutBack(_) => ("Took", " out of the trash".to_owned()),
+                    Job::Purge(_) => ("Deleted", " from the trash".to_owned()),
                     _ => ("Deleted", String::new()),
                 };
                 let what = match (all, asked) {
@@ -259,6 +336,20 @@ impl Outcome {
     /// Whether everything asked for was done.
     pub fn is_clean(&self) -> bool {
         self.errors.is_empty() && !self.stopped
+    }
+
+    /// Whether something was left undone because this user may not do
+    /// it: the system said so of a file or a folder. Then the
+    /// administrator of the machine may (see `admin`).
+    pub fn denied(&self) -> bool {
+        // What the system says when it refuses: on Unix that the user
+        // may not, or that only the owner may; on Windows that access
+        // is denied, or that a right is not held.
+        let codes: &[u32] = if cfg!(windows) { &[5, 1314] } else { &[13, 1] };
+        let said = |error: &String| {
+            (codes.iter()).any(|code| error.contains(&format!("(os error {code})")))
+        };
+        self.errors.iter().any(said)
     }
 }
 
@@ -357,6 +448,48 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
             }
         }
         Job::Untrash(paths) => untrash(paths, out),
+        Job::PutBack(found) => trashed::put_back(found, out),
+        Job::Purge(found) => trashed::purge(found, out),
+        Job::EmptyTrash => trashed::empty(out),
+        Job::Eject(path) => match crate::disks::eject(path) {
+            Ok(()) => out.done = 1,
+            Err(e) => out.errors.push(e),
+        },
+        Job::Link { from, to, hard } => link(from, to, *hard, progress, out),
+        Job::Dates {
+            path,
+            modified,
+            accessed,
+        } => match set_dates(path, *modified, *accessed) {
+            Ok((was_modified, was_accessed)) => {
+                out.undo = Some(Job::Dates {
+                    path: path.clone(),
+                    modified: modified.and(was_modified),
+                    accessed: accessed.and(was_accessed),
+                });
+                out.done = 1;
+            }
+            Err(e) => out.errors.push(format!(
+                "Could not change the dates of {}: {e}",
+                name_of(path)
+            )),
+        },
+        Job::Owner { path, user, group } => {
+            match set_owner(path, user.as_deref(), group.as_deref()) {
+                Ok((was_user, was_group)) => {
+                    out.undo = Some(Job::Owner {
+                        path: path.clone(),
+                        user: user.as_ref().map(|_| was_user.to_string()),
+                        group: group.as_ref().map(|_| was_group.to_string()),
+                    });
+                    out.done = 1;
+                }
+                Err(e) => out.errors.push(format!(
+                    "Could not change who {} belongs to: {e}",
+                    name_of(path)
+                )),
+            }
+        }
         Job::RenameMany(names) => rename_many(names, progress, out),
         Job::Restore(paths) => restore(paths, progress, out),
         Job::NewFile { dir, name } => match new_file(dir, name) {
@@ -722,6 +855,206 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<u32> {
     perms.set_readonly(mode & 0o200 == 0);
     fs::set_permissions(path, perms)?;
     Ok(old)
+}
+
+/// Makes a link in the folder `to` to each of `from`. What is made can
+/// be undone by moving it to the trash, which leaves what it leads to.
+fn link(from: &[PathBuf], to: &Path, hard: bool, progress: &Progress, out: &mut Outcome) {
+    for source in from {
+        if progress.stopped() {
+            out.stopped = true;
+            break;
+        }
+        progress.set_now(source);
+        match link_one(source, to, hard) {
+            Ok(made) => {
+                out.made.push(made);
+                out.done += 1;
+            }
+            Err(e) => out
+                .errors
+                .push(format!("Could not make a link to {}: {e}", name_of(source))),
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+    if !out.made.is_empty() {
+        out.undo = Some(Job::Trash(out.made.clone()));
+    }
+}
+
+/// A link to `source` in the folder `to`, under the name of `source`, or
+/// under one like it when that is taken: nothing is replaced.
+fn link_one(source: &Path, to: &Path, hard: bool) -> Result<PathBuf, String> {
+    let raw = source
+        .file_name()
+        .ok_or("it has no name to be found under")?;
+    let meta = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
+    let dest = match fs::symlink_metadata(to.join(raw)) {
+        Ok(_) => to.join(free_name(to, &raw.to_string_lossy())),
+        Err(_) => to.join(raw),
+    };
+    if !hard {
+        return soft_link(source, &dest, meta.is_dir())
+            .map(|()| dest)
+            .map_err(|e| match e.raw_os_error() {
+                // Windows keeps links for administrators.
+                Some(1314) if cfg!(windows) => format!(
+                    "{e}. Windows lets a user make links only when Developer Mode is on in \
+                     its settings"
+                ),
+                _ => e.to_string(),
+            });
+    }
+    if meta.is_dir() {
+        return Err("a folder cannot have a second name. Make a link to it instead".into());
+    }
+    match fs::hard_link(source, &dest) {
+        Ok(()) => Ok(dest),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => Err(
+            "all names of a file are on one disk, and that folder is on another. Make a link \
+             to it instead"
+                .into(),
+        ),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(unix)]
+fn soft_link(source: &Path, dest: &Path, _folder: bool) -> io::Result<()> {
+    std::os::unix::fs::symlink(source, dest)
+}
+
+/// Windows has one kind of link to a file and another to a folder.
+#[cfg(windows)]
+fn soft_link(source: &Path, dest: &Path, folder: bool) -> io::Result<()> {
+    match folder {
+        true => std::os::windows::fs::symlink_dir(source, dest),
+        false => std::os::windows::fs::symlink_file(source, dest),
+    }
+}
+
+/// A time as the system counts it: seconds since 1970, and the part of
+/// a second. None is the mark for a time that is to stay as it is.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_cast)]
+fn timespec(time: Option<SystemTime>) -> libc::timespec {
+    // The numbers are of other widths on other systems.
+    // Some systems have more in it than the two numbers.
+    let mut spec: libc::timespec = unsafe { std::mem::zeroed() };
+    let (secs, nanos) = match time {
+        None => (0, libc::UTIME_OMIT as i64),
+        Some(time) => match time.duration_since(SystemTime::UNIX_EPOCH) {
+            Ok(after) => (after.as_secs() as i64, i64::from(after.subsec_nanos())),
+            // Before 1970 the seconds are below zero, and the part of a
+            // second still counts up.
+            Err(before) => {
+                let before = before.duration();
+                match before.subsec_nanos() {
+                    0 => (-(before.as_secs() as i64), 0),
+                    nanos => (
+                        -(before.as_secs() as i64) - 1,
+                        1_000_000_000 - i64::from(nanos),
+                    ),
+                }
+            }
+        },
+    };
+    spec.tv_sec = secs as _;
+    spec.tv_nsec = nanos as _;
+    spec
+}
+
+/// Sets when `path` was changed and read, each where one is given, and
+/// says what they were. A link gets the dates itself, not what it leads
+/// to.
+#[cfg(unix)]
+fn set_dates(
+    path: &Path,
+    modified: Option<SystemTime>,
+    accessed: Option<SystemTime>,
+) -> io::Result<(Option<SystemTime>, Option<SystemTime>)> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let meta = fs::symlink_metadata(path)?;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::other("its path has a zero byte in it"))?;
+    let times = [timespec(accessed), timespec(modified)];
+    // By its path, so that a file that may not be opened can be changed
+    // too.
+    let done = unsafe {
+        libc::utimensat(
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            times.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    match done {
+        0 => Ok((meta.modified().ok(), meta.accessed().ok())),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+#[cfg(windows)]
+fn set_dates(
+    path: &Path,
+    modified: Option<SystemTime>,
+    accessed: Option<SystemTime>,
+) -> io::Result<(Option<SystemTime>, Option<SystemTime>)> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    // The right to write what is known about a file, which is all this
+    // needs; and the two marks that let a folder be opened, and a link
+    // as itself.
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let meta = fs::symlink_metadata(path)?;
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let mut times = fs::FileTimes::new();
+    if let Some(modified) = modified {
+        times = times.set_modified(modified);
+    }
+    if let Some(accessed) = accessed {
+        times = times.set_accessed(accessed);
+    }
+    file.set_times(times)?;
+    Ok((meta.modified().ok(), meta.accessed().ok()))
+}
+
+/// Gives `path` to the user and the group named, each where one is
+/// named, and says the numbers of those it belonged to. A link is given
+/// itself, not what it leads to.
+#[cfg(unix)]
+fn set_owner(path: &Path, user: Option<&str>, group: Option<&str>) -> Result<(u32, u32), String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let user = match user {
+        Some(name) => Some(
+            crate::info::user_id(name)
+                .ok_or(format!("there is no user named {name} on this computer"))?,
+        ),
+        None => None,
+    };
+    let group = match group {
+        Some(name) => Some(
+            crate::info::group_id(name)
+                .ok_or(format!("there is no group named {name} on this computer"))?,
+        ),
+        None => None,
+    };
+    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    std::os::unix::fs::lchown(path, user, group).map_err(|e| e.to_string())?;
+    Ok((meta.uid(), meta.gid()))
+}
+
+#[cfg(not(unix))]
+fn set_owner(
+    _path: &Path,
+    _user: Option<&str>,
+    _group: Option<&str>,
+) -> Result<(u32, u32), String> {
+    Err("on Windows the owner is changed in the Security tab of Explorer's Properties".into())
 }
 
 /// Adds the bytes of the files under `path` to what there is to copy,
@@ -1392,6 +1725,205 @@ mod tests {
         assert_eq!(mode(&path), 0o755);
         done(out.undo.expect("an undo"));
         assert_eq!(mode(&path), 0o644);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_leads_to_what_it_was_made_for_and_takes_a_free_name() {
+        let dir = sample();
+        let at = dir.path();
+        let job = Job::Link {
+            from: vec![at.join("a.txt"), at.join("docs")],
+            to: at.join("to"),
+            hard: false,
+        };
+        assert_eq!(job.title(), "Make a link to 2 items in to");
+        let out = done(job.clone());
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(out.made, [at.join("to/a.txt"), at.join("to/docs")]);
+        assert_eq!(out.summary(&job), "Made a link to 2 items in to");
+        assert_eq!(
+            fs::read_link(at.join("to/a.txt")).unwrap(),
+            at.join("a.txt")
+        );
+        assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
+        assert_eq!(out.undo, Some(Job::Trash(out.made.clone())));
+        // Beside what it leads to, and where its name is taken, it gets
+        // a name of its own: nothing is replaced.
+        let out = done(Job::Link {
+            from: vec![at.join("a.txt")],
+            to: at.to_owned(),
+            hard: false,
+        });
+        assert_eq!(out.made, [at.join("a (2).txt")]);
+        assert_eq!(text(at.join("a (2).txt")), "alpha");
+        assert_eq!(text(at.join("a.txt")), "alpha");
+        // What is not there has no link made to it.
+        let out = done(Job::Link {
+            from: vec![at.join("gone")],
+            to: at.join("to"),
+            hard: false,
+        });
+        assert!(
+            out.errors[0].starts_with("Could not make a link to gone: "),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn a_hard_link_is_a_second_name_of_the_same_file() {
+        let dir = sample();
+        let at = dir.path();
+        let job = Job::Link {
+            from: vec![at.join("a.txt"), at.join("docs")],
+            to: at.join("to"),
+            hard: true,
+        };
+        assert_eq!(job.title(), "Make a hard link to 2 items in to");
+        let out = done(job.clone());
+        // A folder has one name only.
+        assert_eq!(out.made, [at.join("to/a.txt")]);
+        assert_eq!(
+            out.errors,
+            [
+                "Could not make a link to docs: a folder cannot have a second name. Make a link \
+              to it instead"
+            ]
+        );
+        assert!(
+            out.summary(&job)
+                .starts_with("Made a link to 1 of 2 items in to; ")
+        );
+        // What is written under one name is read under the other, and
+        // the file stays when the first name goes.
+        fs::write(at.join("to/a.txt"), "changed").unwrap();
+        assert_eq!(text(at.join("a.txt")), "changed");
+        let meta = fs::metadata(at.join("a.txt")).unwrap();
+        assert_eq!(crate::hardlinks::count(&at.join("a.txt"), &meta), 2);
+        fs::remove_file(at.join("a.txt")).unwrap();
+        assert_eq!(text(at.join("to/a.txt")), "changed");
+    }
+
+    #[test]
+    fn the_dates_of_a_file_are_changed_and_changed_back() {
+        use std::time::Duration;
+        let dir = sample();
+        let path = dir.path().join("a.txt");
+        let at = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+        let dates = |p: &Path| {
+            let meta = fs::metadata(p).unwrap();
+            (meta.modified().unwrap(), meta.accessed().unwrap())
+        };
+        let first = done(Job::Dates {
+            path: path.clone(),
+            modified: Some(at(1_000_000_000)),
+            accessed: Some(at(1_100_000_000)),
+        });
+        assert!(first.is_clean(), "{first:?}");
+        assert_eq!(dates(&path), (at(1_000_000_000), at(1_100_000_000)));
+        // One of the two alone leaves the other as it is.
+        let job = Job::Dates {
+            path: path.clone(),
+            modified: Some(at(1_200_000_000)),
+            accessed: None,
+        };
+        assert_eq!(job.title(), "Change the dates of a.txt");
+        let out = done(job.clone());
+        assert_eq!(out.summary(&job), "Changed the dates of a.txt");
+        assert_eq!(dates(&path), (at(1_200_000_000), at(1_100_000_000)));
+        assert_eq!(
+            out.undo,
+            Some(Job::Dates {
+                path: path.clone(),
+                modified: Some(at(1_000_000_000)),
+                accessed: None,
+            })
+        );
+        done(out.undo.unwrap());
+        assert_eq!(dates(&path), (at(1_000_000_000), at(1_100_000_000)));
+        // A folder has dates too.
+        let folder = dir.path().join("docs");
+        let out = done(Job::Dates {
+            path: folder.clone(),
+            modified: Some(at(1_000_000_000)),
+            accessed: None,
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(dates(&folder).0, at(1_000_000_000));
+        // What is not there says so.
+        let out = done(Job::Dates {
+            path: dir.path().join("gone"),
+            modified: Some(at(1)),
+            accessed: None,
+        });
+        assert!(
+            out.errors[0].starts_with("Could not change the dates of gone: "),
+            "{out:?}"
+        );
+    }
+
+    /// A date before 1970 is counted down from it.
+    #[cfg(unix)]
+    #[test]
+    fn a_date_before_1970_is_kept_to_the_part_of_a_second() {
+        use std::time::Duration;
+        let dir = sample();
+        let path = dir.path().join("a.txt");
+        let then = SystemTime::UNIX_EPOCH - Duration::new(86_400, 250_000_000);
+        let out = done(Job::Dates {
+            path: path.clone(),
+            modified: Some(then),
+            accessed: None,
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), then);
+    }
+
+    /// Only the administrator may give a file away, so the test gives
+    /// it to who has it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_given_to_a_user_and_a_group_by_name_or_number() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = sample();
+        let path = dir.path().join("a.txt");
+        let meta = fs::metadata(&path).unwrap();
+        let job = Job::Owner {
+            path: path.clone(),
+            user: Some(meta.uid().to_string()),
+            group: Some(meta.gid().to_string()),
+        };
+        assert_eq!(job.title(), "Change who a.txt belongs to");
+        let out = done(job.clone());
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(out.summary(&job), "Changed who a.txt belongs to");
+        assert_eq!(out.undo, Some(job));
+        let out = done(Job::Owner {
+            path,
+            user: Some("nobody who is here".into()),
+            group: None,
+        });
+        assert_eq!(
+            out.errors,
+            [
+                "Could not change who a.txt belongs to: there is no user named nobody who is \
+              here on this computer"
+            ]
+        );
+    }
+
+    #[test]
+    fn what_the_system_refused_a_user_is_told_apart() {
+        let said = |error: &str| Outcome {
+            errors: vec![error.to_owned()],
+            ..Outcome::default()
+        };
+        let code = if cfg!(windows) { 5 } else { 13 };
+        let denied = format!("Could not delete hosts: Permission denied (os error {code})");
+        assert!(said(&denied).denied());
+        assert!(!said("Could not delete hosts: No such file or directory (os error 2)").denied());
+        assert!(!said("notes.txt is already there").denied());
+        assert!(!Outcome::default().denied());
     }
 
     #[test]

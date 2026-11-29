@@ -839,6 +839,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     item(ui, "Cut", Cmd::Cut);
                     if has_clip {
                         item(ui, "Paste into this folder", Cmd::Paste);
+                        item(ui, "Paste as a link", Cmd::PasteLink);
+                        item(ui, "Paste as a hard link", Cmd::PasteHardLink);
                     }
                     item(ui, "Rename…", Cmd::Rename);
                     item(ui, "Move to the trash", Cmd::Trash);

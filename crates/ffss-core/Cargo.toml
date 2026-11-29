@@ -37,10 +37,15 @@ russh = { version = "0.65", default-features = false, features = ["ring", "rsa"]
 russh-sftp = "4"
 ruzstd = "0.9.1"
 serde = { version = "1.0.229", features = ["derive"] }
+# A job as text, for the program that does it as the administrator (see
+# admin.rs).
+serde_json = "1.0.154"
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["bzip2", "ppmd", "deflate", "lz4", "util"] }
 tar = { version = "0.4.46", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync"] }
-trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
+# With `jiff` it writes when a file went to the trash, as the desktops
+# of Linux expect of a trash, and reads it back for the Trash pane.
+trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop", "jiff"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "deflate64", "lzma", "xz", "ppmd"] }
 
 # What the system has to copy a file fast, and to make a disk take what

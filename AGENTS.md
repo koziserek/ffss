@@ -61,9 +61,12 @@ in its raw file),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
-file, permissions, and putting things back, each a `Job` that says how
-far it is and can be stopped, and whose `Outcome` says which job undoes
-it), `copy.rs` (the bytes of a copy: the fastest way each system has to
+file, links, permissions, dates, owner, and putting things back, each a
+`Job` that says how far it is and can be stopped, and whose `Outcome`
+says which job undoes it), `trashed.rs` (what is in the trash, and
+taking things out of it), `disks.rs` (the room of a disk, and ejecting
+one), `admin.rs` (a job done as the administrator, by a second ffss
+that the system starts after asking for the password), `copy.rs` (the bytes of a copy: the fastest way each system has to
 copy a file, the workers that copy the files of a folder, and when a
 copy is made to reach the disk), `hardlinks.rs` (how many names a file
 has, and where the others are), `index.rs` (every name under a folder
@@ -116,7 +119,7 @@ moved, and how panes anchored to one another share that),
 `files.rs` (the Files pane), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
-asked before files change), `terminal.rs` (the Terminal pane: the grid,
+asked before files change, and the Properties), `terminal.rs` (the Terminal pane: the grid,
 its keys and its mouse, and the shells that run).
 
 In `ffss-term/src`: `lib.rs` (what a screen and a cell are), `engine.rs`
@@ -176,7 +179,15 @@ key, of pasted text and of the mouse).
   an entry with `Entry::path_in`, which keeps the name as the disk has
   it; `Entry::name` is only for showing.
   The tests do not move anything to the trash, since that would land in
-  the trash of whoever runs them: try that by hand after a change to it.
+  the trash of whoever runs them: after a change to it, run
+  `FFSS_TRASH=1 cargo test -p ffss-core --test trash_live`, with
+  `XDG_DATA_HOME` set to a folder of your own to keep your trash out of
+  it.
+- **Nothing runs with more rights than the user.** What the system
+  refuses is offered as a job for the administrator (`admin.rs`): the
+  system asks for the password and starts a second ffss for that one
+  job. A new job says in `admin::allowed` and `admin::again` whether
+  and how it can be done that way. Never ask for a password in ffss.
 - **A path can lead into an archive.** Ask `ffss_core::archive` whether
   something is there (`exists`, `is_folder`), not `Path::exists` or
   `is_dir`, wherever the path may be one the user went to. Only a ZIP
