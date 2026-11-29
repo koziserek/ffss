@@ -2867,6 +2867,202 @@ fn zero_unfolds_into_the_other_files_panes_to_show_the_folder_of_one() {
     );
 }
 
+fn drawer_keys(h: &mut Harness<'static, FfssApp>, key: Key) {
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, key);
+    // It slides, which takes a few frames.
+    h.run_steps(8);
+}
+
+#[test]
+fn ctrl_shift_and_an_arrow_slide_a_drawer_in_and_out_again() {
+    use ffss_app::panes::PaneKind;
+    use ffss_ui::drawers::Edge;
+    use ffss_ui::shell::Ask;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let open = |h: &Harness<'static, FfssApp>, edge| h.state().desk.drawers.get(edge).open;
+    let files = h.state().state.active_files;
+    // Empty, it offers the kinds of pane.
+    drawer_keys(&mut h, Key::ArrowDown);
+    assert!(open(&h, Edge::Bottom));
+    assert!(shown(&h, "The bottom drawer is empty"));
+    let (edge, kind) = (Edge::Bottom, PaneKind::Tasks);
+    (h.state_mut()).run(Action::Shell(Ask::AddToDrawer { edge, kind }));
+    h.run_steps(3);
+    let nothing = "Nothing is being copied, moved or deleted.";
+    assert!(shown(&h, nothing));
+    assert!(!shown(&h, "The bottom drawer is empty"));
+    // The workspace is still there beside it.
+    assert!(shown(&h, "budget.csv"));
+    // The same keys hide it. It keeps its pane.
+    drawer_keys(&mut h, Key::ArrowDown);
+    assert!(!open(&h, Edge::Bottom));
+    assert!(!shown(&h, nothing));
+    drawer_keys(&mut h, Key::ArrowDown);
+    assert!(shown(&h, nothing));
+    // Each edge has its own keys, and the three show together.
+    drawer_keys(&mut h, Key::ArrowLeft);
+    drawer_keys(&mut h, Key::ArrowRight);
+    assert!(open(&h, Edge::Left) && open(&h, Edge::Right) && open(&h, Edge::Bottom));
+    assert!(shown(&h, "The left drawer is empty"));
+    assert!(shown(&h, "The right drawer is empty"));
+    assert!(shown(&h, nothing) && shown(&h, "budget.csv"));
+    // Each lies at its edge, with the workspace in the room they leave.
+    let at = |text: &str| middle_of(&h, text);
+    let (left, right) = (
+        at("The left drawer is empty"),
+        at("The right drawer is empty"),
+    );
+    let (bottom, list) = (at(nothing), at("budget.csv"));
+    assert!(left.x < list.x && list.x < right.x, "{left} {list} {right}");
+    assert!(
+        left.x < bottom.x && bottom.x < right.x,
+        "{left} {bottom} {right}"
+    );
+    assert!(list.y < bottom.y, "{list} {bottom}");
+    for key in [Key::ArrowLeft, Key::ArrowRight, Key::ArrowDown] {
+        drawer_keys(&mut h, key);
+    }
+    assert!(Edge::ALL.into_iter().all(|edge| !open(&h, edge)));
+    // The Files pane is the one the keys go to again.
+    assert_eq!(h.state().state.active_files, files);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(3);
+    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+    assert_eq!(picked, Some(dir.path().join("letters")));
+}
+
+#[test]
+fn a_drawer_shows_in_focus_mode_and_its_pane_is_found_while_it_is_hidden() {
+    use ffss_app::panes::PaneKind;
+    use ffss_ui::drawers::Edge;
+    use ffss_ui::pane::Pane as _;
+    use ffss_ui::shell::Ask;
+    use ffss_ui::windows::MoveTo;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // The Tasks pane, a tab that does not show, goes to the right drawer.
+    let edge = Edge::Right;
+    let tasks = {
+        let desk = &h.state().desk;
+        let tree = &desk.workspaces[desk.active].tree;
+        let is_tasks = |(_, tile): &(_, &egui_tiles::Tile<ffss_app::panes::Pane>)| matches!(tile, egui_tiles::Tile::Pane(pane) if pane.kind() == PaneKind::Tasks);
+        *tree.tiles.iter().find(is_tasks).expect("a Tasks pane").0
+    };
+    let nothing = "Nothing is being copied, moved or deleted.";
+    assert!(!shown(&h, nothing));
+    let to_drawer = Ask::MovePane {
+        tile: Some(tasks),
+        to: MoveTo::Drawer(edge),
+    };
+    h.state_mut().run(Action::Shell(to_drawer));
+    h.run_steps(8);
+    assert!(shown(&h, nothing));
+    drawer_keys(&mut h, Key::ArrowRight);
+    assert!(!shown(&h, nothing));
+    // Asked for, the Tasks pane of the drawer slides in: no second one.
+    h.state_mut().run(Action::ShowTasks);
+    h.run_steps(8);
+    assert!(h.state().desk.drawers.get(edge).open);
+    assert!(shown(&h, nothing));
+    let tasks = (h.state().desk.trees())
+        .flat_map(|tree| tree.tiles.tiles())
+        .filter(|tile| matches!(tile, egui_tiles::Tile::Pane(ffss_app::panes::Pane::Tasks)))
+        .count();
+    assert_eq!(tasks, 1);
+    // Focus mode hides the bars, not the drawer, and its keys still work.
+    h.state_mut().run(Action::ToggleFocus);
+    h.run_steps(3);
+    assert!(focus_mode(&h));
+    assert!(!shown(&h, "Help") && shown(&h, nothing));
+    drawer_keys(&mut h, Key::ArrowRight);
+    assert!(!shown(&h, nothing) && shown(&h, "budget.csv"));
+    drawer_keys(&mut h, Key::ArrowRight);
+    assert!(shown(&h, nothing));
+}
+
+#[test]
+fn a_files_pane_in_a_drawer_is_still_the_one_a_locked_pane_goes_by() {
+    use ffss_app::panes::PaneKind;
+    use ffss_ui::drawers::Edge;
+    use ffss_ui::shell::Ask;
+    use ffss_ui::windows::MoveTo;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let (first, second) = two_files_panes(&mut h);
+    use_pane(&mut h, second);
+    h.state_mut().state.shell.focused_pane = None;
+    h.state_mut().run(Action::ToggleLink);
+    h.run_steps(3);
+    let name = ffss_app::panes::folder_name(dir.path());
+    h.get_by_label(&format!("Preview: lock to {name} (2)"))
+        .click();
+    h.run_steps(3);
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, Some(second));
+    // It goes to the left drawer, where it has another tile: the lock
+    // goes with it.
+    let to_drawer = Ask::MovePane {
+        tile: Some(second),
+        to: MoveTo::Drawer(Edge::Left),
+    };
+    h.state_mut().run(Action::Shell(to_drawer));
+    h.run_steps(8);
+    let there = link_of(&h, PaneKind::Preview).lock.expect("still locked");
+    assert_eq!(Edge::of_tile(there), Some(Edge::Left));
+    assert!(h.state().state.sources.order.contains(&there));
+    // The drawer is hidden: the pane was not closed, and the lock stays.
+    drawer_keys(&mut h, Key::ArrowLeft);
+    h.run_steps(3);
+    assert!(!h.state().desk.drawers.get(Edge::Left).open);
+    assert_eq!(link_of(&h, PaneKind::Preview).lock, Some(there));
+    // The Files pane that shows is the one commands go to.
+    h.run_steps(3);
+    assert_eq!(h.state().state.active_files, Some(first));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_in_the_bottom_drawer_takes_the_keys_when_it_slides_in() {
+    use ffss_ui::drawers::Edge;
+    use ffss_ui::shell::Ask;
+    use ffss_ui::windows::MoveTo;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    open_terminal(&mut h, "/bin/sh", &[]);
+    let to_drawer = Ask::MovePane {
+        tile: None,
+        to: MoveTo::Drawer(Edge::Bottom),
+    };
+    h.state_mut().run(Action::Shell(to_drawer));
+    h.run_steps(8);
+    let open = |h: &Harness<'static, FfssApp>| h.state().desk.drawers.get(Edge::Bottom).open;
+    assert!(open(&h));
+    type_keys(&mut h, "echo $((6*7))x");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "42x");
+    // Its keys hide it though the shell has the keys, and the shell
+    // goes on running.
+    drawer_keys(&mut h, Key::ArrowDown);
+    assert!(!open(&h));
+    assert_eq!(h.state().state.terminals.len(), 1);
+    // What is typed now is not the shell's: the cursor of the Files
+    // pane moves.
+    h.key_press(Key::ArrowDown);
+    h.run_steps(3);
+    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+    assert_eq!(picked, Some(dir.path().join("letters")));
+    // Back, it is typed in at once.
+    drawer_keys(&mut h, Key::ArrowDown);
+    assert!(open(&h));
+    type_keys(&mut h, "echo $((5*5))y");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "25y");
+}
+
 /// Copies `name` of the sample folder and goes into its folder `photos`.
 fn copy_and_go_into_photos(h: &mut Harness<'static, FfssApp>, at: &Path, name: &str) {
     wait_for(h, "budget.csv");

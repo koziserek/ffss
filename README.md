@@ -12,6 +12,17 @@ own. Workspaces keep a layout each, and the app comes with three:
   cursor, side by side.
 - **Two panes**: Places and two Files panes.
 
+The main window also has three drawers, at its left, right and bottom
+edge: a panel of tabs that slides in when asked for and out again, and
+pushes the workspace aside while it shows. Ctrl+Shift with the arrow that
+points at an edge shows or hides its drawer; View has the same entries.
+A pane goes into a drawer from its ☰ menu ("Move to left drawer"), and
+an empty drawer offers the kinds of pane to start with. A drawer is there
+whichever workspace shows, and in focus mode. A Terminal in the bottom
+drawer takes the keys as it slides in, so the keys that show it are
+followed by a command. Drag a drawer's inner edge to size it, and all the
+way to its edge of the window to close it.
+
 ## The panes
 
 | Pane | What it shows |
@@ -111,6 +122,7 @@ its own".
 | F3 | Search the commands and places |
 | Ctrl+F | Search the names of all your files; once more, in all disks or in your home folder |
 | Ctrl+S | Go to a workspace or a pane |
+| Ctrl+Shift+← → ↓ | Show or hide the left, right or bottom drawer |
 | Ctrl+Shift+F | Focus mode: the window full screen with only the panes. The same keys, or Esc, bring the bars back |
 | Ctrl+, | Change the shortcuts |
 

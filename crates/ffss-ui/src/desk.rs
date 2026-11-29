@@ -1,5 +1,6 @@
 //! Everything the panes of an app lie on: its named workspaces, each
-//! with a layout of its own, and the windows beside the main one.
+//! with a layout of its own, the drawers at the edges of the main window,
+//! and the windows beside the main one.
 //!
 //! The [`Desk`] draws them, carries out what the menus, shortcuts and
 //! searches asked for ([`Ask`]), and is saved with the app as it is, so
@@ -14,6 +15,7 @@ use egui_tiles::{Tile, TileId, Tiles, Tree};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::drawers::{Drawers, Edge};
 use crate::layout::{self, PaneOp};
 use crate::palette::{Entry, Words};
 use crate::pane::{self, Kind, Modules, Pane, PaneNames};
@@ -79,6 +81,10 @@ pub struct Desk<P> {
     /// open whichever workspace the main window shows.
     #[serde(default = "Vec::new")]
     pub windows: Vec<Detached<P>>,
+    /// The drawers of the main window: panes that slide in from an edge
+    /// of it, whichever workspace it shows.
+    #[serde(default)]
+    pub drawers: Drawers<P>,
     /// The number the next new tree is told apart by.
     next_id: usize,
     /// A window to bring to the front on the next frame.
@@ -96,6 +102,7 @@ impl<P: Pane> Desk<P> {
             workspaces,
             active: 0,
             windows: Vec::new(),
+            drawers: Drawers::default(),
             raise: None,
         }
     }
@@ -111,6 +118,7 @@ impl<P: Pane> Desk<P> {
             .map(Detached::restored)
             .filter(Detached::has_panes)
             .collect();
+        self.drawers = self.drawers.restored();
         Some(self)
     }
 
@@ -120,20 +128,38 @@ impl<P: Pane> Desk<P> {
         self.next_id - 1
     }
 
-    /// Every tree: the workspaces', then the windows'.
+    /// Every tree: the workspaces', then the drawers' and the windows'.
     pub fn trees(&self) -> impl Iterator<Item = &Tree<P>> {
-        (self.workspaces.iter().map(|w| &w.tree)).chain(self.windows.iter().map(|w| &w.tree))
+        (self.workspaces.iter().map(|w| &w.tree))
+            .chain(self.drawers.trees())
+            .chain(self.windows.iter().map(|w| &w.tree))
     }
 
     pub fn trees_mut(&mut self) -> impl Iterator<Item = &mut Tree<P>> {
         (self.workspaces.iter_mut().map(|w| &mut w.tree))
+            .chain(self.drawers.trees_mut())
             .chain(self.windows.iter_mut().map(|w| &mut w.tree))
     }
 
-    /// The tree of a window: the active workspace's for the main one.
+    /// The trees the user has in front of them, each with the names of
+    /// its panes: the workspace that shows, the drawers, open or not,
+    /// and the windows. A pane of a closed drawer counts as a tab that
+    /// does not show: it is there, and comes back as it was.
+    pub fn shown(&self) -> impl Iterator<Item = (&Tree<P>, &PaneNames)> {
+        let ws = &self.workspaces[self.active];
+        std::iter::once((&ws.tree, &ws.names))
+            .chain(self.drawers.iter().map(|(_, d)| (&d.tree, &d.names)))
+            .chain(self.windows.iter().map(|w| (&w.tree, &w.names)))
+    }
+
+    /// The tree of a window: the active workspace's for the main one. A
+    /// drawer's, for the number its tiles say.
     pub fn tree_mut(&mut self, window: u64) -> Option<&mut Tree<P>> {
         if window == windows::MAIN {
             return Some(&mut self.workspaces[self.active].tree);
+        }
+        if let Some(edge) = Edge::of_window(window) {
+            return Some(&mut self.drawers.get_mut(edge).tree);
         }
         (self.windows.iter_mut())
             .find(|w| w.id == window)
@@ -146,13 +172,16 @@ impl<P: Pane> Desk<P> {
         if window == windows::MAIN {
             return Some(&mut self.workspaces[self.active].names);
         }
+        if let Some(edge) = Edge::of_window(window) {
+            return Some(&mut self.drawers.get_mut(edge).names);
+        }
         (self.windows.iter_mut())
             .find(|w| w.id == window)
             .map(|w| &mut w.names)
     }
 
-    /// The pane of a tile that is on screen: in the workspace that shows
-    /// or in a window of its own.
+    /// The pane of a tile that is on screen: in the workspace that shows,
+    /// in a drawer or in a window of its own.
     pub fn pane_mut(&mut self, tile: TileId) -> Option<&mut P> {
         match self.tree_mut(windows::window_of(tile))?.tiles.get_mut(tile) {
             Some(Tile::Pane(pane)) => Some(pane),
@@ -162,7 +191,9 @@ impl<P: Pane> Desk<P> {
 
     /// The pane a pane command acts on: the one given, else the one last
     /// clicked, else the one showing in the main window's biggest panel.
+    /// Never one of a drawer that does not show, unless it is given.
     pub fn target_pane(&mut self, focused: Option<TileId>, tile: Option<TileId>) -> Option<TileId> {
+        let focused = focused.filter(|t| !self.drawers.hides(*t));
         let wanted = tile.or(focused).filter(|t| self.pane_mut(*t).is_some());
         wanted.or_else(|| {
             let tree = &self.workspaces[self.active].tree;
@@ -187,6 +218,7 @@ impl<P: Pane> Desk<P> {
                 Err(error) => said.push(Err(error)),
             }
         }
+        self.drawers.settle(shell);
         said
     }
 
@@ -210,6 +242,11 @@ impl<P: Pane> Desk<P> {
                     return Err("No pane to act on".into());
                 };
                 let group = tree.tiles.parent_of(p);
+                if Edge::of_tile(p).is_some() && !in_a_drawer(op) {
+                    return Err(
+                        "A drawer holds tabs only: move the pane to the main window first".into(),
+                    );
+                }
                 layout::apply(tree, p, op)?;
                 if hand_over {
                     shell.focused_pane = group.and_then(|g| layout::active_tab(tree, g));
@@ -220,7 +257,17 @@ impl<P: Pane> Desk<P> {
                 self.insert_pane(P::new(kind), into);
                 Ok(None)
             }
+            Ask::AddToDrawer { edge, kind } => {
+                let tree = &mut self.drawers.get_mut(edge).tree;
+                layout::insert(tree, P::new(kind), None);
+                self.drawers.open(shell, edge);
+                Ok(None)
+            }
             Ask::MovePane { tile, to } => self.move_pane(shell, tile, to).map(|()| None),
+            Ask::ToggleDrawer(edge) => {
+                self.drawers.toggle(shell, edge);
+                Ok(None)
+            }
             Ask::GoTo { workspace, tile } => self.go_to(shell, workspace, tile).map(|()| None),
             Ask::NewWorkspace => {
                 let current = &self.workspaces[self.active];
@@ -244,14 +291,16 @@ impl<P: Pane> Desk<P> {
         }
     }
 
-    /// Moves a pane to another window. Its new window comes to the front.
+    /// Moves a pane to another window, which comes to the front, or to a
+    /// drawer, which opens.
     fn move_pane(
         &mut self,
         shell: &mut Shell<P::Kind>,
         tile: Option<TileId>,
         to: MoveTo,
     ) -> Result<(), String> {
-        if !windows::CAN_DETACH {
+        let other_window = matches!(to, MoveTo::NewWindow | MoveTo::Window(_));
+        if other_window && !windows::CAN_DETACH {
             return Err("There are no other windows here".into());
         }
         let pane = (self.target_pane(shell.focused_pane, tile)).ok_or("No pane to act on")?;
@@ -260,6 +309,7 @@ impl<P: Pane> Desk<P> {
             MoveTo::NewWindow => None,
             MoveTo::Main => Some(windows::MAIN),
             MoveTo::Window(n) => Some(n),
+            MoveTo::Drawer(edge) => Some(edge.window()),
         };
         if target == Some(from) {
             return Err(format!(
@@ -292,6 +342,9 @@ impl<P: Pane> Desk<P> {
         };
         if let (Some(name), Some(names)) = (name, self.names_mut(window)) {
             names.set(tile, &name);
+        }
+        if let MoveTo::Drawer(edge) = to {
+            self.drawers.open(shell, edge);
         }
         shell.focused_pane = Some(tile);
         shell.moved.push((pane, tile));
@@ -380,6 +433,10 @@ impl<P: Pane> Desk<P> {
         if !shown {
             return Err("That pane was closed".into());
         }
+        // A pane of a drawer that was hidden slides in with it.
+        if let Some(edge) = Edge::of_window(window) {
+            self.drawers.open(shell, edge);
+        }
         shell.focused_pane = Some(tile);
         // The search was in the main window; the pane may be in another.
         if let Some(w) = self.windows.iter().find(|w| w.id == window) {
@@ -390,9 +447,10 @@ impl<P: Pane> Desk<P> {
 
     /// Brings on screen the pane that `rank` gives the lowest number, and
     /// makes it the pane commands act on: one of the workspace that shows
-    /// before one in a window of its own, and that before one of another
-    /// workspace, which is then shown. Without any, `new` is added to the
-    /// workspace that shows.
+    /// or of an open drawer before one in a window of its own or in a
+    /// drawer that is hidden, and that before one of another workspace,
+    /// which is then shown. Without any, `new` is added to the workspace
+    /// that shows.
     pub fn show_pane(
         &mut self,
         shell: &mut Shell<P::Kind>,
@@ -411,6 +469,10 @@ impl<P: Pane> Desk<P> {
         for (i, w) in self.workspaces.iter().enumerate() {
             let place = if i == active { 0 } else { 2 };
             found.extend(ranked(&w.tree, place, Some(i)));
+        }
+        for (_, drawer) in self.drawers.iter() {
+            let place = if drawer.open { 0 } else { 1 };
+            found.extend(ranked(&drawer.tree, place, None));
         }
         for w in &self.windows {
             found.extend(ranked(&w.tree, 1, None));
@@ -440,8 +502,10 @@ impl<P: Pane> Desk<P> {
         layout::insert(tree, pane, into)
     }
 
-    /// Draws the workspace that shows, into the room the bars left.
+    /// Draws the drawers that are open and the workspace that shows, into
+    /// the room the bars left.
     pub fn ui<H: Host<P>>(&mut self, ui: &mut egui::Ui, host: &mut H) {
+        self.drawers.ui(ui, host);
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).inner_margin(2))
             .show(ui, |ui| {
@@ -572,7 +636,7 @@ impl<P: Pane> Desk<P> {
 
     /// Every place the pane search goes to: the workspaces in the order
     /// of their tabs, each followed by its panes as they lie on screen,
-    /// then the panes of the other windows.
+    /// then the panes of the drawers and of the other windows.
     pub fn search_entries(&self) -> Vec<Entry<Ask<P::Kind>>> {
         let mut e = Vec::new();
         for (i, ws) in self.workspaces.iter().enumerate() {
@@ -583,12 +647,25 @@ impl<P: Pane> Desk<P> {
             e.push(Entry::new(ws.name.clone(), "workspace", go));
             e.extend(panes_of(&ws.name, &ws.tree, &ws.names, Some(i)));
         }
+        for (edge, drawer) in self.drawers.iter() {
+            e.extend(panes_of(edge.title(), &drawer.tree, &drawer.names, None));
+        }
         for w in &self.windows {
             // "Window 2", as a workspace's name starts a line.
             let name = windows::label(w.id).replacen('w', "W", 1);
             e.extend(panes_of(&name, &w.tree, &w.names, None));
         }
         e
+    }
+}
+
+/// Whether a change to the layout can be made to a pane of a drawer,
+/// which is one panel of tabs.
+fn in_a_drawer(op: PaneOp) -> bool {
+    match op {
+        PaneOp::Duplicate | PaneOp::CloseOthers | PaneOp::Close => true,
+        PaneOp::SplitRight | PaneOp::SplitDown => false,
+        PaneOp::ToggleMaximize | PaneOp::MergeNeighbour => false,
     }
 }
 
@@ -863,5 +940,147 @@ mod tests {
         let offered = new_pane_entries(&modules, |_| String::new());
         let labels: Vec<&str> = offered.iter().map(|e| e.label.as_str()).collect();
         assert_eq!(labels, ["📋 List", "📜 Log"]);
+    }
+
+    #[test]
+    fn a_pane_moves_to_a_drawer_which_opens_and_back_to_the_workspace() {
+        let mut desk = desk();
+        let mut shell = Shell::<K>::default();
+        let list = layout::panes_in_order(&desk.workspaces[0].tree)[0];
+        desk.workspaces[0].names.set(list, "Orders");
+        let to = MoveTo::Drawer(Edge::Left);
+        let tile = Some(list);
+        assert_eq!(
+            desk.apply(Ask::MovePane { tile, to }, &mut shell, &reset),
+            Ok(None)
+        );
+        assert_eq!(panes(&desk.workspaces[0].tree), 2);
+        let drawer = desk.drawers.get(Edge::Left);
+        assert!(drawer.open);
+        let there = drawer.showing().expect("the pane");
+        assert_eq!(Edge::of_tile(there), Some(Edge::Left));
+        assert_eq!(drawer.names.get(there), Some("Orders"));
+        // What the app keeps by tile goes with the pane, and commands
+        // act on it where it is now.
+        assert_eq!(shell.moved, [(list, there)]);
+        assert_eq!(shell.focused_pane, Some(there));
+        assert!(desk.pane_mut(there).is_some());
+        // It is there whichever workspace shows, and the search finds it.
+        desk.active = 1;
+        let found: Vec<String> = (desk.search_entries().into_iter())
+            .map(|e| e.label)
+            .filter(|label| label.starts_with("Left drawer"))
+            .collect();
+        assert_eq!(found, ["Left drawer › Orders"]);
+        // It is already there.
+        let again = Ask::MovePane {
+            tile: Some(there),
+            to,
+        };
+        assert!(desk.apply(again, &mut shell, &reset).is_err());
+        // Back in the workspace the drawer is empty, and closes.
+        let back = Ask::MovePane {
+            tile: Some(there),
+            to: MoveTo::Main,
+        };
+        assert_eq!(desk.apply(back, &mut shell, &reset), Ok(None));
+        desk.drawers.settle(&mut shell);
+        assert!(!desk.drawers.get(Edge::Left).open);
+        assert_eq!(panes(&desk.workspaces[1].tree), 2);
+        assert_eq!(
+            shell.focused_pane.map(windows::window_of),
+            Some(windows::MAIN)
+        );
+    }
+
+    #[test]
+    fn a_drawer_holds_tabs_only_and_its_keys_show_and_hide_it() {
+        let mut desk = desk();
+        let mut shell = Shell::<K>::default();
+        let main = layout::panes_in_order(&desk.workspaces[0].tree)[0];
+        shell.focused_pane = Some(main);
+        let (edge, kind) = (Edge::Bottom, K::Log);
+        let add = Ask::AddToDrawer { edge, kind };
+        assert_eq!(desk.apply(add, &mut shell, &reset), Ok(None));
+        let log = desk.drawers.get(edge).showing().expect("the pane");
+        assert_eq!(shell.focused_pane, Some(log));
+        // It is not split, but a copy opens as a tab beside it.
+        for op in [
+            PaneOp::SplitRight,
+            PaneOp::SplitDown,
+            PaneOp::MergeNeighbour,
+        ] {
+            let ask = Ask::Pane { op, tile: None };
+            assert!(desk.apply(ask, &mut shell, &reset).is_err(), "{op:?}");
+        }
+        let op = PaneOp::Duplicate;
+        assert_eq!(
+            desk.apply(Ask::Pane { op, tile: None }, &mut shell, &reset),
+            Ok(None)
+        );
+        assert_eq!(panes(&desk.drawers.get(edge).tree), 2);
+        // Hidden, it keeps its panes, and commands act on the pane they
+        // acted on before it opened.
+        assert_eq!(
+            desk.apply(Ask::ToggleDrawer(edge), &mut shell, &reset),
+            Ok(None)
+        );
+        assert!(!desk.drawers.get(edge).open);
+        assert_eq!(shell.focused_pane, Some(main));
+        assert_eq!(panes(&desk.drawers.get(edge).tree), 2);
+        // A command is not carried out on a pane that does not show.
+        shell.focused_pane = Some(log);
+        assert_ne!(desk.target_pane(shell.focused_pane, None), Some(log));
+        // Going to a pane of it slides it in again.
+        assert_eq!(desk.go_to(&mut shell, None, Some(log)), Ok(()));
+        assert!(desk.drawers.get(edge).open);
+        assert_eq!(shell.focused_pane, Some(log));
+    }
+
+    #[test]
+    fn a_pane_in_a_hidden_drawer_is_shown_before_one_of_another_workspace() {
+        let mut desk = desk();
+        let mut shell = Shell::<K>::default();
+        let (edge, kind) = (Edge::Right, K::Log);
+        desk.apply(Ask::AddToDrawer { edge, kind }, &mut shell, &reset)
+            .unwrap();
+        desk.apply(Ask::ToggleDrawer(edge), &mut shell, &reset)
+            .unwrap();
+        // The workspace that shows has a Log as well: that one first.
+        let logs = |p: &P| matches!(p, P::Log).then_some(0);
+        let shown = desk.show_pane(&mut shell, logs, || P::Log);
+        assert_eq!(windows::window_of(shown), windows::MAIN);
+        assert!(!desk.drawers.get(edge).open);
+        // Without it, the drawer's, though "Other" has one too.
+        let op = PaneOp::Close;
+        let tile = Some(shown);
+        desk.apply(Ask::Pane { op, tile }, &mut shell, &reset)
+            .unwrap();
+        let shown = desk.show_pane(&mut shell, logs, || P::Log);
+        assert_eq!(Edge::of_tile(shown), Some(edge));
+        assert!(desk.drawers.get(edge).open);
+        assert_eq!(desk.active, 0);
+    }
+
+    #[test]
+    fn drawers_are_saved_with_the_desk_and_an_older_desk_has_none() {
+        let mut desk = desk();
+        let mut shell = Shell::<K>::default();
+        let (edge, kind) = (Edge::Left, K::List);
+        desk.apply(Ask::AddToDrawer { edge, kind }, &mut shell, &reset)
+            .unwrap();
+        let json = serde_json::to_string(&desk).unwrap();
+        let back: Desk<P> = serde_json::from_str::<Desk<P>>(&json)
+            .unwrap()
+            .restored()
+            .unwrap();
+        assert!(back.drawers.get(edge).open);
+        assert_eq!(panes(&back.drawers.get(edge).tree), 1);
+        // Saved before there were drawers.
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        old.as_object_mut().unwrap().remove("drawers");
+        let old: Desk<P> = serde_json::from_value(old).unwrap();
+        let old = old.restored().unwrap();
+        assert!(old.drawers.iter().all(|(_, d)| !d.open && !d.has_panes()));
     }
 }
