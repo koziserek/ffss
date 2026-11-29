@@ -6,7 +6,9 @@
 //! Places panes follow the Files pane that was used last: put Parent on
 //! its left and Preview on its right, and they are the three columns of
 //! ranger. The Tasks pane lists what is being copied, moved or deleted,
-//! and how each of those ended. The Terminal pane is a shell: see
+//! and how each of those ended. The History pane draws the changes to
+//! files as a tree, to go back to any of them: see `history.rs`. The
+//! Terminal pane is a shell: see
 //! `terminal.rs`. The Trash pane lists what is in the trash of the
 //! system, to put back where it was or to delete for good. The Places
 //! pane says how much room each disk has left, and ejects one. The Space
@@ -54,6 +56,7 @@ pub enum PaneKind {
     Places,
     Tasks,
     Messages,
+    History,
     Terminal,
     Search,
     Trash,
@@ -69,6 +72,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places,
             PaneKind::Tasks,
             PaneKind::Messages,
+            PaneKind::History,
             PaneKind::Terminal,
             PaneKind::Search,
             PaneKind::Trash,
@@ -84,6 +88,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places => "Places",
             PaneKind::Tasks => "Tasks",
             PaneKind::Messages => "Messages",
+            PaneKind::History => "History",
             PaneKind::Terminal => "Terminal",
             PaneKind::Search => "Search",
             PaneKind::Trash => "Trash",
@@ -99,6 +104,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Places => "📌",
             PaneKind::Tasks => "⏳",
             PaneKind::Messages => "📜",
+            PaneKind::History => "⟲",
             PaneKind::Terminal => "🖳",
             PaneKind::Search => "🔍",
             PaneKind::Trash => "🗑",
@@ -587,6 +593,8 @@ pub enum Pane {
     Tasks,
     /// What the status line said.
     Messages,
+    /// The changes to files made since ffss started, as a tree.
+    History,
     /// A shell in a folder.
     Terminal(TerminalPane),
     /// The names of all files that contain a text.
@@ -634,6 +642,7 @@ impl pane::Pane for Pane {
             PaneKind::Places => Pane::Places(Link::default()),
             PaneKind::Tasks => Pane::Tasks,
             PaneKind::Messages => Pane::Messages,
+            PaneKind::History => Pane::History,
             PaneKind::Terminal => Pane::Terminal(TerminalPane::default()),
             PaneKind::Search => Pane::Search(SearchPane::default()),
             PaneKind::Trash => Pane::Trash(TrashPane::default()),
@@ -649,6 +658,7 @@ impl pane::Pane for Pane {
             Pane::Places(_) => PaneKind::Places,
             Pane::Tasks => PaneKind::Tasks,
             Pane::Messages => PaneKind::Messages,
+            Pane::History => PaneKind::History,
             Pane::Terminal(_) => PaneKind::Terminal,
             Pane::Search(_) => PaneKind::Search,
             Pane::Trash(_) => PaneKind::Trash,
@@ -698,6 +708,7 @@ impl Host<Pane> for AppState {
             Pane::Places(link) => places_pane(head, link, self),
             Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
+            Pane::History => crate::history::ui(head, self),
             Pane::Terminal(terminal) => crate::terminal::ui(head, tile, terminal, self),
             Pane::Search(search) => search_pane(head, tile, search, self),
             Pane::Trash(trash) => trash_pane(head, trash, self),
