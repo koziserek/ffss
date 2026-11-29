@@ -17,6 +17,12 @@
 //! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
 //! The other names of a file with hard links are looked for on a thread
 //! too, while the menu that lists them is open ([`OtherNames`]).
+//! So are the trash and the room of a disk: neither is asked of the
+//! system while a pane draws.
+//!
+//! A task that the system refused this user is offered once more as the
+//! administrator (`ffss_core::admin`): the system then asks for the
+//! password, and the job is done by a second ffss started for it.
 //!
 //! A picture takes long to decode, so only a few are decoded at a time
 //! ([`Slot`]), and one that no Preview pane shows any more by the time
@@ -31,8 +37,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use egui_tiles::TileId;
+use ffss_core::disks::{Disk, Space};
 use ffss_core::index::Index;
-use ffss_core::ops::{self, Clash, Job, Outcome, Progress};
+use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
 use ffss_core::remote::{self, Answers, Ask as RemoteAsk, Need, Server};
@@ -94,7 +101,7 @@ pub enum Action {
     /// Show what the cursor is on as a folder: an archive, whatever its
     /// name says it is.
     OpenAsFolder,
-    /// Ask for the name of a new ZIP archive to pack what is selected
+    /// Ask for the name of a new archive to pack what is selected
     /// into.
     AskPack,
     /// Note what is selected, to paste a copy of it somewhere.
@@ -142,6 +149,26 @@ pub enum Action {
     AskFilter,
     /// Carry out a job on files, in the background.
     Start(Job),
+    /// Carry out each of these jobs.
+    StartAll(Vec<Job>),
+    /// Carry out a job as the administrator of the machine: the system
+    /// asks for the password first.
+    AsAdmin(Job),
+    /// Make a link in the folder of the Files pane to each file that
+    /// was noted with Copy: one that leads to it, or a hard link, which
+    /// is a second name of it.
+    PasteLink {
+        hard: bool,
+    },
+    /// Bring the Trash pane on screen.
+    ShowTrash,
+    /// Ask whether these things of the trash are to be deleted for good.
+    AskPurge(Vec<ffss_core::trashed::Item>),
+    /// Ask whether everything in the trash is to be deleted for good.
+    AskEmptyTrash,
+    /// Make the disk that the folder of the Files pane is on ready to
+    /// be taken out.
+    EjectHere,
     /// Copy or move `from` into the folder `to`, after asking what to do
     /// about the names that are there already.
     Transfer {
@@ -168,6 +195,10 @@ pub enum Action {
     AskConnect,
     /// Sign in to a server with what the user said.
     SignIn(Server, Answers),
+    /// Ask for the password of the locked archive that is shown.
+    AskUnlock,
+    /// Try this password on the archive at this path.
+    Unlock(PathBuf, crate::dialogs::Secret),
     /// Show the folder at this path, or the folder a file is in with the
     /// cursor on the file.
     GoToPath(PathBuf),
@@ -181,8 +212,20 @@ pub enum Action {
     /// Whether a search looks through all disks or the home folder,
     /// unless its pane says otherwise: the other of the two.
     ToggleSearchAll,
-    /// Ask a running task to stop.
+    /// Ask a running task to stop, or take one that waits off the list.
     StopTask(u64),
+    /// Make a running task wait, or let one that waits go on.
+    PauseTask(u64),
+    /// Make every running task wait; or, when all of them wait already,
+    /// let them go on.
+    PauseTasks,
+    /// Start a task now that waits for the copies before it.
+    StartTask(u64),
+    /// Whether a copy waits for the copies before it: on, or off again.
+    ToggleQueue,
+    /// Whether copies are read again and held against their files: on,
+    /// or off again.
+    ToggleVerify,
     /// Take the finished tasks off the list.
     ClearTasks,
     /// Turn the vim keys of the Files pane on, or off again.
@@ -306,6 +349,32 @@ pub struct Task {
     pub progress: Arc<Progress>,
     /// How it ended, once it has.
     pub outcome: Option<Outcome>,
+    /// Whether it is done as the administrator of the machine.
+    pub admin: bool,
+    /// What of it the system refused this user, to be tried as the
+    /// administrator.
+    pub again: Option<Job>,
+    /// Whether it has not started yet: it waits for the copies before
+    /// it to end.
+    pub waiting: bool,
+}
+
+impl Task {
+    /// Whether it copies or moves: the tasks that wait for one another
+    /// when they are done one at a time.
+    fn copies(&self) -> bool {
+        matches!(self.job, Job::Copy { .. } | Job::Move { .. })
+    }
+
+    /// Whether it was started and has not ended.
+    pub fn runs(&self) -> bool {
+        self.outcome.is_none() && !self.waiting
+    }
+
+    /// Whether it was made to wait while it runs.
+    pub fn paused(&self) -> bool {
+        self.runs() && self.progress.pause.load(Relaxed)
+    }
 }
 
 /// How many recent folders are kept.
@@ -380,8 +449,14 @@ enum Arrived {
     SignIn(Server, RemoteAsk),
     /// How signing in to a server went, with what the user had said.
     SignedIn(Server, Answers, Result<(), Need>),
-    /// A task ended.
-    Done(u64, Outcome),
+    /// Whether the password that was typed for this archive is its own.
+    Unlocked(PathBuf, Result<bool, String>),
+    /// A task ended, and what of it is left for the administrator.
+    Done(u64, Outcome, Option<Job>),
+    /// What is in the trash, or why it cannot be read.
+    Trashed(Result<Vec<ffss_core::trashed::Item>, String>),
+    /// The room of the disk this folder is on.
+    Room(PathBuf, Option<Space>),
     /// A file was handed to its program: one that was unpacked out of
     /// an archive for it, or why it could not be opened.
     Opened(Result<Option<Unpacked>, String>),
@@ -391,14 +466,18 @@ enum Arrived {
     Unwatched(String),
     /// The user's own folders and the disks, as they were looked for.
     Places(Vec<Place>, Vec<Place>),
+    /// What is known about each disk among the places.
+    Rooms(HashMap<PathBuf, Disk>),
     /// What is known about a path, for its Properties.
     Info(PathBuf, Result<ffss_core::info::Info, String>),
-    /// The names that are already in `to`, found before a copy or move.
+    /// The names that are already in `to`, found before a copy or move,
+    /// each with what is known of the two that have it.
     Checked {
         from: Vec<PathBuf>,
         to: PathBuf,
         moving: bool,
         clashes: Vec<String>,
+        sides: Vec<Sides>,
     },
 }
 
@@ -1106,12 +1185,23 @@ const PLACES_FOR: Duration = Duration::from_secs(5);
 /// A list of places, shared with the pane that shows it.
 type Places = Arc<Vec<Place>>;
 
+/// What is in the trash, or why it cannot be read, shared with the
+/// panes that show it.
+pub type Trashed = Result<Arc<Vec<ffss_core::trashed::Item>>, String>;
+
 pub struct AppState {
     pub shell: Shell<PaneKind>,
     pub keymap: Keymap,
     /// Whether letters are vim keys in a Files pane: see `vim`. Off
     /// until the user asks for them.
     pub vim: bool,
+    /// Whether a copy or a move waits for the ones before it to end,
+    /// so that one runs at a time. Off until the user asks for it.
+    pub queue: bool,
+    /// Whether each copy is read again from the disk and held against
+    /// the file it was made from. Off until the user asks for it: it
+    /// takes about as long again as the copy.
+    pub verify: bool,
     /// Whether typing in the list of bookmarks goes at once to the one
     /// it leaves. Off until the user asks for it: Enter is waited for.
     pub go_when_alone: bool,
@@ -1166,8 +1256,32 @@ pub struct AppState {
     /// Whether the places are being looked for, in the background: asking
     /// whether a drive or a network disk is there can take seconds.
     places_looking: bool,
+    /// What is known about each disk among the places: its room, and
+    /// whether it can be ejected.
+    disks: Arc<HashMap<PathBuf, Disk>>,
+    /// Whether the disks are being asked now. One that does not answer
+    /// holds up only this: the places are listed without it.
+    disks_asking: bool,
+    /// What is in the trash, as it was read last, and when; and whether
+    /// it is being read now.
+    trashed: Option<(Instant, Trashed)>,
+    trash_reading: bool,
+    /// The room of the disk a folder is on, as it was asked last, and
+    /// when; and whether it is being asked now.
+    room: Option<(PathBuf, Instant, Option<Space>)>,
+    room_asking: bool,
     /// The servers that are being signed in to with what the user said.
     signing_in: HashSet<Server>,
+    /// The archives that were read without the password they need, the
+    /// one that asked last at the end.
+    locked: Vec<PathBuf>,
+    /// The number of the last asking for a password that was looked at
+    /// (`archive::asked_since`).
+    asked_seen: u64,
+    /// Those of them whose question the user closed without an answer.
+    left_locked: HashSet<PathBuf>,
+    /// Those a typed password is being tried on.
+    unlocking: HashSet<PathBuf>,
     /// What commands on files act on: the entries selected in that pane,
     /// or the one its cursor is on when none is.
     pub targets: Vec<PathBuf>,
@@ -1243,6 +1357,8 @@ impl Default for AppState {
             shell: Shell::default(),
             keymap: Keymap::default(),
             vim: false,
+            queue: false,
+            verify: false,
             go_when_alone: false,
             swipe_history: false,
             pending: Vec::new(),
@@ -1281,7 +1397,17 @@ impl Default for AppState {
             views: Views::default(),
             places: None,
             places_looking: false,
+            disks: Arc::default(),
+            disks_asking: false,
+            trashed: None,
+            trash_reading: false,
+            room: None,
+            room_asking: false,
             signing_in: HashSet::new(),
+            locked: Vec::new(),
+            asked_seen: 0,
+            left_locked: HashSet::new(),
+            unlocking: HashSet::new(),
             targets: Vec::new(),
             bookmarks: Vec::new(),
             recent: Vec::new(),
@@ -1357,6 +1483,7 @@ impl AppState {
     /// before the panes are drawn.
     pub fn poll(&mut self) {
         self.folders.end_frame();
+        self.ask_passwords();
         // The start of a file no Preview pane asked for is not kept.
         let previewed = std::mem::take(&mut self.previewed);
         self.previews.retain(|path, _| previewed.contains(path));
@@ -1522,7 +1649,37 @@ impl AppState {
                         Err(Need::Failed(why)) => self.error(why),
                     }
                 }
-                Arrived::Done(id, outcome) => self.finished(id, outcome),
+                Arrived::Unlocked(archive, went) => {
+                    self.unlocking.remove(&archive);
+                    let name = (archive.file_name())
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    match went {
+                        Ok(true) => {
+                            self.locked.retain(|l| *l != archive);
+                            self.left_locked.remove(&archive);
+                            self.info(format!("{name} is unlocked"));
+                            // What could not be read is read now.
+                            self.folders.reload(&self.wake);
+                            self.previews.clear();
+                            self.closer.clear();
+                        }
+                        Ok(false) if self.dialog.is_none() => {
+                            self.dialog = Some(Dialog::unlock(archive, true));
+                        }
+                        Ok(false) => self.error(format!("That is not the password of {name}")),
+                        Err(why) => self.error(why),
+                    }
+                }
+                Arrived::Done(id, outcome, again) => self.finished(id, outcome, again),
+                Arrived::Trashed(read) => {
+                    self.trash_reading = false;
+                    self.trashed = Some((Instant::now(), read.map(Arc::new)));
+                }
+                Arrived::Room(dir, space) => {
+                    self.room_asking = false;
+                    self.room = Some((dir, Instant::now(), space));
+                }
                 // Unless it was given up since.
                 Arrived::Watched(dir) => {
                     if self.folders.watched.contains_key(&dir) {
@@ -1536,16 +1693,24 @@ impl AppState {
                 }
                 Arrived::Places(own, devices) => {
                     self.places_looking = false;
-                    self.places = Some((Instant::now(), Arc::new(own), Arc::new(devices)));
+                    let devices = Arc::new(devices);
+                    self.places = Some((Instant::now(), Arc::new(own), devices.clone()));
+                    self.ask_disks(devices);
+                }
+                Arrived::Rooms(disks) => {
+                    self.disks_asking = false;
+                    self.disks = Arc::new(disks);
                 }
                 Arrived::Info(path, info) => match &mut self.dialog {
                     Some(Dialog::Properties {
                         path: of,
                         info: shown,
                         mode,
+                        edits,
                     }) if *of == path => {
                         if let Ok(info) = &info {
                             *mode = info.mode;
+                            *edits = crate::dialogs::Edits::of(info);
                         }
                         *shown = Some(info);
                     }
@@ -1559,14 +1724,21 @@ impl AppState {
                     to,
                     moving,
                     clashes,
+                    sides,
                 } => match clashes.is_empty() {
-                    true => self.start(transfer_job(from, to, moving, Clash::Skip)),
+                    true => {
+                        let how = self.how(Clash::Skip);
+                        self.start(transfer_job(from, to, moving, how));
+                    }
                     false => {
                         self.dialog = Some(Dialog::Clash {
                             from,
                             to,
                             moving,
+                            each: clashes.iter().map(|_| Clash::Skip).collect(),
                             names: clashes,
+                            sides,
+                            choosing: false,
                         })
                     }
                 },
@@ -1597,6 +1769,62 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// Asks for the password of each archive that was read without it
+    /// since this was last called: once, and again only when the user
+    /// asks ([`AppState::ask_unlock`]) after closing the question. Only
+    /// an archive that shows is asked about: one a pane is in, or one
+    /// in a folder that a pane shows.
+    fn ask_passwords(&mut self) {
+        let (asked, seen) = ffss_core::archive::asked_since(self.asked_seen);
+        self.asked_seen = seen;
+        for ask in asked {
+            let shows = (self.folders.read.keys())
+                .any(|dir| dir.starts_with(&ask.archive) || ask.archive.parent() == Some(dir));
+            if !shows {
+                continue;
+            }
+            self.locked.retain(|l| *l != ask.archive);
+            self.locked.push(ask.archive.clone());
+            let left = self.left_locked.contains(&ask.archive) && !ask.wrong;
+            if self.dialog.is_none() && !left && !self.unlocking.contains(&ask.archive) {
+                self.dialog = Some(Dialog::unlock(ask.archive, ask.wrong));
+            }
+        }
+    }
+
+    /// Asks for the password of a locked archive: the one that the
+    /// folder or the file that shows is in, else the one that asked
+    /// last.
+    pub fn ask_unlock(&mut self) {
+        let here = [self.picked.as_ref().map(|p| &p.0), self.active_dir.as_ref()];
+        let shown = (self.locked.iter())
+            .filter(|l| here.iter().flatten().any(|path| path.starts_with(l)))
+            .max_by_key(|l| l.as_os_str().len());
+        match shown.or(self.locked.last()).cloned() {
+            Some(archive) => self.dialog = Some(Dialog::unlock(archive, false)),
+            None => self.info("No archive that is shown asked for a password"),
+        }
+    }
+
+    /// Notes that the question for the password of `archive` was closed
+    /// without an answer: it is not asked again by itself.
+    pub fn leave_locked(&mut self, archive: PathBuf) {
+        self.left_locked.insert(archive);
+    }
+
+    /// Tries `password` on the archive at `archive`, in the background.
+    /// What shows of it is read again once it is unlocked.
+    pub fn unlock(&mut self, archive: PathBuf, password: String) {
+        self.unlocking.insert(archive.clone());
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let went = ffss_core::archive::unlock(&archive, &password);
+            let _ = tx.send(Arrived::Unlocked(archive, went));
+            wake.call();
+        });
     }
 
     /// The folder `dir`, as far as it was read.
@@ -1877,6 +2105,7 @@ impl AppState {
             path: path.clone(),
             info: None,
             mode: 0,
+            edits: Default::default(),
         });
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
@@ -1911,24 +2140,220 @@ impl AppState {
         self.programs.truncate(PROGRAMS_KEPT);
     }
 
-    /// Starts `job` on a thread of its own, and lists it as a task.
+    /// Lists `job` as a task, and starts it on a thread of its own. A
+    /// copy or a move waits for the ones before it to end, when copies
+    /// are done one at a time (`queue`).
     pub fn start(&mut self, job: Job) {
+        self.start_as(job, false);
+    }
+
+    /// As [`AppState::start`], done as the administrator of the
+    /// machine: the system asks for the password first.
+    pub fn start_as_admin(&mut self, job: Job) {
+        self.start_as(job, true);
+    }
+
+    fn start_as(&mut self, job: Job, admin: bool) {
         let id = self.next_task;
         self.next_task += 1;
-        let progress = Arc::new(Progress::default());
-        self.tasks.push(Task {
+        let mut task = Task {
             id,
-            job: job.clone(),
-            progress: progress.clone(),
+            job,
+            progress: Arc::new(Progress::default()),
             outcome: None,
-        });
+            admin,
+            again: None,
+            waiting: false,
+        };
+        task.waiting = self.queue && task.copies() && self.copying();
+        let waits = task.waiting;
+        self.tasks.push(task);
+        if !waits {
+            self.launch(id);
+        }
+    }
+
+    /// Whether a copy or a move runs.
+    fn copying(&self) -> bool {
+        self.tasks.iter().any(|t| t.copies() && t.runs())
+    }
+
+    /// Starts the task `id`, which is listed, on a thread of its own.
+    fn launch(&mut self, id: u64) {
+        let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        task.waiting = false;
+        let (job, progress, admin) = (task.job.clone(), task.progress.clone(), task.admin);
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
-            let outcome = ops::run(&job, &progress);
-            let _ = tx.send(Arrived::Done(id, outcome));
+            let outcome = match admin {
+                true => ffss_core::admin::run(&job, &progress),
+                false => ops::run(&job, &progress),
+            };
+            // What the system refused this user can be tried as the
+            // administrator; what it refused the administrator cannot.
+            let again = match admin {
+                true => None,
+                false => ffss_core::admin::again(&job, &outcome),
+            };
+            let _ = tx.send(Arrived::Done(id, outcome, again));
             wake.call();
         });
+    }
+
+    /// Asks each of `devices` for its room and whether it can be
+    /// ejected, in the background, unless the last asking is still on
+    /// its way: a disk on a network that does not answer takes long.
+    fn ask_disks(&mut self, devices: Places) {
+        if std::mem::replace(&mut self.disks_asking, true) {
+            return;
+        }
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let disks = (devices.iter())
+                .map(|place| (place.path.clone(), ffss_core::disks::of(&place.path)))
+                .collect();
+            let _ = tx.send(Arrived::Rooms(disks));
+            wake.call();
+        });
+    }
+
+    /// What is known about the disk of the place at `path`: its room,
+    /// and whether it can be ejected. Asked after the places are found.
+    pub fn disk(&self, path: &Path) -> Disk {
+        self.disks.get(path).copied().unwrap_or_default()
+    }
+
+    /// What is in the trash, as far as it was read: None while it is
+    /// read for the first time. It is read again every few seconds
+    /// while it is asked for, since other programs use the trash too.
+    pub fn trash(&mut self) -> Option<Trashed> {
+        let stale = (self.trashed.as_ref()).is_none_or(|(at, _)| at.elapsed() >= PLACES_FOR);
+        if stale && !self.trash_reading {
+            self.trash_reading = true;
+            let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+            diagnostics::count_background();
+            std::thread::spawn(move || {
+                let _ = tx.send(Arrived::Trashed(ffss_core::trashed::list()));
+                wake.call();
+            });
+        }
+        self.trashed.as_ref().map(|(_, read)| read.clone())
+    }
+
+    /// The room of the disk that the folder of the Files pane is on, as
+    /// it was asked last. It is asked again every few seconds, and when
+    /// another folder shows. None while it is not known, and for a
+    /// folder on a server.
+    pub fn room(&mut self) -> Option<Space> {
+        // Of an archive, the disk the archive is on.
+        let dir = match &self.active_archive {
+            Some(within) => within.file.clone(),
+            None => self.active_dir.clone()?,
+        };
+        if remote::is_inside(&dir) {
+            return None;
+        }
+        let known = self.room.as_ref().filter(|(of, ..)| *of == dir);
+        let stale = known.is_none_or(|(_, at, _)| at.elapsed() >= PLACES_FOR);
+        let space = known.and_then(|(_, _, space)| *space);
+        if stale && !self.room_asking {
+            self.room_asking = true;
+            let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+            diagnostics::count_background();
+            std::thread::spawn(move || {
+                let space = ffss_core::disks::space(&dir);
+                let _ = tx.send(Arrived::Room(dir, space));
+                wake.call();
+            });
+        }
+        space
+    }
+
+    /// Starts the copy that waited longest, when no other runs.
+    fn start_next(&mut self) {
+        if self.copying() {
+            return;
+        }
+        if let Some(next) = self.tasks.iter().find(|t| t.waiting).map(|t| t.id) {
+            self.launch(next);
+        }
+    }
+
+    /// Starts the task `id` now, though it waits for the copies before
+    /// it.
+    pub fn start_task(&mut self, id: u64) {
+        if self.tasks.iter().any(|t| t.id == id && t.waiting) {
+            self.launch(id);
+        }
+    }
+
+    /// Makes the task `id` wait where it is, or lets it go on.
+    pub fn pause_task(&mut self, id: u64) {
+        if let Some(task) = self.tasks.iter().find(|t| t.id == id && t.runs()) {
+            task.progress.pause.fetch_xor(true, Relaxed);
+        }
+    }
+
+    /// Makes every running task wait where it is; or, when all of them
+    /// wait already, lets them go on.
+    pub fn pause_tasks(&mut self) {
+        let running = || self.tasks.iter().filter(|t| t.runs());
+        if running().next().is_none() {
+            return self.info("No task is running");
+        }
+        let pause = running().any(|t| !t.paused());
+        let n = running().count();
+        for task in running() {
+            task.progress.pause.store(pause, Relaxed);
+        }
+        self.info(match (pause, n) {
+            (true, 1) => "The task waits. Pause again to let it go on".to_owned(),
+            (true, n) => format!("{n} tasks wait. Pause again to let them go on"),
+            (false, 1) => "The task goes on".to_owned(),
+            (false, n) => format!("{n} tasks go on"),
+        });
+    }
+
+    /// Whether a copy waits for the copies before it: on, or off again.
+    /// Turned off, what waits is started.
+    pub fn toggle_queue(&mut self) {
+        self.queue = !self.queue;
+        if !self.queue {
+            let waiting: Vec<u64> = (self.tasks.iter().filter(|t| t.waiting))
+                .map(|t| t.id)
+                .collect();
+            waiting.into_iter().for_each(|id| self.launch(id));
+        }
+        self.info(match self.queue {
+            true => "Copies and moves are done one at a time: each waits for those before it",
+            false => "Copies and moves start at once, beside those that run",
+        });
+    }
+
+    /// Whether copies are read again and held against their files: on,
+    /// or off again.
+    pub fn toggle_verify(&mut self) {
+        self.verify = !self.verify;
+        self.info(match self.verify {
+            true => {
+                "Copies are read again from the disk and compared with their files. \
+                 That takes about as long again as the copy"
+            }
+            false => "Copies are not read again",
+        });
+    }
+
+    /// How a copy or a move is done that does `clash` to the names that
+    /// are there, as the user has set copies to be done.
+    pub fn how(&self, clash: Clash) -> How {
+        How {
+            verify: self.verify,
+            ..clash.into()
+        }
     }
 
     /// The search for the other names of the file at `path`, started in
@@ -2150,11 +2575,13 @@ impl AppState {
         diagnostics::count_background();
         std::thread::spawn(move || {
             let clashes = ops::clashes(&from, &to);
+            let sides = sides_of(&from, &to, &clashes);
             let _ = tx.send(Arrived::Checked {
                 from,
                 to,
                 moving,
                 clashes,
+                sides,
             });
             wake.call();
         });
@@ -2162,13 +2589,32 @@ impl AppState {
 
     /// Takes in how a task ended: says it, and shows the folders as they
     /// are now.
-    fn finished(&mut self, id: u64, outcome: Outcome) {
+    fn finished(&mut self, id: u64, outcome: Outcome, again: Option<Job>) {
         let Some(at) = self.tasks.iter().position(|t| t.id == id) else {
             return;
         };
-        // The names are not what they were. A table that is kept in step
-        // with the disk knows already.
+        // The names are not what they were, nor is the trash, nor the
+        // room of the disks. A table of names that is kept in step with
+        // the disk knows already.
         self.read_names_not_followed();
+        if let Some((at, _)) = &mut self.trashed {
+            *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
+        }
+        if let Some((_, at, _)) = &mut self.room {
+            *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
+        }
+        // What this user may not do is asked about once, while no other
+        // question is open; the Tasks pane offers it for as long as the
+        // task is listed.
+        if let Some(job) = &again
+            && self.dialog.is_none()
+        {
+            self.dialog = Some(Dialog::AsAdmin {
+                job: job.clone(),
+                why: outcome.errors.first().cloned().unwrap_or_default(),
+            });
+        }
+        self.tasks[at].again = again;
         let said = outcome.summary(&self.tasks[at].job);
         self.say(said, !outcome.errors.is_empty());
         self.arrived = outcome.made.first().cloned();
@@ -2187,6 +2633,9 @@ impl AppState {
                 | Job::NewFolder { .. }
                 | Job::NewFile { .. }
                 | Job::Permissions { .. }
+                | Job::Dates { .. }
+                | Job::Owner { .. }
+                | Job::Eject(_)
         );
         if quick && outcome.is_clean() {
             self.tasks.remove(at);
@@ -2202,13 +2651,21 @@ impl AppState {
                 !go
             });
         }
+        // The next copy that waited for this one.
+        self.start_next();
         self.reload();
     }
 
-    /// Asks the task `id` to stop.
+    /// Asks the task `id` to stop. One that has not started is taken
+    /// off the list: nothing of it was done.
     pub fn stop_task(&mut self, id: u64) {
-        if let Some(task) = self.tasks.iter().find(|t| t.id == id) {
-            task.progress.stop.store(true, Relaxed);
+        match self.tasks.iter().position(|t| t.id == id) {
+            Some(at) if self.tasks[at].waiting => {
+                let task = self.tasks.remove(at);
+                self.info(format!("Not started: {}", task.job.title()));
+            }
+            Some(at) => self.tasks[at].progress.stop.store(true, Relaxed),
+            None => {}
         }
     }
 
@@ -2271,11 +2728,58 @@ impl AppState {
 }
 
 /// The job that copies or moves `from` into `to`.
-pub fn transfer_job(from: Vec<PathBuf>, to: PathBuf, moving: bool, clash: Clash) -> Job {
+pub fn transfer_job(from: Vec<PathBuf>, to: PathBuf, moving: bool, how: How) -> Job {
     match moving {
-        true => Job::Move { from, to, clash },
-        false => Job::Copy { from, to, clash },
+        true => Job::Move { from, to, how },
+        false => Job::Copy { from, to, how },
     }
+}
+
+/// How large something is and when it was changed, as far as is known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Side {
+    /// The bytes of a file. None for a folder.
+    pub size: Option<u64>,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+/// The two that have one name: the one that would arrive, and the one
+/// that is there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sides {
+    pub here: Side,
+    pub there: Side,
+}
+
+/// How many names that are already there are looked at more closely, to
+/// say how large and how old both are: each is a question to the disk
+/// or to a server.
+const SIDES_ASKED: usize = 500;
+
+/// What is known of the two that have each of `names`: the one of
+/// `from`, and the one in `to`.
+fn sides_of(from: &[PathBuf], to: &Path, names: &[String]) -> Vec<Sides> {
+    let side = |path: &Path| match ffss_core::info::of(path) {
+        Ok(info) => Side {
+            size: info.size,
+            modified: info.modified,
+        },
+        Err(_) => Side::default(),
+    };
+    (names.iter().enumerate())
+        .map(|(n, name)| {
+            let source = (from.iter()).find(|path| {
+                (path.file_name()).is_some_and(|of| of.to_string_lossy() == name.as_str())
+            });
+            match source {
+                Some(source) if n < SIDES_ASKED => Sides {
+                    here: side(source),
+                    there: side(&to.join(name)),
+                },
+                _ => Sides::default(),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2526,7 +3030,7 @@ mod tests {
         state.start(Job::Copy {
             from: vec![at.join("a.txt")],
             to: at.join("to"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert_eq!(state.running(), 1);
         settle(&mut state, |s| s.running() == 0);
@@ -2555,6 +3059,114 @@ mod tests {
     }
 
     #[test]
+    fn what_the_system_refused_is_offered_to_be_done_as_the_administrator() {
+        let job = Job::Delete(vec![PathBuf::from("/etc/hosts")]);
+        let refused = || Outcome {
+            errors: vec!["Could not delete hosts: Permission denied (os error 13)".into()],
+            ..Outcome::default()
+        };
+        let mut state = AppState::default();
+        let task = |id| Task {
+            id,
+            job: job.clone(),
+            progress: Arc::default(),
+            outcome: None,
+            admin: false,
+            again: None,
+            waiting: false,
+        };
+        state.tasks.push(task(1));
+        state.finished(1, refused(), Some(job.clone()));
+        // Asked about at once, and offered for as long as it is listed.
+        let asked = Dialog::AsAdmin {
+            job: job.clone(),
+            why: "Could not delete hosts: Permission denied (os error 13)".into(),
+        };
+        assert_eq!(state.dialog, Some(asked));
+        assert_eq!(state.tasks[0].again, Some(job.clone()));
+        // Another question that is open stays: the task still offers it.
+        state.dialog = Some(Dialog::EmptyTrash);
+        state.tasks.push(task(2));
+        state.finished(2, refused(), Some(job.clone()));
+        assert_eq!(state.dialog, Some(Dialog::EmptyTrash));
+        assert_eq!(state.tasks[1].again, Some(job.clone()));
+        // What needs no administrator is not asked about.
+        state.dialog = None;
+        state.tasks.push(task(3));
+        state.finished(3, refused(), None);
+        assert_eq!(state.dialog, None);
+    }
+
+    #[test]
+    fn the_room_of_the_disk_of_the_folder_that_shows_is_asked_in_the_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::default();
+        assert_eq!(state.room(), None);
+        state.active_dir = Some(dir.path().to_owned());
+        // Not known at first, and there a little later.
+        assert_eq!(state.room(), None);
+        settle(&mut state, |s| s.room().is_some());
+        let room = state.room().unwrap();
+        assert!(room.free <= room.total);
+        // A folder on a server has no disk here.
+        state.active_dir = Some(PathBuf::from("sftp://anna@nas.local/srv"));
+        assert_eq!(state.room(), None);
+    }
+
+    #[test]
+    fn copies_run_one_at_a_time_when_asked_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(at.join(name), name).unwrap();
+        }
+        std::fs::create_dir(at.join("to")).unwrap();
+        let copy = |name: &str| Job::Copy {
+            from: vec![at.join(name)],
+            to: at.join("to"),
+            how: Clash::Skip.into(),
+        };
+        let mut state = AppState::default();
+        state.toggle_queue();
+        state.start(copy("a.txt"));
+        state.start(copy("b.txt"));
+        state.start(copy("c.txt"));
+        // What only renames does not wait for a copy.
+        state.start(Job::NewFolder {
+            dir: at.to_owned(),
+            name: "new".into(),
+        });
+        let waiting = |s: &AppState| s.tasks.iter().filter(|t| t.waiting).count();
+        assert_eq!((state.running(), waiting(&state)), (4, 2));
+        // One that waits is taken off the list, and was never started.
+        let last = state.tasks[2].id;
+        state.stop_task(last);
+        assert_eq!(waiting(&state), 1);
+        // A task that runs is made to wait where it is, and goes on.
+        let first = state.tasks[0].id;
+        state.pause_task(first);
+        assert!(state.tasks[0].paused());
+        // All of them wait when one does not yet, and then all go on.
+        state.pause_tasks();
+        assert!(state.tasks.iter().filter(|t| t.runs()).all(Task::paused));
+        state.pause_tasks();
+        assert!(!state.tasks[0].paused());
+        settle(&mut state, |s| s.running() == 0);
+        assert!(at.join("to/a.txt").exists() && at.join("to/b.txt").exists());
+        assert!(!at.join("to/c.txt").exists() && at.join("new").is_dir());
+        // Turned off, a copy starts beside the one that runs.
+        state.toggle_queue();
+        state.start(copy("c.txt"));
+        state.start(copy("a.txt"));
+        assert_eq!(waiting(&state), 0);
+        settle(&mut state, |s| s.running() == 0);
+        // And a copy is read again when that is asked for.
+        assert!(!state.how(Clash::Skip).verify);
+        state.toggle_verify();
+        assert!(state.how(Clash::Replace).verify);
+    }
+
+    #[test]
     fn a_name_that_is_there_is_asked_about_before_a_copy() {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path();
@@ -2568,6 +3180,17 @@ mod tests {
             panic!("a question about the name");
         };
         assert_eq!(names, &["a.txt"]);
+        // Both files of that name are described, for a choice between
+        // them.
+        let Some(Dialog::Clash { sides, each, .. }) = &state.dialog else {
+            unreachable!();
+        };
+        assert_eq!(
+            (sides[0].here.size, sides[0].there.size),
+            (Some(3), Some(3))
+        );
+        assert!(sides[0].there.modified.is_some());
+        assert_eq!(each, &[Clash::Skip]);
         // Nothing was copied yet.
         assert!(state.tasks.is_empty());
         assert_eq!(std::fs::read_to_string(at.join("to/a.txt")).unwrap(), "old");
@@ -2622,7 +3245,7 @@ mod tests {
         state.start(Job::Copy {
             from: vec![asked],
             to: zip.clone(),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         settle(&mut state, |s| s.running() == 0);
         assert_eq!(read(&from), "buy milk and bread");

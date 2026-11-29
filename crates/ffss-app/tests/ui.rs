@@ -385,6 +385,173 @@ fn cut_and_paste_moves_and_asks_about_a_name_that_is_there() {
     assert!(h.state().state.clip.is_none());
 }
 
+/// Cuts `notes.txt` and pastes it into `letters`, where a file of that
+/// name is, so that the question about the name is open.
+fn paste_onto_a_name_that_is_there(h: &mut Harness<'static, FfssApp>) {
+    wait_for(h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::X);
+    h.run_steps(2);
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(h, "to-anna.txt");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    wait_for(h, "This name is already in letters:");
+}
+
+/// Sets when the file at `path` was last changed, in seconds since 1970.
+fn aged(path: impl AsRef<Path>, secs: u64) {
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(secs);
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(at).unwrap();
+}
+
+#[test]
+fn a_name_that_is_there_is_replaced_only_by_a_newer_file() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "newer there").unwrap();
+    aged(at.join("notes.txt"), 1_000_000_000);
+    let mut h = harness(&at);
+    paste_onto_a_name_that_is_there(&mut h);
+    h.get_by_label("Replace older").click();
+    // The one there is newer: it stays, and the one here stays here.
+    wait_for(&mut h, "1 already there and left alone");
+    assert_eq!(text(at.join("letters/notes.txt")), "newer there");
+    assert_eq!(text(at.join("notes.txt")), "buy milk\n");
+    // Once it is older, it is replaced.
+    aged(at.join("letters/notes.txt"), 900_000_000);
+    let from = vec![at.join("notes.txt")];
+    (h.state_mut().state).transfer(from, at.join("letters"), true);
+    wait_for(&mut h, "This name is already in letters:");
+    h.get_by_label("Replace older").click();
+    wait_until(&mut h, "the move", || !at.join("notes.txt").exists());
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+}
+
+#[test]
+fn each_name_that_is_there_is_asked_about_by_itself() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old").unwrap();
+    std::fs::write(at.join("letters/budget.csv"), "old").unwrap();
+    aged(at.join("letters/notes.txt"), 1_000_000_000);
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let from = vec![at.join("budget.csv"), at.join("notes.txt")];
+    (h.state_mut().state).transfer(from, at.join("letters"), false);
+    wait_for(&mut h, "These 2 names are already in letters:");
+    h.get_by_label("Choose for each…").click();
+    wait_for(&mut h, "Choose for each:");
+    // Both files are described, and the newer one is marked.
+    wait_for(&mut h, "(newer) · there: 3 B, 2001-09-0");
+    // All are replaced, but one, which is kept beside the one there.
+    h.get_by_label("Replace all").click();
+    h.run_steps(2);
+    let both: Vec<_> = h.query_all_by_label("Keep both").collect();
+    assert_eq!(both.len(), 2);
+    both[0].click();
+    h.run_steps(2);
+    h.get_by_label("Copy them").click();
+    wait_until(&mut h, "the copy", || {
+        at.join("letters/budget (2).csv").exists() && text(at.join("letters/notes.txt")) != "old"
+    });
+    assert_eq!(text(at.join("letters/budget.csv")), "old");
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    // The one answer for all is a click away again, and Esc leaves it.
+    let from = vec![at.join("notes.txt")];
+    (h.state_mut().state).transfer(from, at.join("letters"), false);
+    wait_for(&mut h, "This name is already in letters:");
+    h.get_by_label("Choose for each…").click();
+    wait_for(&mut h, "If newer");
+    h.get_by_label("One answer for all").click();
+    wait_for(&mut h, "Skip them");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!shown(&h, "Skip them"));
+}
+
+#[test]
+fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
+    use ffss_core::ops::{Clash, Job};
+    let dir = sample();
+    let at = dir.path().to_owned();
+    // Many files, so that the copy is not over before it is paused.
+    std::fs::create_dir(at.join("many")).unwrap();
+    let many: Vec<PathBuf> = (0..200)
+        .map(|n| {
+            let file = at.join(format!("many/{n}.txt"));
+            std::fs::write(&file, "one of many").unwrap();
+            file
+        })
+        .collect();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ShowTasks);
+    wait_for(&mut h, "Nothing is being copied, moved or deleted.");
+    h.get_by_label("One at a time").click();
+    h.run_steps(2);
+    assert!(h.state().state.queue);
+    let state = &mut h.state_mut().state;
+    state.start(Job::Copy {
+        from: many,
+        to: at.join("photos"),
+        how: Clash::Skip.into(),
+    });
+    let first = state.tasks[0].id;
+    state.pause_task(first);
+    state.start(Job::Copy {
+        from: vec![at.join("notes.txt")],
+        to: at.join("letters"),
+        how: Clash::Skip.into(),
+    });
+    wait_for(&mut h, "Waits for the copies before it");
+    wait_for(&mut h, "Paused");
+    // Neither goes on while the first one waits.
+    std::thread::sleep(Duration::from_millis(100));
+    h.run_steps(3);
+    assert!(!at.join("photos/199.txt").exists());
+    assert!(!at.join("letters/notes.txt").exists());
+    h.get_by_label("Resume").click();
+    wait_until(&mut h, "both copies", || {
+        at.join("photos/199.txt").exists() && at.join("letters/notes.txt").exists()
+    });
+    wait_for(&mut h, "Copied 1 item to letters");
+    assert!(!shown(&h, "Waits for the copies before it"));
+    // One that waits can be started at once, or taken off the list.
+    let state = &mut h.state_mut().state;
+    state.clear_tasks();
+    let copy = |name: &str| Job::Copy {
+        from: vec![at.join(name)],
+        to: at.join("photos"),
+        how: Clash::Skip.into(),
+    };
+    state.start(Job::Copy {
+        from: (0..200).map(|n| at.join(format!("many/{n}.txt"))).collect(),
+        to: at.join("letters"),
+        how: Clash::Skip.into(),
+    });
+    let first = state.tasks[0].id;
+    state.pause_task(first);
+    state.start(copy("notes.txt"));
+    wait_for(&mut h, "Start now");
+    h.get_by_label("Start now").click();
+    wait_until(&mut h, "the copy that did not wait", || {
+        at.join("photos/notes.txt").exists()
+    });
+    h.state_mut().state.start(copy("budget.csv"));
+    wait_for(&mut h, "Remove");
+    h.get_by_label("Remove").click();
+    wait_for(&mut h, "Not started: Copy budget.csv to photos");
+    h.get_by_label("Resume").click();
+    wait_until(&mut h, "the first copy", || {
+        at.join("letters/199.txt").exists()
+    });
+    assert!(!at.join("photos/budget.csv").exists());
+}
+
 #[test]
 fn f2_renames_what_the_cursor_is_on() {
     let dir = sample();
@@ -1144,7 +1311,7 @@ fn a_file_is_pasted_into_a_zip_archive_and_deleted_from_it() {
 }
 
 #[test]
-fn what_is_selected_is_packed_into_a_new_zip_archive() {
+fn what_is_selected_is_packed_into_a_new_archive() {
     let dir = sample();
     let at = dir.path().to_owned();
     let mut h = harness(&at);
@@ -1166,12 +1333,12 @@ fn an_archive_that_can_only_be_read_says_so() {
     let at = dir.path().to_owned();
     let made = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../ffss-core/tests/archives/sample.7z"
+        "/../ffss-core/tests/archives/sample.rar"
     );
-    std::fs::copy(made, at.join("box.7z")).unwrap();
-    let before = std::fs::read(at.join("box.7z")).unwrap();
+    std::fs::copy(made, at.join("box.rar")).unwrap();
+    let before = std::fs::read(at.join("box.rar")).unwrap();
     let mut h = harness(&at);
-    wait_for(&mut h, "box.7z");
+    wait_for(&mut h, "box.rar");
     for _ in 0..3 {
         h.key_press(Key::ArrowDown);
         h.run_steps(2);
@@ -1187,8 +1354,82 @@ fn an_archive_that_can_only_be_read_says_so() {
     h.get_by_label("Name").type_text("bye");
     h.run_steps(2);
     h.key_press(Key::Enter);
-    wait_for(&mut h, "box.7z can only be read");
-    assert_eq!(std::fs::read(at.join("box.7z")).unwrap(), before);
+    wait_for(&mut h, "box.rar can only be read");
+    assert_eq!(std::fs::read(at.join("box.rar")).unwrap(), before);
+}
+
+#[test]
+fn what_is_selected_is_packed_into_the_kind_of_archive_that_is_chosen() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.state_mut().run(Action::AskPack);
+    wait_for(&mut h, "Name of the archive for letters:");
+    // The kind that is chosen is the ending of the name.
+    h.get_by_label("tar.gz").click();
+    h.run_steps(2);
+    let Some(ffss_app::dialogs::Dialog::Pack { name, .. }) = &h.state().state.dialog else {
+        panic!("asks for the name");
+    };
+    assert_eq!(name, "letters.tar.gz");
+    h.get_by_label("7z").click();
+    h.run_steps(2);
+    h.get_by_label("tar.xz").click();
+    h.run_steps(2);
+    h.get_by_label("Pack").click();
+    wait_for(&mut h, "Packed 1 item into letters.tar.xz");
+    assert_eq!(names(&at.join("letters.tar.xz/letters")), ["to-anna.txt"]);
+    // It is what its name says, and changed like a folder.
+    let start = std::fs::read(at.join("letters.tar.xz")).unwrap();
+    assert_eq!(&start[..6], b"\xfd7zXZ\0");
+    wait_for(&mut h, "letters.tar.xz");
+}
+
+#[test]
+fn a_locked_archive_asks_for_its_password() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let made = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../ffss-core/tests/archives/locked.zip"
+    );
+    let zip = at.join("box.zip");
+    std::fs::copy(made, &zip).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "box.zip");
+    // The cursor goes to the archive, and Enter into it.
+    h.state_mut().run(Action::GoToPath(zip.clone()));
+    wait_for(&mut h, "hello.txt");
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "· archive");
+    // The names show. The file under the cursor is read for its preview,
+    // and that asks.
+    h.key_press(Key::End);
+    wait_for(&mut h, "The password of box.zip:");
+    // Closed without an answer, it is not asked again by itself.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.key_press(Key::Home);
+    h.run_steps(3);
+    h.key_press(Key::End);
+    wait_for(&mut h, "it is locked with a password");
+    assert!(h.state().state.dialog.is_none());
+    // It is asked for again from the menu.
+    h.state_mut().run(Action::AskUnlock);
+    wait_for(&mut h, "The password of box.zip:");
+    h.get_by_label("Password").type_text("open says me");
+    h.run_steps(2);
+    h.get_by_label("Unlock").click();
+    wait_for(&mut h, "That password was not taken.");
+    h.get_by_label("Password").type_text("open sesame");
+    h.run_steps(2);
+    h.get_by_label("Unlock").click();
+    wait_for(&mut h, "box.zip is unlocked");
+    wait_for(&mut h, "Hello from the archive");
+    ffss_core::archive::forget(&zip);
 }
 
 /// Opens a Terminal pane that runs `program`, and waits for it to take
@@ -2571,4 +2812,151 @@ fn zero_unfolds_into_the_other_files_panes_to_show_the_folder_of_one() {
         h.state().state.active_dir.as_deref(),
         Some(photos.as_path())
     );
+}
+
+/// Copies `name` of the sample folder and goes into its folder `photos`.
+fn copy_and_go_into_photos(h: &mut Harness<'static, FfssApp>, at: &Path, name: &str) {
+    wait_for(h, "budget.csv");
+    h.state_mut().run(Action::GoToPath(at.join(name)));
+    wait_until(h, "the cursor", || true);
+    for _ in 0..200 {
+        h.run_steps(3);
+        if h.state().state.targets == [at.join(name)] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.state().state.targets, [at.join(name)]);
+    h.state_mut().run(Action::Copy);
+    h.run_steps(2);
+    h.state_mut().run(Action::Go {
+        tile: None,
+        to: at.join("photos"),
+    });
+    for _ in 0..200 {
+        h.run_steps(3);
+        if h.state().state.active_dir.as_deref() == Some(at.join("photos").as_path()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("photos is not shown");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_was_copied_is_pasted_as_a_link_that_leads_to_it() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    copy_and_go_into_photos(&mut h, &at, "notes.txt");
+    h.state_mut().run(Action::PasteLink { hard: false });
+    wait_for(&mut h, "Made a link to 1 item in photos");
+    let link = at.join("photos/notes.txt");
+    assert_eq!(std::fs::read_link(&link).unwrap(), at.join("notes.txt"));
+    assert_eq!(text(&link), "buy milk\n");
+    // The command is found by its name, as every command is.
+    use ffss_ui::keymap::Command as _;
+    let labels: Vec<String> = ffss_app::commands::Cmd::all()
+        .into_iter()
+        .map(|c| c.label())
+        .collect();
+    assert!(labels.iter().any(|l| l.starts_with("Paste a link")));
+    assert!(labels.iter().any(|l| l.starts_with("Paste a hard link")));
+}
+
+#[test]
+fn what_was_copied_is_pasted_as_a_second_name_of_the_same_file() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    copy_and_go_into_photos(&mut h, &at, "notes.txt");
+    h.state_mut().run(Action::PasteLink { hard: true });
+    wait_for(&mut h, "Made a link to 1 item in photos");
+    // What is written under one name is read under the other.
+    std::fs::write(at.join("photos/notes.txt"), "buy bread\n").unwrap();
+    assert_eq!(text(at.join("notes.txt")), "buy bread\n");
+}
+
+#[test]
+fn properties_change_the_date_a_file_was_changed() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let notes = at.join("notes.txt");
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::ALT, Key::Enter);
+    wait_for(&mut h, "9 B (9 bytes)");
+    // What is no date is said, and cannot be applied.
+    let typed = |h: &mut Harness<'static, FfssApp>, date: &str| {
+        let Some(ffss_app::dialogs::Dialog::Properties { edits, .. }) =
+            &mut h.state_mut().state.dialog
+        else {
+            panic!("the Properties are not open");
+        };
+        edits.modified = date.to_owned();
+        h.run_steps(2);
+    };
+    assert!(shown(&h, "Date changed"));
+    typed(&mut h, "last week");
+    wait_for(&mut h, "Changed is not a date");
+    typed(&mut h, "2001-09-09 03:46:40");
+    assert!(!shown(&h, "Changed is not a date"));
+    h.get_by_label("Apply").click();
+    wait_for(&mut h, "Changed the dates of notes.txt");
+    let then = ffss_core::info::when_typed("2001-09-09 03:46:40").unwrap();
+    assert_eq!(std::fs::metadata(&notes).unwrap().modified().unwrap(), then);
+    // And it is undone.
+    h.state_mut().run(Action::Undo);
+    wait_until(&mut h, "the date to go back", || {
+        std::fs::metadata(&notes).unwrap().modified().unwrap() != then
+    });
+}
+
+#[test]
+fn the_trash_pane_lists_the_trash_and_asks_before_it_is_emptied() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ShowTrash);
+    // The trash is of whoever runs the tests, so it is only looked at.
+    wait_for(&mut h, "Empty the trash…");
+    assert!(shown(&h, "Put back"));
+    h.state_mut().run(Action::AskEmptyTrash);
+    wait_for(&mut h, "Delete everything in the trash, for good?");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!shown(&h, "Delete everything in the trash, for good?"));
+    assert_eq!(h.state().state.running(), 0);
+}
+
+#[test]
+fn what_the_user_may_not_do_is_asked_about_before_the_administrator_does_it() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let job = ffss_core::ops::Job::Delete(vec![at.join("notes.txt")]);
+    h.state_mut().state.dialog = Some(ffss_app::dialogs::Dialog::AsAdmin {
+        job,
+        why: "Could not delete notes.txt: Permission denied (os error 13)".into(),
+    });
+    wait_for(&mut h, "The administrator of this computer may.");
+    assert!(shown(&h, "Delete notes.txt"));
+    assert!(shown(&h, "Do it as the administrator"));
+    // Nothing is done until it is said.
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(at.join("notes.txt").exists());
+    assert_eq!(h.state().state.running(), 0);
+}
+
+#[test]
+fn the_status_line_says_how_much_room_the_disk_has() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    wait_for(&mut h, " free");
 }

@@ -1,6 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() -> eframe::Result {
+    // Started by ffss itself to do one job as the administrator: it does
+    // that, and no window is opened (see `ffss_core::admin`).
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(code) = ffss_core::admin::serve(&args) {
+        std::process::exit(code);
+    }
     ffss_app::introduce();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
