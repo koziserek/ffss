@@ -19,8 +19,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui_tiles::TileId;
 use ffss_term::keys::{Button, Key, Mods, Motion};
 use ffss_term::{Cell, Color, CursorShape, Palette, Said, Screen, Select, Session, Size, Start};
+use ffss_ui::drawers::Edge;
 use ffss_ui::shell::Head;
 use ffss_ui::theme;
 use serde::{Deserialize, Serialize};
@@ -78,6 +80,8 @@ struct Live {
     had_keys: bool,
     /// The pane is to take the keys when it is drawn next.
     take_keys: bool,
+    /// The frame the pane was last drawn in.
+    seen: u64,
     /// How far the wheel has turned short of a whole line.
     wheel: f32,
 }
@@ -145,7 +149,7 @@ fn cell_size(ui: &Ui, font: &FontId) -> egui::Vec2 {
     ui.fonts_mut(|f| vec2(f.glyph_width(font, 'M'), f.row_height(font)))
 }
 
-pub fn ui(mut head: Head<'_>, pane: &mut TerminalPane, state: &mut AppState) {
+pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut AppState) {
     if pane.id == 0 {
         pane.id = state.terminals.take_id();
     }
@@ -204,9 +208,19 @@ pub fn ui(mut head: Head<'_>, pane: &mut TerminalPane, state: &mut AppState) {
             had_keys: false,
             // Someone who opens a terminal is about to type in it.
             take_keys: true,
+            seen: ui.ctx().cumulative_frame_nr(),
             wheel: 0.0,
         }
     });
+    // A terminal in a drawer that slides in takes the keys, as one that
+    // drops down from the top of a desktop does: the keys that showed it
+    // are followed by a command.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let slid_in = live.seen + 1 < frame && Edge::of_tile(tile).is_some();
+    if slid_in && state.shell.focused_pane == Some(tile) {
+        live.take_keys = true;
+    }
+    live.seen = frame;
     again |= grid_ui(ui, rect, size, (font, cell), pane.id, &mut live, state);
     match again {
         // The pane starts a new shell when it is drawn next.

@@ -104,6 +104,7 @@ by `FFSS_SFTP`, and is not run otherwise.
 In `ffss-ui/src`: `pane.rs` and `shell.rs` (what a pane is and how one is
 drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 (changes to a tree), `windows.rs` (panes in windows of their own),
+`drawers.rs` (panes that slide in from an edge of the main window),
 `app.rs` (the app's name, version and icon, given by the app),
 `keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `numbered.rs`
 (a list to pick from by number, as the bookmarks are), `theme.rs`,

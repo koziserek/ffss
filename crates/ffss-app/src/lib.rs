@@ -495,10 +495,10 @@ impl FfssApp {
         }
     }
 
-    /// The trees on screen: the workspace that shows, then the windows.
+    /// The trees on screen: the workspace that shows, then the drawers
+    /// and the windows.
     fn shown_trees(&self) -> impl Iterator<Item = &Tree<Pane>> {
-        let shows = &self.desk.workspaces[self.desk.active].tree;
-        std::iter::once(shows).chain(self.desk.windows.iter().map(|w| &w.tree))
+        self.desk.shown().map(|(tree, _)| tree)
     }
 
     /// Locks the pane of `tile` to the Files pane of `to`, or makes it
@@ -624,6 +624,7 @@ impl FfssApp {
                     trees.push(&mut ws.tree);
                 }
             }
+            trees.extend(desk.drawers.trees_mut());
             trees.extend(desk.windows.iter_mut().map(|w| &mut w.tree));
             for tree in trees {
                 for tile in tree.tiles.tiles_mut() {
@@ -647,6 +648,7 @@ impl FfssApp {
                     trees.push(&mut ws.tree);
                 }
             }
+            trees.extend(desk.drawers.trees_mut());
             trees.extend(desk.windows.iter_mut().map(|w| &mut w.tree));
             let mut let_go = 0;
             for tree in trees {
@@ -681,10 +683,8 @@ impl FfssApp {
         }
         let mut order = Vec::new();
         let mut previews = Vec::new();
-        let shows = &self.desk.workspaces[active];
-        let trees = std::iter::once((&shows.tree, &shows.names))
-            .chain(self.desk.windows.iter().map(|w| (&w.tree, &w.names)));
-        for (tree, names) in trees {
+        // A pane of a drawer that is hidden is still there to go by.
+        for (tree, names) in self.desk.shown() {
             for tile in layout::panes_in_order(tree) {
                 if let Some(egui_tiles::Tile::Pane(pane)) = tree.tiles.get(tile)
                     && let Pane::Files(files) = pane
@@ -1452,6 +1452,13 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::NewEmptyWorkspace, "New empty workspace");
                 menu_item(ui, s, Cmd::CloseWorkspace, "Close workspace");
                 menu_item(ui, s, Cmd::ResetLayout, "Reset layout");
+                for (edge, drawer) in self.desk.drawers.iter() {
+                    let label = match drawer.open {
+                        true => format!("Hide {}", edge.label()),
+                        false => format!("Show {}", edge.label()),
+                    };
+                    menu_item(ui, s, Cmd::ToggleDrawer(edge), label);
+                }
                 menu_item(ui, s, Cmd::FocusMode, "Focus mode");
                 ui.separator();
                 menu_item(ui, s, Cmd::SearchNames, "Search names…");
@@ -2070,8 +2077,10 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
     ctx.input_mut(|i| {
         for (cmd, key) in keys {
             // Plain keys are typing, and the keys that move a text box's
-            // cursor or change its text are its own.
-            let skip = typing && (!keymap::works_while_typing(&key) || keymap::text_box_uses(&key));
+            // cursor or change its text are its own. A shell is no text
+            // box: which keys it leaves is said below.
+            let own = keymap::text_box_uses(&key) && !shell;
+            let skip = typing && (!keymap::works_while_typing(&key) || own);
             // With the vim keys on, Ctrl with D, U, F or B moves the
             // cursor of the Files pane.
             let skip = skip || (vim && vim::claims(&key));

@@ -557,6 +557,7 @@ impl Host<Pane> for AppState {
             ShellCmd::AddPane(kind) => Cmd::AddPane(kind),
             ShellCmd::MoveToNewWindow => Cmd::MoveToNewWindow,
             ShellCmd::MoveToMainWindow => Cmd::MoveToMainWindow,
+            ShellCmd::MoveToDrawer(edge) => Cmd::MoveToDrawer(edge),
         })
     }
 
@@ -569,7 +570,7 @@ impl Host<Pane> for AppState {
             Pane::Places(link) => places_pane(head, link, self),
             Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
-            Pane::Terminal(terminal) => crate::terminal::ui(head, terminal, self),
+            Pane::Terminal(terminal) => crate::terminal::ui(head, tile, terminal, self),
             Pane::Search(search) => search_pane(head, search, self),
         }
         self.diagnostics.stop(drawn, || {
