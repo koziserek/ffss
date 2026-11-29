@@ -22,6 +22,11 @@
 //! them away ([`sweep`]): the history of changes starts empty with each
 //! run, so nothing could ask for those files again.
 //!
+//! The kept files of one disk take no more room than the user allows
+//! ([`Limits`]). [`usage`] says how much they take, and
+//! [`History::make_room`](crate::history::History::make_room) chooses
+//! the changes that give theirs up when it is too much.
+//!
 //! A [`Keeper`] goes along with one job. It notes what the job did
 //! ([`Effect`]) as it does it, and says at the end which job takes all
 //! of that back ([`Keeper::undo`]): one [`Job::Restore`], the list of
@@ -33,6 +38,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, RwLock};
+
+use serde::{Deserialize, Serialize};
 
 use crate::ops::Job;
 
@@ -196,6 +203,127 @@ pub fn sweep() {
         // Let go of first: Windows takes no file away that is open.
         drop(lock);
         let _ = fs::remove_file(entry.path());
+    }
+}
+
+/// How much room the kept files of one disk may take. They are let go
+/// of, the oldest first, when they take more than either of the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    /// So many gigabytes. None is no limit.
+    pub gigabytes: Option<u32>,
+    /// So many hundredths of the room that is free on the disk, the
+    /// kept files counted as free. None is no limit.
+    pub percent: Option<u8>,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            gigabytes: Some(5),
+            percent: Some(10),
+        }
+    }
+}
+
+impl Limits {
+    /// How many bytes the kept files may take on a disk where they
+    /// take `used` now and `free` are free. None when there is no
+    /// limit.
+    pub fn allowed(&self, used: u64, free: Option<u64>) -> Option<u64> {
+        let by_size = self.gigabytes.map(|gb| u64::from(gb) << 30);
+        let by_share = self.percent.zip(free).map(|(percent, free)| {
+            let room = u128::from(free) + u128::from(used);
+            (room * u128::from(percent.min(100)) / 100) as u64
+        });
+        match (by_size, by_share) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (one, other) => one.or(other),
+        }
+    }
+}
+
+/// The folders this program keeps files in, one for each disk it kept
+/// something on.
+static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Whether this program has kept anything yet.
+pub fn any() -> bool {
+    !folders().is_empty()
+}
+
+fn folders() -> Vec<PathBuf> {
+    FOLDERS.lock().map(|f| f.clone()).unwrap_or_default()
+}
+
+/// The kept files of one disk, and the room they take.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// The folder they are in.
+    pub folder: PathBuf,
+    /// The top of the disk, to name the disk by.
+    pub disk: PathBuf,
+    /// The bytes of all of them.
+    pub bytes: u64,
+    /// The bytes that are free on the disk, when the system says.
+    pub free: Option<u64>,
+    /// The bytes of each kept thing, by the folder of its own that it
+    /// is in.
+    pub slots: HashMap<PathBuf, u64>,
+}
+
+/// How much room the kept files of this program take on each disk. It
+/// reads the folders they are in, so it is meant for a thread of its
+/// own.
+pub fn usage() -> Vec<Usage> {
+    let mut all = Vec::new();
+    for folder in folders() {
+        let mut usage = Usage {
+            disk: top_of(&folder).unwrap_or_else(|| folder.clone()),
+            free: crate::disks::space(&folder).map(|space| space.free),
+            folder,
+            ..Usage::default()
+        };
+        for slot in fs::read_dir(&usage.folder).into_iter().flatten().flatten() {
+            let bytes = bytes_under(&slot.path());
+            usage.bytes += bytes;
+            usage.slots.insert(slot.path(), bytes);
+        }
+        all.push(usage);
+    }
+    all
+}
+
+/// The bytes of the file at `path`, or of all files under the folder
+/// there.
+fn bytes_under(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    let inside = fs::read_dir(path).into_iter().flatten().flatten();
+    inside.map(|entry| bytes_under(&entry.path())).sum()
+}
+
+/// The folder of its own that the kept thing at `path` is in, when
+/// `path` is among the kept files of this program.
+pub fn slot_of(path: &Path) -> Option<PathBuf> {
+    folders().into_iter().find_map(|folder| {
+        let inside = path.strip_prefix(&folder).ok()?;
+        Some(folder.join(inside.components().next()?))
+    })
+}
+
+/// Takes these kept things away for good, each named by the folder of
+/// its own ([`slot_of`]). Anything else is left alone. Meant for a
+/// thread of its own.
+pub fn free(slots: &[PathBuf]) {
+    for slot in slots {
+        if slot_of(slot).as_ref() == Some(slot) {
+            let _ = fs::remove_dir_all(slot);
+        }
     }
 }
 
@@ -365,6 +493,11 @@ impl Keeper {
             Root::Auto => run().and_then(|run| make_folder(run, dir)),
         };
         folders.insert(disk, folder.clone());
+        if let (Some(folder), Ok(mut all)) = (&folder, FOLDERS.lock())
+            && !all.contains(folder)
+        {
+            all.push(folder.clone());
+        }
         folder
     }
 
@@ -561,6 +694,43 @@ mod tests {
         keeper.made(&notes);
         assert_eq!(keeper.undo(), None);
         assert_eq!(text(&notes), "old");
+    }
+
+    #[test]
+    fn the_room_kept_files_may_take_is_the_smaller_of_the_two_limits() {
+        let gb = 1u64 << 30;
+        let both = Limits::default();
+        // A tenth of what is free, the kept files counted as free.
+        assert_eq!(both.allowed(gb, Some(19 * gb)), Some(2 * gb));
+        // Five gigabytes at most, on a disk with much room.
+        assert_eq!(both.allowed(0, Some(1000 * gb)), Some(5 * gb));
+        // Where the room is not known, only the size counts.
+        assert_eq!(both.allowed(0, None), Some(5 * gb));
+        let none = Limits {
+            gigabytes: None,
+            percent: None,
+        };
+        assert_eq!(none.allowed(gb, Some(gb)), None);
+    }
+
+    #[test]
+    fn only_a_kept_thing_is_taken_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let keeper = Keeper::with(Root::At(at.join("aside")));
+        let notes = at.join("notes.txt");
+        fs::write(&notes, "old").unwrap();
+        let kept = keeper.keep(&notes).unwrap();
+        let slot = slot_of(&kept.slot).expect("it is among the kept files");
+        assert_eq!(slot, kept.slot.parent().unwrap());
+        assert_eq!(slot_of(&notes), None);
+        let mine = usage()
+            .into_iter()
+            .find(|u| u.folder == at.join("aside/kept"));
+        assert_eq!(mine.unwrap().slots[&slot], 3);
+        free(&[notes.clone(), at.to_owned(), slot.clone()]);
+        assert_eq!(text(&notes), "old");
+        assert!(!slot.exists());
     }
 
     #[test]

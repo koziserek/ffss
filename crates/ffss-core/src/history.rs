@@ -28,8 +28,11 @@
 //!
 //! [`Outcome::undo`]: crate::ops::Outcome::undo
 
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::kept;
 use crate::ops::Job;
 
 /// Which way a step is taken.
@@ -58,6 +61,9 @@ pub struct Step {
     undone: bool,
     /// The job that undoes it, or does it again when it is undone.
     other_way: Option<Job>,
+    /// Whether the files kept for it were let go of, to make room: it
+    /// stays as it is from then on.
+    freed: bool,
 }
 
 impl Step {
@@ -75,6 +81,23 @@ impl Step {
     /// Whether it was undone and nothing does it again.
     pub fn is_lost(&self) -> bool {
         self.undone && self.other_way.is_none()
+    }
+
+    /// Whether it cannot be taken the other way because the files kept
+    /// for that were let go of, to make room.
+    pub fn is_freed(&self) -> bool {
+        self.freed
+    }
+
+    /// The kept things that taking it the other way needs: each by the
+    /// folder of its own among the kept files.
+    fn held(&self) -> Vec<PathBuf> {
+        match &self.other_way {
+            Some(Job::Restore(pairs)) => (pairs.iter())
+                .filter_map(|(now, _)| kept::slot_of(now))
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -124,6 +147,7 @@ impl History {
                 last: None,
                 undone: false,
                 other_way: None,
+                freed: false,
             }],
             at: 0,
         }
@@ -153,6 +177,7 @@ impl History {
             last: None,
             undone: false,
             other_way: undo,
+            freed: false,
         });
         let parent = &mut self.steps[self.at];
         parent.children.push(id);
@@ -271,6 +296,61 @@ impl History {
         }
     }
 
+    /// Lets go of kept files until those of each disk take no more room
+    /// than `limits` allow, given what they take now (`usage`). Returns
+    /// the kept things to take away ([`kept::free`]) and how many steps
+    /// gave theirs up: those can no longer be undone, or done again.
+    ///
+    /// What no step needs goes first. Then the steps that are undone,
+    /// the oldest first: they are on branches that were left, or wait
+    /// to be done again. Then the steps that are done, the oldest
+    /// first, so that the newest changes can be undone the longest.
+    ///
+    /// Call it only while no job runs: a job keeps files that no step
+    /// knows of until it is over.
+    pub fn make_room(
+        &mut self,
+        usage: &[kept::Usage],
+        limits: &kept::Limits,
+    ) -> (Vec<PathBuf>, usize) {
+        let mut free = Vec::new();
+        let mut gave_up = 0;
+        for disk in usage {
+            let Some(allowed) = limits.allowed(disk.bytes, disk.free) else {
+                continue;
+            };
+            let mut left = disk.bytes;
+            if left <= allowed {
+                continue;
+            }
+            let needed: HashSet<PathBuf> = self.steps.iter().flat_map(Step::held).collect();
+            for (slot, bytes) in &disk.slots {
+                if *bytes > 0 && !needed.contains(slot) {
+                    left -= bytes;
+                    free.push(slot.clone());
+                }
+            }
+            let order = (0..self.steps.len()).filter(|id| self.steps[*id].undone);
+            let order = order.chain((0..self.steps.len()).filter(|id| !self.steps[*id].undone));
+            for id in order.collect::<Vec<_>>() {
+                if left <= allowed {
+                    break;
+                }
+                let held = self.steps[id].held();
+                let here: u64 = held.iter().filter_map(|slot| disk.slots.get(slot)).sum();
+                if here == 0 {
+                    continue;
+                }
+                left = left.saturating_sub(here);
+                self.steps[id].other_way = None;
+                self.steps[id].freed = true;
+                gave_up += 1;
+                free.extend(held);
+            }
+        }
+        (free, gave_up)
+    }
+
     /// Moves the cursor to `to`, a step beside `branch` or `branch`
     /// itself, and notes that this branch was used last.
     fn go(&mut self, to: usize, branch: usize) {
@@ -296,8 +376,7 @@ impl History {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-    use std::path::PathBuf;
+    use std::collections::{BTreeSet, HashMap};
 
     use super::*;
 
@@ -532,6 +611,91 @@ mod tests {
         assert_eq!(h.to_redo(), Some(b));
         assert_eq!(h.toward(b), Next::Stuck(b));
         assert_eq!(h.at(), a);
+    }
+
+    #[test]
+    fn kept_files_are_let_go_of_until_they_fit_the_undone_and_the_oldest_first() {
+        use crate::ops::{Clash, Outcome, Progress, run};
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        fs::create_dir(at.join("to")).unwrap();
+        let done = |job: &Job| -> Outcome { run(job, &Progress::default()) };
+        // Three copies that each replace a file of 100 bytes.
+        let mut h = History::new();
+        let mut steps = Vec::new();
+        for name in ["a", "b", "c"] {
+            fs::write(at.join(name), "new").unwrap();
+            fs::write(at.join("to").join(name), "o".repeat(100)).unwrap();
+            let out = done(&Job::Copy {
+                from: vec![at.join(name)],
+                to: at.join("to"),
+                how: Clash::Replace.into(),
+            });
+            steps.push(h.record(name.to_owned(), out.undo));
+        }
+        let (a, b, c) = (steps[0], steps[1], steps[2]);
+        // The last one is undone: its copy is kept now, to do it again.
+        let Next::Run(m) = h.toward(b) else {
+            panic!("a job to run");
+        };
+        let out = done(&m.job);
+        h.finished(c, Way::Undo, out.done > 0, out.undo);
+        fs::write(at.join("to/c"), "o".repeat(100)).unwrap();
+        // What these three keep, as the disk would be asked. The tests
+        // beside this one keep files in the same folder.
+        let mine: Vec<PathBuf> = steps.iter().flat_map(|id| h.steps()[*id].held()).collect();
+        assert_eq!(mine.len(), 3);
+        let all = kept::usage();
+        let folder = all.iter().find(|u| u.slots.contains_key(&mine[0])).unwrap();
+        let slots: HashMap<PathBuf, u64> = (mine.iter())
+            .map(|slot| (slot.clone(), folder.slots[slot]))
+            .collect();
+        let usage = kept::Usage {
+            bytes: slots.values().sum(),
+            slots,
+            free: Some(0),
+            ..folder.clone()
+        };
+        assert_eq!(usage.bytes, 100 + 100 + 3);
+        // No limit, or one that is not reached: nothing goes.
+        let none = kept::Limits {
+            gigabytes: None,
+            percent: None,
+        };
+        assert_eq!(
+            h.make_room(std::slice::from_ref(&usage), &none),
+            (vec![], 0)
+        );
+        let roomy = kept::Usage {
+            free: Some(1 << 40),
+            ..usage.clone()
+        };
+        assert_eq!(h.make_room(&[roomy], &kept::Limits::default()).1, 0);
+        // Room for half of it: the undone step goes first, then the
+        // oldest that is done. The newest that is done stays.
+        let half = kept::Limits {
+            gigabytes: None,
+            percent: Some(50),
+        };
+        let (free, gave_up) = h.make_room(std::slice::from_ref(&usage), &half);
+        assert_eq!(gave_up, 2);
+        assert_eq!(free, [mine[2].clone(), mine[0].clone()]);
+        assert!(h.steps()[c].is_lost() && h.steps()[c].is_freed());
+        assert!(h.steps()[a].is_final() && h.steps()[a].is_freed());
+        assert!(!h.steps()[b].is_freed());
+        kept::free(&free);
+        assert!(!mine[0].exists() && !mine[2].exists());
+        // The one that stayed is still undone as before.
+        assert_eq!(h.to_undo(), Some(b));
+        let Next::Run(m) = h.toward(a) else {
+            panic!("a job to run");
+        };
+        assert!(done(&m.job).is_clean());
+        assert_eq!(
+            fs::read_to_string(at.join("to/b")).unwrap(),
+            "o".repeat(100)
+        );
     }
 
     #[test]

@@ -221,7 +221,9 @@ names there sets it too, to what does the change again: Redo runs that.
 Each task that changed something becomes a step of `AppState::history`.
 A job that replaces or makes files takes a `kept::Keeper` along: it
 keeps what is replaced (`keep`), is told what is made and moved, and
-names the undo. Nothing is kept until `kept::set_root` says where, which
+names the undo. `History::make_room` lets go of kept files over the
+user's limits (`kept::Limits`), which the app asks for only while no
+task runs. Nothing is kept until `kept::set_root` says where, which
 only `main.rs` does: a test says its own folder. A job looks
   whether it was asked to stop with `Progress::stopped`, and often:
   that is also where a paused job waits.

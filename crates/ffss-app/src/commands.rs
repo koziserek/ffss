@@ -74,6 +74,11 @@ pub enum Cmd {
     /// the one made after it, on whatever branch of the history.
     HistoryEarlier,
     HistoryLater,
+    /// Show how much room the kept files take, and ask how much they
+    /// may take.
+    KeptFiles,
+    /// Let go of all kept files now.
+    FreeKept,
     /// Open what the cursor is on with a program the user names.
     OpenWith,
     /// What is known about what the cursor is on, and who may use it.
@@ -206,6 +211,8 @@ impl Command for Cmd {
             Cmd::Redo,
             Cmd::HistoryEarlier,
             Cmd::HistoryLater,
+            Cmd::KeptFiles,
+            Cmd::FreeKept,
             Cmd::Rename,
             Cmd::NewFolder,
             Cmd::NewFile,
@@ -314,6 +321,8 @@ impl Command for Cmd {
             Cmd::Redo => "redo".into(),
             Cmd::HistoryEarlier => "history.earlier".into(),
             Cmd::HistoryLater => "history.later".into(),
+            Cmd::KeptFiles => "kept_files".into(),
+            Cmd::FreeKept => "kept_files.free".into(),
             Cmd::OpenWith => "open_with".into(),
             Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
@@ -409,6 +418,8 @@ impl Command for Cmd {
             Cmd::Redo => "Redo the change to files that was undone".into(),
             Cmd::HistoryEarlier => "Go to the change to files made before this one".into(),
             Cmd::HistoryLater => "Go to the change to files made after this one".into(),
+            Cmd::KeptFiles => "Kept files: how much room they may take…".into(),
+            Cmd::FreeKept => "Free the files kept for Undo".into(),
             Cmd::OpenWith => "Open with a program…".into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
@@ -606,6 +617,8 @@ impl Cmd {
             Cmd::Redo => Action::Redo,
             Cmd::HistoryEarlier => Action::HistoryEarlier,
             Cmd::HistoryLater => Action::HistoryLater,
+            Cmd::KeptFiles => Action::AskKept,
+            Cmd::FreeKept => Action::FreeKept,
             Cmd::OpenWith => Action::AskOpenWith,
             Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,
