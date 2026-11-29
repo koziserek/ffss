@@ -204,3 +204,177 @@ fn the_view_menu_opens_workspaces_and_panes() {
     pick(&mut h, "Tasks");
     assert!(shown(&h, "Nothing is being copied, moved or deleted."));
 }
+
+/// The picture the window asked for in the last frame, if it asked:
+/// the test stands in for the graphics card, which gives it.
+fn give_picture(h: &mut Harness<'static, FfssApp>) -> bool {
+    let asked = (h.output().viewport_output.values())
+        .flat_map(|v| v.commands.iter())
+        .find_map(|c| match c {
+            egui::ViewportCommand::Screenshot(callback) => Some(callback.clone()),
+            _ => None,
+        });
+    let Some(callback) = asked else {
+        return false;
+    };
+    let image = egui::ColorImage::filled([64, 40], egui::Color32::DARK_BLUE);
+    callback.complete(std::sync::Arc::new(image));
+    true
+}
+
+/// The report window, open.
+fn report(h: &mut Harness<'static, FfssApp>) {
+    open(h, "Help");
+    pick(h, "Report issue or idea…");
+    assert!(shown(h, "An issue is public"));
+}
+
+#[test]
+fn a_picture_of_the_window_is_taken_marked_and_copied_into_a_report() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    report(&mut h);
+    h.get_by_label("Take a picture of the window").click();
+    let mut given = false;
+    for _ in 0..20 {
+        h.step();
+        if give_picture(&mut h) {
+            given = true;
+            break;
+        }
+    }
+    assert!(given, "the window never asked for a picture");
+    h.run_steps(5);
+    assert!(shown(&h, "Draw on the picture to mark what you mean."));
+    assert!(
+        h.get_by_label("Clear marks").accesskit_node().is_disabled(),
+        "nothing is marked yet"
+    );
+
+    // A line drawn across the picture marks it.
+    let picture = (h.query_all_by_role(Role::Image).next())
+        .map(|n| n.rect())
+        .unwrap_or_else(|| {
+            let hint = h.get_by_label("Draw on the picture to mark what you mean.");
+            let r = hint.rect();
+            egui::Rect::from_min_max(r.left_top() - egui::vec2(0.0, 60.0), r.left_top())
+        });
+    let from = picture.left_center() + egui::vec2(10.0, 0.0);
+    h.hover_at(from);
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    for i in 1..=6 {
+        h.hover_at(from + egui::vec2(8.0 * i as f32, 2.0 * i as f32));
+        h.step();
+    }
+    h.event(egui::Event::PointerButton {
+        pos: from + egui::vec2(48.0, 12.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(3);
+    assert!(!h.get_by_label("Clear marks").accesskit_node().is_disabled());
+
+    // The picture goes to the clipboard with its marks.
+    h.get_by_label("Copy picture").click();
+    h.step();
+    let copied = (h.output().platform_output.commands.iter())
+        .any(|c| matches!(c, egui::OutputCommand::CopyImage(_)));
+    assert!(copied, "no picture was copied");
+    h.run_steps(3);
+    h.get_by_label("Clear marks").click();
+    h.run_steps(3);
+    assert!(h.get_by_label("Clear marks").accesskit_node().is_disabled());
+
+    // Sent with a title, the issue opens and the picture is on the
+    // clipboard for it.
+    h.get_by_role(Role::TextInput).focus();
+    h.run_steps(2);
+    h.get_by_role(Role::TextInput).type_text("A picture");
+    h.run_steps(3);
+    assert!(
+        !h.get_by_label("Open in browser")
+            .accesskit_node()
+            .is_disabled(),
+        "the report has a title"
+    );
+    h.get_by_label("Open in browser").click();
+    h.step();
+    let commands = &h.output().platform_output.commands;
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyImage(_)))
+    );
+    h.run_steps(3);
+    let said = h.state().state.status.clone().expect("a line about it").0;
+    assert!(said.contains("The picture is on the clipboard"), "{said}");
+}
+
+#[test]
+fn a_picture_that_is_left_out_or_taken_again_and_the_text_copied() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    report(&mut h);
+    h.get_by_label("Take a picture of the window").click();
+    for _ in 0..20 {
+        h.step();
+        if give_picture(&mut h) {
+            break;
+        }
+    }
+    h.run_steps(5);
+    h.get_by_label("Take it again").click();
+    for _ in 0..20 {
+        h.step();
+        if give_picture(&mut h) {
+            break;
+        }
+    }
+    h.run_steps(5);
+    assert!(shown(&h, "Draw on the picture"));
+    h.get_by_label("Leave out the picture").click();
+    h.run_steps(3);
+    assert!(shown(&h, "Take a picture of the window"));
+
+    h.get_by_label("Copy text").click();
+    h.step();
+    let copied = (h.output().platform_output.commands.iter())
+        .any(|c| matches!(c, egui::OutputCommand::CopyText(_)));
+    assert!(copied);
+    h.run_steps(3);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(!shown(&h, "An issue is public"));
+}
+
+#[test]
+fn a_picture_the_graphics_card_never_gives_is_said_to_be_missing() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    report(&mut h);
+    h.get_by_label("Take a picture of the window").click();
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_secs(10) {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if let Some((said, _)) = h.state().state.status.clone()
+            && said.starts_with("Could not take a picture of the window")
+        {
+            return;
+        }
+    }
+    panic!("the missing picture was never said");
+}
