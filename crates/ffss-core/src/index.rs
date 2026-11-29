@@ -45,6 +45,12 @@
 //! again before it is acted on. It is written to a file
 //! ([`Index::save`]) so that the next start has it before the disk was
 //! read ([`Index::load`]).
+//!
+//! A search can ask for more than a part of a name: see [`Query`].
+
+mod query;
+
+pub use query::Query;
 
 mod change;
 mod follow;

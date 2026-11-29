@@ -23,7 +23,7 @@ own. Workspaces keep a layout each, and the app comes with three:
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
-| Search | The files and folders whose name contains what you type, in every folder under your home folder. |
+| Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
 
 With several Files panes open, the Parent, Preview and Places panes go
 by the one that was used last. The 🔗 button in the header of each locks
@@ -94,6 +94,7 @@ its own".
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
 | Ctrl+A, Esc | Select all, select nothing |
+| `+`, `-` | Select the names that match a pattern such as `*.jpg`, or take them out of the selection |
 | Ctrl+C, Ctrl+X | Note the selected files, to copy or to move them |
 | Ctrl+V | Copy or move them into this folder |
 | F2 | Rename; with many selected, rename them all at once |
@@ -105,6 +106,7 @@ its own".
 | Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
+| Ctrl+I | Filter: list only the names that contain a text or match a pattern |
 | F3 | Search the commands and places |
 | Ctrl+F | Search the names of all your files; once more, in all disks or in your home folder |
 | Ctrl+S | Go to a workspace or a pane |
@@ -112,6 +114,12 @@ its own".
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
+
+In a pattern `*` stands for any run of characters and `?` for one, and
+the case of letters does not count: `*.jpg` is every name that ends in
+`.jpg`. A text without them is looked for anywhere in a name. Put `;`
+between several patterns to match any of them, as in `*.jpg;*.png`. The
+filter of a list takes the same patterns.
 
 Two fingers moved sideways on a touchpad turn the page in a Files pane.
 To the right they go up to the folder this one is in, as far as the
@@ -360,6 +368,33 @@ that, each without reading the disk for the answer:
   name, and every file and folder whose name contains it is listed as
   you type, whatever the case. Of several words, each has to be in the
   name. A click shows the file in its folder.
+  The text can ask for more than a part of a name:
+
+  | Typed | Finds |
+  | --- | --- |
+  | `rome anna` | Names with both words in them, whatever the case |
+  | `"to anna"` | Names with this text, spaces and all |
+  | `*.jpg`, `rome*`, `a?.txt` | Names that fit the pattern as a whole: `*` is any run of characters, `?` is one |
+  | `regex:^img_\d+` | Names in which the regular expression is found. The **Regex** box makes the whole text one |
+  | `size:>10mb`, `size:<1kb`, `size:1mb..2gb`, `size:empty` | Files of that size |
+  | `date:today`, `date:yesterday`, `date:7d`, `date:2026-11`, `date:<2026`, `date:2025..2026-03` | What was last changed then: `7d` is the last seven days |
+  | `ext:jpg;png` | Files whose name ends so |
+  | `type:picture` | Files of a kind: `picture`, `video`, `audio`, `document`, `archive`, `code`, or `folder` and `file` |
+
+  All that is typed has to hold: `*.pdf size:>1mb date:2026` is this
+  year's large PDF files. The three lists in the pane set a kind, a size
+  and a date without typing.
+
+  **Text inside files** lists the files that have a text in them, with
+  the first line that has it. Nothing is kept of what is in your files:
+  they are read from the disk when you ask, and only the files that the
+  name, the size, the date and the kind ask for. So ask for those as
+  well, since reading every file of a home folder takes a while. The
+  pane says how far it is, and **Stop reading** ends it. Files that are
+  not text are left out: programs, pictures, films, archives, and PDF
+  and office documents too, whose text is packed. The first 2000 files
+  found are listed.
+
   A search looks through your home folder. Tick **All disks** in the
   pane, or press Ctrl+F once more while the search has the keys, and it
   looks through every disk of this machine. Edit > Search names in all
