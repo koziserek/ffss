@@ -42,6 +42,10 @@
 //! A copy can be read again before it gets its name ([`Copier::new`]):
 //! it is made to reach the disk, read from there and held against the
 //! file. A copy that differs is taken away and said.
+//!
+//! A copy can be told to keep each file it replaces ([`Copier::keeping`]):
+//! the file gets a second name among the kept files before the copy
+//! takes its name over, so there is still no moment without it.
 
 use std::collections::HashMap;
 use std::fs;
@@ -51,6 +55,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use crate::kept::Keeper;
 use crate::ops::{Progress, name_of, newer, part_numbered};
 
 /// How much of a file is copied at first before the job says how far it
@@ -94,6 +99,9 @@ pub(crate) struct Copier<'a> {
     /// The files that were not copied, since the file there is not
     /// older.
     left: Mutex<Vec<PathBuf>>,
+    /// Keeps each file that a copy replaces, and notes what is made,
+    /// when the job can be undone that way.
+    keeper: Option<&'a Keeper>,
 }
 
 /// How one file or folder of a job is copied.
@@ -117,7 +125,15 @@ impl<'a> Copier<'a> {
             no_attributes: AtomicBool::new(false),
             names: Mutex::new(HashMap::new()),
             left: Mutex::new(Vec::new()),
+            keeper: None,
         }
+    }
+
+    /// As it is, but each file that a copy replaces is kept by
+    /// `keeper` first, which is also told what is made.
+    pub(crate) fn keeping(mut self, keeper: &'a Keeper) -> Copier<'a> {
+        self.keeper = Some(keeper).filter(|keeper| keeper.is_on());
+        self
     }
 
     /// The files that were not copied since the last time this was
@@ -163,7 +179,7 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
         names: Vec::new(),
     };
     let walked = if workers < 2 {
-        walk.folder(source, dest, meta)
+        walk.folder(source, dest, meta, false)
     } else {
         let (send, waiting) = mpsc::sync_channel::<Task>(WAITING);
         let waiting = Mutex::new(waiting);
@@ -196,7 +212,7 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
                 });
             }
             walk.send = Some(send);
-            let walked = walk.folder(source, dest, meta);
+            let walked = walk.folder(source, dest, meta, false);
             // The workers end when nothing more can be sent.
             walk.send = None;
             walked
@@ -269,14 +285,25 @@ struct OtherName {
 }
 
 impl Walk<'_> {
-    /// False when it was asked to stop.
-    fn folder(&mut self, source: &Path, dest: &Path, meta: fs::Metadata) -> io::Result<bool> {
+    /// False when it was asked to stop. `in_fresh` says that the folder
+    /// `dest` is in was made by this copy too.
+    fn folder(
+        &mut self,
+        source: &Path,
+        dest: &Path,
+        meta: fs::Metadata,
+        in_fresh: bool,
+    ) -> io::Result<bool> {
         // In a folder that was not there, nothing is replaced.
         let fresh = match fs::create_dir(dest) {
             Ok(()) => true,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dest.is_dir() => false,
             Err(e) => return Err(e),
         };
+        // A new folder is noted once, for all that goes into it.
+        if let (Some(keeper), true, false) = (self.copying.keeper, fresh, in_fresh) {
+            keeper.made(dest);
+        }
         for entry in fs::read_dir(source)? {
             if self.copying.progress.stopped() {
                 return Ok(false);
@@ -289,7 +316,7 @@ impl Walk<'_> {
             // Asked of the folder that is open, and never follows a link.
             let meta = entry.metadata()?;
             if meta.is_dir() && !meta.is_symlink() {
-                if !self.folder(&from, &to, meta)? {
+                if !self.folder(&from, &to, meta, fresh)? {
                     return Ok(false);
                 }
                 continue;
@@ -342,7 +369,8 @@ impl Copier<'_> {
         ask: Ask,
     ) -> io::Result<bool> {
         if meta.is_symlink() {
-            if self.stays(source, dest, meta, fresh, ask).0 {
+            let (stays, there) = self.stays(source, dest, meta, fresh, ask);
+            if stays {
                 return Ok(true);
             }
             // A link stays a link to the same place. It is made beside
@@ -351,7 +379,7 @@ impl Copier<'_> {
             let target = fs::read_link(source)?;
             let (part, ()) = beside(dest, |part| link(&target, part))?;
             self.attributes(source, &part);
-            self.put_in_place(&part, dest)?;
+            self.put_in_place(&part, dest, there, fresh)?;
             Ok(true)
         } else if meta.is_file() {
             self.file(source, dest, meta, fresh, ask)
@@ -365,10 +393,31 @@ impl Copier<'_> {
     /// Puts the whole copy `part` where `dest` is. A rename in one
     /// folder takes the place of a file at once, so there is never a
     /// moment when neither the old file nor the new one is there.
-    fn put_in_place(&self, part: &Path, dest: &Path) -> io::Result<()> {
-        fs::rename(part, dest).inspect_err(|_| {
-            let _ = fs::remove_file(part);
-        })
+    ///
+    /// `there` says that something is at `dest`: it is kept first, when
+    /// the job keeps what it replaces. `fresh` says that the folder was
+    /// made by this copy, which is noted as a whole.
+    fn put_in_place(&self, part: &Path, dest: &Path, there: bool, fresh: bool) -> io::Result<()> {
+        let kept = match (self.keeper, there) {
+            (Some(keeper), true) => keeper.keep(dest),
+            _ => None,
+        };
+        match (fs::rename(part, dest), self.keeper) {
+            (Ok(()), Some(keeper)) => match kept {
+                Some(kept) => keeper.replaced(kept),
+                None if !there && !fresh => keeper.made(dest),
+                None => {}
+            },
+            (Ok(()), None) => {}
+            (Err(e), keeper) => {
+                if let (Some(keeper), Some(kept)) = (keeper, kept) {
+                    keeper.give_back(kept);
+                }
+                let _ = fs::remove_file(part);
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     /// Whether `source` stays uncopied because what is at `dest` is not
@@ -453,12 +502,13 @@ impl Copier<'_> {
         if self.progress.stopped() {
             return Ok(false);
         }
-        if self.stays(source, dest, meta, fresh, ask).0 {
+        let (stays, there) = self.stays(source, dest, meta, fresh, ask);
+        if stays {
             return Ok(true);
         }
         match beside(dest, |part| fs::hard_link(first, part)) {
             Ok((part, ())) => {
-                self.put_in_place(&part, dest)?;
+                self.put_in_place(&part, dest, there, fresh)?;
                 self.passed(meta.len());
                 Ok(true)
             }
@@ -509,7 +559,7 @@ impl Copier<'_> {
                 }
             }
         }
-        self.put_in_place(&whole.part, dest)?;
+        self.put_in_place(&whole.part, dest, replaces, fresh)?;
         Ok(true)
     }
 
@@ -1071,7 +1121,7 @@ mod holes {
 
 /// What is noted on a file beside its bytes: its extended attributes.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-mod attributes {
+pub(crate) mod attributes {
     use std::ffi::{CStr, CString};
     use std::io;
     use std::os::unix::ffi::OsStrExt as _;
@@ -1101,6 +1151,25 @@ mod attributes {
             }
         }
         true
+    }
+
+    /// The names of what is noted on `path`, as the system writes
+    /// them: one call to the system. A link is asked itself.
+    pub(crate) fn noted(path: &Path) -> Vec<CString> {
+        c_path(path).map(|path| names(&path)).unwrap_or_default()
+    }
+
+    /// What is noted on `path` under `name`, if anything.
+    pub(crate) fn value(path: &Path, name: &CStr) -> Option<Vec<u8>> {
+        let path = c_path(path).ok()?;
+        sized(|buffer, len| get(&path, name, buffer, len))
+    }
+
+    /// Notes `value` on `path` under `name`. False when the disk did
+    /// not take it.
+    #[cfg(test)]
+    pub(crate) fn note(path: &Path, name: &CStr, value: &[u8]) -> bool {
+        c_path(path).is_ok_and(|path| set(&path, name, value) == 0)
     }
 
     fn c_path(path: &Path) -> Result<CString, std::ffi::NulError> {

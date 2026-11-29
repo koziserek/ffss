@@ -7,6 +7,11 @@ fn main() -> eframe::Result {
     if let Some(code) = ffss_core::admin::serve(&args) {
         std::process::exit(code);
     }
+    // From here on, a file that a copy or a move replaces is kept, so
+    // that the change can be undone. What an earlier run kept is taken
+    // away: the history of changes starts empty with each run.
+    ffss_core::kept::set_root(ffss_core::kept::Root::Auto);
+    std::thread::spawn(ffss_core::kept::sweep);
     ffss_app::introduce();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

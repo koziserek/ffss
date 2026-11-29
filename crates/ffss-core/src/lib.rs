@@ -10,6 +10,8 @@
 //! and ejected by [`disks`], and what a user may not do is done as the
 //! administrator by [`admin`]. What the desktop of a Linux machine offers
 //! for a file, its programs and its actions, is read by [`offers`].
+//! The tags, the stars and the comment that other programs gave a file
+//! are read by [`tags`].
 //!
 //! The app only asks for these and shows the result, so that anything it
 //! can do can later be done the same from a command line.
@@ -25,6 +27,7 @@ pub mod history;
 pub mod host;
 pub mod index;
 pub mod info;
+pub mod kept;
 pub mod list;
 pub mod mime;
 pub mod offers;
@@ -35,6 +38,7 @@ pub mod places;
 pub mod preview;
 pub mod remote;
 pub mod size;
+pub mod tags;
 pub mod trashed;
 
 pub use list::{Entry, Kind, Listing, Sort, SortBy};

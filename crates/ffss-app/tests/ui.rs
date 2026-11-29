@@ -29,7 +29,16 @@ fn sample() -> tempfile::TempDir {
     dir
 }
 
+/// Where the tests keep the files that a copy replaces, so that none
+/// of them lands in the folders of whoever runs the tests.
+fn keep_files_here() {
+    static KEPT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let dir = KEPT.get_or_init(|| tempfile::tempdir().unwrap());
+    ffss_core::kept::set_root(ffss_core::kept::Root::At(dir.path().to_owned()));
+}
+
 fn harness(dir: &Path) -> Harness<'static, FfssApp> {
+    keep_files_here();
     let dir = dir.to_owned();
     let mut h = Harness::builder()
         .with_size([1280.0, 800.0])
@@ -460,6 +469,18 @@ fn each_name_that_is_there_is_asked_about_by_itself() {
     });
     assert_eq!(text(at.join("letters/budget.csv")), "old");
     assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    // Undo brings back the file that was replaced, and takes the copy
+    // beside the other one away.
+    wait_for(&mut h, "Copied 2 items to letters");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    wait_for(&mut h, "Undone: Copy 2 items to letters");
+    assert_eq!(text(at.join("letters/notes.txt")), "old");
+    assert!(!at.join("letters/budget (2).csv").exists());
+    // And Redo replaces it again.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    wait_for(&mut h, "Done again: Copy 2 items to letters");
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    assert!(at.join("letters/budget (2).csv").exists());
     // The one answer for all is a click away again, and Esc leaves it.
     let from = vec![at.join("notes.txt")];
     (h.state_mut().state).transfer(from, at.join("letters"), false);
@@ -3784,4 +3805,54 @@ fn a_space_pane_locked_to_a_files_pane_takes_it_along() {
     wait_for(&mut h, "docs, 310 B");
     assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
     assert_eq!(space_of(&h).at, None);
+}
+
+/// Notes `value` on `path` under `name`, as a program that tags files
+/// does. False when the disk keeps no such notes.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn note(path: &Path, name: &std::ffi::CStr, value: &[u8]) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    let (at, len) = (value.as_ptr().cast(), value.len());
+    // SAFETY: both texts end with a nul, and `value` is as long as is
+    // said.
+    #[cfg(target_os = "linux")]
+    let set = unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), at, len, 0) };
+    #[cfg(target_os = "macos")]
+    let set = unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), at, len, 0, 0) };
+    set == 0
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_tags_and_stars_of_a_file_are_shown_in_the_list_and_the_properties() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    // A disk that keeps no notes has no tags to show.
+    if !note(&at.join("notes.txt"), c"user.xdg.tags", b"holiday,family") {
+        return;
+    }
+    assert!(note(&at.join("notes.txt"), c"user.baloo.rating", b"8"));
+    assert!(note(
+        &at.join("notes.txt"),
+        c"user.xdg.comment",
+        b"For Anna"
+    ));
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    wait_for(&mut h, "★★★★ holiday, family");
+    // The column is taken away and brought back.
+    h.state_mut().run(Action::ToggleTags);
+    h.run_steps(3);
+    assert!(!shown(&h, "holiday, family"));
+    h.state_mut().run(Action::ToggleTags);
+    wait_for(&mut h, "★★★★ holiday, family");
+    // A tag given while the folder is shown comes by itself.
+    assert!(note(&at.join("budget.csv"), c"user.xdg.tags", b"money"));
+    wait_for(&mut h, "money");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::ALT, Key::Enter);
+    wait_for(&mut h, "★★★★ (4 of 5)");
+    assert!(shown(&h, "For Anna"));
 }

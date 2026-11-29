@@ -290,9 +290,19 @@ be pasted in any other, also in another workspace or window.
   always works.
 - Ctrl+Z undoes the last rename, move, new folder or file, link, change
   of permissions, dates or owner, or move to the trash (on Linux and Windows; the trash of
-  macOS cannot be asked from outside the Finder). A copy is undone by
-  moving the copies to the trash. What replaced files cannot be undone,
-  and neither can deleting for good.
+  macOS cannot be asked from outside the Finder). Deleting for good
+  cannot be undone.
+- A copy or a move that replaced files can be undone too: each file
+  that is replaced is kept first, in a hidden folder on the same disk,
+  which costs no time and no copying. Undo puts it back and keeps the
+  copy in its place, so Redo is as quick. The kept files are in
+  `ffss/kept` in the folder of your data (`~/.local/share` on Linux),
+  and for another disk in `.ffss-kept-<user>` at the top of it, beside
+  its trash. They are taken away the next time ffss starts. On a disk of
+  another machine, and on a disk where that folder cannot be made,
+  nothing is kept: what is replaced there is gone, and the change shows
+  in the history as one that cannot be undone. So does a folder moved
+  into a folder of the same name, for now.
 - Undo goes back as far as the changes of this run of ffss go, one at a
   time, and Ctrl+Shift+Z does them again. A change made after an undo
   does not throw away what was undone: that stays on a branch of its
@@ -340,6 +350,22 @@ be pasted in any other, also in another workspace or window.
 - **Owner.** On Linux and macOS the Properties also take the user and
   the group a file belongs to, each by name or by number. Giving a file
   to another user is for the administrator: see below.
+
+## Tags and stars
+
+On Linux and macOS the list of a Files pane has a column for the tags
+and stars that other programs gave a file: Dolphin and the other
+programs of Linux desktops, and Finder on a Mac, whose tags keep their
+colour as a dot. The pointer over the column tells them in full, with
+the comment of the file, and so do the Properties (Alt+Enter). View >
+Show tags and stars takes the column away from a pane and brings it
+back. A pane too narrow to keep room for the names leaves it out by
+itself.
+
+ffss reads them from the disk for the rows that are shown, and shows
+them. It does not change them yet, and a search does not look at them.
+A file in an archive or on a server has none here, and Windows keeps
+none.
 
 ## What takes the space
 

@@ -67,10 +67,14 @@ Plasma's service menus),
 `host.rs` (running a program on the system from inside a Flatpak),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
+`tags.rs` (the tags, the stars and the comment that other programs
+noted on a file, read from its extended attributes),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, links, permissions, dates, owner, and putting things back, each a
 `Job` that says how far it is, can be paused and stopped, and whose
-`Outcome` says which job undoes it), `history.rs` (the changes of one
+`Outcome` says which job undoes it), `kept.rs` (the files a copy or a
+move replaces, kept in a hidden folder of their disk so that the change
+can be undone, and taken away when a later run starts), `history.rs` (the changes of one
 run as a tree of steps: which job is next on the way to a step, for
 Undo, Redo and going to another branch), `trashed.rs` (what is in the trash,
 and taking things out of it), `disks.rs` (the room of a disk, and
@@ -143,7 +147,8 @@ of pane, and the Search pane), `picture.rs` (how a picture lies in a Preview pan
 moved, and how panes anchored to one another share that),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
-`files.rs` (the Files pane), `licences.rs` (the Licences window and the
+`files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
+pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
 asked before files change, and the Properties), `terminal.rs` (the Terminal pane: the grid,
@@ -213,7 +218,11 @@ key, of pasted text and of the mouse).
   (`part_name` and `put_in_place` in `ops.rs`), never by writing into
   it. A new job that can be undone sets `Outcome::undo`, and the job it
 names there sets it too, to what does the change again: Redo runs that.
-Each task that changed something becomes a step of `AppState::history`. A job looks
+Each task that changed something becomes a step of `AppState::history`.
+A job that replaces or makes files takes a `kept::Keeper` along: it
+keeps what is replaced (`keep`), is told what is made and moved, and
+names the undo. Nothing is kept until `kept::set_root` says where, which
+only `main.rs` does: a test says its own folder. A job looks
   whether it was asked to stop with `Progress::stopped`, and often:
   that is also where a paused job waits.
 - **Names are bytes.** A name on Linux need not be UTF-8. Make a path to
@@ -260,6 +269,10 @@ Each task that changed something becomes a step of `AppState::history`. A job lo
   `ffss-core/tests/pictures`. The decoders are built optimized in a
   debug build too (the workspace's `Cargo.toml`): without that, one
   picture takes a minute.
+- **Tags are asked for one file at a time.** Reading them is a question
+  to the disk for each file (`ffss_core::tags`), so ask for the rows
+  that are drawn (`tags::Read` in the app), never for a whole folder or
+  for the table of names.
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.

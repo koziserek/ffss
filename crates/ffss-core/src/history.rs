@@ -67,7 +67,7 @@ impl Step {
     }
 
     /// Whether it was done and nothing takes it back: a delete for
-    /// good, or a copy that replaced files.
+    /// good, or a copy that replaced files where none are kept.
     pub fn is_final(&self) -> bool {
         !self.undone && self.other_way.is_none() && self.parent.is_some()
     }

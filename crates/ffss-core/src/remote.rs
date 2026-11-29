@@ -583,6 +583,8 @@ pub fn info(path: &Path) -> Option<Result<Info, String>> {
             mode: meta.mode.unwrap_or(0) & 0o7777,
             owner: meta.owner,
             group: meta.group,
+            // A server is not asked for tags.
+            tags: Default::default(),
         })
     }))
 }
