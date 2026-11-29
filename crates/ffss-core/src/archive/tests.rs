@@ -1138,7 +1138,7 @@ fn a_new_archive_that_is_given_a_password_is_locked_from_the_first_file() {
         clean(Job::Copy {
             from: vec![at.join("b.txt")],
             to: archive.clone(),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
 
         // Read as another program reads it: nothing opens without the
