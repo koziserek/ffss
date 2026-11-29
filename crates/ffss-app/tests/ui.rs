@@ -3911,8 +3911,10 @@ fn type_into(h: &mut Harness<'static, FfssApp>, label: &str, text: &str) {
 }
 
 /// A program made for a test: started with a file, it leaves an empty
-/// file beside it whose name ends in `.<mark>`.
-#[cfg(unix)]
+/// file beside it whose name ends in `.<mark>`. Not for macOS, where a
+/// program is named as an application and not as a command, so the
+/// tests that open a file with one are not run there.
+#[cfg(all(unix, not(target_os = "macos")))]
 fn marking_program(at: &Path, mark: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
     let program = at.join(format!("mark-{mark}"));
@@ -3922,14 +3924,14 @@ fn marking_program(at: &Path, mark: &str) -> String {
 }
 
 /// Puts the cursor on the row `name` of the list and presses Enter.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn open_row(h: &mut Harness<'static, FfssApp>, name: &str) {
     click_row(h, name);
     h.key_press(Key::Enter);
 }
 
 /// Puts the cursor on the row `name` of the list.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn click_row(h: &mut Harness<'static, FfssApp>, name: &str) {
     let row = middle_of(h, name);
     h.hover_at(row);
@@ -3945,7 +3947,7 @@ fn click_row(h: &mut Harness<'static, FfssApp>, name: &str) {
     h.run_steps(3);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_row_of_file_types_names_the_program_a_file_is_opened_with() {
     let dir = sample();
@@ -3988,7 +3990,7 @@ fn a_row_of_file_types_names_the_program_a_file_is_opened_with() {
     assert!(h.state().state.kinds.openers().is_empty());
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_row_for_a_type_opens_with_a_program_of_the_desktop() {
     use ffss_core::by_kind::Rule;
@@ -4019,7 +4021,7 @@ fn a_row_for_a_type_opens_with_a_program_of_the_desktop() {
     wait_for(&mut h, "An editor");
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn open_with_can_be_kept_for_every_file_of_the_kind() {
     let dir = sample();
