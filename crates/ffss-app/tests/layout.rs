@@ -276,3 +276,75 @@ fn a_workspace_with_no_pane_says_so_and_one_is_added_with_a_right_click() {
     h.run_steps(4);
     assert_eq!(kinds(&h), vec![PaneKind::Files]);
 }
+
+fn workspace_names(h: &Harness<'static, FfssApp>) -> Vec<String> {
+    (h.state().desk.workspaces.iter())
+        .map(|w| w.name.clone())
+        .collect()
+}
+
+#[test]
+fn a_workspace_is_renamed_and_closed_from_the_menu_of_its_tab() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    let first = workspace_names(&h)[0].clone();
+    h.get_by_role_and_label(Role::Button, &first)
+        .click_secondary();
+    h.run_steps(4);
+    click(&mut h, "Rename");
+    for _ in 0..first.len() {
+        h.key_press(Key::Backspace);
+        h.step();
+    }
+    h.get_by_role(Role::TextInput).type_text("Harbour");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    assert_eq!(workspace_names(&h)[0], "Harbour");
+
+    // Escape gives the name back, and so does an empty one.
+    for leave in [Key::Escape, Key::Enter] {
+        h.get_by_role_and_label(Role::Button, "Harbour")
+            .click_secondary();
+        h.run_steps(4);
+        click(&mut h, "Rename");
+        // The cursor may be where an earlier rename left it.
+        h.key_press(Key::End);
+        h.step();
+        for _ in 0.."Harbour".len() {
+            h.key_press(Key::Backspace);
+            h.step();
+        }
+        if leave == Key::Escape {
+            h.get_by_role(Role::TextInput).type_text("Gone");
+            h.run_steps(2);
+        }
+        h.key_press(leave);
+        h.run_steps(4);
+        assert_eq!(workspace_names(&h)[0], "Harbour", "{leave:?}");
+    }
+
+    let before = workspace_names(&h).len();
+    h.get_by_role_and_label(Role::Button, "Harbour")
+        .click_secondary();
+    h.run_steps(4);
+    click(&mut h, "Close workspace");
+    assert_eq!(workspace_names(&h).len(), before - 1);
+    assert!(!workspace_names(&h).contains(&"Harbour".to_owned()));
+}
+
+#[test]
+fn a_pane_is_added_from_the_list_of_the_kinds_of_pane() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    let before = count(&h, PaneKind::Trash);
+    h.state_mut().run(ffss_app::state::Action::NewPane);
+    h.run_steps(4);
+    // Each kind is in the list, with its icon in a column of its own.
+    assert!(shown(&h, "Trash"));
+    h.get_by_role(Role::TextInput).type_text("Trash");
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    assert_eq!(count(&h, PaneKind::Trash), before + 1);
+}
