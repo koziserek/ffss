@@ -108,7 +108,11 @@ main() {
   # ---- The build
   say "Building ffss $version"
   flatpak remote-add --user --if-not-exists flathub "$flathub_repo"
-  local args=(--user --install-deps-from=flathub --force-clean
+  # Without rofiles-fuse: it needs a fusermount that may mount, which the
+  # flake's shell puts first on the PATH without the setuid bit NixOS
+  # gives its own. The build only loses a check that nothing in it
+  # changes the files it shares with the cache.
+  local args=(--user --install-deps-from=flathub --force-clean --disable-rofiles-fuse
     --state-dir="$build/state" --repo="$repo" --default-branch=stable "${sign[@]}")
   (( install )) && args+=(--install)
   flatpak-builder "${args[@]}" "$build/app" "$manifest"
