@@ -122,11 +122,20 @@ its own".
 | F3 | Search the commands and places |
 | Ctrl+F | Search the names of all your files; once more, in all disks or in your home folder |
 | Ctrl+S | Go to a workspace or a pane |
+| Ctrl+1 to Ctrl+9 | Go to the workspace with that number |
+| Ctrl+Alt+PageDown, Ctrl+Alt+PageUp | The next workspace, and the one before |
+| Ctrl+PageDown, Ctrl+PageUp | The next tab of the panel, and the one before |
 | Ctrl+Shift+← → ↓ | Show or hide the left, right or bottom drawer |
 | Ctrl+Shift+F | Focus mode: the window full screen with only the panes. The same keys, or Esc, bring the bars back |
 | Ctrl+, | Change the shortcuts |
 
 Every command is in the search (F3) and can be given another shortcut.
+
+The ticks under View leave out one kind of bar at a time: the status
+bar, the workspace bar, the tab bars of the panels and the toolbars of
+the panes. Each can be given a shortcut and starts without one. What is
+left out stays out the next time ffss starts. Without the status bar,
+what it says shows over the panes for a moment.
 
 In a pattern `*` stands for any run of characters and `?` for one, and
 the case of letters does not count: `*.jpg` is every name that ends in

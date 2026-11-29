@@ -2236,6 +2236,143 @@ fn focus_mode_leaves_only_the_panes_and_the_same_keys_bring_the_bars_back() {
 }
 
 #[test]
+fn each_bar_is_left_out_by_its_tick_under_view_and_comes_back() {
+    use ffss_ui::shell::Bar;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // What shows of each bar, beside its tick: the line of the status
+    // bar, a workspace, the room after the tabs, a pane's ☰.
+    let bars = [
+        (Bar::Status, "Ready"),
+        (Bar::Workspaces, "Two panes"),
+        (Bar::Tabs, "Tab bar"),
+        (Bar::Tools, "Pane menu"),
+    ];
+    let tick = |h: &mut Harness<'static, FfssApp>, bar: Bar| {
+        h.get_by_label("View").click();
+        h.run_steps(3);
+        h.get_by_label(bar.name()).click();
+        h.run_steps(3);
+        // The menu is closed again, so that only the bars are looked at.
+        if h.query_by_label("Focus mode").is_some() {
+            h.key_press(Key::Escape);
+            h.run_steps(3);
+        }
+        // It said how to get the bar back: the status line is looked
+        // at as it is at rest.
+        h.state_mut().state.status = None;
+        h.run_steps(2);
+    };
+    let exactly =
+        |h: &Harness<'static, FfssApp>, text: &str| h.query_all_by_label(text).count() > 0;
+    for (bar, sign) in bars {
+        assert!(exactly(&h, sign), "{sign} is not shown to begin with");
+        tick(&mut h, bar);
+        assert!(h.state().state.shell.hidden.is(bar), "{bar:?} is not noted");
+        assert!(!exactly(&h, sign), "{sign} still shows");
+        // The other bars stay, and so do the menus and the panes.
+        for (other, sign) in bars {
+            if other != bar {
+                assert!(exactly(&h, sign), "{sign} went with {bar:?}");
+            }
+        }
+        assert!(shown(&h, "Help") && shown(&h, "budget.csv"));
+        tick(&mut h, bar);
+        assert!(!h.state().state.shell.hidden.is(bar));
+        assert!(exactly(&h, sign), "{sign} did not come back");
+    }
+}
+
+#[test]
+fn without_the_status_bar_what_it_says_shows_over_the_panes() {
+    use ffss_ui::shell::Bar;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // It has no keys until the user gives it some.
+    let keys = egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    let cmd = ffss_app::commands::Cmd::ToggleBar(Bar::Status);
+    h.state_mut().state.keymap.assign(cmd, None, keys);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    h.run_steps(3);
+    assert!(h.state().state.shell.hidden.is(Bar::Status));
+    assert!(
+        shown(&h, "Status bar hidden"),
+        "it does not say where it went"
+    );
+    // Its tick under View shows the keys.
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    let said = ffss_ui::keymap::format(&keys);
+    assert!(shown(&h, &said), "the tick does not show {said}");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.state_mut().state.info("Copied 2 files");
+    h.run_steps(3);
+    assert!(shown(&h, "Copied 2 files"));
+    // Focus mode takes the rest away, and gives back only what the
+    // user had not left out.
+    h.state_mut().run(Action::ToggleFocus);
+    h.run_steps(3);
+    assert!(!shown(&h, "Help"));
+    h.state_mut().run(Action::ToggleFocus);
+    h.run_steps(3);
+    assert!(shown(&h, "Help") && shown(&h, "Pane menu"));
+    assert!(h.state().state.shell.hidden.is(Bar::Status));
+    assert!(!shown(&h, "Ready"));
+}
+
+#[test]
+fn keys_go_to_a_workspace_by_its_number_and_to_the_next_one_and_tab() {
+    use ffss_app::panes::Pane;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let workspace = |h: &Harness<'static, FfssApp>| h.state().desk.active;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num3);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 2);
+    // After the last workspace comes the first.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::PageDown);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 0);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::PageUp);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 2);
+    // There is no ninth one: it says so and stays.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num9);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 2);
+    assert!(shown(&h, "There is no workspace 9"));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+    h.run_steps(3);
+    assert_eq!(workspace(&h), 0);
+    // The panel on the right has the tabs Preview, Tasks and Messages.
+    let tile = |h: &Harness<'static, FfssApp>, is: fn(&Pane) -> bool| {
+        let tree = &h.state().desk.workspaces[0].tree;
+        let found = tree.tiles.iter().find_map(|(id, tile)| match tile {
+            egui_tiles::Tile::Pane(pane) if is(pane) => Some(*id),
+            _ => None,
+        });
+        found.expect("the pane is in the first workspace")
+    };
+    let preview = tile(&h, |p| matches!(p, Pane::Preview(_)));
+    let tasks = tile(&h, |p| matches!(p, Pane::Tasks));
+    let messages = tile(&h, |p| matches!(p, Pane::Messages));
+    h.state_mut().state.shell.focused_pane = Some(preview);
+    let acted_on = |h: &Harness<'static, FfssApp>| h.state().state.shell.focused_pane;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::PageDown);
+    h.run_steps(3);
+    assert_eq!(acted_on(&h), Some(tasks));
+    assert_eq!(workspace(&h), 0, "the keys of the tabs moved the workspace");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::PageUp);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::PageUp);
+    h.run_steps(3);
+    assert_eq!(acted_on(&h), Some(messages));
+}
+
+#[test]
 fn focus_mode_asks_for_the_window_to_be_full_screen_and_back() {
     let dir = sample();
     let mut h = harness(dir.path());
