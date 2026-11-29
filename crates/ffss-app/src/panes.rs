@@ -9,9 +9,10 @@
 //! and how each of those ended. The Terminal pane is a shell: see
 //! `terminal.rs`. The Trash pane lists what is in the trash of the
 //! system, to put back where it was or to delete for good. The Places
-//! pane says how much room each disk has left, and ejects one.
+//! pane says how much room each disk has left, and ejects one. The Space
+//! pane draws what takes the room in a folder: see `space.rs`.
 //!
-//! Each Parent, Preview or Places pane can be locked to one Files pane
+//! Each Parent, Preview, Places or Space pane can be locked to one Files pane
 //! instead ([`Link`]), from the 🔗 button of its header: beside two Files
 //! panes, each can then have a Preview of its own. The lock is saved with
 //! the layout. When the Files pane it names is closed, the pane follows
@@ -38,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::Cmd;
 use crate::files;
 use crate::picture::{Drawn, Room, View, Zoom};
+use crate::space::SpacePane;
 use crate::state::{Action, AppState, Folder, Select, Shown, Task};
 use crate::terminal::TerminalPane;
 use crate::vim;
@@ -53,6 +55,7 @@ pub enum PaneKind {
     Terminal,
     Search,
     Trash,
+    Space,
 }
 
 impl pane::Kind for PaneKind {
@@ -67,6 +70,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Terminal,
             PaneKind::Search,
             PaneKind::Trash,
+            PaneKind::Space,
         ]
     }
 
@@ -81,6 +85,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Terminal => "Terminal",
             PaneKind::Search => "Search",
             PaneKind::Trash => "Trash",
+            PaneKind::Space => "Space",
         }
     }
 
@@ -95,6 +100,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Terminal => "🖳",
             PaneKind::Search => "🔍",
             PaneKind::Trash => "🗑",
+            PaneKind::Space => "◔",
         }
     }
 }
@@ -279,7 +285,7 @@ impl SearchHit {
 /// How many of the names that were found are listed.
 const SEARCH_SHOWN: usize = 2000;
 
-/// Which Files pane a Parent, Preview or Places pane goes by.
+/// Which Files pane a Parent, Preview, Places or Space pane goes by.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
     /// The tile of the Files pane it is locked to. None while it follows
@@ -490,6 +496,8 @@ pub enum Pane {
     Search(SearchPane),
     /// What is in the trash of the system.
     Trash(TrashPane),
+    /// What takes the room in the folder of that Files pane.
+    Space(SpacePane),
 }
 
 impl Pane {
@@ -503,6 +511,7 @@ impl Pane {
         match self {
             Pane::Parent(link) | Pane::Places(link) => Some(*link),
             Pane::Preview(preview) => Some(preview.link),
+            Pane::Space(space) => Some(space.link),
             _ => None,
         }
     }
@@ -511,6 +520,7 @@ impl Pane {
         match self {
             Pane::Parent(link) | Pane::Places(link) => Some(link),
             Pane::Preview(preview) => Some(&mut preview.link),
+            Pane::Space(space) => Some(&mut space.link),
             _ => None,
         }
     }
@@ -530,6 +540,7 @@ impl pane::Pane for Pane {
             PaneKind::Terminal => Pane::Terminal(TerminalPane::default()),
             PaneKind::Search => Pane::Search(SearchPane::default()),
             PaneKind::Trash => Pane::Trash(TrashPane::default()),
+            PaneKind::Space => Pane::Space(SpacePane::default()),
         }
     }
 
@@ -544,6 +555,7 @@ impl pane::Pane for Pane {
             Pane::Terminal(_) => PaneKind::Terminal,
             Pane::Search(_) => PaneKind::Search,
             Pane::Trash(_) => PaneKind::Trash,
+            Pane::Space(_) => PaneKind::Space,
         }
     }
 
@@ -591,6 +603,7 @@ impl Host<Pane> for AppState {
             Pane::Terminal(terminal) => crate::terminal::ui(head, terminal, self),
             Pane::Search(search) => search_pane(head, search, self),
             Pane::Trash(trash) => trash_pane(head, trash, self),
+            Pane::Space(space) => crate::space::ui(head, tile, space, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;
@@ -713,7 +726,7 @@ const LOCK_NAME: usize = 18;
 /// whether the pane follows the one last used or is locked to one, and
 /// its menu changes that. A Files pane pointed at in the menu is framed
 /// where it is.
-fn link_button(ui: &mut Ui, link: &mut Link, state: &AppState) {
+pub(crate) fn link_button(ui: &mut Ui, link: &mut Link, state: &AppState) {
     let labels = state.sources.labels();
     let locked = link.lock.map(|tile| {
         let name = labels.iter().find(|(t, _)| *t == tile);

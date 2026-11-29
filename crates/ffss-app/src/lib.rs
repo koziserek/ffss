@@ -25,6 +25,7 @@ pub mod files;
 pub mod licences;
 pub mod panes;
 pub mod picture;
+pub mod space;
 pub mod state;
 pub mod terminal;
 pub mod vim;
@@ -1095,6 +1096,31 @@ impl FfssApp {
                 let new = || Pane::Trash(Default::default());
                 (self.desk).show_pane(&mut self.state.shell, is, new);
             }
+            Action::ShowSpace => {
+                let is = |p: &Pane| matches!(p, Pane::Space(_)).then_some(0);
+                let new = || Pane::Space(Default::default());
+                // A new one is a tab beside the Preview pane, which goes
+                // by a Files pane as it does: as a tab of the Files pane
+                // it would hide the folder it draws.
+                let tree = &self.desk.workspaces[self.desk.active].tree;
+                let any = (tree.tiles.tiles()).any(|tile| match tile {
+                    egui_tiles::Tile::Pane(pane) => is(pane).is_some(),
+                    _ => false,
+                });
+                let beside = (tree.tiles.iter())
+                    .find(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(Pane::Preview(_))))
+                    .and_then(|(preview, _)| tree.tiles.parent_of(*preview))
+                    .filter(|_| !any);
+                match beside {
+                    Some(panel) => {
+                        let tile = self.desk.insert_pane(new(), Some(panel));
+                        self.state.shell.focused_pane = Some(tile);
+                    }
+                    None => {
+                        (self.desk).show_pane(&mut self.state.shell, is, new);
+                    }
+                }
+            }
             Action::AskPurge(items) => self.state.dialog = Some(Dialog::Purge(items)),
             Action::Transfer { from, to, moving } => self.state.transfer(from, to, moving),
             Action::Select(change) => self.in_files(
@@ -1415,6 +1441,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::TerminalHere, "Open a terminal here");
                 menu_item(ui, s, Cmd::OpenWith, "Open with…");
                 menu_item(ui, s, Cmd::Properties, "Properties…");
+                menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
                 ui.separator();
                 menu_item(ui, s, Cmd::ShowTrash, "Trash");
                 menu_item(ui, s, Cmd::EmptyTrash, "Empty the trash…");

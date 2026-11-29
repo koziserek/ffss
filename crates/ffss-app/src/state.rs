@@ -162,6 +162,8 @@ pub enum Action {
     },
     /// Bring the Trash pane on screen.
     ShowTrash,
+    /// Bring the Space pane on screen: what takes the room in a folder.
+    ShowSpace,
     /// Ask whether these things of the trash are to be deleted for good.
     AskPurge(Vec<ffss_core::trashed::Item>),
     /// Ask whether everything in the trash is to be deleted for good.

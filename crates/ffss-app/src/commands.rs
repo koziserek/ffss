@@ -50,6 +50,8 @@ pub enum Cmd {
     ShowTrash,
     /// Delete everything in the trash for good, after asking.
     EmptyTrash,
+    /// Bring the Space pane on screen: what takes the room in the folder.
+    ShowSpace,
     /// Make the disk the folder is on ready to be taken out.
     Eject,
     /// Move what is selected to the trash.
@@ -188,6 +190,7 @@ impl Command for Cmd {
             Cmd::Delete,
             Cmd::ShowTrash,
             Cmd::EmptyTrash,
+            Cmd::ShowSpace,
             Cmd::Eject,
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
@@ -250,6 +253,7 @@ impl Command for Cmd {
             Cmd::PasteHardLink => "paste.hard_link".into(),
             Cmd::ShowTrash => "show_trash".into(),
             Cmd::EmptyTrash => "empty_trash".into(),
+            Cmd::ShowSpace => "show_space".into(),
             Cmd::Eject => "eject".into(),
             Cmd::Trash => "trash".into(),
             Cmd::Delete => "delete".into(),
@@ -332,6 +336,7 @@ impl Command for Cmd {
             }
             Cmd::ShowTrash => "Show the trash: put things back, or delete them for good".into(),
             Cmd::EmptyTrash => "Empty the trash…".into(),
+            Cmd::ShowSpace => "Show what takes the space in this folder".into(),
             Cmd::Eject => "Eject the disk this folder is on".into(),
             Cmd::Trash => "Move the selected files to the trash".into(),
             Cmd::Delete => "Delete the selected files for good…".into(),
@@ -499,6 +504,7 @@ impl Cmd {
             Cmd::PasteHardLink => Action::PasteLink { hard: true },
             Cmd::ShowTrash => Action::ShowTrash,
             Cmd::EmptyTrash => Action::AskEmptyTrash,
+            Cmd::ShowSpace => Action::ShowSpace,
             Cmd::Eject => Action::EjectHere,
             Cmd::Trash => Action::Trash,
             Cmd::Delete => Action::AskDelete,

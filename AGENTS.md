@@ -79,7 +79,8 @@ in one table in memory: the search for a part of a name, the size of a
 folder, the other names of a file; in `index/follow.rs` the thread that
 keeps the table in step with the disk, in `index/change.rs` what it
 changes a table with, in `index/inotify.rs` how Linux tells what
-changed), and in `index/query.rs` what a search
+changed, in `index/used.rs` a folder as a tree of its largest parts,
+which a picture of its room is drawn from), and in `index/query.rs` what a search
 can ask of a name beyond a part of it: patterns, a regular expression,
 and limits on size, date and kind), `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
@@ -132,6 +133,8 @@ system's clipboard), `state.rs` (what panes share, the folders
 read in the background, and the tasks on files), `panes.rs` (the kinds
 of pane, and the Search pane), `picture.rs` (how a picture lies in a Preview pane, zoomed and
 moved, and how panes anchored to one another share that),
+`space.rs` (the Space pane: where the rings and the boxes of a folder's
+parts lie, and drawing them),
 `files.rs` (the Files pane), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions

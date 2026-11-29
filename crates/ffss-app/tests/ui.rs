@@ -3013,3 +3013,136 @@ fn the_status_line_says_how_much_room_the_disk_has() {
     wait_for(&mut h, "budget.csv");
     wait_for(&mut h, " free");
 }
+
+/// A folder of 1000 bytes: `films` with 400 and 200, `docs` with 300 in
+/// `tax` and 10 beside it, a song of 80 and three small files.
+fn sized() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::create_dir_all(at.join("docs/tax")).unwrap();
+    std::fs::create_dir(at.join("films")).unwrap();
+    let files = [
+        ("films/long.mkv", 400),
+        ("films/short.mkv", 200),
+        ("docs/tax/2026.pdf", 300),
+        ("docs/letter.txt", 10),
+        ("song.flac", 80),
+        ("a.txt", 1),
+        ("b.txt", 2),
+        ("c.txt", 7),
+    ];
+    for (name, bytes) in files {
+        std::fs::write(at.join(name), vec![0; bytes]).unwrap();
+    }
+    dir
+}
+
+/// The Space pane that is open.
+fn space_of(h: &Harness<'static, FfssApp>) -> ffss_app::space::SpacePane {
+    let desk = &h.state().desk;
+    let tree = &desk.workspaces[desk.active].tree;
+    (tree.tiles.tiles())
+        .find_map(|tile| match tile {
+            egui_tiles::Tile::Pane(ffss_app::panes::Pane::Space(space)) => Some(space.clone()),
+            _ => None,
+        })
+        .expect("a Space pane")
+}
+
+#[test]
+fn the_space_pane_draws_what_takes_the_room_in_the_folder_and_looks_inside() {
+    use ffss_app::space::Chart;
+    let dir = sized();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "song.flac");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSpace);
+    // The rings: each part of the folder is named with its size.
+    wait_for(&mut h, "films, 600 B");
+    assert_eq!(space_of(&h).chart, Chart::Rings);
+    for part in ["docs, 310 B", "song.flac, 80 B", "1000 B · 6 entries"] {
+        assert!(shown(&h, part), "{part} is not shown");
+    }
+    // The part under the pointer says how large it is, and its share.
+    let over = middle_of(&h, "films, 600 B");
+    h.hover_at(over);
+    wait_for(&mut h, "60% of what is shown");
+    assert!(shown(&h, "2 entries in it"));
+    // A click on a folder looks inside it, here: the Files pane stays.
+    h.get_by_label("films, 600 B").click();
+    wait_for(&mut h, "long.mkv, 400 B");
+    assert!(shown(&h, "short.mkv, 200 B"));
+    assert_eq!(space_of(&h).at, Some(at.join("films")));
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    // Up goes back out.
+    h.get_by_label("⬆ Up").click();
+    wait_for(&mut h, "docs, 310 B");
+    assert_eq!(space_of(&h).at, None);
+    // The same as boxes: a folder's box holds those of what is in it.
+    h.get_by_label("Boxes").click();
+    wait_for(&mut h, "docs, 310 B");
+    assert_eq!(space_of(&h).chart, Chart::Boxes);
+    assert!(shown(&h, "song.flac, 80 B"));
+    h.get_by_label("docs, 310 B").click();
+    wait_for(&mut h, "tax, 300 B");
+    assert_eq!(space_of(&h).at, Some(at.join("docs")));
+    // Back to the folder of the Files pane.
+    h.get_by_label("↩ Files pane").click();
+    wait_for(&mut h, "docs, 310 B");
+    assert_eq!(space_of(&h).at, None);
+    // And as a list, the largest first.
+    h.get_by_label("Bars").click();
+    wait_for(&mut h, "films, 600 B");
+    let down = |label: &str| middle_of(&h, label).y;
+    assert!(down("films, 600 B") < down("docs, 310 B"));
+    assert!(down("docs, 310 B") < down("song.flac, 80 B"));
+    // A click on a file shows it in the Files pane, in its folder, and
+    // the pane then draws that folder.
+    h.get_by_label("docs, 310 B").click();
+    wait_for(&mut h, "letter.txt, 10 B");
+    h.get_by_label("letter.txt, 10 B").click();
+    wait_until(&mut h, "the Files pane shows docs", || true);
+    wait_for(&mut h, "tax, 300 B");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("docs").as_path())
+    );
+    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+    assert_eq!(picked, Some(at.join("docs/letter.txt")));
+    assert_eq!(space_of(&h).at, None);
+    // And the Files pane is sent to a folder that was gone into here.
+    h.get_by_label("tax, 300 B").click();
+    wait_for(&mut h, "2026.pdf, 300 B");
+    assert_eq!(space_of(&h).at, Some(at.join("docs/tax")));
+    h.get_by_label("Show in Files").click();
+    wait_until(&mut h, "the Files pane shows tax", || true);
+    wait_for(&mut h, "2026.pdf, 300 B");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("docs/tax").as_path())
+    );
+    assert_eq!(space_of(&h).at, None);
+    // The choice of picture is kept with the layout.
+    let kept = serde_json::to_string(&ffss_app::panes::Pane::Space(space_of(&h))).unwrap();
+    assert_eq!(kept, r#"{"kind":"Space","chart":"Bars"}"#);
+}
+
+#[test]
+fn the_space_pane_says_why_a_folder_s_sizes_are_not_known() {
+    let dir = sized();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "song.flac");
+    // Only the names under `films` are read.
+    h.state_mut().state.read_names_of(&at.join("films"));
+    h.state_mut().run(Action::ShowSpace);
+    wait_for(&mut h, "are not known: only what is under");
+    assert!(shown(&h, "Read all disks"));
+    // In the folder that was read, it draws.
+    h.state_mut().run(Action::Go {
+        tile: None,
+        to: at.join("films"),
+    });
+    wait_for(&mut h, "long.mkv, 400 B");
+}
