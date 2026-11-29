@@ -11,6 +11,7 @@
 use egui_tiles::{Tile, TileId, Tiles, Tree};
 use serde::{Deserialize, Serialize};
 
+use crate::drawers::Edge;
 use crate::pane::PaneNames;
 
 /// Whether panes can be given windows of their own: on every desktop.
@@ -45,6 +46,8 @@ pub enum MoveTo {
     Main,
     /// The open window with this number.
     Window(u64),
+    /// A drawer of the main window: see [`crate::drawers`].
+    Drawer(Edge),
 }
 
 /// Where a window is on screen, in points.
@@ -83,13 +86,15 @@ fn first_tile(window: u64) -> u64 {
     window << 32
 }
 
-/// The window a tile is in: [`MAIN`], or a [`Detached::id`].
+/// The window a tile is in: [`MAIN`], or a [`Detached::id`]. A tile of a
+/// drawer of the main window has a number of its own here too:
+/// [`Edge::of_window`] tells which drawer.
 pub fn window_of(tile: TileId) -> u64 {
     tile.0 >> 32
 }
 
 /// Makes new tiles of window `n` get ids in the window's own range.
-fn own_ids<P>(tiles: &mut Tiles<P>, window: u64) {
+pub(crate) fn own_ids<P>(tiles: &mut Tiles<P>, window: u64) {
     let first = TileId::from_u64(first_tile(window));
     if tiles.get(first).is_some() {
         tiles.recompute_next_tile_id();
@@ -186,10 +191,12 @@ impl<P> Detached<P> {
     }
 }
 
-/// What menus call a window.
+/// What menus call a window, or the drawer whose tiles say `window`.
 pub fn label(window: u64) -> String {
     if window == MAIN {
         "main window".into()
+    } else if let Some(edge) = Edge::of_window(window) {
+        edge.label().into()
     } else {
         format!("window {window}")
     }
