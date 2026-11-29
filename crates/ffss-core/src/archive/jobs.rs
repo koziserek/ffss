@@ -12,17 +12,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 
 use super::edit::Edit;
-use super::{Archive, Unpack, change, folder, folder_of, inside, join, name_of, temp_dir, unpack};
+use super::{
+    Archive, Format, Unpack, change, folder, folder_of, inside, join, lock, name_of, temp_dir,
+    unpack,
+};
 use crate::list::Kind;
-use crate::ops::{self, Clash, Job, Outcome, Progress};
+use crate::ops::{self, Clash, How, Job, Outcome, Progress};
 
 /// Carries out `job` if an archive is part of it. `None` when it is all
 /// on the disk.
 pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
     let mut out = Outcome::default();
     match job {
-        Job::Copy { from, to, clash } => transfer(from, to, *clash, false, progress, &mut out)?,
-        Job::Move { from, to, clash } => transfer(from, to, *clash, true, progress, &mut out)?,
+        Job::Copy { from, to, how } => transfer(from, to, how, false, progress, &mut out)?,
+        Job::Move { from, to, how } => transfer(from, to, how, true, progress, &mut out)?,
         Job::Pack { from, to } => pack(from, to, progress, &mut out),
         Job::Trash(paths) => {
             let found = found(paths, &mut out)?;
@@ -74,8 +77,26 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
                     .into(),
             );
         }
+        Job::Link { from, to, .. } => {
+            let mut paths = from.clone();
+            paths.push(to.clone());
+            found(&paths, &mut out)?;
+            out.errors.push(
+                "A link can only be made on the disk, to what is on the disk, not in an \
+                 archive. Copy it instead"
+                    .into(),
+            );
+        }
         // These are only ever asked for on the disk.
-        Job::Restore(_) | Job::Untrash(_) | Job::Permissions { .. } => return None,
+        Job::Restore(_)
+        | Job::Untrash(_)
+        | Job::Permissions { .. }
+        | Job::Dates { .. }
+        | Job::Owner { .. }
+        | Job::PutBack(_)
+        | Job::Purge(_)
+        | Job::EmptyTrash
+        | Job::Eject(_) => return None,
     }
     Some(out)
 }
@@ -197,16 +218,32 @@ fn pack(from: &[PathBuf], to: &Path, progress: &Progress, out: &mut Outcome) {
         ));
         return;
     }
+    // A password can be given to the kinds that have a lock.
+    let lockable = matches!(Format::of_name(&name), Some(Format::Zip | Format::SevenZ));
+    if lock::new_and_locked(to) && !lockable {
+        lock::made(to);
+        lock::forget(to);
+        out.errors.push(format!(
+            "Could not make {name}: only a ZIP or a 7z archive can be locked with a password. Choose one of those, or leave the password out"
+        ));
+        return;
+    }
     if let Err(e) = super::create(to) {
+        lock::made(to);
+        lock::forget(to);
         out.errors.push(format!("Could not make {name}: {e}"));
         return;
     }
-    if transfer(from, to, Clash::Skip, false, progress, out).is_none() {
+    if transfer(from, to, &Clash::Skip.into(), false, progress, out).is_none() {
         out.errors.push(format!("Could not make {name}"));
     }
+    let locked = lock::made(to);
     // One that was stopped, or got nothing, is not left behind empty.
     if out.done == 0 {
         let _ = fs::remove_file(to);
+        if locked {
+            lock::forget(to);
+        }
     } else {
         out.made = vec![to.to_owned()];
     }
@@ -215,6 +252,13 @@ fn pack(from: &[PathBuf], to: &Path, progress: &Progress, out: &mut Outcome) {
 /// Said when a move copied only part of what it was asked to.
 const NOT_TAKEN_OUT: &str =
     "Not everything could be unpacked, so nothing was taken out of the archive it came from";
+
+/// Said of a folder that would be put into a folder that is there, with
+/// only the newer files replacing theirs: the files of an archive are
+/// put in or taken out as a whole folder.
+const NEWER_IN_FOLDER: &str = "a folder of that name is there, and where an archive is part of it, \
+     the newer files cannot be picked out of a folder, so it was left alone. Choose Replace or \
+     Keep both for it, or unpack it to another folder first";
 
 /// What is taken away once a move has arrived.
 enum Leaves {
@@ -227,7 +271,7 @@ enum Leaves {
 fn transfer(
     from: &[PathBuf],
     to: &Path,
-    clash: Clash,
+    how: &How,
     moving: bool,
     progress: &Progress,
     out: &mut Outcome,
@@ -245,10 +289,10 @@ fn transfer(
         (None, None) => return None,
     };
     match dest {
-        None => out_of(from, found, to, clash, moving, progress, out),
+        None => out_of(from, found, to, how, moving, progress, out),
         Some((archive, inner)) => {
             into(
-                from, found, to, &archive, &inner, clash, moving, progress, out,
+                from, found, to, &archive, &inner, how, moving, progress, out,
             );
         }
     }
@@ -261,7 +305,7 @@ fn out_of(
     from: &[PathBuf],
     found: Vec<Option<(Archive, String)>>,
     to: &Path,
-    clash: Clash,
+    how: &How,
     moving: bool,
     progress: &Progress,
     out: &mut Outcome,
@@ -270,7 +314,7 @@ fn out_of(
     let mut groups: Vec<PerArchive<Unpack>> = Vec::new();
     for (path, spot) in from.iter().zip(found) {
         let Some((archive, inner)) = spot else {
-            ops::transfer(std::slice::from_ref(path), to, clash, moving, progress, out);
+            ops::transfer(std::slice::from_ref(path), to, how, moving, progress, out);
             continue;
         };
         let name = name_of(&inner).to_owned();
@@ -292,27 +336,40 @@ fn out_of(
         }
         let mut dest = to.join(&name);
         if let Ok(there) = fs::symlink_metadata(&dest) {
-            match clash {
+            match how.of(&name) {
                 Clash::Skip => {
                     out.skipped += 1;
                     continue;
                 }
                 Clash::KeepBoth => dest = to.join(ops::free_name(to, &name)),
-                Clash::Replace => match (item.kind == Kind::Folder, there.is_dir()) {
-                    (true, false) => {
-                        out.errors.push(failed(
-                            "it is a file there and a folder here, so it was left alone",
-                        ));
-                        continue;
+                clash @ (Clash::Replace | Clash::Newer) => {
+                    match (item.kind == Kind::Folder, there.is_dir()) {
+                        (true, false) => {
+                            out.errors.push(failed(
+                                "it is a file there and a folder here, so it was left alone",
+                            ));
+                            continue;
+                        }
+                        (false, true) => {
+                            out.errors.push(failed(
+                                "it is a folder there and a file here, so it was left alone",
+                            ));
+                            continue;
+                        }
+                        (true, true) if clash == Clash::Newer => {
+                            out.errors.push(failed(NEWER_IN_FOLDER));
+                            continue;
+                        }
+                        (false, false)
+                            if clash == Clash::Newer
+                                && !ops::newer(item.modified, there.modified().ok()) =>
+                        {
+                            out.skipped += 1;
+                            continue;
+                        }
+                        _ => {}
                     }
-                    (false, true) => {
-                        out.errors.push(failed(
-                            "it is a folder there and a file here, so it was left alone",
-                        ));
-                        continue;
-                    }
-                    _ => {}
-                },
+                }
             }
         }
         group(&mut groups, &archive, Unpack { inner, to: dest });
@@ -363,7 +420,7 @@ fn into(
     to: &Path,
     dest: &Archive,
     inner: &str,
-    clash: Clash,
+    how: &How,
     moving: bool,
     progress: &Progress,
     out: &mut Outcome,
@@ -403,16 +460,17 @@ fn into(
             out.skipped += 1;
             continue;
         }
-        let is_folder = match &spot {
+        // Whether it is a folder, and when it was last changed.
+        let (is_folder, changed) = match &spot {
             None => match fs::metadata(path) {
-                Ok(meta) => meta.is_dir(),
+                Ok(meta) => (meta.is_dir(), meta.modified().ok()),
                 Err(e) => {
                     out.errors.push(failed(&e.to_string()));
                     continue;
                 }
             },
             Some((archive, at)) => match archive.index().map(|i| i.get(at).cloned()) {
-                Ok(Some(item)) => item.kind == Kind::Folder,
+                Ok(Some(item)) => (item.kind == Kind::Folder, item.modified),
                 Ok(None) => {
                     out.errors.push(failed("it is not there any more"));
                     continue;
@@ -446,27 +504,40 @@ fn into(
         let mut merge = false;
         if taken(&name) {
             // A copy into its own folder is a second one by another name.
-            match if here { Clash::KeepBoth } else { clash } {
+            match if here { Clash::KeepBoth } else { how.of(&name) } {
                 Clash::Skip => {
                     out.skipped += 1;
                     continue;
                 }
                 Clash::KeepBoth => target = join(inner, &ops::free_name_by(&name, taken)),
-                Clash::Replace => match (is_folder, index.is_folder(&target)) {
-                    (true, false) => {
-                        out.errors.push(failed(
-                            "it is a file there and a folder here, so it was left alone",
-                        ));
-                        continue;
+                clash @ (Clash::Replace | Clash::Newer) => {
+                    match (is_folder, index.is_folder(&target)) {
+                        (true, false) => {
+                            out.errors.push(failed(
+                                "it is a file there and a folder here, so it was left alone",
+                            ));
+                            continue;
+                        }
+                        (false, true) => {
+                            out.errors.push(failed(
+                                "it is a folder there and a file here, so it was left alone",
+                            ));
+                            continue;
+                        }
+                        (true, true) if clash == Clash::Newer => {
+                            out.errors.push(failed(NEWER_IN_FOLDER));
+                            continue;
+                        }
+                        (false, false) if clash == Clash::Newer => {
+                            let there = index.get(&target).and_then(|item| item.modified);
+                            if !ops::newer(changed, there) {
+                                out.skipped += 1;
+                                continue;
+                            }
+                        }
+                        (folders, _) => merge = folders,
                     }
-                    (false, true) => {
-                        out.errors.push(failed(
-                            "it is a folder there and a file here, so it was left alone",
-                        ));
-                        continue;
-                    }
-                    (folders, _) => merge = folders,
-                },
+                }
             }
         }
         match spot {

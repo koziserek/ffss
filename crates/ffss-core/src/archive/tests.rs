@@ -109,7 +109,7 @@ fn every_kind_of_archive_reads_as_a_folder() {
         let copied = clean(Job::Copy {
             from: vec![at.join("docs"), at.join("hello.txt"), at.join("empty")],
             to: to.clone(),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert_eq!(copied.done, 3, "{name}");
         assert_eq!(
@@ -166,7 +166,7 @@ fn an_archive_in_an_archive_opens_the_same_way() {
     clean(Job::Copy {
         from: vec![data.join("docs/long.txt")],
         to: out.path().to_owned(),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert_eq!(
         fs::read_to_string(out.path().join("long.txt")).unwrap(),
@@ -388,7 +388,7 @@ fn changed_like_a_folder(at: &Path, name: &str) {
     let copied = clean(Job::Copy {
         from: vec![at.join("b.txt")],
         to: zip.join("new"),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert_eq!(copied.made, [zip.join("new/b.txt")]);
     assert_eq!(names(&zip), ["docs", "new", "a.txt"]);
@@ -418,14 +418,14 @@ fn changed_like_a_folder(at: &Path, name: &str) {
     clean(Job::Move {
         from: vec![zip.join("first.txt")],
         to: zip.join("papers"),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert_eq!(names(&zip), ["new", "papers"]);
     assert_eq!(text(&zip.join("papers/first.txt")), "alpha");
     clean(Job::Move {
         from: vec![zip.join("papers/tax")],
         to: at.join("out"),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert_eq!(
         fs::read_to_string(at.join("out/tax/2026.csv")).unwrap(),
@@ -437,7 +437,7 @@ fn changed_like_a_folder(at: &Path, name: &str) {
     clean(Job::Move {
         from: vec![at.join("b.txt")],
         to: zip.clone(),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert!(!at.join("b.txt").exists());
     assert_eq!(text(&zip.join("b.txt")), "beta");
@@ -474,6 +474,49 @@ fn changed_like_a_folder(at: &Path, name: &str) {
 }
 
 #[test]
+fn only_a_newer_file_takes_the_place_of_the_one_in_the_archive() {
+    let dir = work();
+    let at = dir.path();
+    let aged = |path: &Path, secs: u64| {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(secs))
+            .unwrap();
+    };
+    // Packed as it was in 2001.
+    aged(&at.join("a.txt"), 1_000_000_000);
+    let zip = packed(at);
+    let newer = |from: PathBuf, to: &Path| Job::Copy {
+        from: vec![from],
+        to: to.to_owned(),
+        how: Clash::Newer.into(),
+    };
+    // One from 1990 does not take its place, and one from 2017 does.
+    fs::write(at.join("a.txt"), "older").unwrap();
+    aged(&at.join("a.txt"), 650_000_000);
+    let out = clean(newer(at.join("a.txt"), &zip));
+    assert_eq!((out.done, out.skipped), (0, 1));
+    assert_eq!(text(&zip.join("a.txt")), "alpha");
+    fs::write(at.join("a.txt"), "newer").unwrap();
+    aged(&at.join("a.txt"), 1_500_000_000);
+    let out = clean(newer(at.join("a.txt"), &zip));
+    assert_eq!((out.done, out.skipped), (1, 0));
+    assert_eq!(text(&zip.join("a.txt")), "newer");
+    // Out of the archive it is the same: the file on the disk stays
+    // while it is not older.
+    let out = clean(newer(zip.join("a.txt"), at));
+    assert_eq!((out.done, out.skipped), (0, 1));
+    fs::write(at.join("a.txt"), "old again").unwrap();
+    aged(&at.join("a.txt"), 650_000_000);
+    clean(newer(zip.join("a.txt"), at));
+    assert_eq!(fs::read_to_string(at.join("a.txt")).unwrap(), "newer");
+    // A folder into a folder is left alone, and said.
+    let out = done(newer(at.join("docs"), &zip));
+    assert_eq!(out.done, 0);
+    assert!(out.errors[0].contains("cannot be picked out"), "{out:?}");
+    assert_eq!(text(&zip.join("docs/letter.txt")), "Dear Anna");
+}
+
+#[test]
 fn a_name_that_is_in_the_archive_is_skipped_replaced_or_kept_beside() {
     let dir = work();
     let at = dir.path();
@@ -486,10 +529,10 @@ fn a_name_that_is_in_the_archive_is_skipped_replaced_or_kept_beside() {
     assert_eq!(ops::clashes(&from, &zip), ["a.txt", "docs"]);
     assert!(ops::clashes(&from, &zip.join("docs")).is_empty());
 
-    let copy = |clash| Job::Copy {
+    let copy = |clash: Clash| Job::Copy {
         from: from.clone(),
         to: zip.clone(),
-        clash,
+        how: clash.into(),
     };
     let skipped = clean(copy(Clash::Skip));
     assert_eq!((skipped.done, skipped.skipped), (0, 2));
@@ -515,14 +558,14 @@ fn a_name_that_is_in_the_archive_is_skipped_replaced_or_kept_beside() {
     let out = clean(Job::Copy {
         from: back.clone(),
         to: at.to_owned(),
-        clash: Clash::KeepBoth,
+        how: Clash::KeepBoth.into(),
     });
     assert_eq!(out.made, [at.join("a (2).txt")]);
     assert_eq!(fs::read_to_string(at.join("a.txt")).unwrap(), "on the disk");
     clean(Job::Copy {
         from: back,
         to: at.to_owned(),
-        clash: Clash::Replace,
+        how: Clash::Replace.into(),
     });
     assert_eq!(
         fs::read_to_string(at.join("a.txt")).unwrap(),
@@ -559,7 +602,7 @@ fn a_zip_archive_in_a_zip_archive_is_changed_and_put_back() {
     clean(Job::Copy {
         from: vec![at.join("c.txt")],
         to: deep.join("docs"),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     clean(Job::Delete(vec![deep.join("docs/tax")]));
     assert_eq!(names(&deep), ["docs", "renamed.txt"]);
@@ -587,7 +630,7 @@ fn a_zip_archive_in_a_zip_archive_is_changed_and_put_back() {
     clean(Job::Copy {
         from: vec![sample("sample.7z").join("docs/long.txt")],
         to: deep.clone(),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert_eq!(text(&deep.join("long.txt")), long_text());
 }
@@ -618,12 +661,12 @@ fn an_archive_that_can_only_be_read_is_left_as_it_is() {
             Job::Copy {
                 from: vec![at.join("a.txt")],
                 to: archive.join("docs"),
-                clash: Clash::Skip,
+                how: Clash::Skip.into(),
             },
             Job::Move {
                 from: vec![archive.join("hello.txt")],
                 to: at.join("out"),
-                clash: Clash::Skip,
+                how: Clash::Skip.into(),
             },
         ];
         for job in jobs {
@@ -653,7 +696,7 @@ fn a_change_that_is_stopped_leaves_the_archive_as_it_was() {
         &Job::Copy {
             from: vec![at.join("b.txt")],
             to: zip.clone(),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         },
         &progress,
     );
@@ -663,7 +706,7 @@ fn a_change_that_is_stopped_leaves_the_archive_as_it_was() {
         &Job::Copy {
             from: vec![zip.join("docs")],
             to: at.join("out"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         },
         &progress,
     );
@@ -692,7 +735,7 @@ fn a_path_that_leads_out_of_an_archive_is_not_followed() {
     clean(Job::Copy {
         from: vec![zip.join("abs.txt"), zip.join("good.txt")],
         to: out.clone(),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     assert!(out.join("abs.txt").exists());
     assert!(!dir.path().join("evil.txt").exists());
@@ -732,7 +775,7 @@ fn an_archive_another_program_made_is_changed_and_keeps_the_rest() {
         clean(Job::Copy {
             from: vec![at.join("a.txt")],
             to: archive.join("papers/tax"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         assert_eq!(names(&archive), ["empty", "papers"], "{name}");
         assert_eq!(names(&archive.join("papers/tax")), ["2026.csv", "a.txt"]);
@@ -743,7 +786,7 @@ fn an_archive_another_program_made_is_changed_and_keeps_the_rest() {
         clean(Job::Copy {
             from: vec![archive.join("papers")],
             to: out.clone(),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         });
         let long = out.join("papers/long.txt");
         assert_eq!(fs::read_to_string(&long).unwrap(), long_text(), "{name}");
@@ -782,7 +825,7 @@ fn a_link_in_a_tape_archive_stays_a_link_when_the_archive_changes() {
     clean(Job::Copy {
         from: vec![at.join("b.txt")],
         to: archive.clone(),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     let mut read = ::tar::Archive::new(fs::File::open(&archive).unwrap());
     let found: Vec<_> = (read.entries().unwrap())
@@ -828,7 +871,7 @@ fn an_archive_in_an_archive_of_another_kind_is_changed_and_put_back() {
     clean(Job::Copy {
         from: vec![at.join("b.txt")],
         to: deep.join("docs"),
-        clash: Clash::Skip,
+        how: Clash::Skip.into(),
     });
     clean(Job::Delete(vec![deep.join("a.txt")]));
     assert_eq!(names(&deep), ["docs"]);
@@ -852,7 +895,7 @@ fn a_change_that_is_stopped_leaves_any_kind_of_archive_as_it_was() {
             &Job::Copy {
                 from: vec![at.join("b.txt")],
                 to: archive.clone(),
-                clash: Clash::Skip,
+                how: Clash::Skip.into(),
             },
             &progress,
         );
@@ -865,7 +908,7 @@ fn a_change_that_is_stopped_leaves_any_kind_of_archive_as_it_was() {
         let out = done(Job::Copy {
             from: vec![at.join("in/a.txt")],
             to: archive.clone(),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         });
         assert_eq!(out.done, 0, "{name}: {out:?}");
         assert_eq!(fs::read(&archive).unwrap(), before, "{name}");
@@ -974,7 +1017,7 @@ fn a_locked_archive_opens_once_its_password_is_typed() {
         let copy = Job::Copy {
             from: vec![archive.join("docs")],
             to: at.join("out"),
-            clash: Clash::Replace,
+            how: Clash::Replace.into(),
         };
         if !name.starts_with("names.") {
             let out = done(copy.clone());
@@ -1022,7 +1065,7 @@ fn what_comes_into_a_locked_archive_is_locked_with_its_password() {
         let copy = Job::Copy {
             from: vec![at.join("a.txt")],
             to: archive.join("docs"),
-            clash: Clash::Skip,
+            how: Clash::Skip.into(),
         };
         // Without the password nothing comes in.
         if !name.starts_with("names.") {
@@ -1073,4 +1116,82 @@ fn what_comes_into_a_locked_archive_is_locked_with_its_password() {
         );
         asked_for(&archive);
     }
+}
+
+#[test]
+fn a_new_archive_that_is_given_a_password_is_locked_from_the_first_file() {
+    let dir = work();
+    let at = dir.path();
+    for name in ["safe.zip", "safe.7z"] {
+        let archive = at.join(name);
+        lock_new(&archive, PASSWORD);
+        clean(Job::Pack {
+            from: vec![at.join("a.txt"), at.join("docs")],
+            to: archive.clone(),
+        });
+        // Who made it reads it without being asked.
+        assert_eq!(names(&archive), ["docs", "a.txt"], "{name}");
+        assert_eq!(text(&archive.join("docs/letter.txt")), "Dear Anna");
+        assert_eq!(asked_for(&archive), None, "{name}");
+        // What comes in later is locked too, without asking again that
+        // it be.
+        clean(Job::Copy {
+            from: vec![at.join("b.txt")],
+            to: archive.clone(),
+            how: Clash::Skip.into(),
+        });
+
+        // Read as another program reads it: nothing opens without the
+        // password, and all of it with.
+        forget(&archive);
+        if name.ends_with(".zip") {
+            let mut zip = ::zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
+            for i in 0..zip.len() {
+                let (locked, folder, entry) = {
+                    let entry = zip.by_index_raw(i).unwrap();
+                    let name = entry.name().unwrap().into_owned();
+                    (entry.encrypted(), entry.is_dir(), name)
+                };
+                assert!(locked || folder, "{entry}");
+                assert!(folder || zip.by_index(i).is_err(), "{entry}");
+            }
+            let mut a = String::new();
+            let mut entry = zip.by_name_decrypt("a.txt", PASSWORD.as_bytes()).unwrap();
+            std::io::Read::read_to_string(&mut entry, &mut a).unwrap();
+            assert_eq!(a, "alpha");
+        } else {
+            // The names of a 7z archive are locked as well.
+            assert!(sevenz_rust2::ArchiveReader::open(&archive, Default::default()).is_err());
+            let mut read = sevenz_rust2::ArchiveReader::open(&archive, PASSWORD.into()).unwrap();
+            assert_eq!(read.read_file("b.txt").unwrap(), b"beta");
+        }
+        let said = preview::read(&archive.join("a.txt")).unwrap_err();
+        assert!(said.contains("locked with a password"), "{name}: {said}");
+        asked_for(&archive);
+        assert_eq!(unlock(&archive, PASSWORD), Ok(true), "{name}");
+        assert_eq!(text(&archive.join("b.txt")), "beta", "{name}");
+        forget(&archive);
+    }
+
+    // A kind that has no lock is not made, and says which kinds have.
+    let archive = at.join("safe.tar.gz");
+    lock_new(&archive, PASSWORD);
+    let job = Job::Pack {
+        from: vec![at.join("a.txt")],
+        to: archive.clone(),
+    };
+    let said = done(job.clone());
+    assert!(
+        said.errors[0].contains("only a ZIP or a 7z archive can be locked"),
+        "{said:?}"
+    );
+    assert!(!archive.exists());
+    // The password does not stay behind for an archive of that name.
+    clean(job);
+    assert_eq!(text(&archive.join("a.txt")), "alpha");
+
+    // Without a password an archive is as open as before.
+    let open = packed_as(at, "open.zip");
+    let mut zip = ::zip::ZipArchive::new(fs::File::open(&open).unwrap()).unwrap();
+    assert!(zip.by_name("a.txt").is_ok());
 }

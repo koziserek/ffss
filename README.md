@@ -30,11 +30,12 @@ way to its edge of the window to close it.
 | Files | A folder: name, size and when it was changed. Click a heading to order by it. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor as text, as a picture, or as its first bytes; the folder or archive under it as a list. |
-| Places | The bookmarks, the home folder, its usual folders, the disks, and what is mounted from other machines. |
-| Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be stopped. |
+| Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |
+| Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be paused, resumed and stopped, and copies can be made to run one at a time. |
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 | Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
+| Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 
 With several Files panes open, the Parent, Preview and Places panes go
 by the one that was used last. The 🔗 button in the header of each locks
@@ -221,6 +222,38 @@ be pasted in any other, also in another workspace or window.
   anything is copied: skip those, keep both (`notes (2).txt`), or
   replace. Replacing a folder fills the folder that is there and keeps
   what else is in it.
+- **Replace older** replaces a file only when the one that arrives was
+  changed later, by more than two seconds (some disks keep the time no
+  finer). A file there that is as new or newer stays, and so does the
+  one that would have replaced it, also in a move. In a folder that is
+  put into a folder, that is decided for each file. Where an archive is
+  part of the copy it works for files, not for a folder into a folder.
+- **Choose for each…** lists the names that are there, with how large
+  and how old both files are, and takes an answer for each: skip,
+  replace, replace if newer, or keep both.
+- **A task can be paused** and resumed in the Tasks pane, and
+  *Edit > Pause or resume the tasks* does it for all that run. A paused
+  copy waits after the piece it is copying, so nothing is left half
+  written.
+- **One at a time** (in the Tasks pane, or *Edit > Copy one at a time*)
+  makes a copy or a move wait until the ones before it are done, which
+  is faster on a disk that turns or over a slow connection. What waits
+  is listed, and can be started at once or taken off the list.
+- **Verify copies** (in the Tasks pane or the Edit menu) makes each
+  copy reach the disk, reads it again from there and compares it with
+  the file, byte for byte, before it gets its name. A copy that differs
+  is taken away and said. This takes about as long again as the copy.
+  It is done on disks and on servers. What is unpacked from an archive
+  is not read again: the archive's own checksums are checked as it is
+  unpacked.
+- A copy keeps the age and the permissions of a file, and on Linux and
+  macOS also what else is noted on it (extended attributes, among them
+  the access control list; not the SELinux label, which the folder it
+  arrives in gives), the holes of a sparse file, and hard links: two
+  names of one file that are copied in one task are two names of one
+  file again. On Windows the system's copy takes a file's other streams
+  along; holes and hard links are not kept there yet. A disk that
+  cannot keep one of these gets the bytes without it.
 - Delete moves to the trash of the system. Only Shift+Delete deletes for
   good, and it asks first.
 - A copy into the folder the file is already in makes a second one.
@@ -242,8 +275,8 @@ be pasted in any other, also in another workspace or window.
   are pasted in ffss as a copy. Where the clipboard holds files and no
   text, Ctrl+V is seen only when V is let go of before Ctrl; Ctrl+Shift+V
   always works.
-- Ctrl+Z undoes the last rename, move, new folder or file, change of
-  permissions, or move to the trash (on Linux and Windows; the trash of
+- Ctrl+Z undoes the last rename, move, new folder or file, link, change
+  of permissions, dates or owner, or move to the trash (on Linux and Windows; the trash of
   macOS cannot be asked from outside the Finder). A copy is undone by
   moving the copies to the trash. What replaced files cannot be undone,
   and neither can deleting for good.
@@ -255,6 +288,81 @@ be pasted in any other, also in another workspace or window.
 - On Linux a name need not be UTF-8. Such a name is shown with `�`
   where it cannot be read, and is copied, moved and renamed as the disk
   has it.
+
+## Links, dates and owner
+
+- **A link.** Copy a file or a folder, go to another folder, and choose
+  Edit > Paste as a link (or the same in the menu of a row). The link
+  leads to what was copied, and leads nowhere when that is moved or
+  deleted. On Windows a user can make links only with Developer Mode
+  on.
+- **A hard link.** Edit > Paste as a hard link gives the file a second
+  name. Both names are the same file: it is there for as long as one of
+  them is. A folder cannot have one, and both names have to be on the
+  same disk. See "Files with more than one name".
+- A link takes the name of what it leads to, or `notes (2).txt` where
+  that name is taken. Nothing is replaced. Ctrl+Z moves the link to the
+  trash.
+- **Dates.** The Properties (Alt+Enter) show when a file was changed
+  and when it was read, and each can be typed over, as
+  `2026-11-29 08:15:00`, without the seconds, or as the day alone.
+  Ctrl+Z puts the old dates back.
+- **Owner.** On Linux and macOS the Properties also take the user and
+  the group a file belongs to, each by name or by number. Giving a file
+  to another user is for the administrator: see below.
+
+## The trash
+
+The Trash pane (File > Trash) lists what is in the trash of the system,
+whichever program moved it there, with the folder each thing was in and
+when it went.
+
+- Click a thing to select it, and another to select that too. Put back
+  moves what is selected to where it was. What would replace something
+  that is there again stays in the trash, and the status line says so.
+- Delete for good… takes what is selected out of the trash, and Empty
+  the trash… everything in it. Both ask first, and neither can be taken
+  back.
+- On macOS the trash can only be read by the Finder. There the pane
+  lists nothing, and Empty the trash… asks the Finder to empty it.
+
+## Disks
+
+- The Places pane says how much room each disk has left, and the status
+  line says it for the disk of the folder that shows.
+- The right-click menu of a disk in Places has Eject for a disk that can
+  be taken out and for what is mounted from another machine; File >
+  Eject the disk of this folder does the same from inside it. The disk
+  is safe to pull out when the status line says so. A disk that a
+  program still uses is not let go, and ffss says what the system said.
+  A Terminal pane whose shell is in a folder of the disk uses it.
+- On Linux this asks `udisksctl` (or `umount`, `fusermount`, `gio` for
+  what they mounted), on macOS `diskutil`, on Windows the Eject of
+  Explorer.
+
+## As the administrator
+
+A folder of the system (`/etc`, `C:\Program Files`) or of another user
+cannot be changed by you. When the system refuses a copy, a move, a
+rename, a new folder, deleting for good, or a change to the
+permissions, dates or owner for that reason, ffss asks whether to do it
+as the administrator of the computer. The Tasks pane keeps the offer
+with the task that failed.
+
+- The password is asked for by the system and typed to the system:
+  polkit on Linux (`pkexec` has to be installed), the system's own
+  question on macOS, and the question of Windows.
+- ffss then starts itself a second time as the administrator, for this
+  one job, and that ffss ends when the job is done. The ffss you use
+  never has more rights than you.
+- What was already done is not done twice: of a move or a delete, only
+  what is still there is tried again.
+- On Linux the task shows how far it is and can be stopped. On macOS and
+  Windows it says how it ended.
+- The trash is each user's own, so nothing is moved to the trash as the
+  administrator: delete for good there instead.
+- ffss from a Flatpak cannot ask for the administrator, since the
+  Flatpak keeps it apart from the system.
 
 ## Archives
 
@@ -281,6 +389,8 @@ archive opens the same way, as deep as they go.
 - **Edit > Pack into an archive…** makes a new one of what is selected.
   The ending of its name says which kind: `.zip`, `.7z`, `.tar`,
   `.tar.gz`, `.tar.xz`, `.tar.zst` or `.tar.bz2`, to be chosen there.
+  A password typed there locks a new ZIP archive (with AES) or a new 7z
+  archive, whose names are locked too. The other kinds have no lock.
 - **A change to a ZIP archive is quick**: what stays is copied as it is
   packed. A 7z archive and a packed TAR archive are unpacked and packed
   again whole, so a change to a large one takes as long as packing it
@@ -307,8 +417,6 @@ archive opens the same way, as deep as they go.
 All of it is read by libraries written in Rust: nothing has to be
 installed for any kind. What is not there yet:
 
-- A new archive cannot be given a password: files are locked only when
-  they come into an archive that is locked already.
 - Links inside an archive are listed and left where they are.
 - 7z archives packed with zstd, which only a variant of 7-Zip writes.
 
@@ -439,10 +547,20 @@ mounted from another machine is not read, since that can take hours; on
 macOS and Windows ffss cannot tell such a disk from one of its own, and
 reads it.
 
-The names are read again after ffss copied, moved, renamed or deleted
-something, and when you press F5. What another program changed in a
-folder that is not on screen is seen at the next reading, so a search
-can list a file that is gone by now: ffss says so when you click it.
+The names follow the disk from then on. A file that any program makes,
+renames, writes to or deletes is in the search a moment later, and in
+the sizes of the folders above it, wherever it is: its folder does not
+have to be on screen. F5 reads all the names again.
+
+On Linux the system lets a user watch only so many folders at once
+(`fs.inotify.max_user_watches`, a share of the memory unless it was
+set), for all their programs together. ffss takes half of that at most,
+for the folders nearest your home folder first, and says so once when
+that is not all of them. It looks at the others every half minute, so
+a file that came or went there is found a little later, and one that
+only grew at the next reading of all names. To have every folder
+watched, raise the limit, for example with
+`sudo sysctl fs.inotify.max_user_watches=1048576`.
 
 The names are kept in a file between runs, so that the search works as
 soon as the window is there, before the disk was read again. The file is

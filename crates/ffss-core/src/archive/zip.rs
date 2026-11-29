@@ -107,7 +107,9 @@ pub(super) fn edit(
     let mut old =
         ZipArchive::new(BufReader::new(fs::File::open(file).map_err(say)?)).map_err(say)?;
     // What comes into an archive with locked files is locked as they are.
-    let locked = (0..old.len()).any(|i| old.by_index_data(i).is_ok_and(|e| e.encrypted()));
+    // So is what comes into one that is being made with a password.
+    let locked = lock.new_and_locked()
+        || (0..old.len()).any(|i| old.by_index_data(i).is_ok_and(|e| e.encrypted()));
     let password = match (locked && plan.brings_files(), lock.password()) {
         (false, _) => None,
         (true, Some(password)) => Some(password),

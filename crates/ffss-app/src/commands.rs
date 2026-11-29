@@ -43,6 +43,16 @@ pub enum Cmd {
     /// Note what is selected, to move it to where it is pasted.
     Cut,
     Paste,
+    /// Make a link here to each file that was noted with Copy.
+    PasteLink,
+    /// Make a hard link here to each of them: a second name of it.
+    PasteHardLink,
+    /// Bring the Trash pane on screen: what is in the trash.
+    ShowTrash,
+    /// Delete everything in the trash for good, after asking.
+    EmptyTrash,
+    /// Make the disk the folder is on ready to be taken out.
+    Eject,
     /// Move what is selected to the trash.
     Trash,
     /// Delete what is selected for good, after asking.
@@ -89,6 +99,12 @@ pub enum Cmd {
     /// Name a server to show the files of.
     Connect,
     ShowTasks,
+    /// Make every running task wait, or let them go on.
+    PauseTasks,
+    /// Whether a copy waits for the copies before it.
+    QueueCopies,
+    /// Whether copies are read again and held against their files.
+    VerifyCopies,
     /// Search the names of all files for a text.
     SearchNames,
     /// Open a Terminal pane in the folder of the Files pane.
@@ -162,6 +178,8 @@ impl Command for Cmd {
             Cmd::Copy,
             Cmd::Cut,
             Cmd::Paste,
+            Cmd::PasteLink,
+            Cmd::PasteHardLink,
             Cmd::Undo,
             Cmd::Rename,
             Cmd::NewFolder,
@@ -173,6 +191,9 @@ impl Command for Cmd {
             Cmd::OpenAsFolder,
             Cmd::Trash,
             Cmd::Delete,
+            Cmd::ShowTrash,
+            Cmd::EmptyTrash,
+            Cmd::Eject,
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
@@ -181,6 +202,9 @@ impl Command for Cmd {
             Cmd::Filter,
             Cmd::TerminalHere,
             Cmd::ShowTasks,
+            Cmd::PauseTasks,
+            Cmd::QueueCopies,
+            Cmd::VerifyCopies,
             Cmd::SearchNames,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
@@ -231,6 +255,11 @@ impl Command for Cmd {
             Cmd::Copy => "copy".into(),
             Cmd::Cut => "cut".into(),
             Cmd::Paste => "paste".into(),
+            Cmd::PasteLink => "paste.link".into(),
+            Cmd::PasteHardLink => "paste.hard_link".into(),
+            Cmd::ShowTrash => "show_trash".into(),
+            Cmd::EmptyTrash => "empty_trash".into(),
+            Cmd::Eject => "eject".into(),
             Cmd::Trash => "trash".into(),
             Cmd::Delete => "delete".into(),
             Cmd::Rename => "rename".into(),
@@ -249,6 +278,9 @@ impl Command for Cmd {
             Cmd::DeselectPattern => "select.pattern.out".into(),
             Cmd::Filter => "filter".into(),
             Cmd::ShowTasks => "show_tasks".into(),
+            Cmd::PauseTasks => "tasks.pause".into(),
+            Cmd::QueueCopies => "tasks.queue".into(),
+            Cmd::VerifyCopies => "tasks.verify".into(),
             Cmd::SearchNames => "search.names".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::Bookmark => "bookmark".into(),
@@ -305,6 +337,13 @@ impl Command for Cmd {
             Cmd::Copy => "Copy the selected files".into(),
             Cmd::Cut => "Cut the selected files, to move them".into(),
             Cmd::Paste => "Paste into this folder".into(),
+            Cmd::PasteLink => "Paste a link to the copied files into this folder".into(),
+            Cmd::PasteHardLink => {
+                "Paste a hard link to the copied files: a second name of each".into()
+            }
+            Cmd::ShowTrash => "Show the trash: put things back, or delete them for good".into(),
+            Cmd::EmptyTrash => "Empty the trash…".into(),
+            Cmd::Eject => "Eject the disk this folder is on".into(),
             Cmd::Trash => "Move the selected files to the trash".into(),
             Cmd::Delete => "Delete the selected files for good…".into(),
             Cmd::Rename => "Rename…".into(),
@@ -323,6 +362,13 @@ impl Command for Cmd {
             Cmd::DeselectPattern => "Deselect by pattern, as in *.jpg…".into(),
             Cmd::Filter => "Filter: list only the names that match a text or a pattern".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
+            Cmd::PauseTasks => "Tasks: pause all that run, or let them go on".into(),
+            Cmd::QueueCopies => {
+                "Copy one at a time: a copy waits for those before it, on or off".into()
+            }
+            Cmd::VerifyCopies => {
+                "Verify copies: read each copy again and compare it, on or off".into()
+            }
             Cmd::SearchNames => "Search the names of all your files…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
@@ -468,6 +514,11 @@ impl Cmd {
             Cmd::Copy => Action::Copy,
             Cmd::Cut => Action::Cut,
             Cmd::Paste => Action::Paste,
+            Cmd::PasteLink => Action::PasteLink { hard: false },
+            Cmd::PasteHardLink => Action::PasteLink { hard: true },
+            Cmd::ShowTrash => Action::ShowTrash,
+            Cmd::EmptyTrash => Action::AskEmptyTrash,
+            Cmd::Eject => Action::EjectHere,
             Cmd::Trash => Action::Trash,
             Cmd::Delete => Action::AskDelete,
             Cmd::Rename => Action::AskRename,
@@ -484,6 +535,9 @@ impl Cmd {
             Cmd::DeselectPattern => Action::AskSelect { add: false },
             Cmd::Filter => Action::AskFilter,
             Cmd::ShowTasks => Action::ShowTasks,
+            Cmd::PauseTasks => Action::PauseTasks,
+            Cmd::QueueCopies => Action::ToggleQueue,
+            Cmd::VerifyCopies => Action::ToggleVerify,
             Cmd::SearchNames => Action::ShowSearch,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::Bookmark => Action::ToggleBookmark,

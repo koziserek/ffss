@@ -5,14 +5,19 @@
 //! archive is a folder to all of them: see [`archive`]. So is a folder on
 //! a server that a path names: see [`remote`]. Every name under a folder
 //! can be kept in memory and searched at once: see [`index`]. A text can
-//! be looked for inside the files that were found: see [`contents`].
+//! be looked for inside the files that were found: see [`contents`]. What
+//! is in the trash is listed by [`trashed`], a disk is asked for its room
+//! and ejected by [`disks`], and what a user may not do is done as the
+//! administrator by [`admin`].
 //!
 //! The app only asks for these and shows the result, so that anything it
 //! can do can later be done the same from a command line.
 
+pub mod admin;
 pub mod archive;
 pub mod contents;
 mod copy;
+pub mod disks;
 pub mod hardlinks;
 pub mod host;
 pub mod index;
@@ -25,5 +30,6 @@ pub mod places;
 pub mod preview;
 pub mod remote;
 pub mod size;
+pub mod trashed;
 
 pub use list::{Entry, Kind, Listing, Sort, SortBy};

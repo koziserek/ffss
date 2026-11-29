@@ -11,7 +11,10 @@
 //! colour schemes, each built from its published palette ([`Palette`]):
 //! the scheme gives some twenty colours and [`Palette::theme`] gives each
 //! slot one of them, darkened or lightened where text would be hard to
-//! read otherwise. A user's own themes ([`Themes`]) start as a copy of
+//! read otherwise. The last two are the app's own again, in the colours of
+//! the two-pane file managers of the DOS years: [`commander_blue`] as a
+//! text screen had them, and [`commander_modern`] as a theme of today
+//! that remembers them. A user's own themes ([`Themes`]) start as a copy of
 //! one of these and are saved with the app.
 //!
 //! A pane takes the colours of the theme in use from [`colors`], never a
@@ -421,6 +424,7 @@ pub fn builtins() -> &'static [ThemeSpec] {
     static ALL: LazyLock<Vec<ThemeSpec>> = LazyLock::new(|| {
         let mut all = vec![own_dark(), own_light()];
         all.extend(PALETTES.iter().map(Palette::theme));
+        all.extend([commander_blue(), commander_modern()]);
         all
     });
     &ALL
@@ -1243,6 +1247,119 @@ const PALETTES: &[Palette] = &[
     },
 ];
 
+/// The names of the two themes in the colours of a DOS file manager.
+pub const COMMANDER_BLUE: &str = "Commander Blue";
+pub const COMMANDER_MODERN: &str = "Commander Modern";
+
+/// The sixteen colours a PC's text screen had, in the order of
+/// [`TERMINAL`].
+const TEXT_SCREEN: [u32; 16] = [
+    0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xaaaaaa, 0x555555,
+    0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff,
+];
+
+/// A two-pane file manager as a PC's text screen showed one: blue panes
+/// with bright cyan names, yellow for headings and for marked files, a
+/// cyan bar under the cursor with black text on it, and black where
+/// something is typed.
+/// Every colour is one of the sixteen of that screen, except in the
+/// terminal, where the dark ones are lightened until they can be read.
+fn commander_blue() -> ThemeSpec {
+    use Slot::*;
+    let screen = |i: usize| rgb(TEXT_SCREEN[i]);
+    let (black, blue, cyan) = (screen(0), screen(4), screen(6));
+    let (red, green, yellow) = (screen(9), screen(10), screen(11));
+    let (sky, white) = (screen(14), screen(15));
+    let mut spec = theme(
+        COMMANDER_BLUE,
+        true,
+        &[
+            (Panel, blue),
+            (Window, blue),
+            (Field, black),
+            // No stripes: a text screen had one ground.
+            (Stripe, blue),
+            (CodeBg, black),
+            (WindowBorder, sky),
+            (Separator, cyan),
+            (Text, sky),
+            (WeakText, cyan),
+            // A button is a frame on the pane, as much of the interface
+            // is buttons without one: a place, a part of a path, a menu.
+            // Under the pointer it is the bar under the cursor.
+            (Button, blue),
+            (ButtonBorder, cyan),
+            (ButtonText, white),
+            (Control, black),
+            (ButtonHovered, cyan),
+            (HoveredBorder, sky),
+            (HoveredText, black),
+            (ControlHovered, cyan),
+            (Pressed, black),
+            (PressedBorder, yellow),
+            (PressedText, yellow),
+            (Open, black),
+            (Selection, cyan),
+            (SelectionText, black),
+            (Accent, white),
+            (Link, white),
+            (Ok, green),
+            (Warn, yellow),
+            (Error, red),
+        ],
+    );
+    for (i, (slot, color)) in TERMINAL.into_iter().zip(TEXT_SCREEN).enumerate() {
+        let color = match i {
+            // Black can be told from the ground, as programs draw with it.
+            0 => rgb(0x2a2a2a),
+            _ => shown_on(rgb(color), &[black], 3.0, white),
+        };
+        spec.set(slot, color);
+    }
+    spec
+}
+
+/// The same file manager as a theme of today: deep blue panes, pale cyan
+/// text, a soft cyan bar under the cursor with dark text on it, and a
+/// warm yellow for headings and for marked files.
+fn commander_modern() -> ThemeSpec {
+    use Slot::*;
+    let mut spec = Palette {
+        name: COMMANDER_MODERN,
+        dark: true,
+        panel: 0x16215a,
+        window: 0x1c2a6e,
+        field: 0x0f1742,
+        button: 0x28398c,
+        hovered: 0x3549a6,
+        edge: 0x5a6fcb,
+        text: 0xcdeaf6,
+        muted: 0x8098d0,
+        accent: 0x45cbd8,
+        red: 0xff7a7a,
+        yellow: 0xffd866,
+        green: 0x7fe08e,
+        cyan: 0x62e2ea,
+        blue: 0x9cbcff,
+        purple: 0xc9a2ff,
+        with: &[],
+    }
+    .theme();
+    let (bar, ink, yellow) = (rgb(0x45cbd8), rgb(0x0b1338), rgb(0xffd866));
+    for (slot, color) in [
+        (Selection, bar),
+        (SelectionText, ink),
+        // The text of a pressed button is strong text too, so headings
+        // are yellow, and a pressed button is dark under it.
+        (Pressed, ink),
+        (PressedBorder, bar),
+        (PressedText, yellow),
+    ] {
+        spec.set(slot, color);
+    }
+    spec
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1260,6 +1377,30 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), builtins().len());
+    }
+
+    /// Commander Blue is painted with the sixteen colours of a text
+    /// screen and no other, outside the terminal.
+    #[test]
+    fn commander_blue_keeps_to_the_colours_of_a_text_screen() {
+        let theme = builtin(COMMANDER_BLUE);
+        assert_eq!(theme.name, COMMANDER_BLUE);
+        for slot in Slot::ALL.iter().filter(|s| !TERMINAL.contains(s)) {
+            let color = theme.get(*slot);
+            assert!(
+                TEXT_SCREEN.map(rgb).contains(&color),
+                "{slot:?} is {}",
+                to_hex(color)
+            );
+        }
+        // The bar under the cursor in both: cyan, with dark text on it.
+        for name in [COMMANDER_BLUE, COMMANDER_MODERN] {
+            let theme = builtin(name);
+            let (bar, text) = (theme.get(Slot::Selection), theme.get(Slot::SelectionText));
+            assert!(bar.g() > bar.r() && bar.b() > bar.r(), "{name}");
+            assert!(luminance(text) < luminance(bar), "{name}");
+            assert!(contrast(text, bar) >= 4.5, "{name}");
+        }
     }
 
     #[test]

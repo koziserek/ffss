@@ -60,6 +60,19 @@ const SWIPE_KEY: &str = match cfg!(target_os = "macos") {
     false => "Ctrl",
 };
 
+/// What Verify copies says when pointed at, in the Edit menu and in the
+/// Tasks pane.
+pub const VERIFY_HINT: &str = "Each copy is made to reach the disk, read again from there \
+and compared with the file it was made from, byte for byte, before it gets its name. A copy \
+that differs is taken away and said. This takes about as long again as the copy.
+It is done for copies and for moves to another disk or a server, not for what goes into or \
+comes out of an archive";
+
+/// What Copy one at a time says when pointed at.
+pub const QUEUE_HINT: &str = "A copy or a move waits until the ones before it are done, \
+so that one runs at a time: on a disk that turns, or over a slow connection, that is faster \
+than several at once. The Tasks pane lists what waits, and starts one at once when asked";
+
 /// What the Vim keys entry of the Edit menu says when pointed at.
 const VIM_HINT: &str = "Letters are keys as in ranger, lf and yazi, in place of jumping to a name:
 j k  down and up, 5j five down
@@ -200,6 +213,12 @@ struct Saved {
     /// and down the folders only with Ctrl held.
     #[serde(default)]
     swipe_history: bool,
+    /// Whether a copy or a move waits for the ones before it to end.
+    #[serde(default)]
+    queue: bool,
+    /// Whether copies are read again and held against their files.
+    #[serde(default)]
+    verify: bool,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
@@ -315,6 +334,8 @@ impl FfssApp {
             state.go_when_alone = s.go_when_alone;
             state.names.all = s.search_all;
             state.swipe_history = s.swipe_history;
+            state.queue = s.queue;
+            state.verify = s.verify;
             state.programs = s.programs;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
@@ -1060,8 +1081,21 @@ impl FfssApp {
                 });
             }
             Action::StopTask(id) => self.state.stop_task(id),
+            Action::PauseTask(id) => self.state.pause_task(id),
+            Action::PauseTasks => self.state.pause_tasks(),
+            Action::StartTask(id) => self.state.start_task(id),
+            Action::ToggleQueue => self.state.toggle_queue(),
+            Action::ToggleVerify => self.state.toggle_verify(),
             Action::ClearTasks => self.state.clear_tasks(),
             Action::Start(job) => self.state.start(job),
+            Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),
+            Action::AsAdmin(job) => self.state.start_as_admin(job),
+            Action::ShowTrash => {
+                let is = |p: &Pane| matches!(p, Pane::Trash(_)).then_some(0);
+                let new = || Pane::Trash(Default::default());
+                (self.desk).show_pane(&mut self.state.shell, is, new);
+            }
+            Action::AskPurge(items) => self.state.dialog = Some(Dialog::Purge(items)),
             Action::Transfer { from, to, moving } => self.state.transfer(from, to, moving),
             Action::Select(change) => self.in_files(
                 |f| {
@@ -1159,6 +1193,30 @@ impl FfssApp {
                 }
                 paths => self.state.start(Job::Trash(paths)),
             },
+            Action::PasteLink { hard } => {
+                let Some(to) = self.state.active_dir.clone() else {
+                    return self.state.info("No folder is shown to make a link in");
+                };
+                if self.state.active_archive.is_some() || ffss_core::remote::is_inside(&to) {
+                    return (self.state)
+                        .info("A link can only be made in a folder on a disk of this computer");
+                }
+                // To the files another program put on the clipboard of
+                // the system since, as Paste copies those.
+                let outside = (self.state.clipboard.as_mut()).and_then(|c| c.files());
+                let ours = self.state.clip.as_ref().map(|c| c.paths.clone());
+                match outside.or(ours) {
+                    Some(from) => self.state.start(Job::Link { from, to, hard }),
+                    None => (self.state).info("Copy what the link is to lead to first"),
+                }
+            }
+            Action::AskEmptyTrash => self.state.dialog = Some(Dialog::EmptyTrash),
+            Action::EjectHere => match self.state.active_dir.clone() {
+                Some(dir) => self.state.start(Job::Eject(dir)),
+                None => self
+                    .state
+                    .info("No folder is shown whose disk could be ejected"),
+            },
             Action::AskPack => {
                 let from = self.state.targets.clone();
                 match self.state.active_dir.clone() {
@@ -1218,6 +1276,12 @@ impl FfssApp {
                 self.state.dialog = Some(Dialog::connect(from));
             }
             Action::SignIn(server, answers) => self.state.sign_in(server, answers),
+            Action::Pack(job, password) => {
+                if let (Job::Pack { to, .. }, false) = (&job, password.0.is_empty()) {
+                    ffss_core::archive::lock_new(to, &password.0);
+                }
+                self.state.start(job);
+            }
             Action::AskUnlock => self.state.ask_unlock(),
             Action::Unlock(archive, password) => self.state.unlock(archive, password.0),
             Action::AskNewFolder => match self.state.active_dir.clone() {
@@ -1352,6 +1416,10 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::OpenWith, "Open with…");
                 menu_item(ui, s, Cmd::Properties, "Properties…");
                 ui.separator();
+                menu_item(ui, s, Cmd::ShowTrash, "Trash");
+                menu_item(ui, s, Cmd::EmptyTrash, "Empty the trash…");
+                menu_item(ui, s, Cmd::Eject, "Eject the disk of this folder");
+                ui.separator();
                 if ui.button("Quit").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -1366,6 +1434,8 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Copy, "Copy");
                 menu_item(ui, s, Cmd::Cut, "Cut");
                 menu_item(ui, s, Cmd::Paste, "Paste");
+                menu_item(ui, s, Cmd::PasteLink, "Paste as a link");
+                menu_item(ui, s, Cmd::PasteHardLink, "Paste as a hard link");
                 ui.separator();
                 menu_item(ui, s, Cmd::Rename, "Rename…");
                 menu_item(ui, s, Cmd::NewFolder, "New folder…");
@@ -1374,6 +1444,22 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Unlock, "Unlock the archive…");
                 menu_item(ui, s, Cmd::Trash, "Move to the trash");
                 menu_item(ui, s, Cmd::Delete, "Delete for good…");
+                ui.separator();
+                let mut on = s.verify;
+                let r = ui
+                    .checkbox(&mut on, "Verify copies")
+                    .on_hover_text(VERIFY_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleVerify);
+                }
+                let mut on = s.queue;
+                let r = ui
+                    .checkbox(&mut on, "Copy one at a time")
+                    .on_hover_text(QUEUE_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleQueue);
+                }
+                menu_item(ui, s, Cmd::PauseTasks, "Pause or resume the tasks");
                 ui.separator();
                 menu_item(ui, s, Cmd::Select(Select::All), "Select all");
                 menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
@@ -1603,7 +1689,17 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                     self.state.request(Action::ShowTasks);
                 }
             }
+            let room = self.state.room();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // The room left on the disk of the folder that shows.
+                if let Some(room) = room {
+                    let free = format!("{} free", ffss_core::size::human(room.free));
+                    ui.weak(free).on_hover_text(format!(
+                        "On the disk of the folder that shows: {}",
+                        room.text()
+                    ));
+                    ui.weak("·");
+                }
                 let k = &self.state.keymap;
                 let mut hints: Vec<String> = [(Cmd::OpenSearch, "search commands")]
                     .into_iter()
@@ -1974,6 +2070,8 @@ impl eframe::App for FfssApp {
             go_when_alone: self.state.go_when_alone,
             search_all: self.state.names.all,
             swipe_history: self.state.swipe_history,
+            queue: self.state.queue,
+            verify: self.state.verify,
             programs: self.state.programs.clone(),
             focus: self.state.shell.only_panes,
         };

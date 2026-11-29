@@ -63,14 +63,23 @@ in its raw file),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
-file, permissions, and putting things back, each a `Job` that says how
-far it is and can be stopped, and whose `Outcome` says which job undoes
-it), `copy.rs` (the bytes of a copy: the fastest way each system has to
-copy a file, the workers that copy the files of a folder, and when a
-copy is made to reach the disk), `hardlinks.rs` (how many names a file
+file, links, permissions, dates, owner, and putting things back, each a
+`Job` that says how far it is, can be paused and stopped, and whose
+`Outcome` says which job undoes it), `trashed.rs` (what is in the trash,
+and taking things out of it), `disks.rs` (the room of a disk, and
+ejecting one), `admin.rs` (a job done as the administrator, by a second
+ffss that the system starts after asking for the password), `copy.rs`
+(the bytes of a copy: the fastest way each
+system has to copy a file, the workers that copy the files of a folder,
+when a copy is made to reach the disk, what a copy keeps beside the
+bytes (extended attributes, holes, hard links), and reading a copy
+again to check it), `hardlinks.rs` (how many names a file
 has, and where the others are), `index.rs` (every name under a folder
 in one table in memory: the search for a part of a name, the size of a
-folder, the other names of a file), and in `index/query.rs` what a search
+folder, the other names of a file; in `index/follow.rs` the thread that
+keeps the table in step with the disk, in `index/change.rs` what it
+changes a table with, in `index/inotify.rs` how Linux tells what
+changed), and in `index/query.rs` what a search
 can ask of a name beyond a part of it: patterns, a regular expression,
 and limits on size, date and kind), `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
@@ -127,7 +136,7 @@ moved, and how panes anchored to one another share that),
 `files.rs` (the Files pane), `licences.rs` (the Licences window and the
 list of components behind it), `vim.rs` (what the vim keys of the Files
 pane mean, for the user who turned them on), `dialogs.rs` (the questions
-asked before files change), `terminal.rs` (the Terminal pane: the grid,
+asked before files change, and the Properties), `terminal.rs` (the Terminal pane: the grid,
 its keys and its mouse, and the shells that run).
 
 In `ffss-term/src`: `lib.rs` (what a screen and a cell are), `engine.rs`
@@ -166,13 +175,21 @@ key, of pasted text and of the mouse).
   nothing tells what is changed there from elsewhere.
 - **Never ask the disk what the table of names knows, and never trust
   the table with a file.** `AppState::names` holds an `index::Index` of
-  the home folder, read in the background and again after each task.
+  the home folder, read in the background and kept in step with the
+  disk from then on (`index::Follow`).
   Show what it says (a search, a folder's size, a file's other names),
   and ask the disk about a path before acting on it: the table can be
   behind. A search is one pass over all names (`Index::search`, and
   `Index::matching` for patterns and limits); do not add a second
   structure that has to be kept in step with them. What is in files is
   never kept: `contents.rs` reads the files when a search asks.
+- **A table of names changes while it is looked at.** Its columns are
+  behind a lock: take them once (`Index::table`) for one pass over the
+  rows, and never hold them while the disk is read. A row keeps its
+  number, new rows come at the end, and a row whose name went stays,
+  marked `GONE`: whatever goes through the rows passes over those.
+  Only `index/change.rs` changes a table, and only on what the disk
+  said just before (`index/follow.rs`).
 - **A flush costs more than a copy.** `copy.rs` makes a file reach the
   disk only where it is lost otherwise: before it replaces another, and
   before a move takes away where it came from. Keep that when adding a
@@ -184,12 +201,22 @@ key, of pasted text and of the mouse).
   and can be stopped. Nothing replaces a file without a question first,
   and a file is only ever replaced by a rename of a whole copy over it
   (`part_name` and `put_in_place` in `ops.rs`), never by writing into
-  it. A new job that can be undone sets `Outcome::undo`.
+  it. A new job that can be undone sets `Outcome::undo`. A job looks
+  whether it was asked to stop with `Progress::stopped`, and often:
+  that is also where a paused job waits.
 - **Names are bytes.** A name on Linux need not be UTF-8. Make a path to
   an entry with `Entry::path_in`, which keeps the name as the disk has
   it; `Entry::name` is only for showing.
   The tests do not move anything to the trash, since that would land in
-  the trash of whoever runs them: try that by hand after a change to it.
+  the trash of whoever runs them: after a change to it, run
+  `FFSS_TRASH=1 cargo test -p ffss-core --test trash_live`, with
+  `XDG_DATA_HOME` set to a folder of your own to keep your trash out of
+  it.
+- **Nothing runs with more rights than the user.** What the system
+  refuses is offered as a job for the administrator (`admin.rs`): the
+  system asks for the password and starts a second ffss for that one
+  job. A new job says in `admin::allowed` and `admin::again` whether
+  and how it can be done that way. Never ask for a password in ffss.
 - **A path can lead into an archive.** Ask `ffss_core::archive` whether
   something is there (`exists`, `is_folder`), not `Path::exists` or
   `is_dir`, wherever the path may be one the user went to. ZIP, 7z

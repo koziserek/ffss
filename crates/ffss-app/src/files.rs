@@ -730,13 +730,21 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 let entry = entries[i];
                 // The bar is drawn in the pane that is used only, so that it
                 // shows which one the keys go to.
-                row.set_selected(active && at == Some(i));
+                let on_bar = active && at == Some(i);
+                row.set_selected(on_bar);
+                // Weak text is chosen to show on a pane. On the bar it
+                // has the colour of the bar's text, which shows there in
+                // every theme.
+                let weak = |ui: &Ui| match on_bar {
+                    true => ui.visuals().text_color(),
+                    false => ui.visuals().weak_text_color(),
+                };
                 row.col(|ui| {
                     let selected = pane.selected.contains(&entry.name);
                     let icon = if selected { "✔" } else { entry_icon(entry) };
                     let color = match (selected, entry.hidden) {
                         (true, _) => marked,
-                        (false, true) => ui.visuals().weak_text_color(),
+                        (false, true) => weak(ui),
                         (false, false) => ui.visuals().text_color(),
                     };
                     let name = icon_and_name(ui, icon, &entry.name, color);
@@ -758,7 +766,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                             false => None,
                         };
                         let text = entry.size.or(under).map(size::human).unwrap_or_default();
-                        let text = RichText::new(text).weak().font(list_font.clone());
+                        let text = RichText::new(text).color(weak(ui)).font(list_font.clone());
                         let r = ui.add(egui::Label::new(text).selectable(false));
                         if under.is_some() {
                             r.on_hover_text(
@@ -770,7 +778,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 });
                 row.col(|ui| {
                     let text = entry.modified.map(when).unwrap_or_default();
-                    let text = RichText::new(text).weak().font(list_font.clone());
+                    let text = RichText::new(text).color(weak(ui)).font(list_font.clone());
                     ui.add(egui::Label::new(text).selectable(false));
                 });
                 let r = row.response();
@@ -854,6 +862,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     item(ui, "Cut", Cmd::Cut);
                     if has_clip {
                         item(ui, "Paste into this folder", Cmd::Paste);
+                        item(ui, "Paste as a link", Cmd::PasteLink);
+                        item(ui, "Paste as a hard link", Cmd::PasteHardLink);
                     }
                     item(ui, "Rename…", Cmd::Rename);
                     item(ui, "Move to the trash", Cmd::Trash);

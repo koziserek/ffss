@@ -163,7 +163,7 @@ fn read_apart(mounted: Vec<PathBuf>) -> Vec<PathBuf> {
 
 /// One line of `/proc/mounts`: what is mounted, where, and the kind of
 /// file system.
-fn mount_lines(text: &str) -> impl Iterator<Item = (&str, String, &str)> {
+pub(crate) fn mount_lines(text: &str) -> impl Iterator<Item = (&str, String, &str)> {
     text.lines().filter_map(|line| {
         let mut words = line.split_whitespace();
         Some((words.next()?, unescape(words.next()?), words.next()?))
@@ -180,7 +180,7 @@ fn mounts(text: &str) -> impl Iterator<Item = (String, &str)> {
 /// are mounted by a user for their files, wherever that is: shares of
 /// Windows and NFS, WebDAV, and what `sshfs`, `rclone mount` and the like
 /// mount.
-const REMOTE: [&str; 15] = [
+pub(crate) const REMOTE: [&str; 15] = [
     "cifs",
     "smb3",
     "smbfs",
@@ -247,7 +247,7 @@ pub fn linux_disks(text: &str) -> Vec<PathBuf> {
 }
 
 /// The folder gvfs shows its shares in, one folder for each.
-const GVFS: &str = "fuse.gvfsd-fuse";
+pub(crate) const GVFS: &str = "fuse.gvfsd-fuse";
 
 /// The mounts of `/proc/mounts` that hold a user's files: disks and
 /// shares mounted where people look for them, and what is mounted from
