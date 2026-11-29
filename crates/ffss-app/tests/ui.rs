@@ -1550,6 +1550,64 @@ fn use_pane(h: &mut Harness<'static, FfssApp>, tile: egui_tiles::TileId) {
     assert_eq!(h.state().state.active_files, Some(tile));
 }
 
+/// The bars drawn in the colour of the selection in the last frame.
+fn bars(h: &Harness<'static, FfssApp>) -> Vec<egui::Rect> {
+    fn walk(shape: &egui::Shape, fill: egui::Color32, out: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Rect(r) if r.fill == fill => out.push(r.rect),
+            egui::Shape::Vec(all) => all.iter().for_each(|s| walk(s, fill, out)),
+            _ => {}
+        }
+    }
+    let fill = ffss_ui::theme::dark().selection.bg_fill;
+    let mut out = Vec::new();
+    for clipped in &h.output().shapes {
+        walk(&clipped.shape, fill, &mut out);
+    }
+    out
+}
+
+#[test]
+fn only_the_files_pane_that_is_used_shows_its_cursor() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let (first, second) = two_files_panes(&mut h);
+    // Each pane gets a cursor of its own, on notes.txt.
+    for tile in [second, first] {
+        use_pane(&mut h, tile);
+        type_keys(&mut h, "n");
+        h.run_steps(3);
+    }
+    // Where notes.txt is in each pane, the first one first.
+    let names = |h: &Harness<'static, FfssApp>| {
+        let mut at: Vec<egui::Pos2> = (h.query_all_by_label_contains("notes.txt"))
+            .map(|n| n.rect().center())
+            .collect();
+        // The Preview, on the right, says the name too.
+        at.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert!(at.len() >= 2, "{at:?}");
+        (at[0], at[1])
+    };
+    let on = |bars: &[egui::Rect], at: egui::Pos2| bars.iter().any(|b| b.contains(at));
+    // The first is used: its bar is drawn, and not the other's.
+    let (left, right) = names(&h);
+    let drawn = bars(&h);
+    assert!(
+        on(&drawn, left),
+        "no bar in the pane that is used: {drawn:?}"
+    );
+    assert!(!on(&drawn, right), "a bar in the other pane: {drawn:?}");
+    // The bar moves with the pane that is used.
+    use_pane(&mut h, second);
+    let drawn = bars(&h);
+    assert!(
+        on(&drawn, right),
+        "no bar in the pane that is used: {drawn:?}"
+    );
+    assert!(!on(&drawn, left), "a bar in the other pane: {drawn:?}");
+}
+
 #[test]
 fn a_preview_locked_to_a_files_pane_stays_with_it_until_it_is_closed() {
     use ffss_app::panes::PaneKind;
