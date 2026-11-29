@@ -6,6 +6,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ffss_core::history::History;
+use ffss_core::journal;
 use ffss_core::kept::{self, Root};
 use ffss_core::ops::{Clash, Job, Progress, run};
 
@@ -128,6 +130,14 @@ fn files_are_kept_for_this_run_and_those_of_a_run_that_is_over_are_taken_away() 
         all
     });
 
+    // Another run that is over, whose files a kept history still needs.
+    fs::create_dir_all(home.join("88-def/3")).unwrap();
+    fs::write(home.join("88-def/3/doc.txt"), "replaced last week").unwrap();
+    fs::write(home.join("88-def.lock"), "").unwrap();
+    let line = format!("{}\n", home.join("88-def").display());
+    fs::write(home.join("88-def.dirs"), line).unwrap();
+    kept::spare(&["88-def".to_owned()]);
+
     kept::sweep();
     // The run that is over has nothing left, on either disk.
     assert!(!home.join("77-abc").exists());
@@ -137,6 +147,49 @@ fn files_are_kept_for_this_run_and_those_of_a_run_that_is_over_are_taken_away() 
     // What its list named that was never its own is untouched.
     assert_eq!(text(at.join("precious/thesis.txt")), "years of work");
     // And what this run keeps is still there.
+    assert_eq!(text(&aside), "new");
+
+    // The run that a history needs was spared, and this run goes on
+    // using its files. A name that leads elsewhere, and a run with
+    // nothing left, are not taken on.
+    let old = home.join("88-def/3/doc.txt");
+    assert_eq!(text(&old), "replaced last week");
+    let asked = ["88-def", "../precious", "99-none"].map(str::to_owned);
+    kept::adopt(&asked);
+    assert!(kept::runs().contains(&asked[0]));
+    assert!(!kept::runs().contains(&asked[1]) && !kept::runs().contains(&asked[2]));
+    assert_eq!(kept::slot_of(&old), Some(home.join("88-def/3")));
+    let counted = kept::usage();
+    let of_old = counted.iter().find(|u| u.folder == home.join("88-def"));
+    assert_eq!(of_old.map(|u| u.bytes), Some(18));
+
+    // A history that needs that file is written with the runs it
+    // needs, and read again.
+    let mut history = History::new();
+    let back = Job::Restore(vec![(old.clone(), at.join("doc.txt"))]);
+    history.record("Copy doc.txt".to_owned(), Some(back));
+    journal::save(&history, journal::turn());
+    let spared = text(home.join("spared"));
+    assert!(spared.lines().any(|run| run == "88-def"), "{spared}");
+    assert_eq!(spared.lines().count(), 2, "{spared}");
+    let read = journal::load(Some(30)).expect("the history");
+    assert_eq!(read.steps().len(), 2);
+    assert_eq!(read.steps()[1].title, "Copy doc.txt");
+    assert!(old.exists());
+    // Read with no days allowed, the step is too old: it is forgotten
+    // and the file kept for it goes.
+    let read = journal::load(Some(0)).expect("the history");
+    assert_eq!(read.steps().len(), 1);
+    assert!(!old.exists());
+    // Once the history is not kept any more, the next sweep takes the
+    // old run away.
+    journal::forget(journal::turn());
+    assert!(!home.join("history.json").exists());
+    assert!(!home.join("spared").exists());
+    assert!(journal::load(None).is_none());
+    kept::sweep();
+    assert!(!home.join("88-def").exists());
+    assert!(!home.join("88-def.lock").exists());
     assert_eq!(text(&aside), "new");
 
     // Nothing of this test stays on the other disk.

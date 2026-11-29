@@ -76,6 +76,8 @@ pub enum Cmd {
     HistoryLater,
     /// Bring the History pane on screen.
     ShowHistory,
+    /// Whether the history is kept when ffss closes.
+    KeepHistory,
     /// Show how much room the kept files take, and ask how much they
     /// may take.
     KeptFiles,
@@ -157,6 +159,9 @@ pub enum Cmd {
     Themes,
     /// The window with the programs and colours for kinds of file.
     FileTypes,
+    /// Write the whole setup to a file, and take one from a file.
+    ExportSetup,
+    ImportSetup,
     /// The window with ffss's licence and those of its components.
     Licences,
     /// The window that writes an issue or an idea for ffss's page on
@@ -216,6 +221,7 @@ impl Command for Cmd {
             Cmd::HistoryEarlier,
             Cmd::HistoryLater,
             Cmd::ShowHistory,
+            Cmd::KeepHistory,
             Cmd::KeptFiles,
             Cmd::FreeKept,
             Cmd::Rename,
@@ -281,6 +287,8 @@ impl Command for Cmd {
             Cmd::SwipeHistory,
             Cmd::Themes,
             Cmd::FileTypes,
+            Cmd::ExportSetup,
+            Cmd::ImportSetup,
             Cmd::Licences,
             Cmd::ReportIssue,
         ];
@@ -328,6 +336,7 @@ impl Command for Cmd {
             Cmd::HistoryEarlier => "history.earlier".into(),
             Cmd::HistoryLater => "history.later".into(),
             Cmd::ShowHistory => "show_history".into(),
+            Cmd::KeepHistory => "history.keep".into(),
             Cmd::KeptFiles => "kept_files".into(),
             Cmd::FreeKept => "kept_files.free".into(),
             Cmd::OpenWith => "open_with".into(),
@@ -373,6 +382,8 @@ impl Command for Cmd {
             Cmd::SwipeHistory => "swipe_history".into(),
             Cmd::Themes => "themes".into(),
             Cmd::FileTypes => "file_types".into(),
+            Cmd::ExportSetup => "setup.export".into(),
+            Cmd::ImportSetup => "setup.import".into(),
             Cmd::Licences => "licences".into(),
             Cmd::ReportIssue => "report_issue".into(),
             Cmd::AddPane(k) => format!("add_pane.{k:?}").to_lowercase(),
@@ -427,6 +438,9 @@ impl Command for Cmd {
             Cmd::HistoryEarlier => "Go to the change to files made before this one".into(),
             Cmd::HistoryLater => "Go to the change to files made after this one".into(),
             Cmd::ShowHistory => "Show the history: the changes to files, to go back to".into(),
+            Cmd::KeepHistory => {
+                "Keep the history when ffss closes, for the next time, on or off".into()
+            }
             Cmd::KeptFiles => "Kept files: how much room they may take…".into(),
             Cmd::FreeKept => "Free the files kept for Undo".into(),
             Cmd::OpenWith => "Open with a program…".into(),
@@ -484,6 +498,8 @@ impl Command for Cmd {
             }
             Cmd::Themes => "Themes…".into(),
             Cmd::FileTypes => "File types: programs and colours…".into(),
+            Cmd::ExportSetup => "Setup: export the layout and all settings to a file…".into(),
+            Cmd::ImportSetup => "Setup: import the layout and settings from a file…".into(),
             Cmd::Licences => "Licences…".into(),
             Cmd::ReportIssue => "Report issue or idea…".into(),
             Cmd::AddPane(k) => format!("Add pane: {}", k.label()),
@@ -628,6 +644,7 @@ impl Cmd {
             Cmd::HistoryEarlier => Action::HistoryEarlier,
             Cmd::HistoryLater => Action::HistoryLater,
             Cmd::ShowHistory => Action::ShowHistory,
+            Cmd::KeepHistory => Action::ToggleKeepHistory,
             Cmd::KeptFiles => Action::AskKept,
             Cmd::FreeKept => Action::FreeKept,
             Cmd::OpenWith => Action::AskOpenWith,
@@ -669,6 +686,8 @@ impl Cmd {
             Cmd::SwipeHistory => Action::ToggleSwipe,
             Cmd::Themes => Action::OpenThemes,
             Cmd::FileTypes => Action::OpenKinds,
+            Cmd::ExportSetup => Action::AskExportSetup,
+            Cmd::ImportSetup => Action::AskImportSetup,
             Cmd::Licences => Action::OpenLicences,
             Cmd::ReportIssue => Action::OpenReport,
             Cmd::AddPane(kind) => Action::Shell(Ask::AddPane { kind, into: None }),

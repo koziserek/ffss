@@ -9,7 +9,8 @@
 //! undone and done again on the way to it. "Go there", or a double
 //! click, takes the files to it, one task after the other. The bar
 //! also says how much room the kept files take: see `kept.rs` of the
-//! core.
+//! core. Its checkbox has the history kept when ffss closes, for the
+//! next time: see `journal.rs` of the core.
 
 use egui::{Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use ffss_core::history::{History, Row, Step};
@@ -53,12 +54,22 @@ pub fn ui(mut head: Head<'_>, state: &mut AppState) {
             state.request(Action::AskKept);
         }
     }
+    let mut keep = state.keep_history;
+    let kept = bar
+        .checkbox(&mut keep, "Keep when ffss closes")
+        .on_hover_text(crate::KEEP_HINT);
+    if kept.changed() {
+        state.request(Action::ToggleKeepHistory);
+    }
     let ui = &mut head.body();
     if state.history.steps().len() < 2 {
-        ui.weak(
-            "Each change to files is listed here once it is made, to go back to. \
-             The list starts empty each time ffss starts.",
-        );
+        ui.weak(match state.keep_history {
+            true => "Each change to files is listed here once it is made, to go back to.",
+            false => {
+                "Each change to files is listed here once it is made, to go back to. \
+                 The list starts empty each time ffss starts."
+            }
+        });
         return;
     }
     let rows = state.history.rows();

@@ -84,7 +84,14 @@ pub enum Dialog {
     Purge(Vec<ffss_core::trashed::Item>),
     /// How much room may the files kept for Undo take? Each limit as
     /// it is typed: nothing is no limit.
-    Kept { gigabytes: String, percent: String },
+    Kept {
+        gigabytes: String,
+        percent: String,
+        /// Whether the history is kept when ffss closes, and for how
+        /// many days a change stays in it, as typed.
+        keep: bool,
+        days: String,
+    },
     /// Delete everything in the trash for good?
     EmptyTrash,
     /// The system refused this user `job`, and said `why`: do it as the
@@ -286,11 +293,13 @@ impl Dialog {
 
     /// Asks how much room the kept files may take, starting from what
     /// they may take now.
-    pub fn kept(limits: ffss_core::kept::Limits) -> Dialog {
+    pub fn kept(limits: ffss_core::kept::Limits, keep: bool, days: Option<u32>) -> Dialog {
         let typed = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
         Dialog::Kept {
             gigabytes: typed(limits.gigabytes),
             percent: typed(limits.percent.map(u32::from)),
+            keep,
+            days: typed(days),
         }
     }
 
@@ -396,7 +405,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::Select { add: false, .. } => "Deselect by pattern",
         Dialog::Delete(_) | Dialog::Purge(_) => "Delete for good",
         Dialog::EmptyTrash => "Empty the trash",
-        Dialog::Kept { .. } => "Kept files",
+        Dialog::Kept { .. } => "Kept files and history",
         Dialog::AsAdmin { .. } => "As the administrator",
         Dialog::Unlock { .. } => "Locked archive",
         Dialog::Pack { .. } => "Pack into an archive",
@@ -468,7 +477,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 } => properties(ui, path, info, mode, edits),
                 Dialog::Purge(items) => purge(ui, items),
                 Dialog::EmptyTrash => empty_trash(ui),
-                Dialog::Kept { gigabytes, percent } => kept(ui, gigabytes, percent, &state.kept),
+                Dialog::Kept {
+                    gigabytes,
+                    percent,
+                    keep,
+                    days,
+                } => kept(ui, gigabytes, percent, keep, days, &state.kept),
                 Dialog::AsAdmin { job, why } => as_admin(ui, job, why),
                 Dialog::GoTo {
                     from,
@@ -1443,12 +1457,14 @@ fn kept(
     ui: &mut Ui,
     gigabytes: &mut String,
     percent: &mut String,
+    keep: &mut bool,
+    days: &mut String,
     usage: &[ffss_core::kept::Usage],
 ) -> Answer {
     ui.label(
         "A file that a copy or a move replaces is kept on its disk, so that the change \
          can be undone. So is a copy that was undone, to do it again. Kept files are \
-         taken away when ffss starts.",
+         taken away when ffss starts, unless the history is kept.",
     );
     ui.add_space(4.0);
     let now: Vec<_> = usage.iter().filter(|disk| disk.bytes > 0).collect();
@@ -1485,11 +1501,20 @@ fn kept(
         "When the kept files of a disk take more, the oldest are let go of. The changes \
          they were kept for cannot be undone after that.",
     );
+    ui.add_space(4.0);
+    ui.checkbox(keep, "Keep the history when ffss closes")
+        .on_hover_text(crate::KEEP_HINT);
+    ui.add_enabled_ui(*keep, |ui| {
+        limit(ui, days, "Forget a change after", "Days", "days.");
+    });
     let limits = typed_limit(gigabytes, u32::MAX)
-        .and_then(|gb| Ok((gb, typed_limit(percent, 100)?)))
-        .map(|(gigabytes, percent)| ffss_core::kept::Limits {
-            gigabytes,
-            percent: percent.map(|p| p as u8),
+        .and_then(|gb| Ok((gb, typed_limit(percent, 100)?, typed_limit(days, 36_500)?)))
+        .map(|(gigabytes, percent, days)| {
+            let limits = ffss_core::kept::Limits {
+                gigabytes,
+                percent: percent.map(|p| p as u8),
+            };
+            (limits, days)
         });
     if limits.is_err() {
         ui.colored_label(
@@ -1501,8 +1526,12 @@ fn kept(
     let mut answer = Answer::Open;
     ui.horizontal(|ui| {
         let apply = ui.add_enabled(limits.is_ok(), egui::Button::new("Apply"));
-        if let (true, Ok(limits)) = (apply.clicked(), limits) {
-            answer = Answer::Do(Action::SetKeptLimits(limits));
+        if let (true, Ok((limits, days))) = (apply.clicked(), limits) {
+            answer = Answer::Do(Action::SetKept {
+                limits,
+                keep: *keep,
+                days,
+            });
         }
         if ui.button("Free them now").clicked() {
             answer = Answer::Do(Action::FreeKept);

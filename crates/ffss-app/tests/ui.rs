@@ -1900,6 +1900,54 @@ fn the_history_pane_draws_the_branches_and_goes_to_the_change_that_is_picked() {
 }
 
 #[test]
+fn a_history_that_is_kept_is_there_again_the_next_time() {
+    use ffss_core::journal;
+    use ffss_core::ops::Job;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleKeepHistory);
+    wait_for(&mut h, "The history is kept when ffss closes");
+    for (from, to) in [("notes.txt", "a.txt"), ("a.txt", "b.txt")] {
+        h.state_mut().state.start(Job::Rename {
+            path: at.join(from),
+            name: to.to_owned(),
+        });
+        wait_for(&mut h, &format!("Renamed to {to}"));
+    }
+    h.state_mut().run(Action::Undo);
+    wait_for(&mut h, "Undone: Rename a.txt to b.txt");
+    // It is written beside the kept files, as it is now.
+    let file = ffss_core::kept::home().unwrap().join("history.json");
+    wait_until(&mut h, "the history in its file", || {
+        journal::load(None).is_some_and(|history| history.at() == 1)
+    });
+    drop(h);
+
+    // The next time, with the history kept, it is read again, and what
+    // was undone is done again from it.
+    let mut h = harness(&at);
+    wait_for(&mut h, "a.txt");
+    assert_eq!(h.state().state.history.steps().len(), 1);
+    h.state_mut().state.keep_history = true;
+    h.state_mut().state.load_history();
+    wait_for(&mut h, "The history of last time is here: 2 changes");
+    h.state_mut().run(Action::ShowHistory);
+    wait_for(&mut h, "Rename notes.txt to a.txt");
+    h.state_mut().run(Action::Redo);
+    wait_for(&mut h, "Done again: Rename a.txt to b.txt");
+    assert!(at.join("b.txt").exists() && !at.join("a.txt").exists());
+
+    // Not kept any more: the file goes, and the next time starts empty.
+    h.get_by_label("Keep when ffss closes").click();
+    wait_for(&mut h, "The history starts empty the next time");
+    wait_until(&mut h, "the file to go", || !file.exists());
+    assert!(!h.state().state.keep_history);
+    assert!(journal::load(None).is_none());
+}
+
+#[test]
 fn a_change_that_cannot_be_undone_is_gone_past_by_undo() {
     use ffss_core::ops::Job;
     let dir = sample();
@@ -4075,4 +4123,84 @@ fn the_colours_of_file_types_are_chosen_row_by_row() {
     h.state_mut().run(Action::OpenKinds);
     h.run_steps(3);
     assert!(shown(&h, "letters") && shown(&h, "budget.csv"));
+}
+
+#[test]
+fn the_setup_is_written_to_a_file_and_taken_from_it_again() {
+    use ffss_app::setup::FILE_NAME;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.bookmarks = vec![dir.path().join("photos")];
+    h.state_mut().state.vim = true;
+    h.get_by_label("Edit").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Export setup…").click();
+    h.run_steps(3);
+    // The file is offered in the folder that shows.
+    h.get_by_label("Export setup").click();
+    wait_for(&mut h, "The setup is in");
+    let file = dir.path().join(FILE_NAME);
+    let first = std::fs::read_to_string(&file).unwrap();
+    assert!(first.contains("\"ffss_setup\": 1"));
+    // A file that is there is not replaced without a question.
+    h.state_mut()
+        .state
+        .bookmarks
+        .push(dir.path().join("letters"));
+    h.get_by_label("Export setup").click();
+    wait_for(&mut h, "is there already");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+    h.get_by_label("Replace it").click();
+    wait_for(&mut h, "The setup is in");
+    let second = std::fs::read_to_string(&file).unwrap();
+    assert_ne!(second, first);
+    // Nothing is left beside it of the writing.
+    let names = std::fs::read_dir(dir.path()).unwrap();
+    assert!(
+        names
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().contains("ffss-part"))
+    );
+
+    // The setup changes, and the file brings back the parts asked for.
+    h.state_mut().state.bookmarks.clear();
+    h.state_mut().state.vim = false;
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    h.get_by_label("Read the file").click();
+    wait_for(&mut h, "Bookmarks: 2 folders");
+    assert!(shown(&h, "Workspaces, windows and drawers: 3 workspaces"));
+    assert!(shown(&h, "written by ffss"));
+    // All but the settings.
+    h.get_by_label_contains("Settings: ").click();
+    h.run_steps(3);
+    h.get_by_label("Take what is ticked").click();
+    wait_for(&mut h, "Taken from");
+    assert_eq!(h.state().state.bookmarks.len(), 2);
+    assert!(!h.state().state.vim, "the settings were not ticked");
+    // The panes of the file's layout are drawn and read their folders.
+    wait_for(&mut h, "budget.csv");
+    h.get_by_label("Put back what was before").click();
+    wait_for(&mut h, "as it was before the file");
+    assert!(h.state().state.bookmarks.is_empty());
+}
+
+#[test]
+fn a_file_that_is_no_setup_is_not_taken_from() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    std::fs::write(dir.path().join("other.json"), "{\"name\": \"x\"}").unwrap();
+    wait_for(&mut h, "other.json");
+    // The cursor is on a file that could be one: it is read at once.
+    for _ in 0..5 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    let picked = h.state().state.picked.clone();
+    assert_eq!(picked.unwrap().0, dir.path().join("other.json"));
+    h.state_mut().run(Action::AskImportSetup);
+    wait_for(&mut h, "not a setup of ffss");
+    assert!(!shown(&h, "Take what is ticked"));
 }

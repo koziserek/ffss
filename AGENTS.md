@@ -78,7 +78,8 @@ file, links, permissions, dates, owner, and putting things back, each a
 move replaces, kept in a hidden folder of their disk so that the change
 can be undone, and taken away when a later run starts), `history.rs` (the changes of one
 run as a tree of steps: which job is next on the way to a step, for
-Undo, Redo and going to another branch), `trashed.rs` (what is in the trash,
+Undo, Redo and going to another branch), `journal.rs` (that tree kept in
+a file for the next run, when the user wants it), `trashed.rs` (what is in the trash,
 and taking things out of it), `disks.rs` (the room of a disk, and
 ejecting one), `admin.rs` (a job done as the administrator, by a second
 ffss that the system starts after asking for the password), `copy.rs`
@@ -149,6 +150,8 @@ of pane, and the Search pane), `picture.rs` (how a picture lies in a Preview pan
 moved, and how panes anchored to one another share that),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
+`setup.rs` (the whole setup written to one file and taken from one: the
+format of the file, reading it part by part, and the window for both),
 `files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
 pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
 list of components behind it), `kinds.rs` (the programs and the colours the user has for kinds of
@@ -227,7 +230,11 @@ key, of pasted text and of the mouse).
 names there sets it too, to what does the change again: Redo runs that.
 Each task that changed something becomes a step of `AppState::history`.
 The History pane (`history.rs` of the app) draws `History::rows` and
-goes to a step with `Action::HistoryGo`.
+goes to a step with `Action::HistoryGo`. When the user has the history
+kept (`AppState::keep_history`), `journal.rs` of the core writes it
+after each change and reads it when the app starts; the runs whose
+kept files it needs are spared by `kept::sweep` and taken on with
+`kept::adopt`.
 A job that replaces or makes files takes a `kept::Keeper` along: it
 keeps what is replaced (`keep`), is told what is made and moved, and
 names the undo. `History::make_room` lets go of kept files over the
@@ -287,6 +294,10 @@ only `main.rs` does: a test says its own folder. A job looks
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.
+  What the user chose also goes into the setup that Edit > Export setup
+  writes (`setup.rs` of the app): add it to the section it fits, as a
+  field that may be missing, so that a file from before still reads.
+  What belongs to one machine or one run stays out of that file.
 - **UI tests** are in `crates/ffss-app/tests/ui.rs`, driven through
   AccessKit with `egui_kittest`; no display is needed. They find widgets
   by their label, so a label is part of the test. A new pane or dialog

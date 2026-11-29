@@ -5,6 +5,7 @@
 //! patterns for names or as types, and has a value. [`Kinds`] keeps the
 //! two tables, and Edit > File types… ([`KindsWindow`]) changes them, a
 //! row at a time; a change counts at once and is saved with the app.
+//! The rows are also a part of the setup in a file (`setup`).
 //!
 //! - **Programs.** The value of a row is a program as Open with takes
 //!   one: a command (the name of an application on macOS), or, on a
