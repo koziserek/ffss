@@ -1091,8 +1091,11 @@ fn enter_goes_into_an_archive_as_into_a_folder() {
     h.run_steps(2);
     wait_for(&mut h, "Dear Anna,");
     // Backspace goes up, out of the archive in the end.
+    // The archive is listed again before the next key: a key pressed
+    // while a folder is still being read is not taken.
     h.key_press(Key::Backspace);
-    wait_until(&mut h, "going up", || true);
+    wait_for(&mut h, "· archive");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(zip.as_path()));
     h.key_press(Key::Backspace);
     wait_for(&mut h, "budget.csv");
     assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
