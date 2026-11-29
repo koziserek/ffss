@@ -18,7 +18,11 @@ system or without threads.
 The same gate runs on Linux, macOS and Windows for each pull request
 (`.github/workflows/check.yml`); code behind `cfg(windows)` or
 `cfg(target_os = "macos")` is only tested there.
-`./check.sh` is the gate. The build is `--locked`: commit `Cargo.lock`
+`./check.sh` is the gate.
+`./coverage.sh` says how much of the code the tests run, and fails under
+the floor written in it; the pull request check runs it on Linux. A change
+that adds tests raises the floor, and none lowers it.
+The build is `--locked`: commit `Cargo.lock`
 with a dependency change, and run `tools/third-party.py` after it, which
 writes the list that Help > Licences shows (`crates/ffss-app/third-party.json`).
 A font added to `crates/ffss-ui/assets/fonts` goes into that tool too, with
