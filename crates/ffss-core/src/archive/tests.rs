@@ -1195,3 +1195,27 @@ fn a_new_archive_that_is_given_a_password_is_locked_from_the_first_file() {
     let mut zip = ::zip::ZipArchive::new(fs::File::open(&open).unwrap()).unwrap();
     assert!(zip.by_name("a.txt").is_ok());
 }
+
+#[test]
+fn a_path_in_an_archive_that_is_not_there_is_not_said_to_be_renamed() {
+    let dir = work();
+    let at = dir.path();
+    let zip = packed(at);
+    let out = done(Job::Rename {
+        path: zip.join("nowhere/x.txt"),
+        name: "y.txt".into(),
+    });
+    assert_eq!(out.done, 0, "{out:?}");
+    assert_eq!(
+        out.errors,
+        ["Could not rename x.txt: it is not there any more"]
+    );
+    assert!(out.made.is_empty());
+    assert_eq!(names(&zip), ["docs", "a.txt"]);
+    // One that is there is still renamed.
+    clean(Job::Rename {
+        path: zip.join("a.txt"),
+        name: "c.txt".into(),
+    });
+    assert_eq!(names(&zip), ["docs", "c.txt"]);
+}

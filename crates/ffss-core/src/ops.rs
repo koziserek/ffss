@@ -554,9 +554,9 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
         // Always done among the archives: see `archive::run`.
         Job::Pack { .. } => {}
         Job::Trash(paths) => {
-            to_trash(paths, progress, out);
+            let there = to_trash(paths, progress, out);
             if UNTRASH && out.done > 0 {
-                out.undo = Some(Job::Untrash(paths.clone()));
+                out.undo = Some(Job::Untrash(there));
             }
         }
         Job::Untrash(paths) => untrash(paths, out),
@@ -678,12 +678,23 @@ fn each(
 /// itself; and a job can only be stopped between two of them.
 const TRASHED_AT_ONCE: usize = 64;
 
-/// Moves each of `paths` to the trash, some at a time.
-fn to_trash(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) {
+/// Moves each of `paths` to the trash, some at a time. One that is not
+/// there is named: the trash would take it without a word. Gives the
+/// ones that were there.
+fn to_trash(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) -> Vec<PathBuf> {
+    let (paths, gone): (Vec<PathBuf>, Vec<PathBuf>) =
+        (paths.iter().cloned()).partition(|path| fs::symlink_metadata(path).is_ok());
+    for path in &gone {
+        out.errors.push(format!(
+            "Could not move {} to the trash: it is not there any more",
+            name_of(path)
+        ));
+        progress.items.fetch_add(1, Relaxed);
+    }
     for some in paths.chunks(TRASHED_AT_ONCE) {
         if progress.stopped() {
             out.stopped = true;
-            return;
+            return paths;
         }
         progress.set_now(&some[0]);
         if trash::delete_all(some).is_ok() {
@@ -706,6 +717,7 @@ fn to_trash(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) {
             trash::delete(path).map_err(|e| e.to_string())
         });
     }
+    paths
 }
 
 /// Takes away a file, a link, or a folder with all that is in it. A link
@@ -2730,5 +2742,26 @@ mod tests {
         assert_eq!(free_name(at, ".profile"), ".profile (2)");
         fs::write(at.join("backup.tar.gz"), "").unwrap();
         assert_eq!(free_name(at, "backup.tar.gz"), "backup.tar (2).gz");
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_is_not_said_to_have_gone_to_the_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("never was.txt");
+        let job = Job::Trash(vec![gone]);
+        let out = done(job.clone());
+        assert_eq!(out.done, 0, "{out:?}");
+        assert_eq!(
+            out.errors,
+            ["Could not move never was.txt to the trash: it is not there any more"]
+        );
+        // Nothing went, so there is nothing to take out again.
+        assert_eq!(out.undo, None);
+        assert!(
+            out.summary(&job)
+                .starts_with("Moved 0 of 1 items to the trash; "),
+            "{}",
+            out.summary(&job)
+        );
     }
 }
