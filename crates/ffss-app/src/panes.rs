@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 
 use egui::{RichText, Ui};
+use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
 use ffss_core::preview::Preview;
 use ffss_core::{Entry, Kind as EntryKind, Listing, Sort, list, places, size};
@@ -119,10 +120,79 @@ pub struct SearchPane {
     /// None while it goes by the user's usual choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all: Option<bool>,
+    /// What the table of what was found is ordered by. None leaves it
+    /// in the order it was found in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<SearchSort>,
     /// What was found for what was asked in the tables as they were
     /// then.
     #[serde(skip)]
     found: Option<std::sync::Arc<SearchFound>>,
+    /// The order what was found is shown in.
+    #[serde(skip)]
+    ordered: Option<SearchOrdered>,
+}
+
+/// A column of the table of what was found that it can be ordered by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchBy {
+    Name,
+    /// The folder a file is in, and the name within a folder.
+    Folder,
+    Size,
+    Changed,
+}
+
+/// The order of the table of what was found: what by, and which way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchSort {
+    pub by: SearchBy,
+    #[serde(default)]
+    pub descending: bool,
+}
+
+/// The rows of what was found in the order they are shown in, kept
+/// until what was found or the order changes.
+#[derive(Debug, Clone)]
+struct SearchOrdered {
+    of: std::sync::Arc<SearchFound>,
+    sort: Option<SearchSort>,
+    rows: std::sync::Arc<Vec<u32>>,
+}
+
+impl PartialEq for SearchOrdered {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.of, &other.of) && self.sort == other.sort
+    }
+}
+
+/// The rows of `hits` in the order `sort` asks for. Names and folders
+/// are ordered as the Files pane orders names, and what is the same in
+/// the column stays in the order it was found in. Folders, which have no
+/// size here, are the smallest.
+fn search_order(hits: &[SearchHit], sort: Option<SearchSort>) -> Vec<u32> {
+    fn by<K: Ord>(hits: &[SearchHit], descending: bool, key: impl Fn(&SearchHit) -> K) -> Vec<u32> {
+        let mut rows: Vec<(K, u32)> = (hits.iter().zip(0..))
+            .map(|(hit, row)| (key(hit), row))
+            .collect();
+        rows.sort_by(|a, b| match descending {
+            false => a.0.cmp(&b.0),
+            true => b.0.cmp(&a.0),
+        });
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+    let Some(sort) = sort else {
+        return (0..hits.len() as u32).collect();
+    };
+    let down = sort.descending;
+    match sort.by {
+        SearchBy::Name => by(hits, down, |hit| list::name_key(&hit.name)),
+        SearchBy::Folder => by(hits, down, |hit| {
+            (list::name_key(&hit.within), list::name_key(&hit.name))
+        }),
+        SearchBy::Size => by(hits, down, |hit| (!hit.folder).then_some(hit.size)),
+        SearchBy::Changed => by(hits, down, |hit| hit.modified),
+    }
 }
 
 impl SearchPane {
@@ -242,6 +312,8 @@ struct SearchHit {
     within: String,
     folder: bool,
     size: u64,
+    /// When it was last changed, as the table of names has it.
+    modified: Option<std::time::SystemTime>,
     /// The first line that has the text that was looked for inside it,
     /// after the number of the line.
     line: Option<String>,
@@ -255,8 +327,18 @@ impl SearchHit {
             within: (path.parent()).map_or(String::new(), |dir| dir.display().to_string()),
             folder: table.is_folder(row),
             size: table.size(row),
+            modified: table.modified(row),
             line,
             path,
+        }
+    }
+
+    /// The glyph that stands for it in the table, as in a Files pane.
+    fn icon(&self) -> &'static str {
+        match self.folder {
+            true => "📁",
+            false if ffss_core::archive::Format::of_name(&self.name).is_some() => "📦",
+            false => "📄",
         }
     }
 }
@@ -570,7 +652,7 @@ impl Host<Pane> for AppState {
             Pane::Tasks => tasks(head, self),
             Pane::Messages => messages(head, self),
             Pane::Terminal(terminal) => crate::terminal::ui(head, terminal, self),
-            Pane::Search(search) => search_pane(head, search, self),
+            Pane::Search(search) => search_pane(head, tile, search, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;
@@ -1330,6 +1412,33 @@ fn search_limit(
         .on_hover_text(hover);
 }
 
+/// As much of the end of `text` as is no wider than `room` in `font`,
+/// after a … where its start was left out.
+fn end_that_fits(ui: &Ui, text: &str, font: &egui::FontId, room: f32) -> String {
+    let wide = |text: &str| {
+        let color = ui.visuals().text_color();
+        let galley = (ui.painter()).layout_no_wrap(text.to_owned(), font.clone(), color);
+        galley.size().x
+    };
+    if wide(text) <= room {
+        return text.to_owned();
+    }
+    // The fewest characters left out with which it fits.
+    let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+    let (mut fits, mut too_wide) = (starts.len(), 0);
+    while fits - too_wide > 1 {
+        let middle = (fits + too_wide) / 2;
+        match wide(&format!("…{}", &text[starts[middle]..])) <= room {
+            true => fits = middle,
+            false => too_wide = middle,
+        }
+    }
+    match starts.get(fits) {
+        Some(&at) => format!("…{}", &text[at..]),
+        None => "…".to_owned(),
+    }
+}
+
 /// Searches the tables for what a pane asks. A text to find inside
 /// files starts the reading of them, which goes on beside the window.
 fn search_tables(
@@ -1397,8 +1506,11 @@ fn search_tables(
 
 /// The Search pane: what is asked of a name and of what is in a file,
 /// and the user's files that it holds for, from the tables of names that
-/// are kept in memory. A click shows a file in its folder.
-fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) {
+/// are kept in memory. They are listed in a table like the one of a
+/// Files pane: a click on a heading orders it, the columns of the name
+/// and of the line can be made wider, and a click on a row shows the
+/// file in its folder.
+fn search_pane(mut head: Head<'_>, tile: TileId, pane: &mut SearchPane, state: &mut AppState) {
     let bar = head.bar();
     let edit = egui::TextEdit::singleline(&mut pane.text)
         .hint_text("Part of a name")
@@ -1609,36 +1721,155 @@ fn search_pane(mut head: Head<'_>, pane: &mut SearchPane, state: &mut AppState) 
             }
         }
     }
-    let font = fonts::list_font(ui.style());
-    let height = ui.fonts_mut(|f| f.row_height(&font)) + ui.spacing().item_spacing.y;
+    if found.hits.is_empty() {
+        return;
+    }
+    let same = |o: &SearchOrdered| std::sync::Arc::ptr_eq(&o.of, &found) && o.sort == pane.sort;
+    if !pane.ordered.as_ref().is_some_and(same) {
+        pane.ordered = Some(SearchOrdered {
+            rows: std::sync::Arc::new(search_order(&found.hits, pane.sort)),
+            of: found.clone(),
+            sort: pane.sort,
+        });
+    }
+    let order = match &pane.ordered {
+        Some(ordered) => ordered.rows.clone(),
+        None => return,
+    };
+    // The line that has the text is a column only while a text is
+    // looked for inside files.
+    let lines = found.reading.is_some();
+    let mut sort = pane.sort;
     let mut go = None;
-    egui::ScrollArea::vertical()
+    let mut open = None;
+    let row = files::row_height(ui);
+    let (size_width, date_width) = files::size_and_date_width(ui);
+    let list_font = fonts::list_font(ui.style());
+    let room = ui.available_width();
+    // The name and the line start with a share of the pane and are made
+    // wider by hand; the folder takes what is left.
+    let column = |share: f32| {
+        Column::initial((room * share).clamp(120.0, 480.0))
+            .at_least(60.0)
+            .resizable(true)
+            .clip(true)
+    };
+    let mut table = TableBuilder::new(ui)
+        // The widths are kept for each pane, and apart for the table
+        // that has a column more.
+        .id_salt(("search", tile, lines))
+        .striped(true)
+        .sense(egui::Sense::click())
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .auto_shrink([false, false])
-        .show_rows(ui, height, found.hits.len(), |ui, rows| {
-            for hit in &found.hits[rows] {
-                ui.horizontal(|ui| {
-                    let icon = if hit.folder { "📁" } else { "📄" };
-                    let name = RichText::new(format!("{icon} {}", hit.name)).font(font.clone());
-                    let row = ui
-                        .add(egui::Button::selectable(false, name))
-                        .on_hover_text(hit.path.display().to_string());
-                    if row.clicked() {
-                        go = Some(hit.path.clone());
+        .column(column(if lines { 0.24 } else { 0.32 }));
+    if lines {
+        table = table.column(column(0.28));
+    }
+    table
+        .column(Column::remainder().at_least(80.0).clip(true))
+        .column(Column::exact(size_width))
+        .column(Column::exact(date_width))
+        .header(row, |mut header| {
+            let mut heading = |header: &mut egui_extras::TableRow<'_, '_>, by, label: &str| {
+                header.col(|ui| {
+                    let on = sort.filter(|sort| sort.by == by);
+                    let named = format!("Order what was found by {label}");
+                    if files::column_heading(ui, label, on.map(|s| s.descending), named) {
+                        sort = Some(SearchSort {
+                            by,
+                            // Sizes and dates start with the largest and
+                            // the newest.
+                            descending: match on {
+                                Some(on) => !on.descending,
+                                None => matches!(by, SearchBy::Size | SearchBy::Changed),
+                            },
+                        });
                     }
-                    let about = match &hit.line {
-                        Some(line) => format!("{line} · {}", hit.within),
-                        None => format!("{} · {}", size::human(hit.size), hit.within),
-                    };
-                    let about = RichText::new(about).weak().font(font.clone());
-                    ui.add(egui::Label::new(about).truncate().selectable(false));
+                });
+            };
+            heading(&mut header, SearchBy::Name, "Name");
+            if lines {
+                header.col(|ui| {
+                    ui.label(RichText::new("Line").strong()).on_hover_text(
+                        "The first line of the file that has the text, after its number",
+                    );
                 });
             }
+            heading(&mut header, SearchBy::Folder, "Folder");
+            heading(&mut header, SearchBy::Size, "Size");
+            heading(&mut header, SearchBy::Changed, "Changed");
+        })
+        .body(|body| {
+            body.rows(row, order.len(), |mut row| {
+                let hit = &found.hits[order[row.index()] as usize];
+                let weak = |text: String| {
+                    let text = RichText::new(text).weak().font(list_font.clone());
+                    egui::Label::new(text).selectable(false).truncate()
+                };
+                row.col(|ui| {
+                    let color = ui.visuals().text_color();
+                    let name = files::icon_and_name(ui, hit.icon(), &hit.name, color);
+                    let name = egui::Label::new(name).selectable(false).truncate();
+                    if ui.add(name.sense(egui::Sense::click())).clicked() {
+                        go = Some(hit.path.clone());
+                    }
+                });
+                if lines {
+                    row.col(|ui| {
+                        ui.add(weak(hit.line.clone().unwrap_or_default()));
+                    });
+                }
+                row.col(|ui| {
+                    // Where a folder is says most at its end, so that is
+                    // what stays when the column is too narrow for it.
+                    let room = ui.available_width();
+                    let shown = end_that_fits(ui, &hit.within, &list_font, room);
+                    let cut = shown.len() != hit.within.len();
+                    let r = ui.add(weak(shown));
+                    if cut {
+                        r.on_hover_text(&hit.within);
+                    }
+                });
+                row.col(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let size = match hit.folder {
+                            true => String::new(),
+                            false => size::human(hit.size),
+                        };
+                        ui.add(weak(size));
+                    });
+                });
+                row.col(|ui| {
+                    ui.add(weak(hit.modified.map(when).unwrap_or_default()));
+                });
+                let r = row.response();
+                if r.clicked() {
+                    go = Some(hit.path.clone());
+                }
+                r.context_menu(|ui| {
+                    if ui.button("Show in its folder").clicked() {
+                        go = Some(hit.path.clone());
+                    }
+                    if !hit.folder && ui.button("Open with its usual program").clicked() {
+                        open = Some(hit.path.clone());
+                    }
+                    if ui.button("Copy path").clicked() {
+                        ui.ctx().copy_text(hit.path.display().to_string());
+                    }
+                });
+            });
         });
-    if let Some(path) = go {
-        // The table can be behind the disk: only what is still there is
-        // gone to.
-        match ffss_core::archive::exists(&path) {
-            true => state.request(Action::ShowInFiles(path)),
+    pane.sort = sort;
+    // The table can be behind the disk: only what is still there is gone
+    // to or opened.
+    let (go, open) = (go.map(Action::ShowInFiles), open.map(Action::Open));
+    if let Some(action) = go.or(open) {
+        let (Action::ShowInFiles(path) | Action::Open(path)) = &action else {
+            return;
+        };
+        match ffss_core::archive::exists(path) {
+            true => state.request(action),
             false => state.info(format!(
                 "{} is not there any more. Read the folders again (F5) to search what is there now",
                 path.display()
@@ -1925,5 +2156,53 @@ mod tests {
         assert_eq!(counted(&refs[..1]), "1 folder");
         assert_eq!(counted(&refs[1..2]), "1 file, 1.0 kB");
         assert_eq!(counted(&[]), "Nothing here");
+    }
+
+    #[test]
+    fn what_was_found_is_ordered_by_a_column() {
+        let at = |secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let hit = |within: &str, name: &str, folder, size, changed| SearchHit {
+            path: Path::new(within).join(name),
+            name: name.to_owned(),
+            within: within.to_owned(),
+            folder,
+            size,
+            modified: Some(at(changed)),
+            line: None,
+        };
+        let hits = [
+            hit("/home/anna/b", "photo 10.jpg", false, 300, 30),
+            hit("/home/anna/a", "Photo 9.jpg", false, 100, 40),
+            hit("/home/anna", "photos", true, 0, 10),
+            hit("/home/anna/a", "notes.txt", false, 100, 20),
+        ];
+        let order = |by, descending| search_order(&hits, Some(SearchSort { by, descending }));
+        // With no order asked for, they stay as they were found.
+        assert_eq!(search_order(&hits, None), [0, 1, 2, 3]);
+        // Names as a Files pane orders them: 9 before 10, whatever the case.
+        assert_eq!(order(SearchBy::Name, false), [3, 1, 0, 2]);
+        assert_eq!(order(SearchBy::Name, true), [2, 0, 1, 3]);
+        // By folder, and by name within one.
+        assert_eq!(order(SearchBy::Folder, false), [2, 3, 1, 0]);
+        // A folder has no size, and the same sizes stay as found.
+        assert_eq!(order(SearchBy::Size, false), [2, 1, 3, 0]);
+        assert_eq!(order(SearchBy::Size, true), [0, 1, 3, 2]);
+        assert_eq!(order(SearchBy::Changed, true), [1, 0, 3, 2]);
+    }
+
+    #[test]
+    fn a_search_pane_keeps_its_order_and_loads_without_one() {
+        let pane: SearchPane = serde_json::from_str(r#"{"text":"anna"}"#).unwrap();
+        assert_eq!(pane.sort, None);
+        let pane = SearchPane {
+            sort: Some(SearchSort {
+                by: SearchBy::Size,
+                descending: true,
+            }),
+            ..pane
+        };
+        let saved = serde_json::to_string(&pane).unwrap();
+        let back: SearchPane = serde_json::from_str(&saved).unwrap();
+        assert_eq!(back.sort, pane.sort);
     }
 }

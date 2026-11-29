@@ -1684,6 +1684,52 @@ fn a_part_of_a_name_is_searched_in_every_folder_and_gone_to() {
     assert_eq!(picked, Some(at.join("letters/to-anna.txt")));
 }
 
+#[test]
+fn what_a_search_found_is_a_table_ordered_by_a_click_on_a_heading() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "*.txt");
+    wait_for(&mut h, "2 found");
+    // Each has its folder, its size and when it was changed in columns.
+    let letters = at.join("letters").display().to_string();
+    assert!(shown(&h, &letters), "the folder of the letter is not shown");
+    let headings = ["Name", "Folder", "Size", "Changed"];
+    for heading in headings {
+        let label = format!("Order what was found by {heading}");
+        assert!(shown(&h, &label), "no heading for {heading}");
+    }
+    // The rows of the Search pane: the Files pane lists notes.txt too.
+    let row = |h: &Harness<'static, FfssApp>, name: &str| {
+        let heading = h.get_by_label("Order what was found by Name").rect().left();
+        (h.query_all_by_label_contains(name))
+            .map(|node| node.rect())
+            .filter(|rect| (rect.left() - heading).abs() < 30.0)
+            .map(|rect| rect.center().y)
+            .next()
+            .unwrap_or_else(|| panic!("{name} is not in the table"))
+    };
+    // The largest first: the letter has 11 bytes, the notes 9.
+    h.get_by_label("Order what was found by Size").click();
+    h.run_steps(3);
+    assert!(row(&h, "to-anna.txt") < row(&h, "notes.txt"));
+    // A second click turns the order round.
+    h.get_by_label("Order what was found by Size").click();
+    h.run_steps(3);
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    h.get_by_label("Order what was found by Name").click();
+    h.run_steps(3);
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    h.get_by_label("Order what was found by Folder").click();
+    h.run_steps(3);
+    // The notes are in the folder above the one of the letter.
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+}
+
 /// Takes what is typed out of the text box that has the keys.
 fn clear_text(h: &mut Harness<'static, FfssApp>, letters: usize) {
     for _ in 0..letters {
