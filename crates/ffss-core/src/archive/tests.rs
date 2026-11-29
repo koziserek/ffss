@@ -1117,3 +1117,81 @@ fn what_comes_into_a_locked_archive_is_locked_with_its_password() {
         asked_for(&archive);
     }
 }
+
+#[test]
+fn a_new_archive_that_is_given_a_password_is_locked_from_the_first_file() {
+    let dir = work();
+    let at = dir.path();
+    for name in ["safe.zip", "safe.7z"] {
+        let archive = at.join(name);
+        lock_new(&archive, PASSWORD);
+        clean(Job::Pack {
+            from: vec![at.join("a.txt"), at.join("docs")],
+            to: archive.clone(),
+        });
+        // Who made it reads it without being asked.
+        assert_eq!(names(&archive), ["docs", "a.txt"], "{name}");
+        assert_eq!(text(&archive.join("docs/letter.txt")), "Dear Anna");
+        assert_eq!(asked_for(&archive), None, "{name}");
+        // What comes in later is locked too, without asking again that
+        // it be.
+        clean(Job::Copy {
+            from: vec![at.join("b.txt")],
+            to: archive.clone(),
+            how: Clash::Skip.into(),
+        });
+
+        // Read as another program reads it: nothing opens without the
+        // password, and all of it with.
+        forget(&archive);
+        if name.ends_with(".zip") {
+            let mut zip = ::zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
+            for i in 0..zip.len() {
+                let (locked, folder, entry) = {
+                    let entry = zip.by_index_raw(i).unwrap();
+                    let name = entry.name().unwrap().into_owned();
+                    (entry.encrypted(), entry.is_dir(), name)
+                };
+                assert!(locked || folder, "{entry}");
+                assert!(folder || zip.by_index(i).is_err(), "{entry}");
+            }
+            let mut a = String::new();
+            let mut entry = zip.by_name_decrypt("a.txt", PASSWORD.as_bytes()).unwrap();
+            std::io::Read::read_to_string(&mut entry, &mut a).unwrap();
+            assert_eq!(a, "alpha");
+        } else {
+            // The names of a 7z archive are locked as well.
+            assert!(sevenz_rust2::ArchiveReader::open(&archive, Default::default()).is_err());
+            let mut read = sevenz_rust2::ArchiveReader::open(&archive, PASSWORD.into()).unwrap();
+            assert_eq!(read.read_file("b.txt").unwrap(), b"beta");
+        }
+        let said = preview::read(&archive.join("a.txt")).unwrap_err();
+        assert!(said.contains("locked with a password"), "{name}: {said}");
+        asked_for(&archive);
+        assert_eq!(unlock(&archive, PASSWORD), Ok(true), "{name}");
+        assert_eq!(text(&archive.join("b.txt")), "beta", "{name}");
+        forget(&archive);
+    }
+
+    // A kind that has no lock is not made, and says which kinds have.
+    let archive = at.join("safe.tar.gz");
+    lock_new(&archive, PASSWORD);
+    let job = Job::Pack {
+        from: vec![at.join("a.txt")],
+        to: archive.clone(),
+    };
+    let said = done(job.clone());
+    assert!(
+        said.errors[0].contains("only a ZIP or a 7z archive can be locked"),
+        "{said:?}"
+    );
+    assert!(!archive.exists());
+    // The password does not stay behind for an archive of that name.
+    clean(job);
+    assert_eq!(text(&archive.join("a.txt")), "alpha");
+
+    // Without a password an archive is as open as before.
+    let open = packed_as(at, "open.zip");
+    let mut zip = ::zip::ZipArchive::new(fs::File::open(&open).unwrap()).unwrap();
+    assert!(zip.by_name("a.txt").is_ok());
+}

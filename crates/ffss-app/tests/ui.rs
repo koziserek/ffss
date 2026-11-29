@@ -1389,6 +1389,59 @@ fn what_is_selected_is_packed_into_the_kind_of_archive_that_is_chosen() {
 }
 
 #[test]
+fn a_new_archive_is_locked_with_the_password_that_is_typed_twice() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.state_mut().run(Action::AskPack);
+    wait_for(&mut h, "A password to lock it with, or none:");
+    // The second box comes with the first letter of a password.
+    assert!(!shown(&h, "The password again:"));
+    h.get_by_label("Password").click();
+    h.run_steps(2);
+    h.get_by_label("Password").type_text("open sesame");
+    wait_for(&mut h, "The password again:");
+    h.get_by_label("Password again").click();
+    h.run_steps(2);
+    h.get_by_label("Password again").type_text("open sesam");
+    wait_for(&mut h, "The two are not the same.");
+    h.get_by_label("Pack").click();
+    h.run_steps(3);
+    assert!(!at.join("letters.zip").exists());
+    h.get_by_label("Password again").click();
+    h.run_steps(2);
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.get_by_label("Password again").type_text("e");
+    h.run_steps(2);
+    assert!(!shown(&h, "The two are not the same."));
+    // A kind without a lock says so, and is not packed either.
+    h.get_by_label("tar.gz").click();
+    wait_for(&mut h, "Only a ZIP or a 7z archive can be locked");
+    h.get_by_label("Pack").click();
+    h.run_steps(3);
+    assert!(!at.join("letters.tar.gz").exists());
+    h.get_by_label("7z").click();
+    h.run_steps(2);
+    h.get_by_label("Pack").click();
+    wait_for(&mut h, "Packed 1 item into letters.7z");
+    let archive = at.join("letters.7z");
+    assert_eq!(names(&archive.join("letters")), ["to-anna.txt"]);
+    // Without the password not even its names show.
+    ffss_core::archive::forget(&archive);
+    let said = ffss_core::list::read(&archive).unwrap_err();
+    assert!(said.contains("it is locked with a password"), "{said}");
+    assert_eq!(
+        ffss_core::archive::unlock(&archive, "open sesame"),
+        Ok(true)
+    );
+    ffss_core::archive::forget(&archive);
+}
+
+#[test]
 fn a_locked_archive_asks_for_its_password() {
     let dir = sample();
     let at = dir.path().to_owned();

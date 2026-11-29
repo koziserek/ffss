@@ -195,6 +195,9 @@ pub enum Action {
     AskConnect,
     /// Sign in to a server with what the user said.
     SignIn(Server, Answers),
+    /// Pack files into a new archive, locked with this password unless
+    /// it is empty.
+    Pack(Job, crate::dialogs::Secret),
     /// Ask for the password of the locked archive that is shown.
     AskUnlock,
     /// Try this password on the archive at this path.
