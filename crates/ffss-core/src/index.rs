@@ -32,6 +32,12 @@
 //! itself and when the user asks, and written to a file
 //! ([`Index::save`]) so that the next start has it before the disk was
 //! read ([`Index::load`]).
+//!
+//! A search can ask for more than a part of a name: see [`Query`].
+
+mod query;
+
+pub use query::Query;
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};

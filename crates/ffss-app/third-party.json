@@ -6759,6 +6759,26 @@
 ]
 },
 {
+"name": "regex",
+"version": "1.13.2",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"The Rust Project Developers",
+"Andrew Gallant <jamslam@gmail.com>"
+],
+"repository": "https://github.com/rust-lang/regex",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-MIT",
+"text": 43
+}
+]
+},
+{
 "name": "regex-automata",
 "version": "0.4.19",
 "license": "MIT OR Apache-2.0",

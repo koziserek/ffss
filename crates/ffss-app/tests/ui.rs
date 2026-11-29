@@ -1440,6 +1440,95 @@ fn a_part_of_a_name_is_searched_in_every_folder_and_gone_to() {
     assert_eq!(picked, Some(at.join("letters/to-anna.txt")));
 }
 
+/// Takes what is typed out of the text box that has the keys.
+fn clear_text(h: &mut Harness<'static, FfssApp>, letters: usize) {
+    for _ in 0..letters {
+        h.key_press(Key::Backspace);
+        h.run_steps(2);
+    }
+}
+
+#[test]
+fn a_search_takes_patterns_limits_and_a_regular_expression() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("photos/rome.jpg"), vec![1; 2000]).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    // A pattern for the whole name.
+    type_keys(&mut h, "*.txt");
+    wait_for(&mut h, "2 found");
+    clear_text(&mut h, 5);
+    // A limit that is typed, with a word.
+    type_keys(&mut h, "o size:>1kb");
+    wait_for(&mut h, "1 found");
+    assert!(shown(&h, "rome.jpg"));
+    clear_text(&mut h, 11);
+    // One that is not understood says so, and how it is written.
+    type_keys(&mut h, "size:big");
+    wait_for(&mut h, "size:big is not a size");
+    clear_text(&mut h, 8);
+    wait_for(&mut h, "names under");
+    // A limit from the lists needs no text.
+    h.get_by_value("Any kind").click();
+    h.run_steps(3);
+    h.get_by_label("Folders").click();
+    wait_for(&mut h, "2 found");
+    assert!(shown(&h, "letters") && shown(&h, "photos"));
+    h.get_by_value("Folders").click();
+    h.run_steps(3);
+    h.get_by_label("Any kind").click();
+    wait_for(&mut h, "names under");
+    // Both texts as regular expressions.
+    h.get_by_label("Regex").click();
+    h.run_steps(2);
+    // The keys go back to the box for the name.
+    h.state_mut().state.search_asked = true;
+    h.run_steps(2);
+    type_keys(&mut h, "^(notes|budget)\\.");
+    wait_for(&mut h, "2 found");
+    type_keys(&mut h, "(");
+    wait_for(&mut h, "is not a regular expression");
+}
+
+#[test]
+fn a_text_is_searched_inside_the_files_that_were_found() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/to-ben.txt"), "Hello Ben,\nhow is ANNA?\n").unwrap();
+    std::fs::write(at.join("photos/anna.bin"), b"\0\0anna").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    // From the box for the name, Tab leads to the one for the text.
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    type_keys(&mut h, "anna");
+    // Every file is read: two letters have it, and a file that is not
+    // text is left out.
+    wait_for(&mut h, "2 found in 5 files");
+    assert!(shown(&h, "to-anna.txt") && shown(&h, "1: Dear Anna,"));
+    assert!(shown(&h, "to-ben.txt") && shown(&h, "2: how is ANNA?"));
+    assert!(!shown(&h, "anna.bin"));
+    // What is asked of the name says which files are read.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.run_steps(2);
+    type_keys(&mut h, "*ben*");
+    wait_for(&mut h, "1 found in 1 file");
+    assert!(!shown(&h, "to-anna.txt"));
+    h.get_by_label_contains("to-ben.txt").click();
+    wait_for(&mut h, "Hello Ben");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("letters").as_path())
+    );
+}
+
 #[test]
 fn a_search_is_switched_between_the_home_folder_and_all_disks() {
     let dir = sample();
