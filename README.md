@@ -36,9 +36,10 @@ way to its edge of the window to close it.
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
 | Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
+| Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
 
-With several Files panes open, the Parent, Preview and Places panes go
-by the one that was used last. The 🔗 button in the header of each locks
+With several Files panes open, the Parent, Preview, Places and Space
+panes go by the one that was used last. The 🔗 button in the header of each locks
 it to one Files pane instead, so that each of two Files panes can have a
 Preview of its own; the button then shows 🔒 and the name of that pane.
 The lock is kept with the layout. When the Files pane is closed, the pane
@@ -339,6 +340,33 @@ be pasted in any other, also in another workspace or window.
 - **Owner.** On Linux and macOS the Properties also take the user and
   the group a file belongs to, each by name or by number. Giving a file
   to another user is for the administrator: see below.
+
+## What takes the space
+
+The Space pane (File > Space used in this folder) draws the folder that
+the Files pane shows, each folder and file as large as its share of the
+room. It knows the sizes from the names that are read in the background,
+so there is nothing to wait for, and the picture changes as files do.
+
+- **Rings** has the folder in the middle and what is in it round it,
+  ring after ring: an arc is as wide as its share. **Boxes** draws each
+  part as a box, and a folder's box holds the boxes of what is in it.
+  **Bars** lists what is in the folder, the largest first.
+- Point at a part to read its name, its size and its share.
+- Click a folder to look inside it, here in the pane. Up, or a click on
+  the middle of the rings, goes back out, and may go above the folder of
+  the Files pane.
+- Click a file to see it in the Files pane. Show in Files sends the
+  Files pane to the folder that was gone into here, and the right-click
+  menu of a part does the same for it, opens it in a new pane, or copies
+  its path.
+- A Space pane that is locked to one Files pane (its 🔗 button) and that
+  pane always show the same folder: a click on a folder in the picture,
+  or Up, takes the Files pane there too.
+- Folders and files that are each too small to draw are drawn together,
+  in grey, as so many small things.
+- Outside your home folder the sizes are known once Read all disks was
+  clicked. What is in an archive or on another machine is not drawn.
 
 ## The trash
 
