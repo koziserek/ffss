@@ -102,6 +102,9 @@ pub enum Cmd {
     Themes,
     /// The window with ffss's licence and those of its components.
     Licences,
+    /// The window that writes an issue or an idea for ffss's page on
+    /// GitHub, for the user to send.
+    ReportIssue,
     AddPane(PaneKind),
     /// A change to the layout around the pane last clicked.
     Pane(PaneOp),
@@ -177,6 +180,7 @@ impl Command for Cmd {
             Cmd::SwipeHistory,
             Cmd::Themes,
             Cmd::Licences,
+            Cmd::ReportIssue,
         ];
         v.extend(PaneKind::all().iter().copied().map(Cmd::AddPane));
         v.extend(PaneOp::ALL.into_iter().map(Cmd::Pane));
@@ -240,6 +244,7 @@ impl Command for Cmd {
             Cmd::SwipeHistory => "swipe_history".into(),
             Cmd::Themes => "themes".into(),
             Cmd::Licences => "licences".into(),
+            Cmd::ReportIssue => "report_issue".into(),
             Cmd::AddPane(k) => format!("add_pane.{k:?}").to_lowercase(),
             Cmd::Pane(op) => op.id().into(),
             Cmd::MoveToNewWindow => "pane.to_new_window".into(),
@@ -315,6 +320,7 @@ impl Command for Cmd {
             }
             Cmd::Themes => "Themes…".into(),
             Cmd::Licences => "Licences…".into(),
+            Cmd::ReportIssue => "Report issue or idea…".into(),
             Cmd::AddPane(k) => format!("Add pane: {}", k.label()),
             Cmd::Pane(op) => op.label().into(),
             Cmd::MoveToNewWindow => "Pane: move to a new window".into(),
@@ -448,6 +454,7 @@ impl Cmd {
             Cmd::SwipeHistory => Action::ToggleSwipe,
             Cmd::Themes => Action::OpenThemes,
             Cmd::Licences => Action::OpenLicences,
+            Cmd::ReportIssue => Action::OpenReport,
             Cmd::AddPane(kind) => Action::Shell(Ask::AddPane { kind, into: None }),
             Cmd::Pane(op) => Action::Shell(Ask::Pane { op, tile: None }),
             Cmd::MoveToNewWindow => Action::Shell(Ask::MovePane {

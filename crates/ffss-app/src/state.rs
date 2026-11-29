@@ -60,6 +60,8 @@ pub enum Action {
     OpenThemes,
     /// Open the window with the licences.
     OpenLicences,
+    /// Open the window that writes an issue or an idea.
+    OpenReport,
     Zoom(Step),
     /// Focus mode on, or off again: the window full screen with only
     /// its panes.

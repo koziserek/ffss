@@ -257,6 +257,11 @@ pub fn watch_graphics(render: &eframe::egui_wgpu::RenderState) {
     watch_device(&render.device);
 }
 
+/// Which graphics card the window draws with, once it is known.
+pub fn graphics() -> Option<&'static str> {
+    GRAPHICS.get().map(String::as_str)
+}
+
 /// Takes the errors of one device: see [`watch_graphics`].
 pub fn watch_device(device: &eframe::wgpu::Device) {
     use eframe::wgpu;
