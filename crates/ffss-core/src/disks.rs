@@ -56,22 +56,11 @@ pub fn of(path: &Path) -> Disk {
 /// The room of the disk `path` is on. None when the system does not
 /// say, as for a folder on a server.
 #[cfg(unix)]
-#[allow(clippy::unnecessary_cast)]
-#[allow(unsafe_code)]
 pub fn space(path: &Path) -> Option<Space> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    // SAFETY: a statvfs is numbers only, and all zeros is one of them.
-    let mut said: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `name` ends with a nul, and `said` is ours to write.
-    if unsafe { libc::statvfs(name.as_ptr(), &mut said) } != 0 {
-        return None;
-    }
-    // The numbers are of other widths on other systems.
-    let block = said.f_frsize as u64;
+    let said = rustix::fs::statvfs(path).ok()?;
     let space = Space {
-        total: (said.f_blocks as u64).saturating_mul(block),
-        free: (said.f_bavail as u64).saturating_mul(block),
+        total: said.f_blocks.saturating_mul(said.f_frsize),
+        free: said.f_bavail.saturating_mul(said.f_frsize),
     };
     // What has no room at all is no disk: `/proc`.
     (space.total > 0).then_some(space)

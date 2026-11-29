@@ -3903,17 +3903,7 @@ fn a_space_pane_locked_to_a_files_pane_takes_it_along() {
 /// does. False when the disk keeps no such notes.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn note(path: &Path, name: &std::ffi::CStr, value: &[u8]) -> bool {
-    use std::os::unix::ffi::OsStrExt as _;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-    let (at, len) = (value.as_ptr().cast(), value.len());
-    #[cfg(target_os = "linux")]
-    // SAFETY: both texts end with a nul, and `value` is as long as is
-    // said.
-    let set = unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), at, len, 0) };
-    #[cfg(target_os = "macos")]
-    // SAFETY: as above, with the place in the value to start at.
-    let set = unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), at, len, 0, 0) };
-    set == 0
+    rustix::fs::setxattr(path, name, value, rustix::fs::XattrFlags::empty()).is_ok()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

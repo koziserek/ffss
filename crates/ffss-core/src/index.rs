@@ -57,7 +57,6 @@ pub use query::Query;
 mod change;
 mod follow;
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
 mod inotify;
 
 pub use follow::{Begun, Follow, Said};

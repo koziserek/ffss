@@ -765,25 +765,17 @@ impl Copier<'_> {
     /// Asks the file system to let `write` share the blocks of `read`:
     /// the whole file in one request, and no bytes are copied at all.
     #[cfg(target_os = "linux")]
-    #[allow(unsafe_code)]
     fn cloned(&self, read: &fs::File, write: &fs::File) -> bool {
-        use std::os::fd::AsRawFd as _;
+        use rustix::io::Errno;
         if self.no_clone.load(Relaxed) {
             return false;
         }
-        // SAFETY: both are open files, and the request takes the number
-        // of the file to share with.
-        let done = unsafe { libc::ioctl(write.as_raw_fd(), libc::FICLONE as _, read.as_raw_fd()) };
-        if done == 0 {
+        let Err(why) = rustix::fs::ioctl_ficlone(write, read) else {
             return true;
-        }
+        };
         // A file system that cannot, or two of them: so it is for every
         // file of this copy. Anything else is about this file only.
-        let why = io::Error::last_os_error().raw_os_error();
-        if matches!(
-            why,
-            Some(libc::EOPNOTSUPP | libc::ENOTTY | libc::EXDEV | libc::ENOSYS)
-        ) {
+        if [Errno::OPNOTSUPP, Errno::NOTTY, Errno::XDEV, Errno::NOSYS].contains(&why) {
             self.no_clone.store(true, Relaxed);
         }
         false
@@ -1052,20 +1044,15 @@ fn fill(read: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
 /// remembers of it, so that reading a copy again says what the disk
 /// has. The copy reached the disk before this.
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
 fn from_disk(file: &fs::File) {
-    use std::os::fd::AsRawFd as _;
-    // SAFETY: `file` is an open file. This only lets go of what is
-    // remembered of it.
-    unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    // This only lets go of what is remembered of it, and a system that
+    // will not is read as it is.
+    let _ = rustix::fs::fadvise(file, 0, None, rustix::fs::Advice::DontNeed);
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 fn from_disk(file: &fs::File) {
-    use std::os::fd::AsRawFd as _;
-    // SAFETY: `file` is an open file.
-    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1) };
+    let _ = rustix::fs::fcntl_nocache(file, true);
 }
 
 /// Windows reads past what it remembers only in whole blocks, into
@@ -1079,7 +1066,6 @@ fn from_disk(_file: &fs::File) {}
 mod holes {
     use std::fs;
     use std::io;
-    use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::MetadataExt as _;
 
     /// Whether the file takes less room on the disk than it is long.
@@ -1089,24 +1075,20 @@ mod holes {
 
     /// The next stretch of written bytes at or after `at`: where it
     /// starts and where it ends. None when only a hole follows.
-    #[allow(unsafe_code)]
     pub(super) fn next(file: &fs::File, at: u64) -> io::Result<Option<(u64, u64)>> {
-        let seek = |at: u64, what: libc::c_int| -> io::Result<Option<u64>> {
-            // SAFETY: `file` is an open file.
-            let found = unsafe { libc::lseek(file.as_raw_fd(), at as libc::off_t, what) };
-            match found {
-                at if at >= 0 => Ok(Some(at as u64)),
-                _ => match io::Error::last_os_error() {
-                    // Nothing was written from here on.
-                    e if e.raw_os_error() == Some(libc::ENXIO) => Ok(None),
-                    e => Err(e),
-                },
+        use rustix::fs::SeekFrom;
+        let seek = |to: SeekFrom| -> io::Result<Option<u64>> {
+            match rustix::fs::seek(file, to) {
+                Ok(at) => Ok(Some(at)),
+                // Nothing was written from here on.
+                Err(rustix::io::Errno::NXIO) => Ok(None),
+                Err(e) => Err(e.into()),
             }
         };
-        let Some(data) = seek(at, libc::SEEK_DATA)? else {
+        let Some(data) = seek(SeekFrom::Data(at))? else {
             return Ok(None);
         };
-        Ok(seek(data, libc::SEEK_HOLE)?.map(|hole| (data, hole)))
+        Ok(seek(SeekFrom::Hole(data))?.map(|hole| (data, hole)))
     }
 }
 
@@ -1128,32 +1110,28 @@ mod holes {
 /// What is noted on a file beside its bytes: its extended attributes.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod attributes {
+    use rustix::fs::XattrFlags;
+    use rustix::io::Errno;
     use std::ffi::{CStr, CString};
-    use std::io;
-    use std::os::unix::ffi::OsStrExt as _;
     use std::path::Path;
 
     /// Notes on `dest` what is noted on `source`. A link is asked
     /// itself, not what it leads to. False when the disk of `dest`
     /// keeps no such notes at all.
     pub(super) fn copy(source: &Path, dest: &Path) -> bool {
-        let (Ok(from), Ok(to)) = (c_path(source), c_path(dest)) else {
-            return true;
-        };
-        for name in names(&from) {
+        for name in noted(source) {
             // Where a file may go is told by the folder it arrives in,
             // not by the one it came from.
             if name.to_bytes().starts_with(b"security.") {
                 continue;
             }
-            let Some(value) = sized(|buffer, len| get(&from, &name, buffer, len)) else {
+            let Some(value) = value(source, &name) else {
                 continue;
             };
-            if set(&to, &name, &value) < 0 {
-                let why = io::Error::last_os_error().raw_os_error();
-                if why == Some(libc::ENOTSUP) || why == Some(libc::EOPNOTSUPP) {
-                    return false;
-                }
+            // The two are one number on Linux and two on macOS.
+            #[allow(unreachable_patterns)]
+            if let Err(Errno::NOTSUP | Errno::OPNOTSUPP) = set(dest, &name, &value) {
+                return false;
             }
         }
         true
@@ -1162,127 +1140,61 @@ pub(crate) mod attributes {
     /// The names of what is noted on `path`, as the system writes
     /// them: one call to the system. A link is asked itself.
     pub(crate) fn noted(path: &Path) -> Vec<CString> {
-        c_path(path).map(|path| names(&path)).unwrap_or_default()
-    }
-
-    /// What is noted on `path` under `name`, if anything.
-    pub(crate) fn value(path: &Path, name: &CStr) -> Option<Vec<u8>> {
-        let path = c_path(path).ok()?;
-        sized(|buffer, len| get(&path, name, buffer, len))
-    }
-
-    /// Notes `value` on `path` under `name`. False when the disk did
-    /// not take it.
-    #[cfg(test)]
-    pub(crate) fn note(path: &Path, name: &CStr, value: &[u8]) -> bool {
-        c_path(path).is_ok_and(|path| set(&path, name, value) == 0)
-    }
-
-    fn c_path(path: &Path) -> Result<CString, std::ffi::NulError> {
-        CString::new(path.as_os_str().as_bytes())
-    }
-
-    /// The names of what is noted on `path`.
-    fn names(path: &CStr) -> Vec<CString> {
-        let listed = sized(|buffer, len| list(path, buffer, len)).unwrap_or_default();
+        let listed = sized(
+            || rustix::fs::llistxattr_query(path),
+            |room| rustix::fs::llistxattr(path, room),
+        );
         listed
+            .unwrap_or_default()
             .split(|byte| *byte == 0)
             .filter(|name| !name.is_empty())
             .filter_map(|name| CString::new(name).ok())
             .collect()
     }
 
-    /// What `ask` gives, which says how many bytes there are when it is
-    /// given no room, and fills the room it is given. None when it
-    /// fails, or when there is more each time it is asked.
-    fn sized(ask: impl Fn(*mut libc::c_void, usize) -> isize) -> Option<Vec<u8>> {
+    /// What is noted on `path` under `name`, if anything.
+    pub(crate) fn value(path: &Path, name: &CStr) -> Option<Vec<u8>> {
+        sized(
+            || rustix::fs::lgetxattr_query(path, name),
+            |room| rustix::fs::lgetxattr(path, name, room),
+        )
+    }
+
+    /// Notes `value` on `path` under `name`. False when the disk did
+    /// not take it.
+    #[cfg(test)]
+    pub(crate) fn note(path: &Path, name: &CStr, value: &[u8]) -> bool {
+        set(path, name, value).is_ok()
+    }
+
+    /// Notes `value` on `path` under `name`, on a link itself.
+    fn set(path: &Path, name: &CStr, value: &[u8]) -> rustix::io::Result<()> {
+        rustix::fs::lsetxattr(path, name, value, XattrFlags::empty())
+    }
+
+    /// What `fill` writes into the room it is given, which is as long
+    /// as `size` said there is to write. None when either fails, or
+    /// when there is more each time it is asked.
+    fn sized(
+        size: impl Fn() -> rustix::io::Result<usize>,
+        fill: impl Fn(&mut [u8]) -> rustix::io::Result<usize>,
+    ) -> Option<Vec<u8>> {
         for _ in 0..4 {
-            let len = usize::try_from(ask(std::ptr::null_mut(), 0)).ok()?;
-            let mut buffer = vec![0u8; len];
-            if len == 0 {
+            let mut buffer = vec![0u8; size().ok()?];
+            if buffer.is_empty() {
                 return Some(buffer);
             }
-            match usize::try_from(ask(buffer.as_mut_ptr().cast(), len)) {
+            match fill(&mut buffer) {
                 Ok(got) => {
                     buffer.truncate(got);
                     return Some(buffer);
                 }
                 // It grew in between: asked again.
-                Err(_) if io::Error::last_os_error().raw_os_error() == Some(libc::ERANGE) => {}
+                Err(Errno::RANGE) => {}
                 Err(_) => return None,
             }
         }
         None
-    }
-
-    #[cfg(target_os = "linux")]
-    #[allow(unsafe_code)]
-    fn list(path: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
-        // SAFETY: `path` ends with a nul, and `buffer` has `len` bytes.
-        unsafe { libc::llistxattr(path.as_ptr(), buffer.cast(), len) }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[allow(unsafe_code)]
-    fn get(path: &CStr, name: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
-        // SAFETY: both texts end with a nul, and `buffer` has `len` bytes.
-        unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), buffer, len) }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[allow(unsafe_code)]
-    fn set(path: &CStr, name: &CStr, value: &[u8]) -> libc::c_int {
-        // SAFETY: both texts end with a nul, and `value` is as long as
-        // is said.
-        unsafe {
-            libc::lsetxattr(
-                path.as_ptr(),
-                name.as_ptr(),
-                value.as_ptr().cast(),
-                value.len(),
-                0,
-            )
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unsafe_code)]
-    fn list(path: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
-        // SAFETY: `path` ends with a nul, and `buffer` has `len` bytes.
-        unsafe { libc::listxattr(path.as_ptr(), buffer.cast(), len, libc::XATTR_NOFOLLOW) }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unsafe_code)]
-    fn get(path: &CStr, name: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
-        // SAFETY: both texts end with a nul, and `buffer` has `len` bytes.
-        unsafe {
-            libc::getxattr(
-                path.as_ptr(),
-                name.as_ptr(),
-                buffer,
-                len,
-                0,
-                libc::XATTR_NOFOLLOW,
-            )
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unsafe_code)]
-    fn set(path: &CStr, name: &CStr, value: &[u8]) -> libc::c_int {
-        // SAFETY: both texts end with a nul, and `value` is as long as
-        // is said.
-        unsafe {
-            libc::setxattr(
-                path.as_ptr(),
-                name.as_ptr(),
-                value.as_ptr().cast(),
-                value.len(),
-                0,
-                libc::XATTR_NOFOLLOW,
-            )
-        }
     }
 }
 
@@ -1401,9 +1313,7 @@ fn workers(dest: &Path) -> usize {
 /// request. Only where [`FLUSHES_DISK`] says so; elsewhere it does
 /// nothing.
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
 pub(crate) fn flush_disk(path: &Path) -> io::Result<()> {
-    use std::os::fd::AsRawFd as _;
     // A link is not opened as what it leads to, which may be on another
     // disk: the folder it is in is on this one.
     let on_disk = match fs::symlink_metadata(path)?.is_symlink() {
@@ -1411,11 +1321,7 @@ pub(crate) fn flush_disk(path: &Path) -> io::Result<()> {
         false => path,
     };
     let opened = fs::File::open(on_disk)?;
-    // SAFETY: `opened` is an open file.
-    match unsafe { libc::syncfs(opened.as_raw_fd()) } {
-        0 => Ok(()),
-        _ => Err(io::Error::last_os_error()),
-    }
+    Ok(rustix::fs::syncfs(&opened)?)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -1669,37 +1575,16 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    #[allow(unsafe_code)]
     fn what_is_noted_on_a_file_is_noted_on_its_copy() {
-        use std::os::unix::ffi::OsStrExt as _;
-        let c = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // Asked of the system here, not through what the copy uses.
         let note = |path: &Path, value: &[u8]| -> bool {
-            // SAFETY: both texts end with a nul, and `value` is as long
-            // as is said.
-            let set = unsafe {
-                libc::lsetxattr(
-                    c(path).as_ptr(),
-                    c"user.ffss.note".as_ptr(),
-                    value.as_ptr().cast(),
-                    value.len(),
-                    0,
-                )
-            };
-            set == 0
+            let flags = rustix::fs::XattrFlags::empty();
+            rustix::fs::lsetxattr(path, c"user.ffss.note", value, flags).is_ok()
         };
         let noted = |path: &Path| -> Option<Vec<u8>> {
             let mut value = vec![0u8; 64];
-            // SAFETY: both texts end with a nul, and `value` has the
-            // room that is said.
-            let got = unsafe {
-                libc::lgetxattr(
-                    c(path).as_ptr(),
-                    c"user.ffss.note".as_ptr(),
-                    value.as_mut_ptr().cast(),
-                    value.len(),
-                )
-            };
-            value.truncate(usize::try_from(got).ok()?);
+            let got = rustix::fs::lgetxattr(path, c"user.ffss.note", &mut value[..]).ok()?;
+            value.truncate(got);
             Some(value)
         };
         let dir = tempfile::tempdir().unwrap();

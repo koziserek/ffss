@@ -1070,15 +1070,11 @@ fn soft_link(source: &Path, dest: &Path, folder: bool) -> io::Result<()> {
 /// A time as the system counts it: seconds since 1970, and the part of
 /// a second. None is the mark for a time that is to stay as it is.
 #[cfg(unix)]
+// The part of a second is a number of another width on some systems.
 #[allow(clippy::unnecessary_cast)]
-#[allow(unsafe_code)]
-fn timespec(time: Option<SystemTime>) -> libc::timespec {
-    // The numbers are of other widths on other systems.
-    // Some systems have more in it than the two numbers.
-    // SAFETY: a timespec is numbers only, and all zeros is one of them.
-    let mut spec: libc::timespec = unsafe { std::mem::zeroed() };
+fn timespec(time: Option<SystemTime>) -> rustix::fs::Timespec {
     let (secs, nanos) = match time {
-        None => (0, libc::UTIME_OMIT as i64),
+        None => (0, rustix::fs::UTIME_OMIT as i64),
         Some(time) => match time.duration_since(SystemTime::UNIX_EPOCH) {
             Ok(after) => (after.as_secs() as i64, i64::from(after.subsec_nanos())),
             // Before 1970 the seconds are below zero, and the part of a
@@ -1095,42 +1091,31 @@ fn timespec(time: Option<SystemTime>) -> libc::timespec {
             }
         },
     };
-    spec.tv_sec = secs as _;
-    spec.tv_nsec = nanos as _;
-    spec
+    rustix::fs::Timespec {
+        tv_sec: secs,
+        tv_nsec: nanos as _,
+    }
 }
 
 /// Sets when `path` was changed and read, each where one is given, and
 /// says what they were. A link gets the dates itself, not what it leads
 /// to.
 #[cfg(unix)]
-#[allow(unsafe_code)]
 fn set_dates(
     path: &Path,
     modified: Option<SystemTime>,
     accessed: Option<SystemTime>,
 ) -> io::Result<(Option<SystemTime>, Option<SystemTime>)> {
-    use std::os::unix::ffi::OsStrExt as _;
+    use rustix::fs::{AtFlags, CWD, Timestamps};
     let meta = fs::symlink_metadata(path)?;
-    let name = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::other("its path has a zero byte in it"))?;
-    let times = [timespec(accessed), timespec(modified)];
+    let times = Timestamps {
+        last_access: timespec(accessed),
+        last_modification: timespec(modified),
+    };
     // By its path, so that a file that may not be opened can be changed
     // too.
-    // SAFETY: `name` ends with a nul, and `times` has the two times the
-    // call reads.
-    let done = unsafe {
-        libc::utimensat(
-            libc::AT_FDCWD,
-            name.as_ptr(),
-            times.as_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
-    match done {
-        0 => Ok((meta.modified().ok(), meta.accessed().ok())),
-        _ => Err(io::Error::last_os_error()),
-    }
+    rustix::fs::utimensat(CWD, path, &times, AtFlags::SYMLINK_NOFOLLOW)?;
+    Ok((meta.modified().ok(), meta.accessed().ok()))
 }
 
 #[cfg(windows)]

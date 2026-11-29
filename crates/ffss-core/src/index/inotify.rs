@@ -23,9 +23,10 @@
 
 use super::follow::{COVERED, Dirty, REFUSED};
 use super::{FOLDER, GONE, Index, NONE, disk_of, seconds};
+use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use std::collections::HashMap;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
+use std::mem::MaybeUninit;
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, SystemTime};
@@ -34,16 +35,16 @@ use std::time::{Duration, SystemTime};
 /// renamed or written to, and whose details changed. Only a folder is
 /// watched, never what a link leads to, and nothing is told of a file
 /// that was deleted while a program still has it open.
-const MASK: u32 = libc::IN_CREATE
-    | libc::IN_DELETE
-    | libc::IN_MOVED_FROM
-    | libc::IN_MOVED_TO
-    | libc::IN_MODIFY
-    | libc::IN_CLOSE_WRITE
-    | libc::IN_ATTRIB
-    | libc::IN_ONLYDIR
-    | libc::IN_DONT_FOLLOW
-    | libc::IN_EXCL_UNLINK;
+const MASK: WatchFlags = WatchFlags::CREATE
+    .union(WatchFlags::DELETE)
+    .union(WatchFlags::MOVED_FROM)
+    .union(WatchFlags::MOVED_TO)
+    .union(WatchFlags::MODIFY)
+    .union(WatchFlags::CLOSE_WRITE)
+    .union(WatchFlags::ATTRIB)
+    .union(WatchFlags::ONLYDIR)
+    .union(WatchFlags::DONT_FOLLOW)
+    .union(WatchFlags::EXCL_UNLINK);
 
 /// How many folders all the tables of this program watch together.
 static WATCHES: AtomicUsize = AtomicUsize::new(0);
@@ -77,25 +78,22 @@ pub(super) struct Inotify {
     /// When the folders that are not watched were looked at last, in
     /// seconds since 1970.
     swept: i64,
-    buffer: Vec<u8>,
+    /// Where the system writes what it tells. It is read only as far
+    /// as the system wrote.
+    buffer: Vec<MaybeUninit<u8>>,
 }
 
 impl Inotify {
     /// None where the system has no such thing, or no more of it.
     pub(super) fn open(at_most: Option<usize>) -> Option<Inotify> {
-        // SAFETY: the call takes no pointer.
-        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if fd < 0 {
-            return None;
-        }
+        let fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).ok()?;
         // Half of what the user may watch, for their other programs.
         let allowed = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches")
             .ok()
             .and_then(|text| text.trim().parse::<usize>().ok())
             .map_or(usize::MAX, |most| most / 2);
         Some(Inotify {
-            // SAFETY: the descriptor was just made and is nobody else's.
-            fd: unsafe { OwnedFd::from_raw_fd(fd) },
+            fd,
             row_of: HashMap::new(),
             wd_of: HashMap::new(),
             unwatched: Vec::new(),
@@ -106,7 +104,7 @@ impl Inotify {
             at_most,
             asked: 0,
             swept: seconds(Some(SystemTime::now())),
-            buffer: vec![0; 1 << 16],
+            buffer: vec![MaybeUninit::uninit(); 1 << 16],
         })
     }
 
@@ -125,21 +123,14 @@ impl Inotify {
         if self.full || !room || WATCHES.load(Relaxed) >= self.allowed {
             return REFUSED;
         }
-        let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
-            return COVERED;
+        let wd = match inotify::add_watch(&self.fd, dir, MASK) {
+            Ok(wd) => wd,
+            Err(rustix::io::Errno::NOSPC) => {
+                self.full = true;
+                return REFUSED;
+            }
+            Err(_) => return COVERED,
         };
-        // SAFETY: `path` is a string that ends in a zero and lives
-        // through the call.
-        let wd = unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), path.as_ptr(), MASK) };
-        if wd < 0 {
-            return match std::io::Error::last_os_error().raw_os_error() {
-                Some(libc::ENOSPC) => {
-                    self.full = true;
-                    REFUSED
-                }
-                _ => COVERED,
-            };
-        }
         if let std::collections::hash_map::Entry::Vacant(new) = self.row_of.entry(wd) {
             new.insert(NONE);
             WATCHES.fetch_add(1, Relaxed);
@@ -180,9 +171,9 @@ impl Inotify {
     }
 
     fn unwatch(&mut self, wd: i32) {
-        // SAFETY: the call takes no pointer. The system says that the
-        // watch is over, and it is forgotten then.
-        unsafe { libc::inotify_rm_watch(self.fd.as_raw_fd(), wd) };
+        // The system says that the watch is over, and it is forgotten
+        // then.
+        let _ = inotify::remove_watch(&self.fd, wd);
     }
 
     fn forget(&mut self, wd: i32) {
@@ -196,53 +187,28 @@ impl Inotify {
 
     /// Takes from the system what it has to tell, without waiting.
     fn take(&mut self) {
-        let header = std::mem::size_of::<libc::inotify_event>();
-        loop {
-            // SAFETY: the buffer is as long as the call is told.
-            let read = unsafe {
-                libc::read(
-                    self.fd.as_raw_fd(),
-                    self.buffer.as_mut_ptr().cast(),
-                    self.buffer.len(),
-                )
-            };
-            let Ok(read) = usize::try_from(read) else {
-                return;
-            };
-            if read == 0 {
-                return;
+        // The watches that the system says are over.
+        let mut over = Vec::new();
+        let mut reader = inotify::Reader::new(&self.fd, &mut self.buffer);
+        // Until the system has no more to tell: it is not waited for.
+        while let Ok(event) = reader.next() {
+            if event.events().contains(ReadFlags::QUEUE_OVERFLOW) {
+                self.lost = true;
+                continue;
             }
-            let mut at = 0;
-            while at + header <= read {
-                // SAFETY: that many bytes are there; they need not lie
-                // where such a value usually has to.
-                let event: libc::inotify_event =
-                    unsafe { std::ptr::read_unaligned(self.buffer.as_ptr().add(at).cast()) };
-                let name = at + header..at + header + event.len as usize;
-                if name.end > read {
-                    break;
-                }
-                at = name.end;
-                if event.mask & libc::IN_Q_OVERFLOW != 0 {
-                    self.lost = true;
-                    continue;
-                }
-                if event.mask & libc::IN_IGNORED != 0 {
-                    self.forget(event.wd);
-                    continue;
-                }
-                // The name is filled up with zeros.
-                let name = &self.buffer[name];
-                let end = name
-                    .iter()
-                    .position(|byte| *byte == 0)
-                    .unwrap_or(name.len());
-                self.told.push((event.wd, name[..end].to_vec()));
+            if event.events().contains(ReadFlags::IGNORED) {
+                over.push(event.wd());
+                continue;
             }
+            let name = event.file_name().map(|name| name.to_bytes().to_vec());
+            self.told.push((event.wd(), name.unwrap_or_default()));
             if self.told.len() > WAITING_AT_MOST {
                 self.told.clear();
                 self.lost = true;
             }
+        }
+        for wd in over {
+            self.forget(wd);
         }
     }
 
@@ -250,14 +216,10 @@ impl Inotify {
     /// `dirty` which names are to be looked at.
     pub(super) fn hear(&mut self, wait: Duration, index: &Index, dirty: &mut Dirty) {
         if self.told.is_empty() && !self.lost {
-            let mut fd = libc::pollfd {
-                fd: self.fd.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            let wait = i32::try_from(wait.as_millis()).unwrap_or(i32::MAX);
-            // SAFETY: one descriptor is asked about, and one is given.
-            unsafe { libc::poll(&mut fd, 1, wait) };
+            use rustix::event::{PollFd, PollFlags, Timespec, poll};
+            // No wait is longer than a day, which can always be said.
+            let wait = Timespec::try_from(wait.min(Duration::from_secs(86_400))).ok();
+            let _ = poll(&mut [PollFd::new(&self.fd, PollFlags::IN)], wait.as_ref());
         }
         self.take();
         dirty.lost |= std::mem::take(&mut self.lost);

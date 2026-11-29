@@ -460,11 +460,9 @@ fn top_of(dir: &Path) -> Option<PathBuf> {
 
 /// The name of the folder at the top of a disk that this user's kept
 /// files are in.
-#[allow(unsafe_code)]
 fn folder_name() -> String {
     #[cfg(unix)]
-    // SAFETY: getuid takes nothing and cannot fail.
-    let user = unsafe { libc::getuid() }.to_string();
+    let user = rustix::process::getuid().as_raw().to_string();
     #[cfg(not(unix))]
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_owned());
     format!(".ffss-kept-{user}")
