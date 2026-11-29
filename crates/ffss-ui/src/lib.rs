@@ -21,6 +21,12 @@
 //!
 //! Before anything else an app says what it is called: [`app::set`].
 
+// What the compiler cannot check is refused here, except in the few
+// functions that call into the system or a decoder, each of which is
+// marked `#[allow(unsafe_code)]` and says why at every such call. A new
+// one needs that mark, so that it is seen when it is added.
+#![deny(unsafe_code)]
+
 pub mod app;
 pub mod crash;
 pub mod desk;

@@ -9,6 +9,12 @@ ffss-core = { version = "0.12.0", path = "crates/ffss-core", default-features = 
 ffss-ui = { version = "0.12.0", path = "crates/ffss-ui" }
 ffss-term = { version = "0.12.0", path = "crates/ffss-term" }
 
+# What every crate here is held to, on top of clippy's own list. A block
+# of code that the compiler cannot check says why it is sound, in a
+# comment that starts with `SAFETY:`, in tests too.
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
 # The released program carries no symbol tables: nobody reads them. The
 # price is a panic's backtrace with addresses in place of names.
 [profile.release]

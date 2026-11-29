@@ -504,6 +504,7 @@ struct Decoder {
 }
 
 impl Drop for Decoder {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: each of the three is one that the decoder filled in,
         // or still as it was made, which the decoder takes as empty.
@@ -518,6 +519,7 @@ impl Drop for Decoder {
 }
 
 /// The planes of the first picture in the AV1 data `obus`.
+#[allow(unsafe_code)]
 fn planes(obus: &[u8]) -> Result<Planes, String> {
     let failed = || "its AV1 data cannot be decoded".to_owned();
     let mut settings = std::mem::MaybeUninit::<Dav1dSettings>::uninit();
@@ -621,9 +623,9 @@ fn planes(obus: &[u8]) -> Result<Planes, String> {
         Ok(samples)
     };
     let chroma = (width.div_ceil(1 << sub.0), height.div_ceil(1 << sub.1));
-    // SAFETY: a picture the decoder handed out has its sequence header
-    // for as long as it is held.
     let (matrix, full) = match picture.seq_hdr {
+        // SAFETY: a picture the decoder handed out has its sequence
+        // header for as long as it is held.
         Some(header) => unsafe {
             let header = header.as_ref();
             (header.mtrx, header.color_range != 0)

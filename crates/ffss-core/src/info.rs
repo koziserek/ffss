@@ -147,14 +147,20 @@ const ID_ROOM: usize = 1 << 16;
 /// The number of the user `name` on this machine, as the system knows
 /// its users; a number is taken as it is.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 pub fn user_id(name: &str) -> Option<u32> {
     if let Ok(number) = name.trim().parse() {
         return Some(number);
     }
     let name = std::ffi::CString::new(name.trim()).ok()?;
+    // SAFETY: a passwd is numbers and pointers, and all zeros is one
+    // of them: the pointers are null until the call fills them in.
     let mut user: libc::passwd = unsafe { std::mem::zeroed() };
     let mut room = vec![0; ID_ROOM];
     let mut found = std::ptr::null_mut();
+    // SAFETY: `name` ends with a nul, `room` is as long as is said, and
+    // the other two are ours to write. Only a number is read afterwards,
+    // not the texts in `room`.
     let asked = unsafe {
         libc::getpwnam_r(
             name.as_ptr(),
@@ -169,14 +175,20 @@ pub fn user_id(name: &str) -> Option<u32> {
 
 /// The number of the group `name`, as [`user_id`] for a user.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 pub fn group_id(name: &str) -> Option<u32> {
     if let Ok(number) = name.trim().parse() {
         return Some(number);
     }
     let name = std::ffi::CString::new(name.trim()).ok()?;
+    // SAFETY: a group is numbers and pointers, and all zeros is one of
+    // them: the pointers are null until the call fills them in.
     let mut group: libc::group = unsafe { std::mem::zeroed() };
     let mut room = vec![0; ID_ROOM];
     let mut found = std::ptr::null_mut();
+    // SAFETY: `name` ends with a nul, `room` is as long as is said, and
+    // the other two are ours to write. Only a number is read afterwards,
+    // not the texts in `room`.
     let asked = unsafe {
         libc::getgrnam_r(
             name.as_ptr(),

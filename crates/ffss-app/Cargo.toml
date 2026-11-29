@@ -39,3 +39,6 @@ tempfile = "3.27.0"
 # Notes a tag on a file, for the test of the column that shows it.
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2.191"
+
+[lints]
+workspace = true

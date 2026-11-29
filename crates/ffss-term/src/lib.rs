@@ -13,6 +13,10 @@
 //! crate. What a key or a mouse button is sent as is in `keys.rs`: no
 //! library is needed for that.
 
+// Nothing in this crate needs what the compiler cannot check, and nothing
+// may start to: the calls into the system are in `ffss-core` and `ffss-ui`.
+#![forbid(unsafe_code)]
+
 mod engine;
 pub mod keys;
 

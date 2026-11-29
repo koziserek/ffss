@@ -1071,9 +1071,11 @@ fn soft_link(source: &Path, dest: &Path, folder: bool) -> io::Result<()> {
 /// a second. None is the mark for a time that is to stay as it is.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)]
+#[allow(unsafe_code)]
 fn timespec(time: Option<SystemTime>) -> libc::timespec {
     // The numbers are of other widths on other systems.
     // Some systems have more in it than the two numbers.
+    // SAFETY: a timespec is numbers only, and all zeros is one of them.
     let mut spec: libc::timespec = unsafe { std::mem::zeroed() };
     let (secs, nanos) = match time {
         None => (0, libc::UTIME_OMIT as i64),
@@ -1102,6 +1104,7 @@ fn timespec(time: Option<SystemTime>) -> libc::timespec {
 /// says what they were. A link gets the dates itself, not what it leads
 /// to.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn set_dates(
     path: &Path,
     modified: Option<SystemTime>,
@@ -1114,6 +1117,8 @@ fn set_dates(
     let times = [timespec(accessed), timespec(modified)];
     // By its path, so that a file that may not be opened can be changed
     // too.
+    // SAFETY: `name` ends with a nul, and `times` has the two times the
+    // call reads.
     let done = unsafe {
         libc::utimensat(
             libc::AT_FDCWD,

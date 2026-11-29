@@ -192,6 +192,7 @@ mod imp {
         /// window is not on Wayland, or the compositor has no drag and
         /// drop. `wake` is called when there is something in
         /// [`Self::events`].
+        #[allow(unsafe_code)]
         pub fn connect<W>(window: &W, wake: impl Fn() + Send + Sync + 'static) -> Option<Dnd>
         where
             W: HasDisplayHandle + HasWindowHandle,
@@ -202,11 +203,13 @@ mod imp {
             let RawWindowHandle::Wayland(surface) = window.window_handle().ok()?.as_raw() else {
                 return None;
             };
-            // Safety: both pointers come from the window that is open,
-            // and it stays open for as long as the app runs.
+            // SAFETY: the pointer is the display of the window that is
+            // open, and it stays open for as long as the app runs.
             let conn = Connection::from_backend(unsafe {
                 Backend::from_foreign_display(display.display.as_ptr().cast())
             });
+            // SAFETY: the pointer is the surface of that window, on that
+            // display, and lives as long as the window does.
             let surface = unsafe {
                 ObjectId::from_ptr(WlSurface::interface(), surface.surface.as_ptr().cast()).ok()?
             };

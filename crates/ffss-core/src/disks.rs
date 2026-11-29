@@ -57,10 +57,13 @@ pub fn of(path: &Path) -> Disk {
 /// say, as for a folder on a server.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)]
+#[allow(unsafe_code)]
 pub fn space(path: &Path) -> Option<Space> {
     use std::os::unix::ffi::OsStrExt as _;
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a statvfs is numbers only, and all zeros is one of them.
     let mut said: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `name` ends with a nul, and `said` is ours to write.
     if unsafe { libc::statvfs(name.as_ptr(), &mut said) } != 0 {
         return None;
     }
@@ -75,11 +78,14 @@ pub fn space(path: &Path) -> Option<Space> {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 pub fn space(path: &Path) -> Option<Space> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let (mut free, mut total) = (0u64, 0u64);
+    // SAFETY: `name` ends with a nul, and the two numbers are ours to
+    // write. The call takes a null for what is not asked.
     let asked =
         unsafe { GetDiskFreeSpaceExW(name.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
     (asked != 0 && total > 0).then_some(Space { total, free })
@@ -179,6 +185,7 @@ pub fn root(path: &Path) -> Option<PathBuf> {
 /// On Windows a drive whose disk can be taken out: a stick, a card, a
 /// CD.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 pub fn root(path: &Path) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -193,6 +200,7 @@ pub fn root(path: &Path) -> Option<PathBuf> {
     };
     let root = PathBuf::from(format!("{}:\\", letter as char));
     let name: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: `name` ends with a nul.
     let kind = unsafe { GetDriveTypeW(name.as_ptr()) };
     matches!(kind, DRIVE_REMOVABLE | DRIVE_CDROM).then_some(root)
 }

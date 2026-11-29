@@ -765,6 +765,7 @@ impl Copier<'_> {
     /// Asks the file system to let `write` share the blocks of `read`:
     /// the whole file in one request, and no bytes are copied at all.
     #[cfg(target_os = "linux")]
+    #[allow(unsafe_code)]
     fn cloned(&self, read: &fs::File, write: &fs::File) -> bool {
         use std::os::fd::AsRawFd as _;
         if self.no_clone.load(Relaxed) {
@@ -796,6 +797,7 @@ impl Copier<'_> {
     /// The way of the system to copy a whole file by its name, where it
     /// has one that is better than reading and writing.
     #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
     fn by_system(
         &self,
         source: &Path,
@@ -852,6 +854,7 @@ impl Copier<'_> {
     }
 
     #[cfg(windows)]
+    #[allow(unsafe_code)]
     fn by_system(
         &self,
         source: &Path,
@@ -1049,6 +1052,7 @@ fn fill(read: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
 /// remembers of it, so that reading a copy again says what the disk
 /// has. The copy reached the disk before this.
 #[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
 fn from_disk(file: &fs::File) {
     use std::os::fd::AsRawFd as _;
     // SAFETY: `file` is an open file. This only lets go of what is
@@ -1057,6 +1061,7 @@ fn from_disk(file: &fs::File) {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
 fn from_disk(file: &fs::File) {
     use std::os::fd::AsRawFd as _;
     // SAFETY: `file` is an open file.
@@ -1084,6 +1089,7 @@ mod holes {
 
     /// The next stretch of written bytes at or after `at`: where it
     /// starts and where it ends. None when only a hole follows.
+    #[allow(unsafe_code)]
     pub(super) fn next(file: &fs::File, at: u64) -> io::Result<Option<(u64, u64)>> {
         let seek = |at: u64, what: libc::c_int| -> io::Result<Option<u64>> {
             // SAFETY: `file` is an open file.
@@ -1210,18 +1216,21 @@ pub(crate) mod attributes {
     }
 
     #[cfg(target_os = "linux")]
+    #[allow(unsafe_code)]
     fn list(path: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
         // SAFETY: `path` ends with a nul, and `buffer` has `len` bytes.
         unsafe { libc::llistxattr(path.as_ptr(), buffer.cast(), len) }
     }
 
     #[cfg(target_os = "linux")]
+    #[allow(unsafe_code)]
     fn get(path: &CStr, name: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
         // SAFETY: both texts end with a nul, and `buffer` has `len` bytes.
         unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), buffer, len) }
     }
 
     #[cfg(target_os = "linux")]
+    #[allow(unsafe_code)]
     fn set(path: &CStr, name: &CStr, value: &[u8]) -> libc::c_int {
         // SAFETY: both texts end with a nul, and `value` is as long as
         // is said.
@@ -1237,12 +1246,14 @@ pub(crate) mod attributes {
     }
 
     #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
     fn list(path: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
         // SAFETY: `path` ends with a nul, and `buffer` has `len` bytes.
         unsafe { libc::listxattr(path.as_ptr(), buffer.cast(), len, libc::XATTR_NOFOLLOW) }
     }
 
     #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
     fn get(path: &CStr, name: &CStr, buffer: *mut libc::c_void, len: usize) -> isize {
         // SAFETY: both texts end with a nul, and `buffer` has `len` bytes.
         unsafe {
@@ -1258,6 +1269,7 @@ pub(crate) mod attributes {
     }
 
     #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
     fn set(path: &CStr, name: &CStr, value: &[u8]) -> libc::c_int {
         // SAFETY: both texts end with a nul, and `value` is as long as
         // is said.
@@ -1389,6 +1401,7 @@ fn workers(dest: &Path) -> usize {
 /// request. Only where [`FLUSHES_DISK`] says so; elsewhere it does
 /// nothing.
 #[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
 pub(crate) fn flush_disk(path: &Path) -> io::Result<()> {
     use std::os::fd::AsRawFd as _;
     // A link is not opened as what it leads to, which may be on another
@@ -1656,6 +1669,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    #[allow(unsafe_code)]
     fn what_is_noted_on_a_file_is_noted_on_its_copy() {
         use std::os::unix::ffi::OsStrExt as _;
         let c = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();

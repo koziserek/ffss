@@ -18,6 +18,12 @@
 //! The app only asks for these and shows the result, so that anything it
 //! can do can later be done the same from a command line.
 
+// What the compiler cannot check is refused here, except in the few
+// functions that call into the system or a decoder, each of which is
+// marked `#[allow(unsafe_code)]` and says why at every such call. A new
+// one needs that mark, so that it is seen when it is added.
+#![deny(unsafe_code)]
+
 pub mod admin;
 pub mod archive;
 pub mod by_kind;
