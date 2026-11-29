@@ -1,4 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// As in the crate's library: nothing here needs it.
+#![forbid(unsafe_code)]
 
 fn main() -> eframe::Result {
     // Started by ffss itself to do one job as the administrator: it does

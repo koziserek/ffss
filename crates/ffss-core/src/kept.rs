@@ -84,6 +84,7 @@ fn root() -> Root {
 
 /// A folder for the kept files of this crate's tests, which is taken
 /// away when the tests are over.
+#[allow(unsafe_code)]
 fn test_folder() -> PathBuf {
     static FOLDER: OnceLock<PathBuf> = OnceLock::new();
     FOLDER
@@ -461,8 +462,7 @@ fn top_of(dir: &Path) -> Option<PathBuf> {
 /// files are in.
 fn folder_name() -> String {
     #[cfg(unix)]
-    // SAFETY: getuid takes nothing and cannot fail.
-    let user = unsafe { libc::getuid() }.to_string();
+    let user = rustix::process::getuid().as_raw().to_string();
     #[cfg(not(unix))]
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_owned());
     format!(".ffss-kept-{user}")

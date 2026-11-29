@@ -294,6 +294,7 @@ fn find_names(_path: &Path, _search: &Search, _known: &[PathBuf]) -> Result<(), 
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 mod windows {
     //! What NTFS says about a file's names.
 

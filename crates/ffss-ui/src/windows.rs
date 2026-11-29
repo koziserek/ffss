@@ -23,6 +23,7 @@ pub const CAN_DETACH: bool = true;
 /// screen: a pane moved to a new window would then land in a tab that has
 /// to be dragged out. Call once, on the main thread, before any window
 /// opens. Does nothing on other systems.
+#[allow(unsafe_code)]
 pub fn keep_windows_apart() {
     #[cfg(target_os = "macos")]
     {

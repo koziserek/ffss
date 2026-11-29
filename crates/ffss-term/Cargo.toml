@@ -10,3 +10,6 @@ publish = false
 # make, and the shell behind it (a pty, or ConPTY on Windows). Only
 # `engine.rs` names it.
 alacritty_terminal = "0.26.0"
+
+[lints]
+workspace = true

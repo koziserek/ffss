@@ -18,6 +18,10 @@
 //! `ffss-core`, which knows nothing of windows. This crate puts the two
 //! together.
 
+// Nothing in this crate needs what the compiler cannot check, and nothing
+// may start to: the calls into the system are in `ffss-core` and `ffss-ui`.
+#![forbid(unsafe_code)]
+
 pub mod clipboard;
 pub mod commands;
 pub mod dialogs;

@@ -50,6 +50,14 @@ Three rules are behind the split:
 Each module starts with a `//!` comment that says what it does and why.
 Read it before changing the module, and keep it true.
 
+`unsafe` is refused in `ffss-term` and `ffss-app` (`forbid`), and in
+`ffss-core` and `ffss-ui` outside the functions marked
+`#[allow(unsafe_code)]`, which are the calls into the system and into
+the AV1 decoder. Before adding one, look for a safe call that does the
+same. If there is none, mark the smallest function that holds it, and
+say above each block why it is sound, in a comment that starts with
+`SAFETY:`. The gate fails on a block without one.
+
 In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `pattern.rs` (a pattern such as `*.jpg` that names are held against, for
 the filter of a list and for selecting),

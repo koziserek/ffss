@@ -67,6 +67,10 @@ zip = { version = "9", default-features = false, features = ["aes-crypto", "defl
 # was written to it (see copy.rs).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
+# The calls into the system that the standard library has none for, as
+# functions the compiler can check: the room of a disk, the dates of a
+# file, what is noted on it, its holes, and watching folders on Linux.
+rustix = { version = "1.1.6", features = ["event", "fs", "process"] }
 
 # How many names a file has, and what they are (see hardlinks.rs), and
 # the system's own copy of a file (see copy.rs).
@@ -75,3 +79,6 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[lints]
+workspace = true
