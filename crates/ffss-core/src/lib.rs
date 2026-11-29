@@ -23,6 +23,7 @@ pub mod history;
 pub mod host;
 pub mod index;
 pub mod info;
+pub mod kept;
 pub mod list;
 pub mod open;
 pub mod ops;

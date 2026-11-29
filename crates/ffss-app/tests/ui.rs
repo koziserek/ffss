@@ -29,7 +29,16 @@ fn sample() -> tempfile::TempDir {
     dir
 }
 
+/// Where the tests keep the files that a copy replaces, so that none
+/// of them lands in the folders of whoever runs the tests.
+fn keep_files_here() {
+    static KEPT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let dir = KEPT.get_or_init(|| tempfile::tempdir().unwrap());
+    ffss_core::kept::set_root(ffss_core::kept::Root::At(dir.path().to_owned()));
+}
+
 fn harness(dir: &Path) -> Harness<'static, FfssApp> {
+    keep_files_here();
     let dir = dir.to_owned();
     let mut h = Harness::builder()
         .with_size([1280.0, 800.0])
@@ -460,6 +469,18 @@ fn each_name_that_is_there_is_asked_about_by_itself() {
     });
     assert_eq!(text(at.join("letters/budget.csv")), "old");
     assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    // Undo brings back the file that was replaced, and takes the copy
+    // beside the other one away.
+    wait_for(&mut h, "Copied 2 items to letters");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    wait_for(&mut h, "Undone: Copy 2 items to letters");
+    assert_eq!(text(at.join("letters/notes.txt")), "old");
+    assert!(!at.join("letters/budget (2).csv").exists());
+    // And Redo replaces it again.
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    wait_for(&mut h, "Done again: Copy 2 items to letters");
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    assert!(at.join("letters/budget (2).csv").exists());
     // The one answer for all is a click away again, and Esc leaves it.
     let from = vec![at.join("notes.txt")];
     (h.state_mut().state).transfer(from, at.join("letters"), false);

@@ -12,7 +12,10 @@
 //! Nothing here replaces a file without being told to: a job says what
 //! happens to a name that is already there ([`Clash`]), for all of them
 //! or for each by itself ([`How`]), and [`clashes`] finds those names
-//! before the job starts, so that the user can be asked once.
+//! before the job starts, so that the user can be asked once. A file
+//! that a copy or a move replaces on the disk is kept first, where the
+//! disk has a place for that ([`crate::kept`]), so that the change can
+//! be undone.
 //!
 //! A job that runs can be made to wait and to go on again
 //! ([`Progress::pause`]): it waits where it would look whether it was
@@ -27,6 +30,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
+use crate::kept::Keeper;
 use crate::{archive, copy, trashed};
 
 /// What happens when a name is already in the folder copied or moved to.
@@ -527,19 +531,25 @@ pub fn run(job: &Job, progress: &Progress) -> Outcome {
 pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
     match job {
         Job::Copy { from, to, how } => {
-            transfer(from, to, how, false, progress, out);
-            // What was replaced is gone, so only a copy that replaced
-            // nothing is undone, by moving the copies to the trash.
-            if !how.replaces() && !out.made.is_empty() {
-                out.undo = Some(Job::Trash(out.made.clone()));
-            }
+            // What is replaced is kept, and what is made is noted, so
+            // that the copies can go and the files they replaced come
+            // back: see `kept.rs`.
+            let keeper = Keeper::new();
+            transfer_keeping(from, to, how, false, progress, out, &keeper);
+            // Where nothing can be kept, what was replaced is gone, and
+            // only a copy that replaced nothing is undone, by moving
+            // the copies to the trash.
+            out.undo = keeper.undo().or_else(|| {
+                (!how.replaces() && !out.made.is_empty()).then(|| Job::Trash(out.made.clone()))
+            });
         }
         Job::Move { from, to, how } => {
-            let moved = transfer(from, to, how, true, progress, out);
-            if !how.replaces() && !moved.is_empty() {
-                let back = moved.into_iter().map(|(from, to)| (to, from)).collect();
-                out.undo = Some(Job::Restore(back));
-            }
+            let keeper = Keeper::new();
+            let moved = transfer_keeping(from, to, how, true, progress, out, &keeper);
+            out.undo = keeper.undo().or_else(|| {
+                let back: Vec<_> = moved.into_iter().map(|(from, to)| (to, from)).collect();
+                (!how.replaces() && !back.is_empty()).then_some(Job::Restore(back))
+            });
         }
         // Always done among the archives: see `archive::run`.
         Job::Pack { .. } => {}
@@ -1219,7 +1229,8 @@ fn count_in(dir: &Path, progress: &Progress) {
 }
 
 /// Copies or moves each of `from` into the folder `to`. Returns where
-/// each that went came from and where it is now.
+/// each that went came from and where it is now. What is replaced is
+/// gone.
 pub(crate) fn transfer(
     from: &[PathBuf],
     to: &Path,
@@ -1228,11 +1239,25 @@ pub(crate) fn transfer(
     progress: &Progress,
     out: &mut Outcome,
 ) -> Vec<(PathBuf, PathBuf)> {
+    transfer_keeping(from, to, how, moving, progress, out, &Keeper::off())
+}
+
+/// As [`transfer`], with `keeper` keeping what is replaced and noting
+/// what is done, for the undoing of it.
+fn transfer_keeping(
+    from: &[PathBuf],
+    to: &Path,
+    how: &How,
+    moving: bool,
+    progress: &Progress,
+    out: &mut Outcome,
+    keeper: &Keeper,
+) -> Vec<(PathBuf, PathBuf)> {
     let verb = if moving { "move" } else { "copy" };
     progress.checking.store(how.verify, Relaxed);
     // One for the whole job: two names of one file stay two names of
     // one file, wherever among what is copied they are.
-    let copier = copy::Copier::new(progress, how.verify);
+    let copier = copy::Copier::new(progress, how.verify).keeping(keeper);
     // The bytes are counted while the first of them are copied already.
     let went = std::thread::scope(|scope| {
         if !moving {
@@ -1245,7 +1270,7 @@ pub(crate) fn transfer(
                 return went;
             }
             progress.set_now(source);
-            match transfer_one(source, to, how, moving, &copier) {
+            match transfer_one(source, to, how, moving, &copier, keeper) {
                 Ok(Moved::Done(made)) => {
                     went.push((source.clone(), made.clone()));
                     out.made.push(made);
@@ -1294,6 +1319,7 @@ fn transfer_one(
     how: &How,
     moving: bool,
     copier: &copy::Copier,
+    keeper: &Keeper,
 ) -> Result<Moved, String> {
     let progress = copier.progress;
     let raw = source.file_name().ok_or("it has no name to arrive under")?;
@@ -1310,6 +1336,8 @@ fn transfer_one(
     let mut dest = to.join(raw);
     let mut merge = false;
     let mut only_newer = false;
+    // Whether a file there is replaced by this one.
+    let mut replaces = false;
     if let Ok(there) = fs::symlink_metadata(&dest) {
         // A copy into its own folder is a second one by another name.
         match if here { Clash::KeepBoth } else { how.of(&name) } {
@@ -1325,6 +1353,7 @@ fn transfer_one(
                     if clash == Clash::Newer && !is_newer {
                         return Ok(Moved::Skipped);
                     }
+                    replaces = true;
                 }
                 (true, false) => {
                     return Err(format!(
@@ -1341,9 +1370,28 @@ fn transfer_one(
     }
     if moving {
         let renamed = match merge {
-            // Each name is moved into the folder that is there.
-            true => move_into(source, &dest, only_newer, progress),
-            false => fs::rename(source, &dest).map(|()| true),
+            // Each name is moved into the folder that is there. What
+            // that replaces is not kept, and the folders it takes away
+            // here are not noted: it cannot be undone.
+            true => move_into(source, &dest, only_newer, progress).inspect(|_| keeper.lose()),
+            false => {
+                let kept = if replaces { keeper.keep(&dest) } else { None };
+                match fs::rename(source, &dest) {
+                    Ok(()) => {
+                        if let Some(kept) = kept {
+                            keeper.set_aside(kept);
+                        }
+                        keeper.moved(source, &dest);
+                        Ok(true)
+                    }
+                    Err(e) => {
+                        if let Some(kept) = kept {
+                            keeper.give_back(kept);
+                        }
+                        Err(e)
+                    }
+                }
+            }
         };
         match renamed {
             Ok(true) => return Ok(Moved::Done(dest)),
@@ -1370,6 +1418,11 @@ fn transfer_one(
     }
     if moving {
         take_away(source, &dest, &left)?;
+        match merge {
+            // As above: what a folder was filled with cannot go back.
+            true => keeper.lose(),
+            false => keeper.made_is_moved(source, &dest),
+        }
     }
     Ok(Moved::Done(dest))
 }
@@ -1619,8 +1672,13 @@ mod tests {
             out.summary(&job),
             "Copied 2 of 3 items to to; 2 already there and left alone"
         );
-        // A file may have been replaced, so there is nothing to undo.
-        assert_eq!(out.undo, None);
+        // Undone, the folder is as it was before, with the file that
+        // was replaced.
+        done(out.undo.expect("an undo"));
+        assert_eq!(text(at.join("to/a.txt")), "old");
+        assert_eq!(text(at.join("to/b.txt")), "newer there");
+        assert_eq!(text(at.join("to/docs/letter.txt")), "newer there");
+        assert!(!at.join("to/docs/tax").exists());
     }
 
     #[test]
@@ -1710,8 +1768,16 @@ mod tests {
         assert_eq!(text(at.join("to/b.txt")), "old");
         assert_eq!(text(at.join("to/b (2).txt")), "beta");
         assert_eq!(text(at.join("to/c.txt")), "old");
-        // One of them replaced a file, which cannot be undone.
-        assert_eq!(out.undo, None);
+        // Undone, the file that was replaced is back, and the copy
+        // beside the other is gone.
+        let before = seen(&at.join("to"));
+        let out = done(out.undo.expect("an undo"));
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "old");
+        assert!(!at.join("to/b (2).txt").exists());
+        // And done again, all is as the copy left it.
+        done(out.undo.expect("a redo"));
+        assert_eq!(seen(&at.join("to")), before);
     }
 
     #[test]
@@ -2108,22 +2174,183 @@ mod tests {
         );
     }
 
+    /// Every file and folder under `dir` with what is in it, to hold
+    /// two states of a folder against each other.
+    fn seen(dir: &Path) -> std::collections::BTreeMap<PathBuf, String> {
+        let mut all = std::collections::BTreeMap::new();
+        let mut left = vec![dir.to_owned()];
+        while let Some(folder) = left.pop() {
+            for entry in fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                let under = path.strip_prefix(dir).unwrap().to_owned();
+                if path.is_dir() {
+                    all.insert(under, "a folder".to_owned());
+                    left.push(path);
+                } else {
+                    all.insert(under, text(&path));
+                }
+            }
+        }
+        all
+    }
+
     #[test]
-    fn a_copy_that_replaced_files_cannot_be_undone() {
+    fn a_copy_is_undone_by_keeping_the_copies_and_done_again_with_them() {
         let dir = sample();
         let at = dir.path();
-        let copy = |clash: Clash| {
-            done(Job::Copy {
-                from: vec![at.join("a.txt")],
-                to: at.join("to"),
-                how: clash.into(),
-            })
+        let before = seen(at);
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt"), at.join("docs")],
+            to: at.join("to"),
+            how: Clash::Skip.into(),
+        });
+        let after = seen(at);
+        // The copies go among the kept files, not to the trash.
+        let Some(Job::Restore(back)) = &out.undo else {
+            panic!("a job that puts things back: {:?}", out.undo);
         };
-        assert_eq!(
-            copy(Clash::Skip).undo,
-            Some(Job::Trash(vec![at.join("to/a.txt")]))
-        );
-        assert_eq!(copy(Clash::Replace).undo, None);
+        assert_eq!(back.len(), 2);
+        let out = done(out.undo.unwrap());
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(seen(at), before);
+        // Done again, they are the copies that were made, also when
+        // the file they were made from has changed since.
+        fs::write(at.join("a.txt"), "changed").unwrap();
+        let out = done(out.undo.expect("a redo"));
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        fs::write(at.join("a.txt"), "alpha").unwrap();
+        assert_eq!(seen(at), after);
+        done(out.undo.expect("an undo again"));
+        assert_eq!(seen(at), before);
+    }
+
+    #[test]
+    fn a_copy_that_replaced_files_is_undone_and_the_files_are_back() {
+        let dir = sample();
+        let at = dir.path();
+        // A folder that is there, with a file that is replaced, one
+        // that is only there, and room for what is new.
+        fs::create_dir_all(at.join("to/docs/old")).unwrap();
+        fs::write(at.join("to/a.txt"), "old alpha").unwrap();
+        fs::write(at.join("to/docs/letter.txt"), "old letter").unwrap();
+        fs::write(at.join("to/docs/old/kept.txt"), "stays").unwrap();
+        let before = seen(at);
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt"), at.join("b.txt"), at.join("docs")],
+            to: at.join("to"),
+            how: Clash::Replace.into(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
+        assert_eq!(text(at.join("to/docs/tax/2026.csv")), "1,2,3");
+        let after = seen(at);
+        // Undone: what was replaced is back, what was new is gone, and
+        // what was only there was never touched.
+        let out = done(out.undo.expect("an undo"));
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(seen(at), before);
+        // And back and forth again.
+        let out = done(out.undo.expect("a redo"));
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(seen(at), after);
+        let out = done(out.undo.expect("an undo again"));
+        assert_eq!(seen(at), before);
+        assert!(out.undo.is_some());
+    }
+
+    #[test]
+    fn a_move_that_replaced_a_file_is_undone_and_the_file_is_back() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "old alpha").unwrap();
+        let before = seen(at);
+        let out = done(Job::Move {
+            from: vec![at.join("a.txt"), at.join("b.txt")],
+            to: at.join("to"),
+            how: Clash::Replace.into(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert!(!at.join("a.txt").exists());
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        let after = seen(at);
+        let out = done(out.undo.expect("an undo"));
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(seen(at), before);
+        done(out.undo.expect("a redo"));
+        assert_eq!(seen(at), after);
+    }
+
+    #[test]
+    fn what_is_in_the_way_of_an_undo_is_left_alone() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "old alpha").unwrap();
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt")],
+            to: at.join("to"),
+            how: Clash::Replace.into(),
+        });
+        // The copy was taken away by something else, and another file
+        // has its name now.
+        fs::remove_file(at.join("to/a.txt")).unwrap();
+        fs::create_dir(at.join("to/a.txt")).unwrap();
+        let out = done(out.undo.expect("an undo"));
+        // The folder with that name went aside as the copy would have,
+        // and the file that was replaced is back: nothing is lost.
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "old alpha");
+        done(out.undo.expect("a redo"));
+        assert!(at.join("to/a.txt").is_dir());
+    }
+
+    #[test]
+    fn a_folder_moved_into_one_that_is_there_cannot_be_undone() {
+        let dir = sample();
+        let at = dir.path();
+        fs::create_dir_all(at.join("to/docs")).unwrap();
+        fs::write(at.join("to/docs/letter.txt"), "old letter").unwrap();
+        let out = done(Job::Move {
+            from: vec![at.join("docs")],
+            to: at.join("to"),
+            how: Clash::Replace.into(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
+        assert_eq!(out.undo, None);
+    }
+
+    #[test]
+    fn where_nothing_can_be_kept_a_copy_that_replaced_files_cannot_be_undone() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "old alpha").unwrap();
+        // A place to keep files that is no folder.
+        let keeper = Keeper::with(crate::kept::Root::At(at.join("b.txt")));
+        let copy = |how: Clash, keeper: &Keeper| {
+            let mut out = Outcome::default();
+            let from = [at.join("a.txt")];
+            let progress = Progress::default();
+            transfer_keeping(
+                &from,
+                &at.join("to"),
+                &how.into(),
+                false,
+                &progress,
+                &mut out,
+                keeper,
+            );
+            out
+        };
+        let out = copy(Clash::Replace, &keeper);
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(keeper.undo(), None);
+        // Nor where keeping is off, which is how a job is run that
+        // does not say otherwise.
+        let keeper = Keeper::off();
+        copy(Clash::Replace, &keeper);
+        assert_eq!(keeper.undo(), None);
     }
 
     #[test]
