@@ -303,6 +303,12 @@ be pasted in any other, also in another workspace or window.
   nothing is kept: what is replaced there is gone, and the change shows
   in the history as one that cannot be undone. So does a folder moved
   into a folder of the same name, for now.
+- The kept files of a disk take at most 5 GB, and at most a tenth of
+  the room that is free on it. When they take more, the oldest are let
+  go of, those of undone changes first, and the changes they were kept
+  for cannot be undone any more. Edit > Kept files… shows how much is
+  kept on each disk, changes the two limits or takes one away, and
+  frees the kept files at once.
 - Undo goes back as far as the changes of this run of ffss go, one at a
   time, and Ctrl+Shift+Z does them again. A change made after an undo
   does not throw away what was undone: that stays on a branch of its

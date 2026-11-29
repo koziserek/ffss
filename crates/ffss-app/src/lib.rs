@@ -221,6 +221,9 @@ struct Saved {
     /// Whether copies are read again and held against their files.
     #[serde(default)]
     verify: bool,
+    /// How much room the files kept for Undo may take on a disk.
+    #[serde(default)]
+    kept_limits: ffss_core::kept::Limits,
     /// The programs files were opened with lately, the last one first.
     #[serde(default)]
     programs: Vec<String>,
@@ -342,6 +345,7 @@ impl FfssApp {
             state.swipe_history = s.swipe_history;
             state.queue = s.queue;
             state.verify = s.verify;
+            state.kept_limits = s.kept_limits;
             state.programs = s.programs;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
@@ -1316,6 +1320,12 @@ impl FfssApp {
             Action::Redo => self.state.redo(),
             Action::HistoryEarlier => self.state.history_earlier(),
             Action::HistoryLater => self.state.history_later(),
+            Action::AskKept => {
+                self.state.measure_kept(None);
+                self.state.dialog = Some(Dialog::kept(self.state.kept_limits));
+            }
+            Action::SetKeptLimits(limits) => self.state.set_kept_limits(limits),
+            Action::FreeKept => self.state.free_kept(),
             Action::AskOpenWith => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
                     .state
@@ -1509,6 +1519,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Redo, redo);
                 menu_item(ui, s, Cmd::HistoryEarlier, "Earlier change");
                 menu_item(ui, s, Cmd::HistoryLater, "Later change");
+                menu_item(ui, s, Cmd::KeptFiles, "Kept files…");
                 ui.separator();
                 menu_item(ui, s, Cmd::Copy, "Copy");
                 menu_item(ui, s, Cmd::Cut, "Cut");
@@ -2164,6 +2175,7 @@ impl eframe::App for FfssApp {
             swipe_history: self.state.swipe_history,
             queue: self.state.queue,
             verify: self.state.verify,
+            kept_limits: self.state.kept_limits,
             programs: self.state.programs.clone(),
             focus: self.state.shell.only_panes,
             hidden: self.state.shell.hidden,

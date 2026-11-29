@@ -80,6 +80,9 @@ pub enum Dialog {
     },
     /// Delete these things of the trash for good?
     Purge(Vec<ffss_core::trashed::Item>),
+    /// How much room may the files kept for Undo take? Each limit as
+    /// it is typed: nothing is no limit.
+    Kept { gigabytes: String, percent: String },
     /// Delete everything in the trash for good?
     EmptyTrash,
     /// The system refused this user `job`, and said `why`: do it as the
@@ -279,6 +282,16 @@ impl Dialog {
         }
     }
 
+    /// Asks how much room the kept files may take, starting from what
+    /// they may take now.
+    pub fn kept(limits: ffss_core::kept::Limits) -> Dialog {
+        let typed = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+        Dialog::Kept {
+            gigabytes: typed(limits.gigabytes),
+            percent: typed(limits.percent.map(u32::from)),
+        }
+    }
+
     /// Asks for the name of an archive for `from`, to be made in `dir`.
     pub fn pack(dir: PathBuf, from: Vec<PathBuf>) -> Dialog {
         // Named after the one thing packed, or after the folder they
@@ -380,6 +393,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::Select { add: false, .. } => "Deselect by pattern",
         Dialog::Delete(_) | Dialog::Purge(_) => "Delete for good",
         Dialog::EmptyTrash => "Empty the trash",
+        Dialog::Kept { .. } => "Kept files",
         Dialog::AsAdmin { .. } => "As the administrator",
         Dialog::Unlock { .. } => "Locked archive",
         Dialog::Pack { .. } => "Pack into an archive",
@@ -450,6 +464,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 } => properties(ui, path, info, mode, edits),
                 Dialog::Purge(items) => purge(ui, items),
                 Dialog::EmptyTrash => empty_trash(ui),
+                Dialog::Kept { gigabytes, percent } => kept(ui, gigabytes, percent, &state.kept),
                 Dialog::AsAdmin { job, why } => as_admin(ui, job, why),
                 Dialog::GoTo {
                     from,
@@ -1387,6 +1402,93 @@ fn empty_trash(ui: &mut Ui) -> Answer {
         let empty = RichText::new("Empty the trash").color(ui.visuals().error_fg_color);
         if ui.button(empty).clicked() {
             answer = Answer::Do(Action::Start(Job::EmptyTrash));
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+/// What was typed as a limit: nothing is no limit, and a number up to
+/// `most` is that many. Err when it is neither.
+fn typed_limit(text: &str, most: u32) -> Result<Option<u32>, ()> {
+    match text.trim() {
+        "" => Ok(None),
+        number => match number.parse::<u32>() {
+            Ok(n) if n <= most => Ok(Some(n)),
+            _ => Err(()),
+        },
+    }
+}
+
+fn kept(
+    ui: &mut Ui,
+    gigabytes: &mut String,
+    percent: &mut String,
+    usage: &[ffss_core::kept::Usage],
+) -> Answer {
+    ui.label(
+        "A file that a copy or a move replaces is kept on its disk, so that the change \
+         can be undone. So is a copy that was undone, to do it again. Kept files are \
+         taken away when ffss starts.",
+    );
+    ui.add_space(4.0);
+    let now: Vec<_> = usage.iter().filter(|disk| disk.bytes > 0).collect();
+    if now.is_empty() {
+        ui.label("Nothing is kept now.");
+    }
+    for disk in now {
+        ui.label(format!(
+            "Kept now on {}: {}",
+            disk.disk.display(),
+            ffss_core::size::human(disk.bytes)
+        ));
+    }
+    ui.add_space(4.0);
+    let limit = |ui: &mut Ui, text: &mut String, before: &str, name: &str, after: &str| {
+        ui.horizontal(|ui| {
+            ui.label(before);
+            let r = ui.add(egui::TextEdit::singleline(text).desired_width(48.0));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
+            ui.label(after);
+        });
+    };
+    limit(ui, gigabytes, "At most", "Gigabytes", "GB on a disk,");
+    limit(
+        ui,
+        percent,
+        "and at most",
+        "Percent",
+        "% of the room that is free on it.",
+    );
+    ui.weak("Leave one empty for no limit of that kind.");
+    ui.add_space(4.0);
+    ui.label(
+        "When the kept files of a disk take more, the oldest are let go of. The changes \
+         they were kept for cannot be undone after that.",
+    );
+    let limits = typed_limit(gigabytes, u32::MAX)
+        .and_then(|gb| Ok((gb, typed_limit(percent, 100)?)))
+        .map(|(gigabytes, percent)| ffss_core::kept::Limits {
+            gigabytes,
+            percent: percent.map(|p| p as u8),
+        });
+    if limits.is_err() {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            "A limit is a whole number, and a percentage is 100 at most",
+        );
+    }
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        let apply = ui.add_enabled(limits.is_ok(), egui::Button::new("Apply"));
+        if let (true, Ok(limits)) = (apply.clicked(), limits) {
+            answer = Answer::Do(Action::SetKeptLimits(limits));
+        }
+        if ui.button("Free them now").clicked() {
+            answer = Answer::Do(Action::FreeKept);
         }
         if ui.button("Cancel").clicked() {
             answer = Answer::Cancel;

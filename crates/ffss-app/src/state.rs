@@ -40,6 +40,7 @@ use egui_tiles::TileId;
 use ffss_core::disks::{Disk, Space};
 use ffss_core::history::{History, Next, Way};
 use ffss_core::index::Index;
+use ffss_core::kept::{self, Limits, Usage};
 use ffss_core::offers::{self, Catalog, Offers};
 use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
 use ffss_core::places::Place;
@@ -140,6 +141,13 @@ pub enum Action {
     /// the one made after it, on whatever branch of the history.
     HistoryEarlier,
     HistoryLater,
+    /// Show how much room the kept files take, and ask how much they
+    /// may take.
+    AskKept,
+    /// The kept files of a disk may take this much room from now on.
+    SetKeptLimits(Limits),
+    /// Let go of all kept files now.
+    FreeKept,
     /// Ask which program to open what the cursor is on with.
     AskOpenWith,
     /// Open `path` with the program `program` names, and keep the name
@@ -494,6 +502,9 @@ enum Arrived {
     Rooms(HashMap<PathBuf, Disk>),
     /// What is known about a path, for its Properties.
     Info(PathBuf, Result<ffss_core::info::Info, String>),
+    /// How much room the kept files take on each disk. With limits,
+    /// what takes more than they allow is let go of.
+    Kept(Vec<Usage>, Option<Limits>),
     /// The names that are already in `to`, found before a copy or move,
     /// each with what is known of the two that have it.
     Checked {
@@ -1343,6 +1354,10 @@ pub struct AppState {
     /// The step that Undo, Redo or a walk through the history is on the
     /// way to, when that takes more than one task.
     bound_for: Option<usize>,
+    /// How much room the files kept for Undo may take on a disk.
+    pub kept_limits: Limits,
+    /// How much they took on each disk when that was asked last.
+    pub kept: Vec<Usage>,
     /// The programs files were opened with lately, the last one first.
     pub programs: Vec<String>,
     /// The patterns names were selected by lately, the last one first.
@@ -1548,6 +1563,8 @@ impl Default for AppState {
             history: History::new(),
             moving: None,
             bound_for: None,
+            kept_limits: Limits::default(),
+            kept: Vec::new(),
             programs: Vec::new(),
             patterns: Vec::new(),
             clipboard: None,
@@ -1847,6 +1864,12 @@ impl AppState {
                 Arrived::Rooms(disks) => {
                     self.disks_asking = false;
                     self.disks = Arc::new(disks);
+                }
+                Arrived::Kept(usage, limits) => {
+                    self.kept = usage;
+                    if let Some(limits) = limits {
+                        self.make_room(&limits);
+                    }
                 }
                 Arrived::Info(path, info) => match &mut self.dialog {
                     Some(Dialog::Properties {
@@ -2255,6 +2278,66 @@ impl AppState {
             Some(step) => self.go_to_step(step),
             None => self.info("No change to files was made after this one"),
         }
+    }
+
+    /// Asks in the background how much room the kept files take. With
+    /// `limits`, what takes more than they allow is let go of once that
+    /// is known.
+    pub fn measure_kept(&mut self, limits: Option<Limits>) {
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        diagnostics::count_background();
+        std::thread::spawn(move || {
+            let _ = tx.send(Arrived::Kept(kept::usage(), limits));
+            wake.call();
+        });
+    }
+
+    /// Lets go of kept files until those of each disk fit `limits`,
+    /// the oldest first. The changes they were kept for stay in the
+    /// history, as changes that cannot be undone any more.
+    fn make_room(&mut self, limits: &Limits) {
+        // A task keeps files that the history does not know of yet.
+        if self.running() > 0 {
+            return;
+        }
+        let (free, gave_up) = self.history.make_room(&self.kept, limits);
+        if free.is_empty() {
+            return;
+        }
+        for usage in &mut self.kept {
+            for slot in &free {
+                usage.bytes -= usage.slots.remove(slot).unwrap_or(0);
+            }
+        }
+        diagnostics::count_background();
+        std::thread::spawn(move || kept::free(&free));
+        self.info(match gave_up {
+            0 => "Freed kept files that no change needed any more".to_owned(),
+            1 => "Freed the files kept for 1 change: it cannot be undone any more".to_owned(),
+            n => format!("Freed the files kept for {n} changes: they cannot be undone any more"),
+        });
+    }
+
+    /// Sets how much room the kept files of a disk may take, and lets
+    /// go of what is over it now.
+    pub fn set_kept_limits(&mut self, limits: Limits) {
+        self.kept_limits = limits;
+        self.measure_kept(Some(limits));
+    }
+
+    /// Lets go of all kept files now.
+    pub fn free_kept(&mut self) {
+        if self.running() > 0 {
+            return self.info("Wait until the tasks are over: they may still need the kept files");
+        }
+        if !kept::any() {
+            return self.info("No files are kept");
+        }
+        let nothing = Limits {
+            gigabytes: Some(0),
+            percent: None,
+        };
+        self.measure_kept(Some(nothing));
     }
 
     /// Undoes and does again what lies between the step the files are
@@ -2934,6 +3017,11 @@ impl AppState {
         // And the next step on a way through the history.
         if self.moving.is_none() {
             self.step_on();
+        }
+        // Once all is quiet, the kept files are held against the room
+        // they may take.
+        if self.running() == 0 && kept::any() {
+            self.measure_kept(Some(self.kept_limits));
         }
         self.reload();
     }
