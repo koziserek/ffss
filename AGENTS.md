@@ -59,6 +59,11 @@ the filter of a list and for selecting),
 `avif.rs` reads an AVIF file, `raw.rs` finds the picture a camera put
 in its raw file),
 `open.rs` (the system's usual program, or one the user names),
+`mime.rs` (the type of a file as the desktops of Linux name it, read
+from their tables), `desktop.rs` (a `.desktop` file, and the command it
+says to run with files), `offers.rs` (what the desktop offers for
+files: the programs that open their kind, and the actions of KDE
+Plasma's service menus),
 `host.rs` (running a program on the system from inside a Flatpak),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
