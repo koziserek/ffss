@@ -23,6 +23,10 @@
 //! that was gone into here. When the Files pane shows another folder,
 //! the pane shows that one.
 //!
+//! A pane that is locked to a Files pane and that pane always show the
+//! same folder: a click on a folder here, or Up, takes the Files pane
+//! there, and this pane follows it.
+//!
 //! Where the parts lie ([`rings`], [`boxes`]) is worked out apart from
 //! drawing them, so that it is tested without a window.
 
@@ -1062,6 +1066,33 @@ fn not_known(ui: &mut Ui, dir: &Path, state: &mut AppState) {
     }
 }
 
+/// Shows the folder `to` in the pane. A pane locked to a Files pane and
+/// that pane show one folder, so it is that pane that goes there, and
+/// this one follows it. A pane that is not locked looks on its own.
+fn look(
+    pane: &mut SpacePane,
+    state: &mut AppState,
+    shows: &crate::state::Shows,
+    to: Option<PathBuf>,
+) {
+    let Some(to) = to else {
+        return;
+    };
+    match shows.tile {
+        None => pane.at = Some(to),
+        // The table can be behind the disk: only what is still there is
+        // gone to.
+        Some(_) if !ffss_core::archive::exists(&to) => state.info(format!(
+            "{} is not there any more. Read the folders again (F5) to see what is there now",
+            to.display()
+        )),
+        Some(tile) => state.request(Action::Go {
+            tile: Some(tile),
+            to,
+        }),
+    }
+}
+
 /// The Space pane: see the module.
 pub fn ui(mut head: Head<'_>, own: TileId, pane: &mut SpacePane, state: &mut AppState) {
     let shows = state.shown_to(pane.link);
@@ -1089,7 +1120,7 @@ pub fn ui(mut head: Head<'_>, own: TileId, pane: &mut SpacePane, state: &mut App
         .on_hover_text("Show the folder this one is in")
         .clicked()
     {
-        pane.at = above.clone();
+        look(pane, state, &shows, above.clone());
     }
     if pane.at.is_some()
         && bar
@@ -1170,8 +1201,8 @@ pub fn ui(mut head: Head<'_>, own: TileId, pane: &mut SpacePane, state: &mut App
     };
     match asked {
         None => {}
-        Some(Asked::Into(path)) => pane.at = Some(path),
-        Some(Asked::Out) => pane.at = above,
+        Some(Asked::Into(path)) => look(pane, state, &shows, Some(path)),
+        Some(Asked::Out) => look(pane, state, &shows, above),
         Some(Asked::NewPane(path)) => state.request(Action::GoInNewPane(path)),
         // The table can be behind the disk: only what is still there is
         // gone to.

@@ -3155,3 +3155,39 @@ fn the_space_pane_says_why_a_folder_s_sizes_are_not_known() {
     });
     wait_for(&mut h, "long.mkv, 400 B");
 }
+
+#[test]
+fn a_space_pane_locked_to_a_files_pane_takes_it_along() {
+    let dir = sized();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "song.flac");
+    let files = h.state().state.active_files.expect("a Files pane");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSpace);
+    wait_for(&mut h, "films, 600 B");
+    // Locked to the Files pane, as its 🔗 button does.
+    {
+        let desk = &mut h.state_mut().desk;
+        let active = desk.active;
+        for (_, tile) in desk.workspaces[active].tree.tiles.iter_mut() {
+            if let egui_tiles::Tile::Pane(ffss_app::panes::Pane::Space(space)) = tile {
+                space.link.lock = Some(files);
+            }
+        }
+    }
+    h.run_steps(3);
+    // A click on a folder goes into it in both panes.
+    h.get_by_label("films, 600 B").click();
+    wait_for(&mut h, "long.mkv, 400 B");
+    assert_eq!(
+        h.state().state.active_dir.as_deref(),
+        Some(at.join("films").as_path())
+    );
+    assert_eq!(space_of(&h).at, None);
+    // And Up goes back out in both.
+    h.get_by_label("⬆ Up").click();
+    wait_for(&mut h, "docs, 310 B");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    assert_eq!(space_of(&h).at, None);
+}

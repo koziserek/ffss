@@ -319,6 +319,9 @@ so there is nothing to wait for, and the picture changes as files do.
   Files pane to the folder that was gone into here, and the right-click
   menu of a part does the same for it, opens it in a new pane, or copies
   its path.
+- A Space pane that is locked to one Files pane (its 🔗 button) and that
+  pane always show the same folder: a click on a folder in the picture,
+  or Up, takes the Files pane there too.
 - Folders and files that are each too small to draw are drawn together,
   in grey, as so many small things.
 - Outside your home folder the sizes are known once Read all disks was
