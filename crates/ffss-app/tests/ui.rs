@@ -1737,6 +1737,56 @@ fn a_part_of_a_name_is_searched_in_every_folder_and_gone_to() {
     assert_eq!(picked, Some(at.join("letters/to-anna.txt")));
 }
 
+#[test]
+fn what_a_search_found_is_a_table_ordered_by_a_click_on_a_heading() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "*.txt");
+    wait_for(&mut h, "2 found");
+    // Each has its folder, its size and when it was changed in columns.
+    // A folder too long for its column keeps its end, so the name of
+    // the folder is under the heading whatever the path to it is.
+    let folders = (h.get_by_label("Order what was found by Folder").rect()).left();
+    let letter = (h.query_all_by_label_contains("letters"))
+        .any(|node| (node.rect().left() - folders).abs() < 30.0);
+    assert!(letter, "the folder of the letter is not shown");
+    let headings = ["Name", "Folder", "Size", "Changed"];
+    for heading in headings {
+        let label = format!("Order what was found by {heading}");
+        assert!(shown(&h, &label), "no heading for {heading}");
+    }
+    // The rows of the Search pane: the Files pane lists notes.txt too.
+    let row = |h: &Harness<'static, FfssApp>, name: &str| {
+        let heading = h.get_by_label("Order what was found by Name").rect().left();
+        (h.query_all_by_label_contains(name))
+            .map(|node| node.rect())
+            .filter(|rect| (rect.left() - heading).abs() < 30.0)
+            .map(|rect| rect.center().y)
+            .next()
+            .unwrap_or_else(|| panic!("{name} is not in the table"))
+    };
+    // The largest first: the letter has 11 bytes, the notes 9.
+    h.get_by_label("Order what was found by Size").click();
+    h.run_steps(3);
+    assert!(row(&h, "to-anna.txt") < row(&h, "notes.txt"));
+    // A second click turns the order round.
+    h.get_by_label("Order what was found by Size").click();
+    h.run_steps(3);
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    h.get_by_label("Order what was found by Name").click();
+    h.run_steps(3);
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    h.get_by_label("Order what was found by Folder").click();
+    h.run_steps(3);
+    // The notes are in the folder above the one of the letter.
+    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+}
+
 /// Takes what is typed out of the text box that has the keys.
 fn clear_text(h: &mut Harness<'static, FfssApp>, letters: usize) {
     for _ in 0..letters {
@@ -1802,9 +1852,11 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
     h.state_mut().state.read_names_of(&at);
     h.state_mut().run(Action::ShowSearch);
     wait_for(&mut h, "names under");
-    // From the box for the name, Tab leads to the one for the text.
-    h.key_press(Key::Tab);
-    h.run_steps(2);
+    // Files are read only when that is asked for: the box for the text
+    // is not there before, and the tick gives it the keys.
+    assert!(!shown(&h, "Text inside files"));
+    h.get_by_label("Inside files").click();
+    h.run_steps(3);
     type_keys(&mut h, "anna");
     // Every file is read: two letters have it, and a file that is not
     // text is left out.
@@ -1813,11 +1865,16 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
     assert!(shown(&h, "to-ben.txt") && shown(&h, "2: how is ANNA?"));
     assert!(!shown(&h, "anna.bin"));
     // What is asked of the name says which files are read.
-    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.state_mut().state.search_asked = true;
     h.run_steps(2);
     type_keys(&mut h, "*ben*");
     wait_for(&mut h, "1 found in 1 file");
     assert!(!shown(&h, "to-anna.txt"));
+    // Without the tick the text is not looked for any more, and the
+    // names are searched as before.
+    h.get_by_label("Inside files").click();
+    wait_for(&mut h, "1 found");
+    assert!(!shown(&h, "found in") && !shown(&h, "2: how is ANNA?"));
     h.get_by_label_contains("to-ben.txt").click();
     wait_for(&mut h, "Hello Ben");
     assert_eq!(

@@ -521,8 +521,9 @@ that, each without reading the disk for the answer:
   year's large PDF files. The three lists in the pane set a kind, a size
   and a date without typing.
 
-  **Text inside files** lists the files that have a text in them, with
-  the first line that has it. Nothing is kept of what is in your files:
+  **Inside files** opens a box for a text, and lists the files that
+  have it in them, with the first line that has it. It is off until you
+  tick it, since it is much slower than a search of names. Nothing is kept of what is in your files:
   they are read from the disk when you ask, and only the files that the
   name, the size, the date and the kind ask for. So ask for those as
   well, since reading every file of a home folder takes a while. The

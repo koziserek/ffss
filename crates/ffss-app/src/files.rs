@@ -688,17 +688,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let row = row_height(ui);
     // The size and the date are as wide as their longest text; the name
     // takes the rest, and is cut where it does not fit.
-    let wide = |ui: &Ui, text: &str| {
-        let font = fonts::list_font(ui.style());
-        let color = ui.visuals().text_color();
-        (ui.painter()
-            .layout_no_wrap(text.to_owned(), font, color)
-            .size()
-            .x
-            + 8.0)
-            .ceil()
-    };
-    let (size_width, date_width) = (wide(ui, "1023.9 MB"), wide(ui, "2026-11-28 23:59"));
+    let (size_width, date_width) = size_and_date_width(ui);
     let list_font = fonts::list_font(ui.style());
     let mut table = TableBuilder::new(ui)
         .id_salt(("files", tile))
@@ -1345,28 +1335,56 @@ fn other_names(ui: &mut Ui, search: Option<&hardlinks::Search>) -> Option<PathBu
     picked
 }
 
-fn row_height(ui: &Ui) -> f32 {
+pub(crate) fn row_height(ui: &Ui) -> f32 {
     let font = fonts::list_font(ui.style());
     ui.fonts_mut(|f| f.row_height(&font)) + 6.0
+}
+
+/// How wide the columns of the size and of the date are: as wide as
+/// their longest text.
+pub(crate) fn size_and_date_width(ui: &Ui) -> (f32, f32) {
+    let wide = |text: &str| {
+        let font = fonts::list_font(ui.style());
+        let color = ui.visuals().text_color();
+        (ui.painter()
+            .layout_no_wrap(text.to_owned(), font, color)
+            .size()
+            .x
+            + 8.0)
+            .ceil()
+    };
+    (wide("1023.9 MB"), wide("2026-11-28 23:59"))
+}
+
+/// The heading of a column that a list can be ordered by, with an arrow
+/// while it is: `descending` is which way, or None while the list is
+/// ordered by something else. `named` is what it is called for a screen
+/// reader. Says whether it was clicked.
+pub(crate) fn column_heading(
+    ui: &mut Ui,
+    label: &str,
+    descending: Option<bool>,
+    named: String,
+) -> bool {
+    let text = match descending {
+        Some(false) => format!("{label} ⏶"),
+        Some(true) => format!("{label} ⏷"),
+        None => label.to_owned(),
+    };
+    let button = egui::Button::new(RichText::new(text).strong()).frame(false);
+    let r = ui
+        .add(button)
+        .on_hover_text(format!("Order by {}", label.to_lowercase()));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &named));
+    r.clicked()
 }
 
 /// A column's heading: a click orders the list by it, a second one turns
 /// the order round.
 fn heading(ui: &mut Ui, sort: &mut Sort, by: SortBy, label: &str) {
     let on = sort.by == by;
-    let text = match (on, sort.descending) {
-        (true, false) => format!("{label} ⏶"),
-        (true, true) => format!("{label} ⏷"),
-        (false, _) => label.to_owned(),
-    };
-    let button = egui::Button::new(RichText::new(text).strong()).frame(false);
-    let r = ui
-        .add(button)
-        .on_hover_text(format!("Order by {}", label.to_lowercase()));
-    r.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Order by {label}"))
-    });
-    if r.clicked() {
+    let named = format!("Order by {label}");
+    if column_heading(ui, label, on.then_some(sort.descending), named) {
         *sort = Sort {
             by,
             // Sizes and dates start with the largest and the newest.
@@ -1515,7 +1533,12 @@ fn bare_filter(ui: &mut Ui, tile: TileId, pane: &mut FilesPane) {
 /// whatever the icon is: the mark of a selected row is narrower than
 /// the picture of a folder, and the name must not jump when a row is
 /// selected.
-fn icon_and_name(ui: &Ui, icon: &str, name: &str, color: egui::Color32) -> egui::text::LayoutJob {
+pub(crate) fn icon_and_name(
+    ui: &Ui,
+    icon: &str,
+    name: &str,
+    color: egui::Color32,
+) -> egui::text::LayoutJob {
     let font = fonts::list_font(ui.style());
     let (wide, space) = ui.fonts_mut(|f| {
         let wide: f32 = icon.chars().map(|c| f.glyph_width(&font, c)).sum();
