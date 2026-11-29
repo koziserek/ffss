@@ -317,6 +317,14 @@ be pasted in any other, also in another workspace or window.
   branches, so every one of them can be gone back to. Undo passes over
   a change that cannot be undone and takes back the one before it. The
   history starts empty each time ffss starts.
+- The History pane (View > History, or the kind of any pane) draws all
+  of that as a tree, the newest change first: each branch has a line of
+  its own that runs down to the change it started from. The dot of the
+  change the files are at is filled, and a change that is undone has a
+  hollow one and says so, as does one that cannot be undone. Click a
+  change and the bar says how many changes are undone and done again
+  on the way to it; "Go there", or a double click, takes the files
+  there. The bar also says how much room the kept files take.
 - With many files selected, F2 renames them at once: a text in each name
   is replaced, or the whole name but its ending, and `{n}` numbers them.
   Names may change places.

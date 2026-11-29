@@ -142,6 +142,10 @@ pub enum Action {
     /// the one made after it, on whatever branch of the history.
     HistoryEarlier,
     HistoryLater,
+    /// Go to one change of the history, whichever branch it is on.
+    HistoryGo(usize),
+    /// Bring the History pane on screen.
+    ShowHistory,
     /// Show how much room the kept files take, and ask how much they
     /// may take.
     AskKept,
@@ -1359,6 +1363,8 @@ pub struct AppState {
     /// The step that Undo, Redo or a walk through the history is on the
     /// way to, when that takes more than one task.
     bound_for: Option<usize>,
+    /// The change that is picked in the History pane.
+    pub history_picked: Option<usize>,
     /// How much room the files kept for Undo may take on a disk.
     pub kept_limits: Limits,
     /// How much they took on each disk when that was asked last.
@@ -1603,6 +1609,7 @@ impl Default for AppState {
             history: History::new(),
             moving: None,
             bound_for: None,
+            history_picked: None,
             kept_limits: Limits::default(),
             kept: Vec::new(),
             programs: Vec::new(),
@@ -2386,6 +2393,14 @@ impl AppState {
 
     /// Undoes and does again what lies between the step the files are
     /// at and the step `to`, one task after the other.
+    /// Goes to the change `to` of the history, as picked in the History
+    /// pane.
+    pub fn history_go(&mut self, to: usize) {
+        if to < self.history.steps().len() {
+            self.go_to_step(to);
+        }
+    }
+
     fn go_to_step(&mut self, to: usize) {
         if self.moving.is_some() {
             return self.info("Wait until the change that is being undone or done again is over");

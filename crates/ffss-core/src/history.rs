@@ -121,6 +121,28 @@ pub enum Next {
     Stuck(usize),
 }
 
+/// One line of the tree as it is drawn: a step, the newest first, and
+/// the lines of the branches beside it. Each branch runs down a lane
+/// of its own, lane 0 the leftmost, until it reaches the step it
+/// started from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub step: usize,
+    /// The lane the step is in.
+    pub lane: usize,
+    /// Whether a line comes down to it in its lane, from a step made
+    /// after it.
+    pub above: bool,
+    /// Whether a line goes on down from it, to the step it was made
+    /// after.
+    pub below: bool,
+    /// The other lanes whose lines end at this step: branches that
+    /// started from it.
+    pub joins: Vec<usize>,
+    /// The lanes whose lines pass this line by.
+    pub through: Vec<usize>,
+}
+
 /// The tree of the changes, and the step the files are at.
 #[derive(Debug, Clone)]
 pub struct History {
@@ -162,6 +184,73 @@ impl History {
     /// is named by its place in this list.
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    /// The tree as lines to draw, the step made last first.
+    pub fn rows(&self) -> Vec<Row> {
+        // The step that the line in each lane leads down to.
+        let mut lanes: Vec<Option<usize>> = Vec::new();
+        let mut rows = Vec::with_capacity(self.steps.len());
+        // A step is made after the one it is under, so going back
+        // through them meets every branch before the step it is from.
+        for step in (0..self.steps.len()).rev() {
+            let mut mine = (0..lanes.len()).filter(|lane| lanes[*lane] == Some(step));
+            let (lane, above) = match mine.next() {
+                Some(lane) => (lane, true),
+                None => {
+                    let free = lanes.iter().position(Option::is_none);
+                    (free.unwrap_or(lanes.len()), false)
+                }
+            };
+            let joins: Vec<usize> = mine.collect();
+            for join in &joins {
+                lanes[*join] = None;
+            }
+            if lane == lanes.len() {
+                lanes.push(None);
+            }
+            let parent = self.steps[step].parent;
+            lanes[lane] = parent;
+            let through = (0..lanes.len())
+                .filter(|other| *other != lane && lanes[*other].is_some())
+                .collect();
+            while lanes.last() == Some(&None) {
+                lanes.pop();
+            }
+            rows.push(Row {
+                step,
+                lane,
+                above,
+                below: parent.is_some(),
+                joins,
+                through,
+            });
+        }
+        rows
+    }
+
+    /// How many steps are undone and how many are done again on the
+    /// way from the cursor to the step `to`.
+    pub fn way_to(&self, to: usize) -> (usize, usize) {
+        let line = |mut id: usize| {
+            let mut line = vec![id];
+            while let Some(parent) = self.steps.get(id).and_then(|step| step.parent) {
+                line.push(parent);
+                id = parent;
+            }
+            line
+        };
+        let (up, down) = (line(self.at), line(to));
+        let moves = |step: &usize, undone: bool| {
+            let step = &self.steps[*step];
+            step.undone == undone && step.other_way.is_some()
+        };
+        let undo = up.iter().filter(|id| !down.contains(id));
+        let redo = down.iter().filter(|id| !up.contains(id));
+        (
+            undo.filter(|id| moves(id, false)).count(),
+            redo.filter(|id| moves(id, true)).count(),
+        )
     }
 
     /// Notes a change that was just made, as a new step under the
@@ -696,6 +785,52 @@ mod tests {
             fs::read_to_string(at.join("to/b")).unwrap(),
             "o".repeat(100)
         );
+    }
+
+    #[test]
+    fn the_tree_is_laid_out_in_lanes_the_newest_step_first() {
+        let mut m = Model::new();
+        // 1 - 2 - 3, then from 1: 4 - 5, then from the start: 6.
+        let (a, _b, c) = (m.record(), m.record(), m.record());
+        m.go(a);
+        let (_d, e) = (m.record(), m.record());
+        m.go(0);
+        let f = m.record();
+        let rows = m.history.rows();
+        assert_eq!(
+            rows.iter().map(|row| row.step).collect::<Vec<_>>(),
+            [6, 5, 4, 3, 2, 1, 0]
+        );
+        let row = |step: usize| rows.iter().find(|row| row.step == step).unwrap();
+        // The newest branch is leftmost; the others run beside it.
+        assert_eq!((row(f).lane, row(f).above, row(f).below), (0, false, true));
+        assert_eq!((row(e).lane, row(e).above), (1, false));
+        assert_eq!(row(e).through, [0]);
+        assert_eq!((row(c).lane, row(c).through.clone()), (2, vec![0, 1]));
+        // Where two branches started from one step, one line ends there.
+        assert_eq!((row(a).lane, row(a).joins.clone()), (1, vec![2]));
+        assert_eq!(row(a).through, [0]);
+        // All end at the start.
+        let start = row(0);
+        assert_eq!((start.lane, start.above, start.below), (0, true, false));
+        assert_eq!(start.joins, [1]);
+        assert!(start.through.is_empty());
+    }
+
+    #[test]
+    fn the_way_to_a_step_is_counted_before_it_is_gone() {
+        let mut m = Model::new();
+        let (a, _b, c) = (m.record(), m.record(), m.record());
+        m.go(a);
+        let (_d, e) = (m.record(), m.record());
+        assert_eq!(m.history.way_to(e), (0, 0));
+        assert_eq!(m.history.way_to(a), (2, 0));
+        assert_eq!(m.history.way_to(c), (2, 2));
+        assert_eq!(m.history.way_to(0), (3, 0));
+        // A step that cannot be undone is not counted: it is gone past.
+        let gone = m.history.record("Delete".into(), None);
+        assert_eq!(m.history.way_to(a), (2, 0));
+        assert_eq!(m.history.way_to(gone), (0, 0));
     }
 
     #[test]

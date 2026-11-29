@@ -74,6 +74,8 @@ pub enum Cmd {
     /// the one made after it, on whatever branch of the history.
     HistoryEarlier,
     HistoryLater,
+    /// Bring the History pane on screen.
+    ShowHistory,
     /// Show how much room the kept files take, and ask how much they
     /// may take.
     KeptFiles,
@@ -213,6 +215,7 @@ impl Command for Cmd {
             Cmd::Redo,
             Cmd::HistoryEarlier,
             Cmd::HistoryLater,
+            Cmd::ShowHistory,
             Cmd::KeptFiles,
             Cmd::FreeKept,
             Cmd::Rename,
@@ -324,6 +327,7 @@ impl Command for Cmd {
             Cmd::Redo => "redo".into(),
             Cmd::HistoryEarlier => "history.earlier".into(),
             Cmd::HistoryLater => "history.later".into(),
+            Cmd::ShowHistory => "show_history".into(),
             Cmd::KeptFiles => "kept_files".into(),
             Cmd::FreeKept => "kept_files.free".into(),
             Cmd::OpenWith => "open_with".into(),
@@ -422,6 +426,7 @@ impl Command for Cmd {
             Cmd::Redo => "Redo the change to files that was undone".into(),
             Cmd::HistoryEarlier => "Go to the change to files made before this one".into(),
             Cmd::HistoryLater => "Go to the change to files made after this one".into(),
+            Cmd::ShowHistory => "Show the history: the changes to files, to go back to".into(),
             Cmd::KeptFiles => "Kept files: how much room they may take…".into(),
             Cmd::FreeKept => "Free the files kept for Undo".into(),
             Cmd::OpenWith => "Open with a program…".into(),
@@ -622,6 +627,7 @@ impl Cmd {
             Cmd::Redo => Action::Redo,
             Cmd::HistoryEarlier => Action::HistoryEarlier,
             Cmd::HistoryLater => Action::HistoryLater,
+            Cmd::ShowHistory => Action::ShowHistory,
             Cmd::KeptFiles => Action::AskKept,
             Cmd::FreeKept => Action::FreeKept,
             Cmd::OpenWith => Action::AskOpenWith,

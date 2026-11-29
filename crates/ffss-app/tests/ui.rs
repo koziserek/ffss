@@ -1856,6 +1856,50 @@ fn changes_are_undone_and_redone_one_by_one_and_a_new_one_starts_a_branch() {
 }
 
 #[test]
+fn the_history_pane_draws_the_branches_and_goes_to_the_change_that_is_picked() {
+    use ffss_core::ops::Job;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let rename = |h: &mut Harness<'static, FfssApp>, from: &str, to: &str| {
+        h.state_mut().state.start(Job::Rename {
+            path: at.join(from),
+            name: to.to_owned(),
+        });
+        wait_for(h, &format!("Renamed to {to}"));
+    };
+    // Two renames, the second undone, and another one in its place:
+    // that one is on a branch of its own.
+    rename(&mut h, "notes.txt", "a.txt");
+    rename(&mut h, "a.txt", "b.txt");
+    h.state_mut().run(Action::Undo);
+    wait_for(&mut h, "Undone: Rename a.txt to b.txt");
+    rename(&mut h, "a.txt", "d.txt");
+    h.state_mut().run(Action::ShowHistory);
+    wait_for(&mut h, "Start, before any change");
+    assert!(shown(&h, "the files are here"));
+    assert!(shown(&h, "undone"));
+    let rows = h.state().state.history.rows();
+    let lanes: Vec<(usize, usize)> = rows.iter().map(|row| (row.step, row.lane)).collect();
+    assert_eq!(lanes, [(3, 0), (2, 1), (1, 0), (0, 0)]);
+    // The one that was undone is picked: the way to it is said first.
+    h.get_by_label("Rename a.txt to b.txt").click();
+    wait_for(&mut h, "Undoes 1 change and does 1 again");
+    assert!(at.join("d.txt").exists());
+    h.get_by_label("Go there").click();
+    wait_for(&mut h, "Done again: Rename a.txt to b.txt");
+    assert!(at.join("b.txt").exists() && !at.join("d.txt").exists());
+    // And all the way back, from the line of the start.
+    h.get_by_label("Start, before any change").click();
+    wait_for(&mut h, "Undoes 2 changes");
+    h.get_by_label("Go there").click();
+    wait_for(&mut h, "Undone: Rename notes.txt to a.txt");
+    assert!(at.join("notes.txt").exists() && !at.join("a.txt").exists());
+    assert_eq!(h.state().state.history.at(), 0);
+}
+
+#[test]
 fn a_change_that_cannot_be_undone_is_gone_past_by_undo() {
     use ffss_core::ops::Job;
     let dir = sample();

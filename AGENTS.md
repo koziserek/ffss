@@ -226,6 +226,8 @@ key, of pasted text and of the mouse).
   it. A new job that can be undone sets `Outcome::undo`, and the job it
 names there sets it too, to what does the change again: Redo runs that.
 Each task that changed something becomes a step of `AppState::history`.
+The History pane (`history.rs` of the app) draws `History::rows` and
+goes to a step with `Action::HistoryGo`.
 A job that replaces or makes files takes a `kept::Keeper` along: it
 keeps what is replaced (`keep`), is told what is made and moved, and
 names the undo. `History::make_room` lets go of kept files over the
