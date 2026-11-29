@@ -3900,3 +3900,83 @@ fn the_tags_and_stars_of_a_file_are_shown_in_the_list_and_the_properties() {
     wait_for(&mut h, "★★★★ (4 of 5)");
     assert!(shown(&h, "For Anna"));
 }
+
+#[test]
+fn the_setup_is_written_to_a_file_and_taken_from_it_again() {
+    use ffss_app::setup::FILE_NAME;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.bookmarks = vec![dir.path().join("photos")];
+    h.state_mut().state.vim = true;
+    h.get_by_label("Edit").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Export setup…").click();
+    h.run_steps(3);
+    // The file is offered in the folder that shows.
+    h.get_by_label("Export setup").click();
+    wait_for(&mut h, "The setup is in");
+    let file = dir.path().join(FILE_NAME);
+    let first = std::fs::read_to_string(&file).unwrap();
+    assert!(first.contains("\"ffss_setup\": 1"));
+    // A file that is there is not replaced without a question.
+    h.state_mut()
+        .state
+        .bookmarks
+        .push(dir.path().join("letters"));
+    h.get_by_label("Export setup").click();
+    wait_for(&mut h, "is there already");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+    h.get_by_label("Replace it").click();
+    wait_for(&mut h, "The setup is in");
+    let second = std::fs::read_to_string(&file).unwrap();
+    assert_ne!(second, first);
+    // Nothing is left beside it of the writing.
+    let names = std::fs::read_dir(dir.path()).unwrap();
+    assert!(
+        names
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().contains("ffss-part"))
+    );
+
+    // The setup changes, and the file brings back the parts asked for.
+    h.state_mut().state.bookmarks.clear();
+    h.state_mut().state.vim = false;
+    h.get_by_label("Import").click();
+    h.run_steps(3);
+    h.get_by_label("Read the file").click();
+    wait_for(&mut h, "Bookmarks: 2 folders");
+    assert!(shown(&h, "Workspaces, windows and drawers: 3 workspaces"));
+    assert!(shown(&h, "written by ffss"));
+    // All but the settings.
+    h.get_by_label_contains("Settings: ").click();
+    h.run_steps(3);
+    h.get_by_label("Take what is ticked").click();
+    wait_for(&mut h, "Taken from");
+    assert_eq!(h.state().state.bookmarks.len(), 2);
+    assert!(!h.state().state.vim, "the settings were not ticked");
+    // The panes of the file's layout are drawn and read their folders.
+    wait_for(&mut h, "budget.csv");
+    h.get_by_label("Put back what was before").click();
+    wait_for(&mut h, "as it was before the file");
+    assert!(h.state().state.bookmarks.is_empty());
+}
+
+#[test]
+fn a_file_that_is_no_setup_is_not_taken_from() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    std::fs::write(dir.path().join("other.json"), "{\"name\": \"x\"}").unwrap();
+    wait_for(&mut h, "other.json");
+    // The cursor is on a file that could be one: it is read at once.
+    for _ in 0..5 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    let picked = h.state().state.picked.clone();
+    assert_eq!(picked.unwrap().0, dir.path().join("other.json"));
+    h.state_mut().run(Action::AskImportSetup);
+    wait_for(&mut h, "not a setup of ffss");
+    assert!(!shown(&h, "Take what is ticked"));
+}

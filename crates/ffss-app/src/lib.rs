@@ -26,6 +26,7 @@ pub mod history;
 pub mod licences;
 pub mod panes;
 pub mod picture;
+pub mod setup;
 pub mod space;
 pub mod state;
 pub mod tags;
@@ -262,6 +263,7 @@ pub struct FfssApp {
     pub shortcuts_window: ShortcutsWindow<Cmd>,
     pub themes_window: ThemesWindow,
     pub licences_window: LicencesWindow,
+    pub setup_window: setup::SetupWindow,
     pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
     wayland: Option<ffss_ui::wl_dnd::Dnd>,
@@ -310,6 +312,7 @@ impl FfssApp {
             shortcuts_window: ShortcutsWindow::default(),
             themes_window: ThemesWindow::default(),
             licences_window: LicencesWindow::default(),
+            setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
             let_go: false,
@@ -984,6 +987,8 @@ impl FfssApp {
             }
             Action::OpenThemes => self.themes_window.toggle(),
             Action::OpenLicences => self.licences_window.toggle(),
+            Action::AskExportSetup => self.ask_export_setup(),
+            Action::AskImportSetup => self.ask_import_setup(),
             Action::OpenReport => self.report_window.toggle(),
             Action::Zoom(step) => self.zoom_steps.push(step),
             Action::ToggleFocus => {
@@ -1565,6 +1570,9 @@ impl FfssApp {
                 ui.separator();
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
                 ui.separator();
+                menu_item(ui, s, Cmd::ExportSetup, "Export setup…");
+                menu_item(ui, s, Cmd::ImportSetup, "Import setup…");
+                ui.separator();
                 menu_item(ui, s, Cmd::Shortcuts, "Keyboard shortcuts…");
                 let mut on = s.vim;
                 let r = ui.checkbox(&mut on, "Vim keys").on_hover_text(VIM_HINT);
@@ -1834,6 +1842,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
+            || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
         if dialog && !self.raised_for_dialog && !self.desk.windows.is_empty() {
@@ -2000,6 +2009,7 @@ impl eframe::App for FfssApp {
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
+            || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
         // A shortcut being recorded takes the key press first.
@@ -2123,6 +2133,9 @@ impl eframe::App for FfssApp {
             theme::apply(&ctx, self.themes.current());
         }
         self.licences_window.show(&ctx);
+        if let Some(asked) = self.setup_window.show(&ctx, &self.state.wake) {
+            self.setup_asked(&ctx, asked);
+        }
         match self.report_window.show(&ctx, ISSUES) {
             Some(report::Said::Info(said)) => self.state.info(said),
             Some(report::Said::Error(said)) => self.state.error(said),

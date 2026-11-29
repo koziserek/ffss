@@ -53,6 +53,11 @@ impl Keymap {
             .unwrap_or_else(|| cmd.defaults())
     }
 
+    /// How many commands have keys other than their usual ones.
+    pub fn changed(&self) -> usize {
+        self.changed.len()
+    }
+
     pub fn is_changed<C: Command>(&self, cmd: C) -> bool {
         self.changed.contains_key(&cmd.id())
     }

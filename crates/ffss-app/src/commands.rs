@@ -155,6 +155,9 @@ pub enum Cmd {
     FocusMode,
     /// The Themes window.
     Themes,
+    /// Write the whole setup to a file, and take one from a file.
+    ExportSetup,
+    ImportSetup,
     /// The window with ffss's licence and those of its components.
     Licences,
     /// The window that writes an issue or an idea for ffss's page on
@@ -278,6 +281,8 @@ impl Command for Cmd {
             Cmd::SearchAll,
             Cmd::SwipeHistory,
             Cmd::Themes,
+            Cmd::ExportSetup,
+            Cmd::ImportSetup,
             Cmd::Licences,
             Cmd::ReportIssue,
         ];
@@ -369,6 +374,8 @@ impl Command for Cmd {
             Cmd::SearchAll => "search.all".into(),
             Cmd::SwipeHistory => "swipe_history".into(),
             Cmd::Themes => "themes".into(),
+            Cmd::ExportSetup => "setup.export".into(),
+            Cmd::ImportSetup => "setup.import".into(),
             Cmd::Licences => "licences".into(),
             Cmd::ReportIssue => "report_issue".into(),
             Cmd::AddPane(k) => format!("add_pane.{k:?}").to_lowercase(),
@@ -479,6 +486,8 @@ impl Command for Cmd {
                 "Swipe: two fingers go back and forward, or up and down the folders".into()
             }
             Cmd::Themes => "Themes…".into(),
+            Cmd::ExportSetup => "Setup: export the layout and all settings to a file…".into(),
+            Cmd::ImportSetup => "Setup: import the layout and settings from a file…".into(),
             Cmd::Licences => "Licences…".into(),
             Cmd::ReportIssue => "Report issue or idea…".into(),
             Cmd::AddPane(k) => format!("Add pane: {}", k.label()),
@@ -663,6 +672,8 @@ impl Cmd {
             Cmd::SearchAll => Action::ToggleSearchAll,
             Cmd::SwipeHistory => Action::ToggleSwipe,
             Cmd::Themes => Action::OpenThemes,
+            Cmd::ExportSetup => Action::AskExportSetup,
+            Cmd::ImportSetup => Action::AskImportSetup,
             Cmd::Licences => Action::OpenLicences,
             Cmd::ReportIssue => Action::OpenReport,
             Cmd::AddPane(kind) => Action::Shell(Ask::AddPane { kind, into: None }),
