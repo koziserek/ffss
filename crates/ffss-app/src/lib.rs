@@ -22,6 +22,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod dialogs;
 pub mod files;
+pub mod history;
 pub mod licences;
 pub mod panes;
 pub mod picture;
@@ -1320,6 +1321,11 @@ impl FfssApp {
             Action::Redo => self.state.redo(),
             Action::HistoryEarlier => self.state.history_earlier(),
             Action::HistoryLater => self.state.history_later(),
+            Action::HistoryGo(to) => self.state.history_go(to),
+            Action::ShowHistory => {
+                let is = |p: &Pane| matches!(p, Pane::History).then_some(0);
+                (self.desk).show_pane(&mut self.state.shell, is, || Pane::History);
+            }
             Action::AskKept => {
                 self.state.measure_kept(None);
                 self.state.dialog = Some(Dialog::kept(self.state.kept_limits));
@@ -1649,6 +1655,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::SearchNames, "Search names…");
                 menu_item(ui, s, Cmd::ShowTasks, "Tasks");
                 menu_item(ui, s, Cmd::ShowMessages, "Messages");
+                menu_item(ui, s, Cmd::ShowHistory, "History");
                 let mut on = s.diagnostics.is_on();
                 let hint = "Shows over the window what takes time, frame by frame, and writes \
                             the same to a log file once a second. For finding what makes the \
