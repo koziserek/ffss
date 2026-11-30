@@ -535,3 +535,209 @@ fn a_server_asks_for_a_password_once_and_is_reached_again_when_the_line_drops() 
     // What is secret is not written where a log may show it.
     assert!(!format!("{:?}", with("sesame")).contains("sesame"));
 }
+
+#[test]
+fn what_cannot_be_done_on_a_server_is_refused_with_why() {
+    let f = fixture("refusing");
+    let a = f.far.join("a.txt");
+    let said = |job: Job| {
+        let out = done(job);
+        assert_eq!(out.done, 0, "{out:?}");
+        out.errors.join("\n")
+    };
+    let packed = said(Job::Pack {
+        from: vec![a.clone()],
+        to: f.disk.join("a.zip"),
+    });
+    assert!(packed.contains("cannot be packed there"), "{packed}");
+    // There is no trash on a server; what is on the disk is not touched
+    // by this test, so only the file of the server is asked for.
+    let trashed = said(Job::Trash(vec![a.clone()]));
+    assert!(trashed.contains("there is no trash"), "{trashed}");
+    let linked = said(Job::Link {
+        from: vec![a.clone()],
+        to: f.disk.clone(),
+        hard: false,
+    });
+    assert!(linked.contains("A link can only be made on this computer"));
+    let dated = said(Job::Dates {
+        path: a.clone(),
+        modified: None,
+        accessed: None,
+    });
+    assert!(dated.contains("set by the server"), "{dated}");
+    let owned = said(Job::Owner {
+        path: a.clone(),
+        user: Some("root".into()),
+        group: None,
+    });
+    assert!(owned.contains("the server's own tools"), "{owned}");
+    // Who may use what is not there cannot be changed.
+    let mode = said(Job::Permissions {
+        path: f.far.join("never was.txt"),
+        mode: 0o600,
+    });
+    assert!(
+        mode.contains("Could not change who may use never was.txt"),
+        "{mode}"
+    );
+    // Nothing of it was changed.
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    assert!(!f.disk.join("a.zip").exists());
+    // The trash and the disks are of this machine: a job on them is not
+    // one for a server at all.
+    assert!(run(&Job::EmptyTrash, &Progress::default()).is_none());
+    // Nor is a pack, a link or a trash of the disk only.
+    let disk = f.disk.join("local.txt");
+    let pack = Job::Pack {
+        from: vec![disk.clone()],
+        to: f.disk.join("b.zip"),
+    };
+    assert!(run(&pack, &Progress::default()).is_none());
+    let link = Job::Link {
+        from: vec![disk],
+        to: f.disk.join("elsewhere"),
+        hard: false,
+    };
+    assert!(run(&link, &Progress::default()).is_none());
+}
+
+#[test]
+fn names_on_a_server_that_cannot_be_given_are_refused() {
+    let f = fixture("named");
+    let a = f.far.join("a.txt");
+    let rename = |path: &PathBuf, name: &str| {
+        done(Job::Rename {
+            path: path.clone(),
+            name: name.into(),
+        })
+    };
+    // A name that is there already.
+    let out = rename(&a, "docs");
+    assert!(out.errors[0].contains("docs is already there"), "{out:?}");
+    // The same name again is no change.
+    let out = rename(&a, "a.txt");
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    // A name with a slash in it is not a name.
+    let out = rename(&a, "x/y");
+    assert_eq!(out.done, 0, "{out:?}");
+    // What is not there is not renamed.
+    let out = rename(&f.far.join("never was.txt"), "b.txt");
+    assert_eq!(out.done, 0, "{out:?}");
+    assert!(!out.errors.is_empty());
+    // Many at once: names that are not names, and names that change
+    // places, which a server cannot do in one go.
+    let many = |names: &[(&PathBuf, &str)]| {
+        let names = (names.iter()).map(|(p, n)| ((*p).clone(), (*n).to_owned()));
+        done(Job::RenameMany(names.collect()))
+    };
+    let docs = f.far.join("docs");
+    let out = many(&[(&a, "")]);
+    assert_eq!(out.done, 0, "{out:?}");
+    assert!(!out.errors.is_empty());
+    let out = many(&[(&a, "docs"), (&docs, "a.txt")]);
+    assert!(
+        out.errors[0].contains("names cannot change places in one go"),
+        "{out:?}"
+    );
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    // One that fails is named, and the others are still renamed.
+    let out = many(&[(&a, "z.txt"), (&f.far.join("gone.txt"), "y.txt")]);
+    assert_eq!(out.done, 1, "{out:?}");
+    assert_eq!(out.errors.len(), 1, "{out:?}");
+    assert_eq!(text(f.served.join("z.txt")), "alpha");
+    // And it is undone by giving the old name back.
+    let out = done(out.undo.unwrap());
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+}
+
+#[test]
+fn what_is_put_back_on_or_off_a_server_goes_only_where_nothing_is() {
+    let f = fixture("restored");
+    let a = f.far.join("a.txt");
+    // Something else is there now.
+    let out = done(Job::Restore(vec![(a.clone(), f.far.join("docs"))]));
+    assert!(
+        out.errors[0].contains("something else is there now"),
+        "{out:?}"
+    );
+    // It is not where it was put any more.
+    let out = done(Job::Restore(vec![(
+        f.far.join("gone.txt"),
+        f.far.join("back.txt"),
+    )]));
+    assert!(
+        out.errors[0].contains("not where it was put any more"),
+        "{out:?}"
+    );
+    // From the server to the disk: copied there and taken away here,
+    // a folder with what is in it too.
+    let out = done(Job::Restore(vec![(
+        f.far.join("docs"),
+        f.disk.join("docs"),
+    )]));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.disk.join("docs/deep/c.txt")), "gamma");
+    assert!(!f.served.join("docs").exists());
+    // And on one server, it is a rename.
+    let out = done(Job::Restore(vec![(a.clone(), f.far.join("b.txt"))]));
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.served.join("b.txt")), "alpha");
+}
+
+#[test]
+fn a_job_on_a_server_that_is_stopped_does_no_more() {
+    let f = fixture("stopping");
+    let stopped = Progress::default();
+    stopped.stop.store(true, Relaxed);
+    let a = f.far.join("a.txt");
+    for job in [
+        Job::Delete(vec![a.clone()]),
+        Job::RenameMany(vec![(a.clone(), "b.txt".into())]),
+        Job::Restore(vec![(a.clone(), f.far.join("b.txt"))]),
+        copy(std::slice::from_ref(&a), &f.disk, Clash::Skip),
+        Job::Move {
+            from: vec![f.far.join("docs")],
+            to: f.disk.clone(),
+            how: Clash::Skip.into(),
+        },
+    ] {
+        let out = ops::run(&job, &stopped);
+        assert!(out.stopped, "{job:?}: {out:?}");
+        assert_eq!(out.done, 0, "{job:?}: {out:?}");
+    }
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    assert!(f.served.join("docs/deep/c.txt").exists());
+    assert!(!f.disk.join("a.txt").exists());
+}
+
+#[test]
+fn what_cannot_be_deleted_on_a_server_is_named() {
+    let f = fixture("undeletable");
+    let out = done(Job::Delete(vec![
+        f.far.join("never was.txt"),
+        f.far.join("a.txt"),
+    ]));
+    assert_eq!(out.done, 1, "{out:?}");
+    assert!(
+        out.errors[0].starts_with("Could not delete never was.txt"),
+        "{out:?}"
+    );
+    assert!(!f.served.join("a.txt").exists());
+    // A copy to a server that is not served says so.
+    let nowhere = Server {
+        scheme: Scheme::Test,
+        user: None,
+        host: "never-served".into(),
+        port: None,
+    };
+    let out = done(copy(
+        &[f.disk.join("local.txt")],
+        &nowhere.path("/"),
+        Clash::Skip,
+    ));
+    assert_eq!(out.done, 0, "{out:?}");
+    assert!(!out.errors.is_empty(), "{out:?}");
+}
