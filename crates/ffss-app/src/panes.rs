@@ -431,6 +431,10 @@ pub struct FilesPane {
     /// where the user changed it.
     #[serde(default = "tags::usual", skip_serializing_if = "tags_as_usual")]
     pub tags: bool,
+    /// Which of the size and the date have a column, and how wide the
+    /// user made the columns. Saved only where the user changed them.
+    #[serde(default, skip_serializing_if = "Columns::is_usual")]
+    pub columns: Columns,
     /// The folders shown before this one, the last one last, and the ones
     /// gone back from.
     #[serde(skip)]
@@ -468,6 +472,30 @@ pub struct FilesPane {
     pub ask_filter: bool,
 }
 
+/// The columns of a Files pane beside the names, as the user set them:
+/// the right-click menu on the headings hides and shows them, and the
+/// edge of a heading is dragged to make one wider or narrower. A width
+/// the user never set is as wide as the column's longest text.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Columns {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_size: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags_width: Option<f32>,
+}
+
+impl Columns {
+    pub fn is_usual(&self) -> bool {
+        *self == Columns::default()
+    }
+}
+
 fn tags_as_usual(shown: &bool) -> bool {
     *shown == tags::usual()
 }
@@ -480,6 +508,7 @@ impl FilesPane {
             sort: Sort::default(),
             hidden: false,
             tags: tags::usual(),
+            columns: Columns::default(),
             back: Vec::new(),
             forward: Vec::new(),
             cursor: None,

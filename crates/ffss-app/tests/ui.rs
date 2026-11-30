@@ -4365,3 +4365,75 @@ fn a_file_that_is_no_setup_is_not_taken_from() {
     wait_for(&mut h, "not a setup of ffss");
     assert!(!shown(&h, "Take what is ticked"));
 }
+
+/// The columns of the first Files pane, as the user set them.
+fn columns_of(h: &Harness<'static, FfssApp>) -> ffss_app::panes::Columns {
+    use ffss_app::panes::Pane;
+    let app = h.state();
+    (app.desk.trees())
+        .flat_map(|tree| tree.tiles.tiles())
+        .find_map(|tile| match tile {
+            egui_tiles::Tile::Pane(Pane::Files(pane)) => Some(pane.columns),
+            _ => None,
+        })
+        .expect("a Files pane")
+}
+
+#[test]
+fn the_menu_of_the_headings_hides_a_column_and_shows_it_again() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let heading = middle_of(&h, "Order by Size");
+    let menu = |h: &mut Harness<'static, FfssApp>| {
+        h.hover_at(heading);
+        h.run_steps(2);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: heading,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        h.event(click(true));
+        h.event(click(false));
+        h.run_steps(3);
+    };
+    menu(&mut h);
+    h.get_by_label("Size").click();
+    h.run_steps(3);
+    assert!(columns_of(&h).no_size);
+    assert!(!shown(&h, "Order by Size"));
+    // The menu is on the headings that are left, and shows it again.
+    let heading = middle_of(&h, "Order by Changed");
+    h.hover_at(heading);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: heading,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    h.get_by_label("Size").click();
+    h.run_steps(3);
+    assert!(!columns_of(&h).no_size);
+    assert!(shown(&h, "Order by Size"));
+}
+
+#[test]
+fn the_edge_of_a_heading_is_dragged_to_make_its_column_wider() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let size = h.get_by_label("Order by Size").rect();
+    let changed = h.get_by_label("Order by Changed").rect();
+    // The edge between the size and the date, a little left of the date.
+    let edge = egui::pos2(changed.left() - 4.0, changed.center().y);
+    assert!(edge.x > size.right());
+    drag(&mut h, edge, edge - egui::vec2(60.0, 0.0), Modifiers::NONE);
+    let wider = columns_of(&h).changed_width.expect("a width the user set");
+    let usual = changed.width();
+    assert!(wider > usual + 30.0, "{wider} is not wider than {usual}");
+}
