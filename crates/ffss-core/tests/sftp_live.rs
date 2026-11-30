@@ -194,3 +194,114 @@ fn files_go_to_a_real_server_and_back() {
     done(Job::Delete(vec![far.clone()]));
     assert!(entry(far.parent().unwrap(), &name).is_none());
 }
+
+/// Signs in to `server` as far as it goes, answering a question about its
+/// key, and says what stopped it.
+fn signing_in(server: &remote::Server, mut answers: Answers) -> Need {
+    remote::disconnect(server);
+    for _ in 0..4 {
+        match remote::connect(server, &answers) {
+            Ok(()) => panic!("{server:?} was signed in to with {answers:?}"),
+            Err(Need::Ask(Ask::Trust { fingerprint, .. })) if answers.trust.is_none() => {
+                answers.trust = Some(fingerprint);
+            }
+            Err(need) => return need,
+        }
+    }
+    panic!("{server:?} kept asking");
+}
+
+#[test]
+#[ignore = "needs a server: see the top of the file"]
+fn a_real_server_says_why_it_was_not_signed_in_to() {
+    let far = std::env::var("FFSS_SFTP").expect("FFSS_SFTP names a folder on a server");
+    let far = remote::typed(&far).expect("a path like sftp://anna@nas.local/~/ffss-test");
+    let (server, _) = remote::at(&far).unwrap();
+    // Named with its port, the server is another one to sign in to than
+    // the one of the test that runs beside this, which is not cut off.
+    let port: u16 = (std::env::var("FFSS_SFTP_PORT").ok())
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(2222);
+    let server = remote::Server {
+        port: Some(port),
+        ..server
+    };
+
+    // A passphrase that is wrong is asked for again, and said to be.
+    let need = signing_in(&server, Answers::default());
+    let Need::Ask(Ask::Passphrase { key, wrong: false }) = need else {
+        panic!("a locked key is asked about first, not {need:?}");
+    };
+    let answers = Answers {
+        passphrases: vec![(key.clone(), "not it".into())],
+        ..Answers::default()
+    };
+    let need = signing_in(&server, answers);
+    assert_eq!(need, Need::Ask(Ask::Passphrase { key, wrong: true }));
+
+    // Without the locked key, a password is asked for, and one the
+    // server does not take is asked for again.
+    let answers = Answers {
+        no_locked_keys: true,
+        ..Answers::default()
+    };
+    let need = signing_in(&server, answers.clone());
+    assert!(
+        matches!(need, Need::Ask(Ask::Password { wrong: false, .. })),
+        "{need:?}"
+    );
+    let answers = Answers {
+        password: Some("not it either".into()),
+        ..answers
+    };
+    let need = signing_in(&server, answers);
+    assert!(
+        matches!(need, Need::Ask(Ask::Password { wrong: true, .. })),
+        "{need:?}"
+    );
+
+    // Where nothing listens, it says it could not reach it.
+    let nowhere = remote::Server {
+        port: Some(1),
+        ..server.clone()
+    };
+    let Need::Failed(why) = signing_in(&nowhere, Answers::default()) else {
+        panic!("nothing listens on port 1");
+    };
+    assert!(why.starts_with("Could not reach"), "{why}");
+
+    // A server that shows another key than the one written down for it
+    // is not signed in to. Only where the home is the test's own, since
+    // that is written in `~/.ssh/known_hosts`.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let own = std::env::var_os("FFSS_SFTP_HOME").map(PathBuf::from);
+    if home.is_none() || home != own {
+        println!("the key that changed was not tried: HOME is not FFSS_SFTP_HOME");
+        return;
+    }
+    let known = home.unwrap().join(".ssh/known_hosts");
+    let other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPZh+82L77stVIQ+Bff+wQPneYrTqCe/P3UeJzPG2ECl";
+    let line = format!("[localhost]:{port} {other}\n");
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&known);
+    std::io::Write::write_all(file.as_mut().unwrap(), line.as_bytes()).unwrap();
+    drop(file);
+    let changed = remote::Server {
+        host: "localhost".into(),
+        port: Some(port),
+        ..server.clone()
+    };
+    let need = signing_in(&changed, Answers::default());
+    // The line is taken out again, and only it.
+    let kept = fs::read_to_string(&known).unwrap().replace(&line, "");
+    fs::write(&known, kept).unwrap();
+    let Need::Failed(why) = need else {
+        panic!("a key that changed is not asked about: {need:?}");
+    };
+    assert!(
+        why.contains("shows another key than the one it had before"),
+        "{why}"
+    );
+}
