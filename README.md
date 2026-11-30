@@ -27,7 +27,7 @@ way to its edge of the window to close it.
 
 | Pane | What it shows |
 | --- | --- |
-| Files | A folder: name, size and when it was changed. Click a heading to order by it. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
+| Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, and right-click the headings to hide a column or show it again. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor: code in the colours of its language, a Markdown file as a page, an XML file as a tree, other text as it is, a picture, or its first bytes. The folder or archive under the cursor as a list. |
 | Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |

@@ -379,6 +379,36 @@ pub fn sorted<'a>(entries: &'a [Entry], sort: Sort, hidden: bool, filter: &str) 
 /// ([`name_key`]) and not anew each time two of them are compared, which
 /// is what makes a folder of a hundred thousand quick to order.
 pub fn order(entries: &[Entry], sort: Sort, hidden: bool, filter: &str) -> Vec<usize> {
+    order_with_sizes(entries, sort, hidden, filter, &FolderSizes::new())
+}
+
+/// How large folders are with all that is under them, by their names
+/// in the folder listed, where that is known.
+pub type FolderSizes = std::collections::HashMap<std::ffi::OsString, u64>;
+
+/// The size an entry is shown with and ordered by: a file's own, or a
+/// folder's from `folders` (a link to a folder has none, as what is
+/// under it is counted where it is).
+pub fn size_of(entry: &Entry, folders: &FolderSizes) -> Option<u64> {
+    match entry.is_folder() && !entry.link {
+        true => entry
+            .size
+            .or_else(|| folders.get(&entry.file_name).copied()),
+        false => entry.size,
+    }
+}
+
+/// As [`order`], with the folders ordered by their sizes in `folders`
+/// when the list is ordered by size. Entries that are as large, as new
+/// or of the same type as each other are in the order of their names,
+/// whichever way the list is turned.
+pub fn order_with_sizes(
+    entries: &[Entry],
+    sort: Sort,
+    hidden: bool,
+    filter: &str,
+    folders: &FolderSizes,
+) -> Vec<usize> {
     let listed = unordered(entries, hidden, filter);
     // The keys of all of them end to end, and where each starts.
     let mut keys = Vec::with_capacity(listed.iter().map(|i| entries[*i].name.len() + 8).sum());
@@ -393,6 +423,13 @@ pub fn order(entries: &[Entry], sort: Sort, hidden: bool, filter: &str) -> Vec<u
         SortBy::Type => listed.iter().map(|i| entries[*i].extension()).collect(),
         _ => Vec::new(),
     };
+    let sizes: Vec<Option<u64>> = match sort.by {
+        SortBy::Size => listed
+            .iter()
+            .map(|i| size_of(&entries[*i], folders))
+            .collect(),
+        _ => Vec::new(),
+    };
     // The places in `listed`, which is where the keys are.
     let mut places: Vec<usize> = (0..listed.len()).collect();
     places.sort_unstable_by(|x, y| {
@@ -400,16 +437,16 @@ pub fn order(entries: &[Entry], sort: Sort, hidden: bool, filter: &str) -> Vec<u
         // Folders stay on top whichever way the rest is turned.
         b.is_folder().cmp(&a.is_folder()).then_with(|| {
             let order = match sort.by {
-                SortBy::Name => Ordering::Equal,
-                SortBy::Size => a.size.cmp(&b.size),
+                SortBy::Name => key(*x).cmp(key(*y)),
+                SortBy::Size => sizes[*x].cmp(&sizes[*y]),
                 SortBy::Modified => a.modified.cmp(&b.modified),
                 SortBy::Type => endings[*x].cmp(&endings[*y]),
-            }
-            .then_with(|| key(*x).cmp(key(*y)));
-            match sort.descending {
+            };
+            let order = match sort.descending {
                 true => order.reverse(),
                 false => order,
-            }
+            };
+            order.then_with(|| key(*x).cmp(key(*y)))
         })
     });
     places.into_iter().map(|at| listed[at]).collect()
@@ -657,6 +694,52 @@ mod tests {
             names(&sorted(&entries, by_size, false, ""))[2..],
             ["File2.txt", "file1.txt", "file10.txt"]
         );
+    }
+
+    #[test]
+    fn folders_are_ordered_by_the_sizes_of_what_is_in_them() {
+        let entries = [
+            entry("TalendDemoFiles", Kind::Folder, 0),
+            entry("talaxie", Kind::Folder, 0),
+            entry("Syncthing", Kind::Folder, 0),
+            entry("Public", Kind::Folder, 0),
+            entry("Pictures", Kind::Folder, 0),
+            entry("Projects", Kind::Folder, 0),
+            entry("notes.txt", Kind::File, 10),
+        ];
+        let folders: FolderSizes = [
+            ("TalendDemoFiles", 3_900_000),
+            ("talaxie", 5_100_000_000),
+            ("Syncthing", 3_200_000_000),
+            ("Pictures", 124_000_000),
+            ("Projects", 99_000_000),
+        ]
+        .into_iter()
+        .map(|(name, size)| (name.into(), size))
+        .collect();
+        let largest = Sort {
+            by: SortBy::Size,
+            descending: true,
+        };
+        let listed = order_with_sizes(&entries, largest, false, "", &folders);
+        let listed: Vec<&str> = listed.iter().map(|i| entries[*i].name.as_str()).collect();
+        assert_eq!(
+            listed,
+            [
+                "talaxie",
+                "Syncthing",
+                "Pictures",
+                "Projects",
+                "TalendDemoFiles",
+                "Public",
+                "notes.txt"
+            ]
+        );
+        // Without their sizes, folders as large as each other keep the
+        // order of their names, not the reverse of it.
+        let listed = order(&entries, largest, false, "");
+        assert_eq!(entries[listed[0]].name, "Pictures");
+        assert_eq!(entries[listed[5]].name, "TalendDemoFiles");
     }
 
     #[test]
