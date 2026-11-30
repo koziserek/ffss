@@ -883,6 +883,7 @@ fn files_held_over_a_folder_from_outside_are_named_and_dropped_into_it() {
     let over = middle_of(&h, "📁 photos");
     h.state_mut().state.outside = Some(ffss_app::state::Outside {
         paths: vec![outside.path().join("photo.jpg")],
+        own: false,
         moving: false,
         dropped: false,
     });
@@ -897,6 +898,41 @@ fn files_held_over_a_folder_from_outside_are_named_and_dropped_into_it() {
     wait_until(&mut h, "the copy", || at.join("photos/photo.jpg").exists());
     assert!(outside.path().join("photo.jpg").exists());
     assert!(!shown(&h, "Copy 1 item to photos"));
+}
+
+#[test]
+fn its_own_files_back_from_the_compositor_move_or_copy_with_ctrl() {
+    // On Wayland a drag in ffss is handed to the compositor as it
+    // starts, and comes back as files from outside marked as its own:
+    // then ffss's rule holds, a move, or a copy with Ctrl held.
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let over = middle_of(&h, "📁 photos");
+    h.state_mut().state.outside = Some(ffss_app::state::Outside {
+        paths: vec![at.join("notes.txt")],
+        own: true,
+        moving: true,
+        dropped: false,
+    });
+    h.hover_at(over);
+    h.run_steps(3);
+    assert!(shown(&h, "Move 1 item to photos"));
+
+    h.event(egui::Event::ModifiersChanged(Modifiers::COMMAND));
+    h.run_steps(2);
+    assert!(shown(&h, "Copy 1 item to photos"));
+
+    // Whatever the compositor settled on.
+    let outside = h.state_mut().state.outside.as_mut().unwrap();
+    outside.moving = true;
+    outside.dropped = true;
+    h.run_steps(1);
+    h.state_mut().state.outside = None;
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    wait_until(&mut h, "the copy", || at.join("photos/notes.txt").exists());
+    assert!(at.join("notes.txt").exists());
 }
 
 #[test]

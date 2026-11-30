@@ -2006,11 +2006,12 @@ impl FfssApp {
         let Some(wayland) = &self.wayland else { return };
         for event in wayland.events() {
             match event {
-                Event::Enter { paths, moving } => {
+                Event::Enter { paths, own } => {
                     self.gone = false;
                     self.state.outside = Some(state::Outside {
                         paths,
-                        moving,
+                        own,
+                        moving: own,
                         dropped: false,
                     });
                 }
@@ -2037,20 +2038,21 @@ impl FfssApp {
         }
     }
 
-    /// Hands files dragged past the edge of the main window over to the
-    /// compositor, which carries them to other programs.
+    /// Hands files dragged in the main window over to the compositor
+    /// as soon as the drag starts, which carries them to other programs,
+    /// and back to this window as files from outside marked as its own.
+    /// Not only once they leave the window: a window that fills the
+    /// screen, or one another program lies over, is never left.
     fn hand_over(&mut self, ctx: &egui::Context) {
         let Some(wayland) = &self.wayland else { return };
         let Some(dragged) = egui::DragAndDrop::payload::<state::Dragged>(ctx) else {
             return;
         };
-        let out = ctx.input(|i| {
-            i.pointer.primary_down()
-                && (i.pointer.latest_pos()).is_some_and(|at| !i.content_rect().contains(at))
-        });
-        // What is in an archive is not a file another program can take.
+        let held = ctx.input(|i| i.pointer.primary_down());
+        // What is in an archive is not a file another program can take:
+        // it stays a drag inside the window.
         let on_disk = || dragged.paths.iter().all(|p| p.symlink_metadata().is_ok());
-        if out && on_disk() && wayland.start_drag(dragged.paths.clone()) {
+        if held && on_disk() && wayland.start_drag(dragged.paths.clone()) {
             egui::DragAndDrop::clear_payload(ctx);
             self.let_go = true;
             ctx.request_repaint();
@@ -2328,6 +2330,9 @@ fn drops(state: &mut AppState, ctx: &egui::Context) {
         let what = items(air.dragged.paths.len());
         let text = match (&state.drop_hint, &state.outside) {
             (Some(to), _) => format!("{verb} {what} to {}", panes::folder_name(to)),
+            (None, Some(o)) if o.own => {
+                format!("{what}: drop on a folder or another program, with Ctrl to copy")
+            }
             (None, Some(_)) => format!("{what}: drop on a folder"),
             (None, None) => format!("{what}: drop on a folder to move, with Ctrl to copy"),
         };
