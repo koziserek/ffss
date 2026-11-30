@@ -7,6 +7,12 @@
 //! window, and can hand a drag that began in the window over to the
 //! compositor, which then carries it to any program.
 //!
+//! The app hands a drag of files over as soon as it starts, not when it
+//! leaves the window: the window may fill the screen, or the program the
+//! files are for may lie over it, and then the pointer never leaves it.
+//! A drop back on the window comes in as one from outside, marked as the
+//! window's own.
+//!
 //! What is dragged is a list of paths, offered as `text/uri-list` (what
 //! file managers take) and as plain text (what editors and terminals
 //! take). Who receives a move does the moving: the program that started
@@ -20,9 +26,9 @@ use std::path::PathBuf;
 /// What happened to files in the air, for the window to act on.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// Files came over the window; `moving` when a drop would move
-    /// them, not copy.
-    Enter { paths: Vec<PathBuf>, moving: bool },
+    /// Files came over the window; `own` when they are the ones this
+    /// window is dragging.
+    Enter { paths: Vec<PathBuf>, own: bool },
     /// Where they are now, in the window's own points before zoom.
     Motion(f32, f32),
     /// They left the window again.
@@ -132,8 +138,10 @@ mod imp {
     #[derive(Default)]
     struct Shared {
         events: Vec<Event>,
-        /// The serial of the last press of a mouse button: the compositor
-        /// asks for it when a drag starts, to know it is that press.
+        /// The serial of the last press of a mouse button on the main
+        /// window: the compositor asks for it when a drag starts, to know
+        /// it is that press. A press on another of the app's windows
+        /// cannot start one from the main window.
         press: Option<u32>,
         /// The paths of the drag this window started, while it lasts.
         own: Option<Vec<PathBuf>>,
@@ -173,6 +181,8 @@ mod imp {
         compositor: Option<WlCompositor>,
         shm: Option<WlShm>,
         pointer: Option<WlPointer>,
+        /// Whether the pointer is over the main window.
+        on_main: bool,
         offers: HashMap<ObjectId, Offered>,
         /// The offer that is over the window now.
         over: Option<WlDataOffer>,
@@ -229,6 +239,7 @@ mod imp {
                 compositor: None,
                 shm: None,
                 pointer: None,
+                on_main: false,
                 offers: HashMap::new(),
                 over: None,
             };
@@ -440,14 +451,21 @@ mod imp {
             _: &Connection,
             _: &QueueHandle<Self>,
         ) {
-            if let wl_pointer::Event::Button {
-                serial,
-                state: WEnum::Value(wl_pointer::ButtonState::Pressed),
-                ..
-            } = event
-                && let Ok(mut shared) = state.shared.lock()
-            {
-                shared.press = Some(serial);
+            match event {
+                wl_pointer::Event::Enter { surface, .. } => {
+                    state.on_main = surface == state.surface
+                }
+                wl_pointer::Event::Leave { .. } => state.on_main = false,
+                wl_pointer::Event::Button {
+                    serial,
+                    state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                    ..
+                } => {
+                    if let Ok(mut shared) = state.shared.lock() {
+                        shared.press = state.on_main.then_some(serial);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -512,7 +530,7 @@ mod imp {
                         offer.set_actions(DndAction::Copy | DndAction::Move, prefer);
                     }
                     state.over = Some(offer.clone());
-                    let moving = own.is_some();
+                    let mine = own.is_some();
                     let paths = match own {
                         Some(paths) => paths,
                         None => {
@@ -531,7 +549,7 @@ mod imp {
                             from_uri_list(&text)
                         }
                     };
-                    state.say(Event::Enter { paths, moving });
+                    state.say(Event::Enter { paths, own: mine });
                     state.say(Event::Motion(x as f32, y as f32));
                 }
                 wl_data_device::Event::Motion { x, y, .. } if state.over.is_some() => {

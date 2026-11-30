@@ -350,6 +350,10 @@ pub struct Air {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outside {
     pub paths: Vec<PathBuf>,
+    /// They are the files ffss itself is dragging, handed to the
+    /// compositor: then the rule inside ffss holds, a move or a copy with
+    /// Ctrl held, whatever the compositor settled on.
+    pub own: bool,
     /// A drop moves them; otherwise it copies.
     pub moving: bool,
     /// They were dropped in this frame.
@@ -1698,7 +1702,10 @@ impl AppState {
                     paths: outside.paths.clone(),
                 },
                 released: outside.dropped,
-                moving: outside.moving,
+                moving: match outside.own {
+                    true => !ctx.input(|i| i.modifiers.command),
+                    false => outside.moving,
+                },
             }),
             None => egui::DragAndDrop::payload::<Dragged>(ctx).map(|dragged| Air {
                 dragged: (*dragged).clone(),

@@ -613,11 +613,13 @@ Files dragged from another program and dropped on ffss are copied: onto
 a folder, a place or a part of the path into that one, anywhere else in
 a Files pane into its folder.
 
-On Wayland, rows can also be dragged out of ffss: once the pointer
-leaves the window, the compositor carries them to whatever program they
-are dropped on. A file manager gets the files, an editor or a terminal
-their paths as text. The program that receives them decides between a
-copy and a move. Dragged out and back into ffss, they are moved.
+On Wayland, rows can also be dragged out of ffss: the compositor
+carries them from the start of the drag, so they reach a program that
+lies over ffss's window, or one shown when the window fills the screen,
+as well as one beside it. A file manager gets the files, an editor or a
+terminal their paths as text. The program that receives them decides
+between a copy and a move. Dropped back on ffss, they are moved, or
+copied with Ctrl held, as in any drag inside it.
 
 The window library ffss is built on (winit) does neither of the two on
 Wayland, so ffss speaks that part of Wayland itself, in
