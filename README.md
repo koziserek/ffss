@@ -13,8 +13,10 @@ own. Workspaces keep a layout each, and the app comes with three:
 - **Two panes**: Places and two Files panes.
 
 The main window also has three drawers, at its left, right and bottom
-edge: a panel of tabs that slides in when asked for and out again, and
-pushes the workspace aside while it shows. Ctrl+Shift with the arrow that
+edge, that slide in when asked for and out again, and push the
+workspace aside while they show. A drawer is laid out as a workspace is:
+its panes split, stack as tabs, maximize and merge from the same ☰ menu,
+and when it slides in again, commands act on the pane used there last. Ctrl+Shift with the arrow that
 points at an edge shows or hides its drawer; View has the same entries.
 A pane goes into a drawer from its ☰ menu ("Move to left drawer"), and
 an empty drawer offers the kinds of pane to start with. A drawer is there

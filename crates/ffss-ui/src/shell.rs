@@ -236,8 +236,6 @@ pub struct TreeBehavior<'a, P: Pane, H: Host<P>> {
     pub no_tabs: bool,
     /// Draw no lines of controls over the panes.
     pub no_tools: bool,
-    /// The tree is a drawer's: one panel of tabs, which is not split.
-    pub tabs_only: bool,
     kind: std::marker::PhantomData<P>,
 }
 
@@ -256,7 +254,6 @@ impl<'a, P: Pane, H: Host<P>> TreeBehavior<'a, P, H> {
             places,
             no_tabs: false,
             no_tools: false,
-            tabs_only: false,
             kind: std::marker::PhantomData,
         }
     }
@@ -371,8 +368,7 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
         if button_response.clicked() {
             self.host.shell().focused_pane = tile;
         }
-        // A drawer is one panel: there is nothing to hide for it.
-        if button_response.double_clicked() && !self.tabs_only {
+        if button_response.double_clicked() {
             let op = PaneOp::ToggleMaximize;
             self.host.shell().ask(Ask::Pane { op, tile });
         }
@@ -428,9 +424,7 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
                 } else {
                     "Maximize"
                 };
-                if !self.tabs_only {
-                    item(ui, PaneOp::ToggleMaximize, maximize);
-                }
+                item(ui, PaneOp::ToggleMaximize, maximize);
                 item(ui, PaneOp::Close, "Close tab");
             });
         button_response
@@ -466,8 +460,7 @@ impl<P: Pane, H: Host<P>> egui_tiles::Behavior<P> for TreeBehavior<'_, P, H> {
             );
             return UiResponse::None;
         }
-        let mut place = self.places.get(&tile_id).copied().unwrap_or_default();
-        place.tabs_only = self.tabs_only;
+        let place = self.places.get(&tile_id).copied().unwrap_or_default();
 
         // The ☰ button keeps the top right corner, whatever the toolbar
         // beside it does.
@@ -663,35 +656,32 @@ fn pane_menu<P: Pane, H: Host<P>>(ui: &mut Ui, host: &mut H, tile: TileId, place
             });
         }
     };
-    // A drawer holds tabs only: its panes are not split or maximized.
-    if !place.tabs_only {
-        let what = if place.tabs > 1 {
-            "Move this tab into a new panel"
-        } else {
-            "Open a copy of this pane in a new panel"
-        };
-        item(
-            ui,
-            PaneOp::SplitRight,
-            "Split right",
-            true,
-            &format!("{what} to the right"),
-        );
-        item(
-            ui,
-            PaneOp::SplitDown,
-            "Split down",
-            true,
-            &format!("{what} below"),
-        );
-        let (label, hover) = if place.maximized {
-            ("Restore layout", "Show all panels again")
-        } else {
-            ("Maximize", "Show only this panel, until restored")
-        };
-        item(ui, PaneOp::ToggleMaximize, label, true, hover);
-        ui.separator();
-    }
+    let what = if place.tabs > 1 {
+        "Move this tab into a new panel"
+    } else {
+        "Open a copy of this pane in a new panel"
+    };
+    item(
+        ui,
+        PaneOp::SplitRight,
+        "Split right",
+        true,
+        &format!("{what} to the right"),
+    );
+    item(
+        ui,
+        PaneOp::SplitDown,
+        "Split down",
+        true,
+        &format!("{what} below"),
+    );
+    let (label, hover) = if place.maximized {
+        ("Restore layout", "Show all panels again")
+    } else {
+        ("Maximize", "Show only this panel, until restored")
+    };
+    item(ui, PaneOp::ToggleMaximize, label, true, hover);
+    ui.separator();
     item(
         ui,
         PaneOp::Duplicate,
@@ -699,15 +689,13 @@ fn pane_menu<P: Pane, H: Host<P>>(ui: &mut Ui, host: &mut H, tile: TileId, place
         true,
         "Open a copy of this pane as another tab here",
     );
-    if !place.tabs_only {
-        item(
-            ui,
-            PaneOp::MergeNeighbour,
-            "Merge with next panel",
-            place.has_neighbour && !place.maximized,
-            "Take the panes of the panel next to this one in as tabs",
-        );
-    }
+    item(
+        ui,
+        PaneOp::MergeNeighbour,
+        "Merge with next panel",
+        place.has_neighbour && !place.maximized,
+        "Take the panes of the panel next to this one in as tabs",
+    );
     ui.separator();
     item(
         ui,
