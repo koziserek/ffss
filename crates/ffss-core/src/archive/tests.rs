@@ -1386,3 +1386,124 @@ fn what_cannot_go_into_an_archive_is_said_and_the_rest_goes() {
     assert_eq!(text(&other.join("b.txt")), "beta");
     assert_eq!(names(&zip.join("docs")), ["tax", "letter.txt"]);
 }
+
+#[test]
+fn an_archive_says_the_permissions_its_files_were_packed_with() {
+    let kept = [
+        "sample.zip",
+        "sample.7z",
+        "sample.rar",
+        "sample.tar",
+        "sample.tar.gz",
+        "sample.xar",
+        "rockridge.iso",
+        "sample.cpio",
+    ];
+    for name in kept {
+        let archive = open(&sample(name)).unwrap().expect(name);
+        let index = archive.index().unwrap();
+        let mode = |path: &str| index.get(path).and_then(|i| i.mode);
+        assert_eq!(mode("hello.txt"), Some(0o644), "{name}");
+        assert_eq!(mode("docs"), Some(0o755), "{name}");
+    }
+    let archive = open(&sample("sample.a")).unwrap().unwrap();
+    assert_eq!(
+        archive.index().unwrap().get("hello.txt").unwrap().mode,
+        Some(0o644)
+    );
+    // These kinds do not keep them.
+    for name in ["sample.cab", "plain.iso", "stored.lzh", "hello.txt.gz"] {
+        let archive = open(&sample(name)).unwrap().expect(name);
+        let index = archive.index().unwrap();
+        assert!(index.items.iter().all(|i| i.mode.is_none()), "{name}");
+    }
+}
+
+/// The permissions a new file is given when `mode` is asked for: the
+/// user's umask takes its part.
+#[cfg(unix)]
+fn as_made(at: &Path, mode: u32) -> u32 {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let probe = at.join(format!("probe-{mode:o}"));
+    let file = (fs::OpenOptions::new().write(true).create_new(true))
+        .mode(mode)
+        .open(&probe)
+        .unwrap();
+    let made = file.metadata().unwrap().permissions().mode() & 0o7777;
+    fs::remove_file(probe).unwrap();
+    made
+}
+
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
+#[test]
+#[cfg(unix)]
+fn files_keep_their_permissions_when_they_come_out_of_an_archive() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = work();
+    let at = dir.path();
+    let set = |path: &str, mode: u32| {
+        fs::set_permissions(at.join(path), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set("a.txt", 0o755);
+    set("docs/letter.txt", 0o600);
+    set("docs/tax/2026.csv", 0o444);
+    for name in MADE {
+        let archive = packed_as(at, name);
+        let out = at.join("out").join(name);
+        fs::create_dir(&out).unwrap();
+        clean(Job::Copy {
+            from: vec![archive.join("a.txt"), archive.join("docs")],
+            to: out.clone(),
+            how: Clash::Skip.into(),
+        });
+        assert_eq!(fs::read_to_string(out.join("a.txt")).unwrap(), "alpha");
+        assert_eq!(mode_of(&out.join("a.txt")), as_made(at, 0o755), "{name}");
+        let letter = out.join("docs/letter.txt");
+        assert_eq!(mode_of(&letter), as_made(at, 0o600), "{name}");
+        let csv = out.join("docs/tax/2026.csv");
+        assert_eq!(mode_of(&csv), as_made(at, 0o444), "{name}");
+        fs::remove_file(archive).unwrap();
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn setuid_and_setgid_do_not_come_out_of_an_archive() {
+    let dir = work();
+    let at = dir.path();
+    // A tape archive from elsewhere, as `tar` writes one.
+    let file = at.join("odd.tar");
+    let mut tar = ::tar::Builder::new(fs::File::create(&file).unwrap());
+    for (path, mode) in [
+        ("setuid", 0o4755),
+        ("setgid", 0o2750),
+        ("sticky", 0o1644),
+        ("none", 0),
+    ] {
+        let mut header = ::tar::Header::new_gnu();
+        header.set_size(2);
+        header.set_mode(mode);
+        header.set_entry_type(::tar::EntryType::Regular);
+        header.set_cksum();
+        tar.append_data(&mut header, path, &b"hi"[..]).unwrap();
+    }
+    tar.into_inner().unwrap();
+    let out = at.join("out");
+    clean(Job::Copy {
+        from: ["setuid", "setgid", "sticky", "none"]
+            .map(|n| file.join(n))
+            .to_vec(),
+        to: out.clone(),
+        how: Clash::Skip.into(),
+    });
+    assert_eq!(mode_of(&out.join("setuid")), as_made(at, 0o755));
+    assert_eq!(mode_of(&out.join("setgid")), as_made(at, 0o750));
+    assert_eq!(mode_of(&out.join("sticky")), as_made(at, 0o644));
+    // An archive that says no permissions at all leaves the usual ones.
+    assert_eq!(mode_of(&out.join("none")), as_made(at, 0o666));
+}
