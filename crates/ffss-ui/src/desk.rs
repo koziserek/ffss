@@ -242,11 +242,6 @@ impl<P: Pane> Desk<P> {
                     return Err("No pane to act on".into());
                 };
                 let group = tree.tiles.parent_of(p);
-                if Edge::of_tile(p).is_some() && !in_a_drawer(op) {
-                    return Err(
-                        "A drawer holds tabs only: move the pane to the main window first".into(),
-                    );
-                }
                 layout::apply(tree, p, op)?;
                 if hand_over {
                     shell.focused_pane = group.and_then(|g| layout::active_tab(tree, g));
@@ -695,16 +690,6 @@ impl<P: Pane> Desk<P> {
     }
 }
 
-/// Whether a change to the layout can be made to a pane of a drawer,
-/// which is one panel of tabs.
-fn in_a_drawer(op: PaneOp) -> bool {
-    match op {
-        PaneOp::Duplicate | PaneOp::CloseOthers | PaneOp::Close => true,
-        PaneOp::SplitRight | PaneOp::SplitDown => false,
-        PaneOp::ToggleMaximize | PaneOp::MergeNeighbour => false,
-    }
-}
-
 /// What the pane search says.
 pub const SEARCH_WORDS: Words = Words {
     name: "Search for pane",
@@ -1079,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drawer_holds_tabs_only_and_its_keys_show_and_hide_it() {
+    fn a_drawer_is_laid_out_as_the_workspace_and_its_keys_show_and_hide_it() {
         let mut desk = desk();
         let mut shell = Shell::<K>::default();
         let main = layout::panes_in_order(&desk.workspaces[0].tree)[0];
@@ -1089,21 +1074,42 @@ mod tests {
         assert_eq!(desk.apply(add, &mut shell, &reset), Ok(None));
         let log = desk.drawers.get(edge).showing().expect("the pane");
         assert_eq!(shell.focused_pane, Some(log));
-        // It is not split, but a copy opens as a tab beside it.
-        for op in [
-            PaneOp::SplitRight,
-            PaneOp::SplitDown,
-            PaneOp::MergeNeighbour,
-        ] {
-            let ask = Ask::Pane { op, tile: None };
-            assert!(desk.apply(ask, &mut shell, &reset).is_err(), "{op:?}");
-        }
-        let op = PaneOp::Duplicate;
+        // It splits as the workspace does: a copy opens in a new panel.
+        let ask = |op| Ask::Pane { op, tile: None };
         assert_eq!(
-            desk.apply(Ask::Pane { op, tile: None }, &mut shell, &reset),
+            desk.apply(ask(PaneOp::SplitRight), &mut shell, &reset),
             Ok(None)
         );
-        assert_eq!(panes(&desk.drawers.get(edge).tree), 2);
+        let tree = &desk.drawers.get(edge).tree;
+        assert_eq!(panes(tree), 2);
+        let copy = layout::panes_in_order(tree)[1];
+        assert_ne!(tree.tiles.parent_of(log), tree.tiles.parent_of(copy));
+        assert_eq!(Edge::of_tile(copy), Some(edge));
+        // One panel of it is maximized and restored.
+        let op = PaneOp::ToggleMaximize;
+        for maximized in [true, false] {
+            assert_eq!(desk.apply(ask(op), &mut shell, &reset), Ok(None));
+            assert_eq!(
+                layout::is_maximized(&desk.drawers.get(edge).tree),
+                maximized
+            );
+        }
+        // Commands act on the copy now: it takes them again when the
+        // drawer slides back in.
+        shell.focused_pane = Some(copy);
+        desk.drawers.settle(&mut shell);
+        for _ in 0..2 {
+            desk.apply(Ask::ToggleDrawer(edge), &mut shell, &reset)
+                .unwrap();
+        }
+        assert_eq!(shell.focused_pane, Some(copy));
+        // Merged, the two are tabs of one panel again.
+        assert_eq!(
+            desk.apply(ask(PaneOp::MergeNeighbour), &mut shell, &reset),
+            Ok(None)
+        );
+        let tree = &desk.drawers.get(edge).tree;
+        assert_eq!(tree.tiles.parent_of(log), tree.tiles.parent_of(copy));
         // Hidden, it keeps its panes, and commands act on the pane they
         // acted on before it opened.
         assert_eq!(

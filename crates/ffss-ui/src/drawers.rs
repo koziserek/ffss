@@ -2,9 +2,9 @@
 //! edge of the main window, and out again, as the navigators of an IDE do.
 //!
 //! A drawer pushes the workspace aside while it is open; it does not lie
-//! over it. It holds tabs only: one panel, never a split. It belongs to
-//! the window, not to a workspace, so it is there whichever workspace
-//! shows.
+//! over it. Its panes split, stack and drag as in the workspace: the
+//! same ☰ menu lays them out. It belongs to the window, not to a
+//! workspace, so it is there whichever workspace shows.
 //!
 //! A drawer is not part of a workspace's tile tree. It has a tree of its
 //! own, as a window beside the main one has ([`crate::windows`]), with
@@ -12,7 +12,7 @@
 //! to another window, and everything that finds a pane by its tile finds
 //! the ones in drawers too.
 
-use egui_tiles::{Container, Tile, TileId, Tree};
+use egui_tiles::{Tile, TileId, Tree};
 use serde::{Deserialize, Serialize};
 
 use crate::layout;
@@ -107,6 +107,10 @@ pub struct Drawer<P> {
     /// it again when the drawer closes.
     #[serde(skip)]
     back: Option<TileId>,
+    /// The pane of this drawer that commands acted on last: it takes
+    /// them again when the drawer opens.
+    #[serde(default)]
+    last: Option<TileId>,
     /// Whether it had panes when last looked at: one whose last pane was
     /// closed closes too.
     #[serde(skip)]
@@ -122,6 +126,7 @@ impl<P> Drawer<P> {
             names: PaneNames::default(),
             open: false,
             back: None,
+            last: None,
             had_panes: false,
         }
     }
@@ -132,41 +137,34 @@ impl<P> Drawer<P> {
 }
 
 impl<P: Clone> Drawer<P> {
-    /// The pane that shows when the drawer is open.
+    /// The pane that takes the commands when the drawer opens: the one
+    /// that had them last, if it still shows in its panel, else the one
+    /// that shows in the first panel.
     pub fn showing(&self) -> Option<TileId> {
-        self.tree
-            .root
-            .and_then(|root| layout::active_tab(&self.tree, root))
+        let shows = |t: TileId| {
+            let group = self.tree.tiles.parent_of(t);
+            group.and_then(|g| layout::active_tab(&self.tree, g)) == Some(t)
+                && self.tree.tiles.is_visible(t)
+        };
+        self.last.filter(|t| shows(*t)).or_else(|| {
+            let first = layout::panes_in_order(&self.tree)
+                .into_iter()
+                .find(|t| self.tree.tiles.is_visible(*t))?;
+            let group = self.tree.tiles.parent_of(first)?;
+            layout::active_tab(&self.tree, group)
+        })
     }
 
-    /// Makes the drawer one panel of tabs again, if it is anything else:
-    /// a tab dragged to the side of another would make a split of it.
-    /// The panes keep their tiles and their order.
+    /// Lets go of the panels a drawer whose last pane went still holds,
+    /// so the next pane starts it afresh.
     fn tidy(&mut self) {
-        let tabs_only = match self.tree.root.and_then(|root| self.tree.tiles.get(root)) {
-            Some(Tile::Container(Container::Tabs(tabs))) => (tabs.children.iter())
-                .all(|c| matches!(self.tree.tiles.get(*c), Some(Tile::Pane(_)))),
-            Some(_) => false,
-            None => !self.has_panes(),
-        };
-        if tabs_only {
-            return;
+        if self.tree.root.is_some() && !self.has_panes() {
+            let ids: Vec<TileId> = self.tree.tiles.tile_ids().collect();
+            for id in ids {
+                self.tree.tiles.remove(id);
+            }
+            self.tree.root = None;
         }
-        let panes = layout::panes_in_order(&self.tree);
-        let groups: Vec<TileId> = (self.tree.tiles.iter())
-            .filter(|(_, t)| matches!(t, Tile::Container(_)))
-            .map(|(id, _)| *id)
-            .collect();
-        for group in groups {
-            self.tree.tiles.remove(group);
-        }
-        for pane in &panes {
-            self.tree.tiles.set_visible(*pane, true);
-        }
-        self.tree.root = match panes.is_empty() {
-            true => None,
-            false => Some(self.tree.tiles.insert_tab_tile(panes)),
-        };
     }
 }
 
@@ -270,13 +268,17 @@ impl<P: Clone> Drawers<P> {
     }
 
     /// Keeps the drawers as they have to be, however they were changed:
-    /// each one panel of tabs; one whose last pane went closed; and the
-    /// pane commands act on never one in a drawer that does not show.
-    /// Call once a frame, and after a change.
+    /// one whose last pane went closed; each knowing which of its panes
+    /// commands acted on last; and the pane commands act on never one in
+    /// a drawer that does not show. Call once a frame, and after a change.
     pub fn settle<K>(&mut self, shell: &mut Shell<K>) {
+        let focused = shell.focused_pane;
         for edge in Edge::ALL {
             let drawer = self.get_mut(edge);
             drawer.tidy();
+            if let Some(f) = focused.filter(|f| Edge::of_tile(*f) == Some(edge)) {
+                drawer.last = Some(f);
+            }
             let has = drawer.has_panes();
             if drawer.had_panes && !has {
                 drawer.open = false;
@@ -334,7 +336,6 @@ impl<P: Pane> Drawers<P> {
                     let mut behavior = TreeBehavior::new(host, &drawer.tree, &mut drawer.names);
                     behavior.no_tabs = !tabs;
                     behavior.no_tools = !tools;
-                    behavior.tabs_only = true;
                     drawer.tree.ui(&mut behavior, ui);
                 } else {
                     empty_drawer(ui, host.shell(), edge);
@@ -433,20 +434,69 @@ mod tests {
     }
 
     #[test]
-    fn a_split_in_a_drawer_becomes_tabs_again() {
+    fn a_drawer_keeps_its_split_and_gives_the_commands_to_the_pane_used_last() {
         let mut d = Drawers::<P>::default();
         let mut s = shell();
         let tree = &mut d.get_mut(Edge::Bottom).tree;
         let a = layout::insert(tree, P::List, None);
         let b = layout::insert(tree, P::Log, None);
         layout::apply(tree, b, layout::PaneOp::SplitRight).unwrap();
-        assert_ne!(tree.tiles.parent_of(a), tree.tiles.parent_of(b));
         d.settle(&mut s);
         let tree = &d.get(Edge::Bottom).tree;
         assert_eq!(layout::panes_in_order(tree), vec![a, b]);
-        assert_eq!(tree.tiles.parent_of(a), tree.root);
-        assert_eq!(tree.tiles.parent_of(b), tree.root);
-        assert_eq!(layout::place(tree, a).tabs, 2);
+        assert_ne!(tree.tiles.parent_of(a), tree.tiles.parent_of(b));
+        // Opened for the first time, the first panel's pane takes them.
+        d.toggle(&mut s, Edge::Bottom);
+        assert_eq!(s.focused_pane, Some(a));
+        // Then the one clicked last, after the drawer was hidden.
+        s.focused_pane = Some(b);
+        d.settle(&mut s);
+        d.toggle(&mut s, Edge::Bottom);
+        assert_eq!(s.focused_pane, None);
+        d.toggle(&mut s, Edge::Bottom);
+        assert_eq!(s.focused_pane, Some(b));
+        // Unless it was closed since.
+        layout::apply(&mut d.get_mut(Edge::Bottom).tree, b, layout::PaneOp::Close).unwrap();
+        d.toggle(&mut s, Edge::Bottom);
+        d.toggle(&mut s, Edge::Bottom);
+        assert_eq!(s.focused_pane, Some(a));
+    }
+
+    #[test]
+    fn a_drawer_whose_panes_all_went_starts_afresh() {
+        let mut d = Drawers::<P>::default();
+        let mut s = shell();
+        let tree = &mut d.get_mut(Edge::Left).tree;
+        let a = layout::insert(tree, P::List, None);
+        layout::apply(tree, a, layout::PaneOp::SplitDown).unwrap();
+        for pane in layout::panes_in_order(tree) {
+            layout::apply(tree, pane, layout::PaneOp::Close).unwrap();
+        }
+        d.settle(&mut s);
+        let tree = &mut d.get_mut(Edge::Left).tree;
+        assert_eq!(tree.root, None);
+        assert_eq!(tree.tiles.tile_ids().count(), 0);
+        let new = layout::insert(tree, P::Log, None);
+        assert_eq!(layout::place(tree, new).tabs, 1);
+        assert_eq!(tree.tiles.parent_of(new), tree.root);
+    }
+
+    #[test]
+    fn a_split_drawer_is_saved_as_it_is() {
+        let mut d = Drawers::<P>::default();
+        let tree = &mut d.get_mut(Edge::Right).tree;
+        let a = layout::insert(tree, P::List, None);
+        layout::apply(tree, a, layout::PaneOp::SplitDown).unwrap();
+        let json = serde_json::to_string(&d).unwrap();
+        let back = serde_json::from_str::<Drawers<P>>(&json)
+            .unwrap()
+            .restored();
+        let (was, is) = (&d.get(Edge::Right).tree, &back.get(Edge::Right).tree);
+        assert_eq!(layout::panes_in_order(is), layout::panes_in_order(was));
+        let [x, y] = layout::panes_in_order(is)[..] else {
+            panic!("two panes")
+        };
+        assert_ne!(is.tiles.parent_of(x), is.tiles.parent_of(y));
     }
 
     #[test]

@@ -348,3 +348,48 @@ fn a_pane_is_added_from_the_list_of_the_kinds_of_pane() {
     h.run_steps(4);
     assert_eq!(count(&h, PaneKind::Trash), before + 1);
 }
+
+#[test]
+fn a_drawer_is_split_and_merged_from_its_panel_menu() {
+    use ffss_app::state::Action;
+    use ffss_ui::drawers::Edge;
+    use ffss_ui::shell::Ask;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    let (edge, kind) = (Edge::Left, PaneKind::Tasks);
+    (h.state_mut()).run(Action::Shell(Ask::AddToDrawer { edge, kind }));
+    h.run_steps(4);
+    let drawer_panels = |h: &Harness<'static, FfssApp>| {
+        let tree = &h.state().desk.drawers.get(edge).tree;
+        let panes = (tree.tiles.tiles())
+            .filter(|t| matches!(t, egui_tiles::Tile::Pane(_)))
+            .count();
+        let panels = (tree.tiles.tiles())
+            .filter(|t| {
+                matches!(
+                    t,
+                    egui_tiles::Tile::Container(egui_tiles::Container::Tabs(_))
+                )
+            })
+            .count();
+        (panes, panels)
+    };
+    // The ☰ furthest left is the drawer's: it lies at the window's edge.
+    let drawer_menu = |h: &mut Harness<'static, FfssApp>| {
+        let menu = (h.query_all_by_label("Pane menu"))
+            .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+            .expect("the ☰ of the drawer");
+        menu.click();
+        h.run_steps(4);
+    };
+    let workspace = panels(&h);
+    assert_eq!(drawer_panels(&h), (1, 1));
+    drawer_menu(&mut h);
+    click(&mut h, "Split down");
+    assert_eq!(drawer_panels(&h), (2, 2));
+    // The workspace beside it is as it was.
+    assert_eq!(panels(&h), workspace);
+    drawer_menu(&mut h);
+    click(&mut h, "Merge with next panel");
+    assert_eq!(drawer_panels(&h), (2, 1));
+}
