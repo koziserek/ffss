@@ -21,6 +21,8 @@ pub(super) struct Record {
     pub folder: bool,
     pub link: bool,
     pub modified: Option<SystemTime>,
+    /// Its Unix permissions, which only Rock Ridge keeps.
+    pub mode: Option<u32>,
     /// Where its bytes are: the block each run starts at, and its length
     /// in bytes. A file over 4 GB is in several runs.
     pub runs: Vec<(u64, u64)>,
@@ -199,6 +201,7 @@ impl Disc {
                 false => String::from_utf8_lossy(raw).into_owned(),
             };
             let mut link = false;
+            let mut mode = None;
             let mut plain = true;
             if self.rock_ridge {
                 let extra = self.rock_ridge_of(record)?;
@@ -221,6 +224,7 @@ impl Disc {
                     folder = true;
                 }
                 link = extra.link;
+                mode = extra.mode;
             }
             if plain {
                 // `NAME.TXT;1`: the number is a version, not the name.
@@ -258,6 +262,7 @@ impl Disc {
                 folder,
                 link,
                 modified: recorded(&record[18..25]),
+                mode,
                 runs: match folder || link {
                     true => Vec::new(),
                     false => vec![run],
@@ -296,6 +301,7 @@ impl Disc {
                 match &area[at..at + 2] {
                     b"NM" if !data.is_empty() => name.extend_from_slice(&data[1..]),
                     b"SL" => found.link = true,
+                    b"PX" if data.len() >= 4 => found.mode = u32::try_from(le32(data, 0)).ok(),
                     b"CL" if data.len() >= 4 => found.child = Some(le32(data, 0)),
                     b"RE" => found.moved_here = true,
                     b"CE" if data.len() >= 24 => {
@@ -326,6 +332,7 @@ impl Disc {
 struct RockRidge {
     name: Option<String>,
     link: bool,
+    mode: Option<u32>,
     /// The block of a folder that is kept elsewhere.
     child: Option<u64>,
     moved_here: bool,

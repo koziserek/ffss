@@ -24,6 +24,12 @@
 //! the user ([`asked_since`]); the password that was typed is tried and kept
 //! by [`unlock`].
 //!
+//! A file that comes out of an archive keeps its time and, on Unix, the
+//! permissions the archive says it was packed with (so a program stays
+//! one that runs), less the user's umask and without setuid, setgid or
+//! the sticky bit, as `tar` unpacks for a user who is not the
+//! administrator.
+//!
 //! What an archive holds is kept after the first look, for as long as
 //! the archive stays the same: many kinds can only be listed by reading
 //! them from start to end.
@@ -261,6 +267,9 @@ pub(crate) struct Item {
     pub link: bool,
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
+    /// The Unix permissions it was packed with (`0o755`), when the
+    /// archive says.
+    pub mode: Option<u32>,
 }
 
 /// Everything in an archive, by folder.
@@ -317,6 +326,7 @@ impl Index {
                     link: false,
                     size: None,
                     modified: None,
+                    mode: None,
                 });
             }
             index.put(item);
@@ -877,6 +887,9 @@ struct ToDisk<'a> {
     /// Where each wanted file goes.
     files: HashMap<String, PathBuf>,
     modified: HashMap<String, SystemTime>,
+    /// The Unix permissions of the files whose archive says them.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    modes: HashMap<String, u32>,
     left: usize,
     out: Option<(fs::File, PathBuf, String)>,
     progress: &'a Progress,
@@ -913,10 +926,18 @@ impl read::Sink for ToDisk<'_> {
         // Written beside under a hidden name, and put in place once whole,
         // so that a file it replaces is kept when the unpacking fails.
         let part = crate::ops::part_name(to);
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part)?;
+        let mut open = fs::OpenOptions::new();
+        open.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(mode) = self.modes.get(path) {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            // As `tar` does for whoever is not the administrator: the
+            // user's umask takes its part, and setuid, setgid and the
+            // sticky bit stay behind, which an archive from elsewhere
+            // should not give.
+            open.mode(mode & 0o777);
+        }
+        let file = open.open(&part)?;
         self.out = Some((file, part, path.to_owned()));
         Ok(true)
     }
@@ -988,6 +1009,7 @@ pub(crate) fn unpack(
     let index = archive.index()?;
     let mut files = HashMap::new();
     let mut modified = HashMap::new();
+    let mut modes = HashMap::new();
     let mut bytes = 0;
     for want in wanted {
         for item in index.under(&want.inner) {
@@ -1011,6 +1033,9 @@ pub(crate) fn unpack(
                     if let Some(at) = item.modified {
                         modified.insert(item.path.clone(), at);
                     }
+                    if let Some(mode) = item.mode {
+                        modes.insert(item.path.clone(), mode);
+                    }
                     files.insert(item.path.clone(), to);
                 }
                 (Kind::Other, _) => errors.push(format!(
@@ -1025,6 +1050,7 @@ pub(crate) fn unpack(
         left: files.len(),
         files,
         modified,
+        modes,
         out: None,
         progress,
         stopped: false,

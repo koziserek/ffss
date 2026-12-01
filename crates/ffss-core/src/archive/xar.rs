@@ -18,6 +18,8 @@ pub(super) struct Record {
     pub link: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    /// Its Unix permissions, written in octal (`0755`).
+    pub mode: Option<u32>,
     /// Where its bytes are after the table, how many, and how packed.
     data: Option<(u64, u64, String)>,
 }
@@ -137,6 +139,7 @@ fn files(node: roxmltree::Node, path: &str, deep: usize, all: &mut Vec<Record>) 
             .and_then(|at| u64::try_from(at.timestamp()).ok())
             .filter(|s| *s > 0)
             .map(|s| UNIX_EPOCH + Duration::from_secs(s));
+        let mode = u32::from_str_radix(text("mode").trim(), 8).ok();
         let kind = text("type");
         all.push(Record {
             path: full.clone(),
@@ -144,6 +147,7 @@ fn files(node: roxmltree::Node, path: &str, deep: usize, all: &mut Vec<Record>) 
             link: kind == "symlink" || kind == "hardlink",
             size: data.as_ref().map_or(0, |d| d.2),
             modified,
+            mode,
             data: data.map(|d| (d.0, d.1, d.3)),
         });
         files(file, &full, deep + 1, all);

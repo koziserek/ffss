@@ -141,6 +141,7 @@ impl Listed {
         link: bool,
         size: Option<u64>,
         modified: Option<SystemTime>,
+        mode: Option<u32>,
     ) {
         if let Some(path) = path {
             self.0.push(Item {
@@ -149,6 +150,7 @@ impl Listed {
                 link,
                 size: size.filter(|_| kind == Kind::File),
                 modified,
+                mode: mode.map(|m| m & 0o7777).filter(|m| m & 0o777 != 0),
             });
         }
     }
@@ -173,10 +175,11 @@ impl Walk<'_> {
         link: bool,
         size: Option<u64>,
         modified: Option<SystemTime>,
+        mode: Option<u32>,
         bytes: &mut dyn FnMut(&mut dyn Sink) -> Result<(), String>,
     ) -> Result<bool, String> {
         match self {
-            Walk::List(listed) => listed.add(path, kind, link, size, modified),
+            Walk::List(listed) => listed.add(path, kind, link, size, modified, mode),
             Walk::Read(sink, apart, lock) => {
                 if let Some(path) = path
                     && kind == Kind::File
@@ -278,7 +281,7 @@ fn go(file: &Path, format: Format, walk: &mut Walk, lock: &Lock) -> Result<(), S
             let name = packed_name(file);
             let mut from = unpacked(open(file)?, pack)?;
             let mut bytes = |sink: &mut dyn Sink| pour(&mut from, sink).map_err(say);
-            walk.item(Some(name), Kind::File, false, None, None, &mut bytes)?;
+            walk.item(Some(name), Kind::File, false, None, None, None, &mut bytes)?;
             Ok(())
         }
         Format::SevenZ => seven_z(file, walk, lock),
@@ -300,7 +303,7 @@ fn zip(file: &Path, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
     let trying = lock.trying() && walk.reads();
     for i in 0..archive.len() {
         // What it is can be told without the password of a locked one.
-        let (path, kind, link, size, modified, locked) = {
+        let (path, kind, link, size, modified, mode, locked) = {
             let entry = archive.by_index_raw(i).map_err(say)?;
             let path = entry.name().ok().and_then(|n| clean(&n, false));
             let kind = match entry.is_dir() {
@@ -324,6 +327,7 @@ fn zip(file: &Path, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
                 entry.is_symlink(),
                 entry.size(),
                 modified,
+                entry.unix_mode(),
                 locked,
             )
         };
@@ -347,7 +351,7 @@ fn zip(file: &Path, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
                 false => say(e),
             })
         };
-        if !walk.item(path, kind, link, Some(size), modified, &mut bytes)? {
+        if !walk.item(path, kind, link, Some(size), modified, mode, &mut bytes)? {
             break;
         }
     }
@@ -373,8 +377,9 @@ fn tar(from: impl Read, walk: &mut Walk) -> Result<(), String> {
         };
         let size = entry.size();
         let modified = entry.header().mtime().ok().and_then(unix);
+        let mode = entry.header().mode().ok();
         let mut bytes = |sink: &mut dyn Sink| pour(&mut entry, sink).map_err(say);
-        if !walk.item(path, what, link, Some(size), modified, &mut bytes)? {
+        if !walk.item(path, what, link, Some(size), modified, mode, &mut bytes)? {
             break;
         }
     }
@@ -412,20 +417,33 @@ fn seven_z(file: &Path, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
         let modified = (entry.has_last_modified_date)
             .then(|| SystemTime::from(entry.last_modified_date))
             .filter(|t| *t > UNIX_EPOCH);
-        (clean(entry.name(), true), kind, entry.size(), modified)
+        // 7-Zip on Unix keeps the mode in the high half of the
+        // attributes, and says so with the bit 0x8000.
+        let attributes = entry.windows_attributes();
+        let mode =
+            (entry.has_windows_attributes && attributes & 0x8000 != 0).then_some(attributes >> 16);
+        (
+            clean(entry.name(), true),
+            kind,
+            entry.size(),
+            modified,
+            mode,
+        )
     };
     if !walk.reads() {
         for entry in &archive.archive().files {
-            let (path, kind, size, modified) = describe(entry);
-            walk.item(path, kind, false, Some(size), modified, &mut |_| Ok(()))?;
+            let (path, kind, size, modified, mode) = describe(entry);
+            walk.item(path, kind, false, Some(size), modified, mode, &mut |_| {
+                Ok(())
+            })?;
         }
         return Ok(());
     }
     let mut failed = None;
     let read = archive.for_each_entries(|entry, from| {
-        let (path, kind, size, modified) = describe(entry);
+        let (path, kind, size, modified, mode) = describe(entry);
         let mut bytes = |sink: &mut dyn Sink| pour(from, sink).map_err(say);
-        match walk.item(path, kind, false, Some(size), modified, &mut bytes) {
+        match walk.item(path, kind, false, Some(size), modified, mode, &mut bytes) {
             Ok(on) => Ok(on),
             Err(e) => {
                 failed = Some(e);
@@ -458,15 +476,23 @@ fn rar(file: &Path, walk: &mut Walk, lock: &Lock) -> Result<(), String> {
             };
             let modified = unix(entry.mtime().into());
             let path = clean(entry.name(), true);
-            (entry.id(), path, kind, entry.size(), modified)
+            // Made on Unix, the attributes are the mode: RAR 5 keeps it as
+            // it is, and the older kinds are read with it in the high half.
+            let attributes = entry.attributes();
+            let mode = match attributes > 0xFFFF {
+                true => attributes >> 16,
+                false => attributes,
+            };
+            let mode = (entry.host_os() == 1).then_some(mode as u32);
+            (entry.id(), path, kind, entry.size(), modified, mode)
         })
         .collect();
-    for (id, path, kind, size, modified) in all {
+    for (id, path, kind, size, modified, mode) in all {
         let mut bytes = |sink: &mut dyn Sink| {
             (archive.copy_entry_to(id, &mut Into(sink))).map_err(locked)?;
             sink.end().map_err(say)
         };
-        if !walk.item(path, kind, false, Some(size), modified, &mut bytes)? {
+        if !walk.item(path, kind, false, Some(size), modified, mode, &mut bytes)? {
             break;
         }
     }
@@ -486,8 +512,16 @@ fn xar(file: &Path, walk: &mut Walk) -> Result<(), String> {
                 .map_err(say)
         };
         let path = clean(&record.path, false);
-        let (size, modified) = (record.size, record.modified);
-        if !walk.item(path, kind, record.link, Some(size), modified, &mut bytes)? {
+        let (size, modified, mode) = (record.size, record.modified, record.mode);
+        if !walk.item(
+            path,
+            kind,
+            record.link,
+            Some(size),
+            modified,
+            mode,
+            &mut bytes,
+        )? {
             break;
         }
     }
@@ -507,8 +541,16 @@ fn iso(file: &Path, walk: &mut Walk) -> Result<(), String> {
                 .map_err(say)
         };
         let path = clean(&record.path, false);
-        let (size, modified) = (record.size(), record.modified);
-        if !walk.item(path, kind, record.link, Some(size), modified, &mut bytes)? {
+        let (size, modified, mode) = (record.size(), record.modified, record.mode);
+        if !walk.item(
+            path,
+            kind,
+            record.link,
+            Some(size),
+            modified,
+            mode,
+            &mut bytes,
+        )? {
             break;
         }
     }
@@ -540,7 +582,15 @@ fn cab(file: &Path, walk: &mut Walk) -> Result<(), String> {
             pour(&mut from, sink).map_err(say)
         };
         let path = clean(&name, true);
-        if !walk.item(path, Kind::File, false, Some(size), modified, &mut bytes)? {
+        if !walk.item(
+            path,
+            Kind::File,
+            false,
+            Some(size),
+            modified,
+            None,
+            &mut bytes,
+        )? {
             break;
         }
     }
@@ -560,12 +610,17 @@ fn lzh(file: &Path, walk: &mut Walk) -> Result<(), String> {
         let modified = (header.parse_last_modified().to_utc())
             .and_then(|t| u64::try_from(t.timestamp()).ok())
             .and_then(unix);
+        // Only an archive made on Unix keeps the mode as Unix has it.
+        let mode = (matches!(header.parse_os_type(), Ok(delharc::OsType::Unix)))
+            .then(|| header.parse_unix_permissions())
+            .flatten()
+            .map(|p| u32::from(p.bits()));
         let readable = archive.is_decoder_supported();
         let mut bytes = |sink: &mut dyn Sink| match readable {
             true => pour(&mut archive, sink).map_err(say),
             false => Err("it is packed in a way ffss cannot unpack".to_owned()),
         };
-        if !walk.item(path, kind, false, Some(size), modified, &mut bytes)? {
+        if !walk.item(path, kind, false, Some(size), modified, mode, &mut bytes)? {
             break;
         }
         if !archive.next_file().map_err(say)? {
@@ -581,10 +636,18 @@ fn ar(file: &Path, walk: &mut Walk) -> Result<(), String> {
         let mut entry = entry.map_err(say)?;
         let header = entry.header();
         let name = String::from_utf8_lossy(header.identifier()).into_owned();
-        let (size, modified) = (header.size(), unix(header.mtime()));
+        let (size, modified, mode) = (header.size(), unix(header.mtime()), header.mode());
         let mut bytes = |sink: &mut dyn Sink| pour(&mut entry, sink).map_err(say);
         let path = clean(&name, false);
-        if !walk.item(path, Kind::File, false, Some(size), modified, &mut bytes)? {
+        if !walk.item(
+            path,
+            Kind::File,
+            false,
+            Some(size),
+            modified,
+            Some(mode),
+            &mut bytes,
+        )? {
             break;
         }
     }
@@ -609,8 +672,9 @@ fn cpio(file: &Path, walk: &mut Walk) -> Result<(), String> {
         let path = clean(entry.name(), false);
         let size = u64::from(entry.file_size());
         let modified = unix(entry.mtime().into());
+        let mode = Some(entry.mode());
         let mut bytes = |sink: &mut dyn Sink| pour(&mut reader, sink).map_err(say);
-        let on = walk.item(path, kind, link, Some(size), modified, &mut bytes)?;
+        let on = walk.item(path, kind, link, Some(size), modified, mode, &mut bytes)?;
         if !on {
             break;
         }
