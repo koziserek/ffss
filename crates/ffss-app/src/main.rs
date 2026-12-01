@@ -9,6 +9,12 @@ fn main() -> eframe::Result {
     if let Some(code) = ffss_core::admin::serve(&args) {
         std::process::exit(code);
     }
+    // Started by ffss itself, in a Flatpak, to start the shell of a
+    // Terminal pane on the system (see `ffss_core::host::shell`): it
+    // becomes that program, and returns only when it could not.
+    if let Some(code) = ffss_core::host::serve(&args) {
+        std::process::exit(code);
+    }
     // From here on, a file that a copy or a move replaces is kept, so
     // that the change can be undone. What an earlier run kept is taken
     // away, unless the user has the history kept for the next run.

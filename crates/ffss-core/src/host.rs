@@ -78,11 +78,31 @@ pub fn sandbox_path(dir: &Path) -> std::path::PathBuf {
 /// which has none of the user's programs: the user's own shell on the
 /// system, in the folder `dir`. `None` outside a Flatpak, where the pane
 /// starts the user's shell itself.
+///
+/// The pane gives what it runs its terminal as the controlling one, and
+/// a terminal can be that of one session only. The shell on the system
+/// is started in a session of its own and asks for the same terminal,
+/// which it is refused while `flatpak-spawn` in the sandbox holds it:
+/// the shell then has no job control, and fish and zsh end at once
+/// ("No TTY for interactive shell"). So ffss itself is run first, with
+/// [`LET_GO`], to let go of the terminal and become `flatpak-spawn`.
 pub fn shell(dir: &Path) -> Option<(String, Vec<String>)> {
     if !in_flatpak() {
         return None;
     }
+    let me = std::env::current_exe().ok()?;
+    Some(host_shell(me.to_str()?, dir))
+}
+
+/// The word that has ffss let go of its controlling terminal and run
+/// the program after it in its place: see [`shell`] and [`serve`].
+pub const LET_GO: &str = "--let-go-of-the-terminal";
+
+/// What [`shell`] runs in a Flatpak, where `me` is the program of ffss.
+fn host_shell(me: &str, dir: &Path) -> (String, Vec<String>) {
     let mut args = vec![
+        LET_GO.to_owned(),
+        "flatpak-spawn".to_owned(),
         "--host".to_owned(),
         "--watch-bus".to_owned(),
         // flatpak-spawn passes on none of the sandbox's settings by itself.
@@ -94,8 +114,63 @@ pub fn shell(dir: &Path) -> Option<(String, Vec<String>)> {
     }
     // $SHELL is read by the system's sh, so it is the user's shell there.
     args.extend(["--", "/bin/sh", "-c", "exec \"${SHELL:-/bin/sh}\""].map(str::to_owned));
-    Some(("flatpak-spawn".to_owned(), args))
+    (me.to_owned(), args)
 }
+
+/// If ffss was started with [`LET_GO`] (`args` are the words after its
+/// name), lets go of its controlling terminal and becomes the program
+/// named after it, and returns the code to end with only when that
+/// program could not be started. None when it was started as the file
+/// manager it is.
+pub fn serve(args: &[OsString]) -> Option<i32> {
+    if args.first()?.to_str()? != LET_GO {
+        return None;
+    }
+    let Some(program) = args.get(1) else {
+        return Some(2);
+    };
+    let_go_of_the_terminal();
+    let mut command = Command::new(program);
+    command.args(&args[2..]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let error = command.exec();
+        eprintln!(
+            "{} could not be started: {error}",
+            program.to_string_lossy()
+        );
+        Some(127)
+    }
+    #[cfg(not(unix))]
+    match command.status() {
+        Ok(status) => Some(status.code().unwrap_or(1)),
+        Err(_) => Some(127),
+    }
+}
+
+/// Gives up the controlling terminal of the session that this process
+/// leads, so that a session started on the system can take it. The
+/// terminal stays this process's input and output.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn let_go_of_the_terminal() {
+    // SAFETY: `signal` is given a signal and SIG_IGN, then the handler it
+    // returned, which was in place before: no handler of ours runs.
+    // TIOCNOTTY takes no argument and acts on descriptor 0 only, which
+    // fails harmlessly (ENOTTY) when that is not this process's
+    // controlling terminal. The terminal sends SIGHUP to the leader that
+    // lets go of it, which is ignored for that moment: a signal that is
+    // ignored when it is sent is dropped, not kept for later.
+    unsafe {
+        let before = libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        libc::ioctl(0, libc::TIOCNOTTY as _);
+        libc::signal(libc::SIGHUP, before);
+    }
+}
+
+#[cfg(not(unix))]
+fn let_go_of_the_terminal() {}
 
 /// The path the system has for the folder that the sandbox calls `dir`.
 /// The system's own /usr and /etc are under /run/host in the sandbox;
@@ -120,6 +195,29 @@ mod tests {
         }
         assert_eq!(command("gimp").get_program(), "gimp");
         assert_eq!(shell(Path::new("/tmp")), None);
+    }
+
+    #[test]
+    fn in_a_flatpak_the_shell_is_the_systems_and_ffss_lets_go_of_the_terminal_first() {
+        let (program, args) = host_shell("/app/libexec/ffss-app", Path::new("/home/anna"));
+        assert_eq!(program, "/app/libexec/ffss-app");
+        assert_eq!(
+            args[..4],
+            [LET_GO, "flatpak-spawn", "--host", "--watch-bus"]
+        );
+        assert!(args.contains(&"--directory=/home/anna".to_owned()));
+        assert_eq!(args.last().unwrap(), "exec \"${SHELL:-/bin/sh}\"");
+        // A folder of the sandbox's own is not on the system.
+        let (_, args) = host_shell("ffss", Path::new("/app/share"));
+        assert!(!args.iter().any(|a| a.starts_with("--directory")));
+    }
+
+    #[test]
+    fn only_the_word_to_let_go_makes_ffss_another_program() {
+        let words = |w: &[&str]| w.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(serve(&words(&[])), None);
+        assert_eq!(serve(&words(&["/home/anna"])), None);
+        assert_eq!(serve(&words(&[LET_GO])), Some(2));
     }
 
     #[test]
