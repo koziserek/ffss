@@ -145,6 +145,8 @@ pub enum Cmd {
     /// Take the keys from a Terminal pane and give them to the Files
     /// pane, where every shortcut works again.
     LeaveTerminal,
+    /// Whether what the terminals show is kept for the next run.
+    KeepTerminalText,
     NewWorkspace,
     /// A workspace without any pane.
     NewEmptyWorkspace,
@@ -271,6 +273,7 @@ impl Command for Cmd {
             Cmd::Filter,
             Cmd::TerminalHere,
             Cmd::LeaveTerminal,
+            Cmd::KeepTerminalText,
             Cmd::ShowTasks,
             Cmd::PauseTasks,
             Cmd::QueueCopies,
@@ -390,6 +393,7 @@ impl Command for Cmd {
             Cmd::SearchNames => "search.names".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::LeaveTerminal => "leave_terminal".into(),
+            Cmd::KeepTerminalText => "terminal.keep_text".into(),
             Cmd::Bookmark => "bookmark".into(),
             Cmd::Bookmarks => "go.bookmark".into(),
             Cmd::GoWhenAlone => "go.bookmark.when_alone".into(),
@@ -509,6 +513,9 @@ impl Command for Cmd {
             Cmd::SearchNames => "Search the names of all your files…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::LeaveTerminal => "Leave the terminal: the keys go back to the Files pane".into(),
+            Cmd::KeepTerminalText => {
+                "Keep what the terminals show when ffss closes, on or off".into()
+            }
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Bookmarks => {
                 "Go to a bookmark by its number or name, or to the folder of another pane…".into()
@@ -823,6 +830,7 @@ impl Cmd {
             Cmd::SearchNames => Action::ShowSearch,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::LeaveTerminal => Action::LeaveTerminal,
+            Cmd::KeepTerminalText => Action::ToggleKeepTerminalText,
             Cmd::Bookmark => Action::ToggleBookmark,
             Cmd::Bookmarks => Action::OpenBookmarks,
             Cmd::GoWhenAlone => Action::ToggleGoWhenAlone,

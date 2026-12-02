@@ -264,6 +264,14 @@ program that asks for the mouse gets it: hold Shift to select there.
 When the shell ends, the pane keeps what it wrote, and Enter starts a
 new one.
 
+When ffss closes and opens again, each terminal comes back in the folder
+its shell was in (on Linux, also in the Flatpak), with the last lines it
+showed above the new shell, dim. A program that was running, such as
+`cargo watch`, is not run again by itself: the pane's header names it,
+with **Run again**. The lines are kept in a file only you can read, in
+ffss's own folder; File > Keep terminal text across restarts turns that
+off.
+
 ## Vim keys
 
 Edit > Vim keys turns letters into keys, as in ranger, lf and yazi. They

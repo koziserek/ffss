@@ -83,6 +83,15 @@ comes out of an archive";
 pub const KEEP_HINT: &str = "The changes to files and the files kept for them stay when ffss \
      closes, so that they can be undone the next time too";
 
+/// What Keep terminal text across restarts says when pointed at.
+pub const KEEP_TERMINAL_HINT: &str = "When ffss closes, the last lines each terminal shows are \
+     kept in a file only you can read, and shown again, dim, above the new shell the next time. \
+     Each terminal also starts again in the folder its shell was in";
+
+fn yes() -> bool {
+    true
+}
+
 fn days_kept() -> Option<u32> {
     state::DAYS_KEPT
 }
@@ -240,6 +249,9 @@ struct Saved {
     /// Whether copies are read again and held against their files.
     #[serde(default)]
     verify: bool,
+    /// Whether what the terminals show is kept for the next run.
+    #[serde(default = "yes")]
+    keep_terminal_text: bool,
     /// How much room the files kept for Undo may take on a disk.
     #[serde(default)]
     kept_limits: ffss_core::kept::Limits,
@@ -384,6 +396,7 @@ impl FfssApp {
             state.swipe_history = s.swipe_history;
             state.queue = s.queue;
             state.verify = s.verify;
+            state.keep_terminal_text = s.keep_terminal_text;
             state.kept_limits = s.kept_limits;
             state.keep_history = s.keep_history;
             state.history_days = s.history_days;
@@ -855,6 +868,19 @@ impl FfssApp {
         }
     }
 
+    /// Notes in the Terminal panes what their shells are doing, and
+    /// keeps what they show when the user wants it, for the next run.
+    pub fn keep_terminals(&mut self) {
+        let panes = (self.desk.trees_mut())
+            .flat_map(|tree| tree.tiles.iter_mut())
+            .filter_map(|(_, tile)| match tile {
+                egui_tiles::Tile::Pane(Pane::Terminal(terminal)) => Some(terminal),
+                _ => None,
+            });
+        let keep_text = self.state.keep_terminal_text;
+        self.state.terminals.keep_for_next_run(panes, keep_text);
+    }
+
     /// Ends the shells whose pane was closed or became another kind.
     fn end_closed_terminals(&mut self) {
         if self.state.terminals.is_empty() {
@@ -1230,6 +1256,7 @@ impl FfssApp {
             Action::StartTask(id) => self.state.start_task(id),
             Action::ToggleQueue => self.state.toggle_queue(),
             Action::ToggleVerify => self.state.toggle_verify(),
+            Action::ToggleKeepTerminalText => self.state.toggle_keep_terminal_text(),
             Action::ClearTasks => self.state.clear_tasks(),
             Action::Start(job) => self.state.start(job),
             Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),
@@ -1674,6 +1701,13 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::LeaveTerminal, "Leave the terminal");
                 menu_item(ui, s, Cmd::OpenWith, "Open with…");
                 menu_item(ui, s, Cmd::Run, "Run in a terminal");
+                let mut on = s.keep_terminal_text;
+                let r = ui
+                    .checkbox(&mut on, "Keep terminal text across restarts")
+                    .on_hover_text(KEEP_TERMINAL_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleKeepTerminalText);
+                }
                 menu_item(ui, s, Cmd::Properties, "Properties…");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
                 ui.separator();
@@ -2381,6 +2415,7 @@ impl eframe::App for FfssApp {
         self.focus_note(&ctx);
         self.follow_panes();
         self.end_closed_terminals();
+        self.state.terminals.ask();
         if let Some(text) = self.state.to_clipboard.take() {
             ctx.copy_text(text);
         }
@@ -2401,6 +2436,7 @@ impl eframe::App for FfssApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.keep_terminals();
         // The desk is lent to what is saved and taken back: its trees
         // are not copied for it.
         let desk = std::mem::replace(&mut self.desk, Desk::new(vec![empty_workspace()]));
@@ -2420,6 +2456,7 @@ impl eframe::App for FfssApp {
             swipe_history: self.state.swipe_history,
             queue: self.state.queue,
             verify: self.state.verify,
+            keep_terminal_text: self.state.keep_terminal_text,
             kept_limits: self.state.kept_limits,
             keep_history: self.state.keep_history,
             history_days: self.state.history_days,

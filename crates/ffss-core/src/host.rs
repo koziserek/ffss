@@ -86,12 +86,16 @@ pub fn sandbox_path(dir: &Path) -> std::path::PathBuf {
 /// the shell then has no job control, and fish and zsh end at once
 /// ("No TTY for interactive shell"). So ffss itself is run first, with
 /// [`LET_GO`], to let go of the terminal and become `flatpak-spawn`.
-pub fn shell(dir: &Path) -> Option<(String, Vec<String>)> {
+///
+/// The shell writes the number the system gave it to `number`, when
+/// one is given, so that it can be asked what it is doing
+/// ([`crate::shells`]).
+pub fn shell(dir: &Path, number: Option<&Path>) -> Option<(String, Vec<String>)> {
     if !in_flatpak() {
         return None;
     }
     let me = std::env::current_exe().ok()?;
-    Some(host_shell(me.to_str()?, dir))
+    Some(host_shell(me.to_str()?, dir, number))
 }
 
 /// The word that has ffss let go of its controlling terminal and run
@@ -99,9 +103,16 @@ pub fn shell(dir: &Path) -> Option<(String, Vec<String>)> {
 pub const LET_GO: &str = "--let-go-of-the-terminal";
 
 /// What [`shell`] runs in a Flatpak, where `me` is the program of ffss.
-fn host_shell(me: &str, dir: &Path) -> (String, Vec<String>) {
+fn host_shell(me: &str, dir: &Path, number: Option<&Path>) -> (String, Vec<String>) {
     // $SHELL is read by the system's sh, so it is the user's shell there.
-    let words = ["/bin/sh", "-c", "exec \"${SHELL:-/bin/sh}\""].map(str::to_owned);
+    // `exec` keeps the number of the sh for the shell.
+    let mut words = ["/bin/sh", "-c", "exec \"${SHELL:-/bin/sh}\""]
+        .map(str::to_owned)
+        .to_vec();
+    if let Some(number) = number.and_then(Path::to_str) {
+        words[2] = format!("echo $$ > \"$1\"; {}", words[2]);
+        words.extend(["sh".to_owned(), number.to_owned()]);
+    }
     on_terminal_as(me, &words, dir)
 }
 
@@ -211,12 +222,12 @@ mod tests {
             return;
         }
         assert_eq!(command("gimp").get_program(), "gimp");
-        assert_eq!(shell(Path::new("/tmp")), None);
+        assert_eq!(shell(Path::new("/tmp"), None), None);
     }
 
     #[test]
     fn in_a_flatpak_the_shell_is_the_systems_and_ffss_lets_go_of_the_terminal_first() {
-        let (program, args) = host_shell("/app/libexec/ffss-app", Path::new("/home/anna"));
+        let (program, args) = host_shell("/app/libexec/ffss-app", Path::new("/home/anna"), None);
         assert_eq!(program, "/app/libexec/ffss-app");
         assert_eq!(
             args[..4],
@@ -225,8 +236,29 @@ mod tests {
         assert!(args.contains(&"--directory=/home/anna".to_owned()));
         assert_eq!(args.last().unwrap(), "exec \"${SHELL:-/bin/sh}\"");
         // A folder of the sandbox's own is not on the system.
-        let (_, args) = host_shell("ffss", Path::new("/app/share"));
+        let (_, args) = host_shell("ffss", Path::new("/app/share"), None);
         assert!(!args.iter().any(|a| a.starts_with("--directory")));
+    }
+
+    #[test]
+    fn a_shell_on_the_system_writes_its_number_where_it_is_asked_to() {
+        let file = std::env::temp_dir().join(format!("ffss-number-{}", std::process::id()));
+        let (_, args) = host_shell("ffss", Path::new("/tmp"), Some(&file));
+        let words = &args[args.iter().position(|a| a == "--").unwrap() + 1..];
+        assert_eq!(words[..2], ["/bin/sh", "-c"]);
+        assert_eq!(words[4], file.to_str().unwrap());
+        // What the system's sh does with them, with a shell that only
+        // says its number.
+        let out = std::process::Command::new(&words[0])
+            .args(&words[1..])
+            .env("SHELL", "/bin/sh")
+            .stdin(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let number = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert!(number.trim().parse::<u32>().is_ok(), "{number:?}");
     }
 
     #[test]

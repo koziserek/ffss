@@ -34,6 +34,9 @@ pub struct Start {
     /// shell.
     pub program: Option<(String, Vec<String>)>,
     pub size: Size,
+    /// What the terminal showed in an earlier run, as
+    /// [`Session::kept`] gave it: shown dim above what the shell writes.
+    pub before: Option<String>,
 }
 
 /// How much room a screen has.

@@ -167,6 +167,7 @@ struct Settings {
     queue_copies: Option<bool>,
     verify_copies: Option<bool>,
     kept_files: Option<Limits>,
+    keep_terminal_text: Option<bool>,
 }
 
 impl Settings {
@@ -178,6 +179,7 @@ impl Settings {
             self.swipe_history,
             self.queue_copies,
             self.verify_copies,
+            self.keep_terminal_text,
         ];
         switches.iter().flatten().count() + usize::from(self.kept_files.is_some())
     }
@@ -440,6 +442,7 @@ impl FfssApp {
             queue_copies: Some(state.queue),
             verify_copies: Some(state.verify),
             kept_files: Some(state.kept_limits),
+            keep_terminal_text: Some(state.keep_terminal_text),
         };
         let types = FileTypes {
             programs: Some(state.kinds.openers().to_vec()),
@@ -575,6 +578,7 @@ impl FfssApp {
                 set(&mut state.swipe_history, settings.swipe_history);
                 set(&mut state.queue, settings.queue_copies);
                 set(&mut state.verify, settings.verify_copies);
+                set(&mut state.keep_terminal_text, settings.keep_terminal_text);
                 if let Some(limits) = settings.kept_files
                     && limits != state.kept_limits
                 {
