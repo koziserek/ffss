@@ -1055,6 +1055,15 @@ impl FfssApp {
                     self.state.views.ask(tile, zoom);
                 }
             }
+            Action::PictureTurn(turn) => {
+                let panes = self.preview_panes();
+                if panes.is_empty() {
+                    return self.state.info(NO_PREVIEW_PANE);
+                }
+                for (tile, _) in panes {
+                    self.state.views.ask_turn(tile, turn);
+                }
+            }
             Action::ToggleBookmarkAt(dir) => self.state.toggle_bookmark(&dir),
             Action::ToggleBookmark => match self.state.active_dir.clone() {
                 Some(dir) => self.state.toggle_bookmark(&dir),
@@ -2069,6 +2078,8 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
     // A panic leaves a note, and the next start says so: with no
     // terminal the window would only be gone.
     crash::install();
+    // A PDF file that its library cannot cope with is shown as bytes.
+    crash::expect_panics_when(ffss_core::preview::pdf::drawing);
     windows::keep_windows_apart();
     let run = eframe::run_native(
         "ffss",

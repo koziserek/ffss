@@ -15,7 +15,7 @@ use ffss_ui::ui_zoom::Step;
 use ffss_ui::windows::MoveTo;
 
 use crate::panes::PaneKind;
-use crate::picture::Zoom;
+use crate::picture::{Turn, Zoom};
 use crate::state::{Action, Select};
 
 /// A command that can be given keyboard shortcuts.
@@ -205,6 +205,9 @@ pub enum Cmd {
     /// Zoom the picture in the Preview pane last clicked, or in every
     /// one on screen.
     PictureZoom(Zoom),
+    /// Show the next or the previous page of a PDF file in the Preview
+    /// pane last clicked, or in every one on screen.
+    PictureTurn(Turn),
     /// Anchor the Preview pane last clicked to the other one, so that
     /// both show their pictures at the same zoom and place, or let it
     /// go again.
@@ -328,6 +331,7 @@ impl Command for Cmd {
         v.extend(Edge::ALL.into_iter().map(Cmd::MoveToDrawer));
         v.extend([Cmd::ToggleLink, Cmd::ChooseLink]);
         v.extend(Zoom::ALL.into_iter().map(Cmd::PictureZoom));
+        v.extend(Turn::ALL.into_iter().map(Cmd::PictureTurn));
         v.push(Cmd::ToggleAnchor);
         v.push(Cmd::ToggleAsText);
         v
@@ -436,6 +440,8 @@ impl Command for Cmd {
             Cmd::PictureZoom(Zoom::Actual) => "picture.actual".into(),
             Cmd::PictureZoom(Zoom::In) => "picture.zoom_in".into(),
             Cmd::PictureZoom(Zoom::Out) => "picture.zoom_out".into(),
+            Cmd::PictureTurn(Turn::Next) => "picture.next_page".into(),
+            Cmd::PictureTurn(Turn::Previous) => "picture.previous_page".into(),
             Cmd::ToggleAnchor => "pane.anchor.toggle".into(),
             Cmd::ToggleAsText => "preview.as_text.toggle".into(),
         }
@@ -568,6 +574,8 @@ impl Command for Cmd {
             Cmd::PictureZoom(Zoom::Actual) => "Picture: show it at 100%".into(),
             Cmd::PictureZoom(Zoom::In) => "Picture: zoom in".into(),
             Cmd::PictureZoom(Zoom::Out) => "Picture: zoom out".into(),
+            Cmd::PictureTurn(Turn::Next) => "Picture: next page of a PDF".into(),
+            Cmd::PictureTurn(Turn::Previous) => "Picture: previous page of a PDF".into(),
             Cmd::ToggleAnchor => {
                 "Preview: same zoom and place as the other Preview pane, or on its own".into()
             }
@@ -672,6 +680,9 @@ impl Command for Cmd {
             Cmd::PictureZoom(Zoom::Out) => vec![ks(alt, Key::Minus)],
             Cmd::PictureZoom(Zoom::Fit) => vec![ks(alt, Key::Num0)],
             Cmd::PictureZoom(Zoom::Actual) => vec![ks(alt, Key::Num1)],
+            // The keys that go a page down a list, with Alt.
+            Cmd::PictureTurn(Turn::Next) => vec![ks(alt, Key::PageDown)],
+            Cmd::PictureTurn(Turn::Previous) => vec![ks(alt, Key::PageUp)],
             _ => Vec::new(),
         }
     }
@@ -877,6 +888,7 @@ impl Cmd {
             Cmd::ToggleLink => Action::ToggleLink,
             Cmd::ChooseLink => Action::ChooseLink,
             Cmd::PictureZoom(zoom) => Action::PictureZoom(zoom),
+            Cmd::PictureTurn(turn) => Action::PictureTurn(turn),
             Cmd::ToggleAnchor => Action::ToggleAnchor,
             Cmd::ToggleAsText => Action::ToggleAsText,
         }

@@ -3350,6 +3350,40 @@ fn wheel(h: &mut Harness<'static, FfssApp>, notches: f32) {
 }
 
 #[test]
+fn the_pages_of_a_pdf_file_are_previewed_and_turned() {
+    use ffss_app::panes::{PAGE_BACK, PAGE_ON};
+    let dir = tempfile::tempdir().unwrap();
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ffss-core/tests/pictures");
+    std::fs::copy(samples.join("pages.pdf"), dir.path().join("pages.pdf")).unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "pages.pdf");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    // A page of 96 by 64 points is 34 by 23 millimetres.
+    wait_for(&mut h, "Page 1 of 3 · 34 × 23 mm · PDF");
+    let preview = preview_tiles(&h)[0];
+    let at = picture_at(&h, preview);
+    h.hover_at(at);
+    h.run_steps(2);
+    wheel(&mut h, 2.0);
+    let zoomed = view_of(&h, preview);
+    // The keys turn the pages, and so do the buttons, at the same zoom.
+    h.key_press_modifiers(Modifiers::ALT, Key::PageDown);
+    wait_for(&mut h, "Page 2 of 3");
+    assert_eq!(view_of(&h, preview), zoomed);
+    h.get_by_label(PAGE_ON).click();
+    wait_for(&mut h, "Page 3 of 3 · 23 × 34 mm · PDF");
+    // Past the last page is the last page.
+    h.key_press_modifiers(Modifiers::ALT, Key::PageDown);
+    h.run_steps(5);
+    assert_eq!(h.state().state.page(&dir.path().join("pages.pdf")), 2);
+    h.get_by_label(PAGE_BACK).click();
+    wait_for(&mut h, "Page 2 of 3");
+    h.key_press_modifiers(Modifiers::ALT, Key::PageUp);
+    wait_for(&mut h, "Page 1 of 3");
+}
+
+#[test]
 fn pictures_of_the_newer_kinds_are_previewed() {
     let dir = pictures();
     let mut h = harness(dir.path());
@@ -3398,14 +3432,14 @@ fn a_picture_is_zoomed_with_the_wheel_and_moved_with_the_mouse() {
     let path = dir.path().join("wide.ppm");
     assert!(view_of(&h, preview).zoom > 2.0);
     wait_until(&mut h, "all the pixels are read", || true);
-    assert!(h.state().state.looks_closer(&path));
+    assert!(h.state().state.looks_closer(&path, 0));
     wait_for(&mut h, "100%");
     h.get_by_label(ffss_app::panes::FIT).click();
     h.run_steps(3);
     assert_eq!(view_of(&h, preview), View::default());
     // They are let go once the picture is whole again.
     h.run_steps(3);
-    assert!(!h.state().state.looks_closer(&path));
+    assert!(!h.state().state.looks_closer(&path, 0));
     // The keys do the same, and another picture starts whole.
     h.key_press_modifiers(Modifiers::ALT, Key::Num1);
     h.run_steps(3);

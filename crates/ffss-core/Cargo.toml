@@ -21,6 +21,7 @@ cpio = "0.4.2"
 delharc = "0.8.0"
 flate2 = "1.1.11"
 # HEIC pictures, with a decoder of its own for HEVC.
+hayro = "0.9.0"
 heic-rs = { version = "0.1.5", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 # JPEG XL pictures.

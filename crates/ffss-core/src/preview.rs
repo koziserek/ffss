@@ -10,11 +10,15 @@
 //! [`Look`] has how its language reads it (`preview/code.rs`), the page
 //! a Markdown file describes (`preview/markdown.rs`) and the tree an XML
 //! file is (`preview/xml.rs`).
+//!
+//! A PDF file is shown as a picture of one of its pages
+//! (`preview/pdf.rs`), which is drawn again for a closer look.
 
 mod avif;
 pub mod code;
 mod decode;
 pub mod markdown;
+pub mod pdf;
 mod raw;
 pub mod xml;
 
@@ -136,18 +140,37 @@ pub struct Picture {
     pub full: (u32, u32),
     /// What its kind is called: `JPEG`, `HEIC`.
     pub kind: &'static str,
+    /// Which page of a document it is: of a PDF file.
+    pub page: Option<Page>,
+}
+
+/// Which page of a document a picture is, of how many, and how large
+/// the page is on paper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Page {
+    /// Counted from 0.
+    pub at: usize,
+    pub of: usize,
+    /// Across and down, in millimetres.
+    pub mm: (u32, u32),
 }
 
 /// Reads the first [`HEAD`] bytes of the file at `path` ([`LONG`] of a
-/// Markdown or XML file), or the picture it is.
+/// Markdown or XML file), or the picture it is: of a PDF file, its first
+/// page.
 pub fn read(path: &Path) -> Result<Preview, String> {
-    read_if(path, &mut || true).map(|read| read.expect("nothing said no"))
+    read_if(path, 0, &mut || true).map(|read| read.expect("nothing said no"))
 }
 
 /// As [`read`], but `go` is asked before a picture is decoded: that is
 /// the long part, and by then another file may be the one to show. None
-/// when it said no.
-pub fn read_if(path: &Path, go: &mut dyn FnMut() -> bool) -> Result<Option<Preview>, String> {
+/// when it said no. Of a PDF file, page `page` is drawn, counted from 0,
+/// or its last one where it has fewer.
+pub fn read_if(
+    path: &Path,
+    page: usize,
+    go: &mut dyn FnMut() -> bool,
+) -> Result<Option<Preview>, String> {
     // A file on a server: its start is all that is fetched.
     let most = head_of(path);
     if let Some(head) = crate::remote::head(path, most + 1) {
@@ -170,6 +193,18 @@ pub fn read_if(path: &Path, go: &mut dyn FnMut() -> bool) -> Result<Option<Previ
         .take(most as u64 + 1)
         .read_to_end(&mut head)
         .map_err(failed)?;
+    if pdf::is_pdf(&head) && not_too_large(&file) {
+        if !go() {
+            return Ok(None);
+        }
+        // One that cannot be read is shown as the bytes it is, and one
+        // that is locked says so.
+        match pdf::page(path, page, u64::from(SIDE) * u64::from(SIDE), SIDE) {
+            Ok(picture) => return Ok(Some(Preview::Image(picture))),
+            Err(pdf::Unread::Locked) => return Err(pdf::Unread::Locked.said()),
+            Err(pdf::Unread::Other(_)) => {}
+        }
+    }
     if let Some(kind) = kind_of(path, &head, &file) {
         if !go() {
             return Ok(None);
@@ -184,7 +219,8 @@ pub fn read_if(path: &Path, go: &mut dyn FnMut() -> bool) -> Result<Option<Previ
 
 /// The picture in the file at `path` with up to `most` pixels, for a
 /// closer look than [`read`] gives: all of them, where it has no more.
-pub fn picture(path: &Path, most: u64) -> Result<Picture, String> {
+/// Of a PDF file it is page `page`, drawn at its full size.
+pub fn picture(path: &Path, page: usize, most: u64) -> Result<Picture, String> {
     let failed = |why: String| format!("Could not read the picture in {}: {why}", path.display());
     let file = std::fs::File::open(path).map_err(|e| failed(e.to_string()))?;
     let mut head = Vec::with_capacity(HEAD);
@@ -192,6 +228,9 @@ pub fn picture(path: &Path, most: u64) -> Result<Picture, String> {
         .take(HEAD as u64)
         .read_to_end(&mut head)
         .map_err(|e| failed(e.to_string()))?;
+    if pdf::is_pdf(&head) && not_too_large(&file) {
+        return pdf::page(path, page, most, u32::MAX).map_err(|e| failed(e.said()));
+    }
     let kind = kind_of(path, &head, &file).ok_or_else(|| failed("it is not one".into()))?;
     decoded(path, kind, most, u32::MAX).map_err(failed)
 }
@@ -200,7 +239,12 @@ pub fn picture(path: &Path, most: u64) -> Result<Picture, String> {
 /// one of the kinds that can be read and not too large.
 fn kind_of(path: &Path, head: &[u8], file: &std::fs::File) -> Option<decode::Kind> {
     let kind = decode::kind(head, path)?;
-    (file.metadata().ok()?.len() <= IMAGE_MAX).then_some(kind)
+    not_too_large(file).then_some(kind)
+}
+
+/// Whether a file is small enough to be read whole for a picture.
+fn not_too_large(file: &std::fs::File) -> bool {
+    file.metadata().is_ok_and(|m| m.len() <= IMAGE_MAX)
 }
 
 /// The picture in a file, made small enough to have at most `most`
@@ -222,6 +266,7 @@ fn decoded(path: &Path, kind: decode::Kind, most: u64, side: u32) -> Result<Pict
         rgba: pixels.into_raw().into(),
         full,
         kind,
+        page: None,
     })
 }
 
@@ -408,7 +453,7 @@ mod tests {
             assert!(four_colours(&picture), "{name}");
             assert_eq!(at(&picture, 10, 10)[3], 255, "{name}");
             // The closer look is the same picture, of so few pixels.
-            assert_eq!(picture, super::picture(&sample(name), 1 << 20).unwrap());
+            assert_eq!(picture, super::picture(&sample(name), 0, 1 << 20).unwrap());
         }
         // The left quarter of these two cannot be seen.
         let mut see_through = vec!["alpha.avif"];
@@ -416,22 +461,22 @@ mod tests {
             see_through.push("alpha.heic");
         }
         for name in see_through {
-            let picture = super::picture(&sample(name), 1 << 20).unwrap();
+            let picture = super::picture(&sample(name), 0, 1 << 20).unwrap();
             assert_eq!(at(&picture, 5, 30)[3], 0, "{name}");
             assert_eq!(at(&picture, 80, 30)[3], 255, "{name}");
         }
         // A closer look with fewer pixels than the picture has.
-        let picture = super::picture(&sample("quad.jxl"), 96 * 64 / 4).unwrap();
+        let picture = super::picture(&sample("quad.jxl"), 0, 96 * 64 / 4).unwrap();
         assert_eq!((picture.width, picture.height), (48, 32));
         assert_eq!(picture.full, (96, 64));
-        let said = super::picture(&sample("gone.jxl"), 1).unwrap_err();
+        let said = super::picture(&sample("gone.jxl"), 0, 1).unwrap_err();
         assert!(said.starts_with("Could not read the picture in"), "{said}");
     }
 
     #[test]
     fn a_picture_is_not_decoded_when_it_is_not_wanted_any_more() {
         let mut asked = 0;
-        let read = read_if(&sample("quad.jxl"), &mut || {
+        let read = read_if(&sample("quad.jxl"), 0, &mut || {
             asked += 1;
             false
         });
@@ -440,7 +485,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");
         std::fs::write(&path, "hello").unwrap();
-        let read = read_if(&path, &mut || panic!("asked")).unwrap();
+        let read = read_if(&path, 0, &mut || panic!("asked")).unwrap();
         assert!(matches!(read, Some(Preview::Text { .. })));
     }
 
@@ -523,6 +568,106 @@ mod tests {
         // A raw file without a picture of the camera's is shown as bytes.
         std::fs::write(&path, &raw[..second as usize]).unwrap();
         assert!(matches!(read(&path).unwrap(), Preview::Binary(_)));
+    }
+
+    /// A PDF file with a page for each of `pages`: its size in points
+    /// and the colour it is filled with.
+    fn pdf(pages: &[((u32, u32), &str)]) -> Vec<u8> {
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!(
+                "<< /Type /Pages /Kids [{}] /Count {} >>",
+                (0..pages.len())
+                    .map(|n| format!("{} 0 R", 3 + 2 * n))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                pages.len()
+            ),
+        ];
+        for (n, ((w, h), colour)) in pages.iter().enumerate() {
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Contents {} 0 R >>",
+                4 + 2 * n
+            ));
+            let content = format!("{colour} rg 0 0 {w} {h} re f");
+            objects.push(format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ));
+        }
+        let mut file = b"%PDF-1.4\n".to_vec();
+        let mut at = Vec::new();
+        for (n, object) in objects.iter().enumerate() {
+            at.push(file.len());
+            file.extend(format!("{} 0 obj\n{object}\nendobj\n", n + 1).bytes());
+        }
+        let xref = file.len();
+        file.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+        for at in at {
+            file.extend(format!("{at:010} 00000 n \n").bytes());
+        }
+        file.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .bytes(),
+        );
+        file
+    }
+
+    #[test]
+    fn a_pdf_is_shown_as_a_picture_of_a_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two pages.pdf");
+        // A red page as large as A4, and a small blue one on its side.
+        std::fs::write(&path, pdf(&[((595, 842), "1 0 0"), ((144, 72), "0 0 1")])).unwrap();
+        let Preview::Image(first) = read(&path).unwrap() else {
+            panic!("a picture")
+        };
+        assert_eq!(first.kind, "PDF");
+        let page = first.page.unwrap();
+        assert_eq!((page.at, page.of, page.mm), (0, 2, (210, 297)));
+        // Drawn as large as a preview is, from a full size of 288 pixels
+        // to an inch.
+        assert_eq!(first.full, (2380, 3368));
+        assert_eq!(first.height, SIDE);
+        assert!(first.width.abs_diff(724) <= 1, "{}", first.width);
+        assert_eq!(first.rgba.len(), (first.width * first.height * 4) as usize);
+        assert_eq!(at(&first, 100, 100), [255, 0, 0, 255]);
+
+        let mut asked = false;
+        let second = read_if(&path, 1, &mut || {
+            asked = true;
+            true
+        });
+        let Ok(Some(Preview::Image(second))) = second else {
+            panic!("a picture")
+        };
+        assert!(asked);
+        assert_eq!(second.page.unwrap().at, 1);
+        assert_eq!((second.width, second.height), (576, 288));
+        assert_eq!(at(&second, 10, 10), [0, 0, 255, 255]);
+        // A page past the last one is the last one.
+        let Preview::Image(past) = read_if(&path, 9, &mut || true).unwrap().unwrap() else {
+            panic!("a picture")
+        };
+        assert_eq!(past, second);
+
+        // A closer look draws the page again, with more pixels.
+        let closer = picture(&path, 0, 4_000_000).unwrap();
+        assert_eq!(closer.full, first.full);
+        assert!(closer.width > first.width && closer.height > first.height);
+        assert!(u64::from(closer.width) * u64::from(closer.height) <= 4_000_000);
+        assert_eq!(at(&closer, 500, 500), [255, 0, 0, 255]);
+        assert_eq!(picture(&path, 0, u64::MAX).unwrap().full, closer.full);
+        assert!(!pdf::drawing());
+
+        // One that is not a PDF after all is shown as its bytes.
+        std::fs::write(&path, b"%PDF-1.7\n\0 nothing more").unwrap();
+        assert!(matches!(read(&path).unwrap(), Preview::Binary(_)));
+        let said = picture(&path, 0, 1 << 20).unwrap_err();
+        assert!(said.starts_with("Could not read the picture in"), "{said}");
     }
 
     #[test]

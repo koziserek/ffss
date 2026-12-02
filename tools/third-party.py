@@ -66,7 +66,8 @@ def read(path):
 
 def texts_of(package):
     """The licence files of a package, as (file name, text), sorted. Fonts
-    a crate carries have theirs in its fonts folder."""
+    a crate carries have theirs in its fonts folder, and other data in
+    its assets folder."""
     folder = os.path.dirname(package["manifest_path"])
     found = []
     for name in sorted(os.listdir(folder)):
@@ -80,6 +81,16 @@ def texts_of(package):
         for name in sorted(os.listdir(fonts)):
             if name.endswith(".txt"):
                 found.append((f"fonts/{name}", read(os.path.join(fonts, name))))
+    # Data a crate carries (fonts, tables) has the terms it came with in
+    # its assets folder: hayro's fonts from PDFium, its tables from Adobe.
+    assets = os.path.join(folder, "assets")
+    if os.path.isdir(assets):
+        for name in sorted(os.listdir(assets)):
+            path = os.path.join(assets, name)
+            if TEXT_FILE.match(name) and os.path.isfile(path):
+                text = read(path)
+                if text:
+                    found.append((f"assets/{name}", text))
     return found
 
 

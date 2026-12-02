@@ -57,7 +57,7 @@ use ffss_ui::ui_zoom::Step;
 
 use crate::dialogs::Dialog;
 use crate::panes::{Link, PaneKind};
-use crate::picture::{Views, Zoom};
+use crate::picture::{Turn, Views, Zoom};
 
 /// Something a pane, a menu, a shortcut or the command search asks for.
 /// It is carried out after the frame is drawn (`FfssApp::run`).
@@ -336,6 +336,9 @@ pub enum Action {
     /// Zoom the picture in the Preview pane last clicked, or in every
     /// one on screen.
     PictureZoom(Zoom),
+    /// Show the next or the previous page of a PDF file in the Preview
+    /// pane last clicked, or in every one on screen.
+    PictureTurn(Turn),
     /// Show a Markdown or XML file as its text in the Preview pane last
     /// clicked, or in every one on screen, or as a page or a tree again.
     ToggleAsText,
@@ -505,8 +508,9 @@ enum Arrived {
     Step(PathBuf, Listing),
     Folder(PathBuf, Result<Listing, String>),
     Preview(PathBuf, Result<Preview, String>),
-    /// A picture with all its pixels, cut into parts that fit a texture.
-    Closer(PathBuf, Result<Parts, String>),
+    /// A picture with all its pixels, cut into parts that fit a texture:
+    /// of the file at the path, and of its page.
+    Closer((PathBuf, usize), Result<Parts, String>),
     /// The table of the names under a folder: one that was kept from the
     /// run before, or, when `fresh`, as the disk was read just now.
     Names {
@@ -1360,10 +1364,15 @@ pub struct AppState {
     previewed: HashSet<PathBuf>,
     /// For each of them that is being read: whether it is still wanted.
     previewing: HashMap<PathBuf, Arc<AtomicBool>>,
-    /// The pictures that were zoomed into, with all their pixels, and
-    /// the ones asked for since the frame began.
-    closer: HashMap<PathBuf, Closer>,
-    closer_asked: HashSet<PathBuf>,
+    /// The page shown of each of them that has pages, counted from 0,
+    /// where it is not the first; and those turned since the frame began.
+    pages: HashMap<PathBuf, usize>,
+    turned: HashSet<PathBuf>,
+    /// The pictures that were zoomed into, with all their pixels, by
+    /// their file and their page, and the ones asked for since the frame
+    /// began.
+    closer: HashMap<(PathBuf, usize), Closer>,
+    closer_asked: HashSet<(PathBuf, usize)>,
     /// How the Preview panes show their pictures.
     pub views: Views,
     /// The places of this machine, and when they were looked for.
@@ -1649,6 +1658,8 @@ impl Default for AppState {
             previews: HashMap::new(),
             previewed: HashSet::new(),
             previewing: HashMap::new(),
+            pages: HashMap::new(),
+            turned: HashSet::new(),
             closer: HashMap::new(),
             closer_asked: HashSet::new(),
             views: Views::default(),
@@ -1759,6 +1770,9 @@ impl AppState {
         // The start of a file no Preview pane asked for is not kept.
         let previewed = std::mem::take(&mut self.previewed);
         self.previews.retain(|path, _| previewed.contains(path));
+        // A file that comes back starts at its first page again.
+        self.pages.retain(|path, _| previewed.contains(path));
+        self.turned.clear();
         // One that is still waiting for its turn need not be read.
         self.previewing.retain(|path, wanted| {
             let still = matches!(self.previews.get(path), Some(Shown::Reading));
@@ -2035,6 +2049,14 @@ impl AppState {
                     }
                 },
                 Arrived::Preview(path, read) => {
+                    // Another page may be wanted by now.
+                    let page = match &read {
+                        Ok(Preview::Image(picture)) => picture.page.map(|page| page.at),
+                        _ => None,
+                    };
+                    if page.is_some_and(|at| at != self.page(&path)) {
+                        continue;
+                    }
                     // Another file may be picked by now.
                     if let Some(shown) = self.previews.get_mut(&path) {
                         *shown = match read {
@@ -2156,15 +2178,44 @@ impl AppState {
             return shown.clone();
         }
         self.previews.insert(path.to_owned(), Shown::Reading);
+        self.read_preview(path);
+        Shown::Reading
+    }
+
+    /// The page of the file at `path` that its preview shows, or is
+    /// about to: counted from 0.
+    pub fn page(&self, path: &Path) -> usize {
+        self.pages.get(path).copied().unwrap_or(0)
+    }
+
+    /// Shows page `to` of the file at `path`, counted from 0, which has
+    /// `of` pages. The page shown until now stays until the new one is
+    /// read. Two panes that show the same file turn it once in a frame.
+    pub fn turn_page(&mut self, path: &Path, to: usize, of: usize) {
+        let to = to.min(of.saturating_sub(1));
+        if to == self.page(path) || !self.turned.insert(path.to_owned()) {
+            return;
+        }
+        self.pages.insert(path.to_owned(), to);
+        if let Some(wanted) = self.previewing.remove(path) {
+            wanted.store(false, Relaxed);
+        }
+        self.read_preview(path);
+    }
+
+    /// Reads the start of the file at `path` for a preview, on a thread,
+    /// at the page it is at.
+    fn read_preview(&mut self, path: &Path) {
         let wanted = Arc::new(AtomicBool::new(true));
         self.previewing.insert(path.to_owned(), wanted.clone());
+        let page = self.page(path);
         let (tx, wake, path) = (self.folders.tx.clone(), self.wake.clone(), path.to_owned());
         diagnostics::count_background();
         std::thread::spawn(move || {
             // A picture waits for its turn to be decoded, and is left
             // alone when no pane shows it any more by then.
             let mut slot = None;
-            let read = preview::read_if(&path, &mut || {
+            let read = preview::read_if(&path, page, &mut || {
                 slot = Some(Slot::take());
                 wanted.load(Relaxed)
             });
@@ -2175,7 +2226,6 @@ impl AppState {
                 wake.call();
             }
         });
-        Shown::Reading
     }
 
     /// Lets go of what was read of the file at `path` for a preview: it
@@ -2185,18 +2235,29 @@ impl AppState {
         if let Some(wanted) = self.previewing.remove(path) {
             wanted.store(false, Relaxed);
         }
-        if let Some(Closer::Reading(wanted)) = self.closer.remove(path) {
-            wanted.store(false, Relaxed);
-        }
+        self.closer.retain(|(of, _), closer| {
+            if let (true, Closer::Reading(wanted)) = (of == path, closer) {
+                wanted.store(false, Relaxed);
+            }
+            of != path
+        });
     }
 
     /// The picture at `path` with all its pixels, for a pane that is
     /// zoomed into it, once it was read: until then the pane shows the
     /// small one. It is kept for as long as a pane asks for it in every
-    /// frame. `side` is the longest side the graphics card takes.
-    pub fn closer_look(&mut self, ctx: &egui::Context, path: &Path, side: usize) -> Option<Sharp> {
-        self.closer_asked.insert(path.to_owned());
-        match self.closer.get_mut(path) {
+    /// frame. `page` is the page of a document that it is, counted from
+    /// 0, and `side` the longest side the graphics card takes.
+    pub fn closer_look(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+        page: usize,
+        side: usize,
+    ) -> Option<Sharp> {
+        let key = (path.to_owned(), page);
+        self.closer_asked.insert(key.clone());
+        match self.closer.get_mut(&key) {
             Some(Closer::Ready(sharp)) => return Some(sharp.clone()),
             Some(Closer::Reading(_) | Closer::Failed) => return None,
             Some(closer @ Closer::Arrived(_)) => {
@@ -2226,19 +2287,19 @@ impl AppState {
             None => {}
         }
         let wanted = Arc::new(AtomicBool::new(true));
-        (self.closer).insert(path.to_owned(), Closer::Reading(wanted.clone()));
-        let (tx, wake, path) = (self.folders.tx.clone(), self.wake.clone(), path.to_owned());
+        (self.closer).insert(key.clone(), Closer::Reading(wanted.clone()));
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
             let slot = Slot::take();
             if !wanted.load(Relaxed) {
                 return;
             }
-            let read = preview::picture(&path, CLOSER_PIXELS);
+            let read = preview::picture(&key.0, page, CLOSER_PIXELS);
             drop(slot);
             diagnostics::count_read();
             let read = read.map(|picture| parts(&picture, side));
-            let _ = tx.send(Arrived::Closer(path, read));
+            let _ = tx.send(Arrived::Closer(key, read));
             wake.call();
         });
         None
@@ -2246,9 +2307,9 @@ impl AppState {
 
     /// Whether the picture at `path` is kept with all its pixels, or is
     /// being read so.
-    pub fn looks_closer(&self, path: &Path) -> bool {
+    pub fn looks_closer(&self, path: &Path, page: usize) -> bool {
         matches!(
-            self.closer.get(path),
+            self.closer.get(&(path.to_owned(), page)),
             Some(Closer::Reading(_) | Closer::Arrived(_) | Closer::Ready(_))
         )
     }
