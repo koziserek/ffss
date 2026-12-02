@@ -659,6 +659,14 @@ impl Command for Cmd {
         }
     }
 
+    fn grabbing_pane() -> Option<&'static str> {
+        Some("terminal")
+    }
+
+    fn through(key: &KeyboardShortcut) -> bool {
+        crate::terminal::leaves(key)
+    }
+
     fn short(self) -> String {
         let short = match self {
             Cmd::OpenSearch => "Commands",

@@ -5,6 +5,10 @@
 //! again later. The app comes with some ([`Command::presets`]), the user
 //! keeps their own ([`Presets`]), and taking one puts its keys in place of
 //! all the keys there were.
+//!
+//! A pane may take every key, as a terminal does. The app says which keys
+//! still reach it there ([`Command::through`]), and the user can say so
+//! for each command in place of that ([`Keymap::passes`]).
 
 use std::collections::BTreeMap;
 
@@ -53,6 +57,20 @@ pub trait Command: Copy + PartialEq + 'static {
     fn presets() -> Vec<Preset> {
         Vec::new()
     }
+
+    /// What a pane that takes every key is called, as the shortcuts
+    /// window says it: "terminal". None when the app has no such pane,
+    /// and the window then leaves the choice out.
+    fn grabbing_pane() -> Option<&'static str> {
+        None
+    }
+
+    /// Whether `key` still runs its command while a pane that takes every
+    /// key has them, unless the user said otherwise for the command.
+    fn through(key: &KeyboardShortcut) -> bool {
+        let _ = key;
+        false
+    }
 }
 
 /// The user's shortcuts. Only commands they changed are stored; the rest
@@ -60,6 +78,10 @@ pub trait Command: Copy + PartialEq + 'static {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Keymap {
     changed: BTreeMap<String, Vec<KeyboardShortcut>>,
+    /// The commands whose keys the user said work, or do not, while a
+    /// pane that takes every key has them: see [`Keymap::passes`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    through: BTreeMap<String, bool>,
 }
 
 impl Keymap {
@@ -70,13 +92,45 @@ impl Keymap {
             .unwrap_or_else(|| cmd.defaults())
     }
 
-    /// How many commands have keys other than their usual ones.
+    /// How many commands have keys other than their usual ones, or work
+    /// in a pane that takes every key where they did not.
     pub fn changed(&self) -> usize {
-        self.changed.len()
+        let other = self
+            .through
+            .keys()
+            .filter(|id| !self.changed.contains_key(*id));
+        self.changed.len() + other.count()
     }
 
     pub fn is_changed<C: Command>(&self, cmd: C) -> bool {
-        self.changed.contains_key(&cmd.id())
+        let id = cmd.id();
+        self.changed.contains_key(&id) || self.through.contains_key(&id)
+    }
+
+    /// Whether `key` of `cmd` runs it while a pane that takes every key,
+    /// such as a terminal, has them: as the user said for the command,
+    /// else as the app says for the key.
+    pub fn passes<C: Command>(&self, cmd: C, key: &KeyboardShortcut) -> bool {
+        (self.through.get(&cmd.id()).copied()).unwrap_or_else(|| C::through(key))
+    }
+
+    /// Whether any key of `cmd` passes: what the shortcuts window shows.
+    pub fn any_passes<C: Command>(&self, cmd: C) -> bool {
+        match self.through.get(&cmd.id()) {
+            Some(on) => *on,
+            None => self.bindings(cmd).iter().any(C::through),
+        }
+    }
+
+    /// Makes every key of `cmd` pass, or none. What the app would do
+    /// anyway is not kept as a change.
+    pub fn set_passes<C: Command>(&mut self, cmd: C, on: bool) {
+        let keys = self.bindings(cmd);
+        let usual = !keys.is_empty() && keys.iter().all(|k| C::through(k) == on);
+        match usual {
+            true => self.through.remove(&cmd.id()),
+            false => self.through.insert(cmd.id(), on),
+        };
     }
 
     /// Sets a command's shortcuts. Setting the defaults forgets the change.
@@ -90,10 +144,12 @@ impl Keymap {
 
     pub fn reset<C: Command>(&mut self, cmd: C) {
         self.changed.remove(&cmd.id());
+        self.through.remove(&cmd.id());
     }
 
     pub fn reset_all(&mut self) {
         self.changed.clear();
+        self.through.clear();
     }
 
     /// The command that `key` runs, if any.
@@ -357,6 +413,11 @@ mod tests {
             self != Cmd::Complete
         }
 
+        // As a terminal does: only Ctrl and Shift together get through.
+        fn through(key: &KeyboardShortcut) -> bool {
+            key.modifiers.command && key.modifiers.shift
+        }
+
         fn presets() -> Vec<Preset> {
             let mut k = Keymap::default();
             k.assign(Cmd::SaveAs, None, ks(Modifiers::NONE, Key::F2));
@@ -511,5 +572,35 @@ mod tests {
             assert!(!text_box_uses(&ks(cmd, key)), "{key:?}");
         }
         assert!(!text_box_uses(&ks(Modifiers::ALT, Key::V)));
+    }
+
+    #[test]
+    fn the_user_says_which_commands_work_in_a_pane_that_takes_every_key() {
+        let mut k = Keymap::default();
+        let redo = ks(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+        let undo = ks(Modifiers::COMMAND, Key::Z);
+        // As the app says, key by key.
+        assert!(k.passes(Cmd::Redo, &redo));
+        assert!(!k.passes(Cmd::Redo, &ks(Modifiers::COMMAND, Key::Y)));
+        assert!(k.any_passes(Cmd::Redo));
+        assert!(!k.any_passes(Cmd::Undo));
+        // The user lets Undo through, and keeps Redo out.
+        k.set_passes(Cmd::Undo, true);
+        k.set_passes(Cmd::Redo, false);
+        assert!(k.passes(Cmd::Undo, &undo));
+        assert!(!k.passes(Cmd::Redo, &redo));
+        assert!(k.is_changed(Cmd::Undo) && k.is_changed(Cmd::Redo));
+        assert_eq!(k.changed(), 2);
+        // Kept with the rest of the keys, and read from what was kept
+        // before there was such a choice.
+        let saved = serde_json::to_string(&k).unwrap();
+        assert_eq!(serde_json::from_str::<Keymap>(&saved).unwrap(), k);
+        let old: Keymap = serde_json::from_str(r#"{"changed":{}}"#).unwrap();
+        assert_eq!(old, Keymap::default());
+        // Saying what the app would do anyway is no change.
+        k.set_passes(Cmd::Undo, false);
+        assert!(!k.is_changed(Cmd::Undo));
+        k.reset(Cmd::Redo);
+        assert_eq!(k, Keymap::default());
     }
 }

@@ -241,3 +241,31 @@ fn ctrl_shift_up_takes_the_keys_from_the_terminal_back_to_the_app() {
     assert!(!text(&h).contains("after"), "{}", text(&h));
     assert_ne!(hidden(&h), was);
 }
+
+#[test]
+fn a_command_the_user_lets_through_works_while_the_terminal_has_the_keys() {
+    let (_dir, mut h) = terminal("/bin/sh", &["-c", "echo ready; exec cat"]);
+    wait_for(&mut h, "ready");
+    let hidden = |h: &Harness<'static, FfssApp>| {
+        let app = h.state();
+        let tile = app.state.active_files.unwrap();
+        (app.desk.trees())
+            .find_map(|tree| match tree.tiles.get(tile) {
+                Some(egui_tiles::Tile::Pane(Pane::Files(files))) => Some(files.hidden),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let was = hidden(&h);
+    // Ctrl+H is the shell's at first.
+    press(&mut h, CTRL, Key::H);
+    assert_eq!(hidden(&h), was);
+    // Once the user ticks it, it shows the hidden files from the
+    // terminal, and the terminal keeps the keys.
+    (h.state_mut().state.keymap).set_passes(ffss_app::commands::Cmd::ToggleHidden, true);
+    press(&mut h, CTRL, Key::H);
+    h.run_steps(3);
+    assert_ne!(hidden(&h), was);
+    let held = h.ctx.memory(|m| m.focused());
+    assert!(held.is_some_and(|id| h.state().state.terminals.has(id)));
+}
