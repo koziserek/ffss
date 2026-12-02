@@ -157,7 +157,7 @@ impl<C: Command> ShortcutsWindow<C> {
                     .max_height(400.0)
                     .show(ui, |ui| {
                         egui::Grid::new("shortcuts")
-                            .num_columns(3)
+                            .num_columns(4)
                             .striped(true)
                             .spacing([12.0, 6.0])
                             .show(ui, |ui| {
@@ -303,17 +303,6 @@ impl<C: Command> ShortcutsWindow<C> {
             if let Some(i) = remove {
                 keymap.remove(cmd, i);
             }
-            if let Some(pane) = C::grabbing_pane() {
-                let mut on = keymap.any_passes(cmd);
-                let r = ui
-                    .checkbox(&mut on, format!("In {pane}"))
-                    .on_hover_text(format!(
-                        "Whether the keys work while a {pane} has them. Otherwise they go to the {pane}"
-                    ));
-                if r.changed() {
-                    keymap.set_passes(cmd, on);
-                }
-            }
         });
         if ui
             .add_enabled(keymap.is_changed(cmd), egui::Button::new("Reset").small())
@@ -321,6 +310,19 @@ impl<C: Command> ShortcutsWindow<C> {
             .clicked()
         {
             keymap.reset(cmd);
+        }
+        // A column of its own, the last, so the ticks of all the rows line
+        // up on the right however many keys a command has.
+        if let Some(pane) = C::grabbing_pane() {
+            let mut on = keymap.any_passes(cmd);
+            let r = ui
+                .checkbox(&mut on, format!("In {pane}"))
+                .on_hover_text(format!(
+                    "Whether the keys work while a {pane} has them. Otherwise they go to the {pane}"
+                ));
+            if r.changed() {
+                keymap.set_passes(cmd, on);
+            }
         }
     }
 }
