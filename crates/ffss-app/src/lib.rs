@@ -47,6 +47,7 @@ use ffss_core::ops::Job;
 use ffss_core::places;
 use ffss_ui::desk::{self, Desk, Workspace};
 use ffss_ui::fonts::{self, FontChoice, MENU_SIZES};
+use ffss_ui::keybar;
 use ffss_ui::keymap::{self, Command as _, Keymap};
 use ffss_ui::numbered::{self, Numbered};
 use ffss_ui::palette::{Entry, Palette, Words};
@@ -198,6 +199,9 @@ struct Saved {
     desk: Desk<Pane>,
     #[serde(default)]
     keymap: Keymap,
+    /// The sets of keys the user kept under a name.
+    #[serde(default)]
+    presets: ffss_ui::keymap::Presets,
     /// The pane kinds the user chose not to be offered, and their order.
     #[serde(default)]
     modules: Modules<PaneKind>,
@@ -366,6 +370,7 @@ impl FfssApp {
             let desk = s.desk.restored()?;
             let mut state = AppState::default();
             state.keymap = s.keymap;
+            state.presets = s.presets;
             state.shell.modules = s.modules;
             state.shell.hidden = s.hidden;
             state.bookmarks = s.bookmarks;
@@ -464,6 +469,31 @@ impl FfssApp {
         layout::reveal(tree, to);
         self.state.shell.focused_pane = Some(to);
         self.state.active_files = Some(to);
+    }
+
+    /// The folder of the other Files pane, as a file manager with two
+    /// panes has it: the Files pane after the one commands act on, among
+    /// those of its workspace or window in the order they lie on screen.
+    fn other_files_dir(&mut self) -> Option<PathBuf> {
+        let from = self.files_pane();
+        let tree = self.desk.tree_mut(windows::window_of(from))?;
+        let files: Vec<_> = (layout::panes_in_order(tree).into_iter())
+            .filter(|t| {
+                matches!(
+                    tree.tiles.get(*t),
+                    Some(egui_tiles::Tile::Pane(Pane::Files(_)))
+                )
+            })
+            .collect();
+        let at = files.iter().position(|t| *t == from)?;
+        if files.len() < 2 {
+            return None;
+        }
+        let to = files[(at + 1) % files.len()];
+        match tree.tiles.get(to) {
+            Some(egui_tiles::Tile::Pane(Pane::Files(other))) => Some(other.dir.clone()),
+            _ => None,
+        }
     }
 
     /// Does `change` to the Files pane commands act on. It says whether
@@ -1400,6 +1430,36 @@ impl FfssApp {
                 self.state.set_keep_history(keep, days);
             }
             Action::FreeKept => self.state.free_kept(),
+            Action::View => match self.state.picked.clone() {
+                Some(_) => {
+                    let is = |p: &Pane| matches!(p, Pane::Preview(_)).then_some(0);
+                    let new = || Pane::Preview(panes::PreviewPane::default());
+                    (self.desk).show_pane(&mut self.state.shell, is, new);
+                }
+                None => self.state.info("The cursor is on nothing to view"),
+            },
+            Action::Edit => match self.state.picked.clone() {
+                Some((_, entry)) if entry.is_folder() => {
+                    self.state.info("A folder has no text to edit")
+                }
+                Some((path, _)) => self.state.edit(path),
+                None => self.state.info("The cursor is on nothing to edit"),
+            },
+            Action::ToOtherPane { moving } => {
+                let from = self.state.targets.clone();
+                if from.is_empty() {
+                    return self.state.info("Nothing is selected");
+                }
+                match self.other_files_dir() {
+                    Some(to) if Some(&to) == self.state.active_dir.as_ref() => self
+                        .state
+                        .info("The other Files pane shows this same folder"),
+                    Some(to) => self.state.transfer(from, to, moving),
+                    None => self.state.info(
+                        "There is no other Files pane here: split this one to have a second folder",
+                    ),
+                }
+            }
             Action::AskOpenWith => match self.state.picked.clone() {
                 Some(_) if self.state.active_archive.is_some() => self
                     .state
@@ -2138,6 +2198,14 @@ impl eframe::App for FfssApp {
         if !focus {
             let bars = self.state.diagnostics.start();
             egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+            // Below the status bar, along the very bottom of the window.
+            if self.state.shell.shows(Bar::Keys) {
+                egui::Panel::bottom("keys").show(ui, |ui| {
+                    if let Some(cmd) = keybar::show::<Cmd>(ui, &self.state.keymap) {
+                        self.state.request(cmd.action());
+                    }
+                });
+            }
             if self.state.shell.shows(Bar::Status) {
                 egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
             }
@@ -2237,7 +2305,8 @@ impl eframe::App for FfssApp {
             }
         }
         dialogs::show(&ctx, &mut self.state);
-        self.shortcuts_window.show(&ctx, &mut self.state.keymap);
+        let keys = (&mut self.state.keymap, &mut self.state.presets);
+        self.shortcuts_window.show(&ctx, keys.0, keys.1);
         if self.themes_window.show(&ctx, &mut self.themes) {
             theme::apply(&ctx, self.themes.current());
         }
@@ -2293,6 +2362,7 @@ impl eframe::App for FfssApp {
         let saved = Saved {
             desk,
             keymap: self.state.keymap.clone(),
+            presets: self.state.presets.clone(),
             modules: self.state.shell.modules.clone(),
             theme: self.themes.kind(),
             themes: self.themes.clone(),

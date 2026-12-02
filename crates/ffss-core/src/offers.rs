@@ -323,6 +323,12 @@ impl Catalog {
         found.map(|program| &program.run)
     }
 
+    /// The programs that open plain text, the one the desktop opens it
+    /// with first: the text editors.
+    pub fn text_editors(&self) -> Vec<Run> {
+        self.programs_for(&[self.types.line(mime::TEXT)])
+    }
+
     /// The type of the file at `path`. This asks the disk.
     pub fn type_of(&self, path: &Path) -> String {
         self.types.of(path)
@@ -671,6 +677,23 @@ mod tests {
         assert_eq!(machine.programs(&["a.png", "a.txt"]), ["Hex"]);
         assert!(machine.programs(&["folder/"]).is_empty());
         assert!(machine.programs(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_text_editor_is_the_program_the_desktop_opens_text_with() {
+        let machine = Machine::new();
+        machine.program("kate", "Kate", "text/plain;");
+        machine.program("gedit", "Gedit", "text/plain;");
+        machine.program("gimp", "Gimp", "image/png;");
+        let names =
+            |c: &Catalog| -> Vec<String> { c.text_editors().into_iter().map(|p| p.name).collect() };
+        assert_eq!(names(&Catalog::read(&machine.sources)), ["Gedit", "Kate"]);
+        machine.write(
+            "home/config/mimeapps.list",
+            "[Default Applications]\ntext/plain=kate.desktop;\n",
+        );
+        assert_eq!(names(&Catalog::read(&machine.sources)), ["Kate", "Gedit"]);
+        assert!(Catalog::default().text_editors().is_empty());
     }
 
     #[test]

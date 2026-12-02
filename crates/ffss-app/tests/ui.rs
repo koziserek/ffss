@@ -4560,3 +4560,125 @@ fn a_shortcut_is_recorded_with_its_modifiers() {
     assert_eq!(h.state().state.keymap.bindings(cmd), vec![keys]);
     assert!(!shown(&h, "Press keys…"));
 }
+
+#[test]
+fn the_function_key_bar_shows_what_the_keys_do_and_a_click_runs_one() {
+    use ffss_ui::shell::Bar;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // It is left out until it is asked for.
+    assert!(h.state().state.shell.hidden.is(Bar::Keys));
+    assert!(!shown(&h, "F2 Rename"));
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    h.get_by_label(Bar::Keys.name()).click();
+    h.run_steps(3);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    for key in ["F2 Rename", "F3 Commands", "F5 Reload"] {
+        assert!(shown(&h, key), "{key} is not on the bar");
+    }
+    // A key that does nothing is there too, with only its name.
+    assert_eq!(h.query_all_by_label("F8").count(), 1);
+    // A changed key shows where it went.
+    let f8 = egui::KeyboardShortcut::new(Modifiers::NONE, Key::F8);
+    let cmd = ffss_app::commands::Cmd::NewFolder;
+    h.state_mut().state.keymap.assign(cmd, None, f8);
+    h.run_steps(2);
+    assert!(shown(&h, "F8 New folder"));
+    // A click does what the key does.
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.get_by_label("F2 Rename").click();
+    wait_for(&mut h, "New name for notes.txt:");
+}
+
+#[test]
+fn the_function_key_bar_says_what_the_keys_do_with_shift_held() {
+    use ffss_ui::shell::Bar;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::ToggleBar(Bar::Keys));
+    h.state_mut().state.keymap = ffss_app::commands::commander();
+    h.run_steps(3);
+    assert!(shown(&h, "F8 Trash"));
+    h.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+    h.run_steps(2);
+    assert!(shown(&h, "Shift+F8 Delete"), "the Shift keys are not shown");
+    assert!(!shown(&h, "F8 Trash"));
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(2);
+    assert!(shown(&h, "F8 Trash"));
+}
+
+#[test]
+fn the_commander_preset_is_taken_and_f5_copies_to_the_other_files_pane() {
+    use ffss_app::commands::{COMMANDER, Cmd, commander};
+    use ffss_ui::keymap::USUAL;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // A key of the user's own, which no preset has.
+    let f12 = egui::KeyboardShortcut::new(Modifiers::NONE, Key::F12);
+    h.state_mut().state.keymap.assign(Cmd::Themes, None, f12);
+    h.state_mut().run(Action::OpenShortcuts);
+    h.run_steps(3);
+    (h.get_all_by_role(egui::accesskit::Role::ComboBox))
+        .find(|n| n.value().as_deref() == Some("Your own keys"))
+        .expect("no list of presets")
+        .click();
+    h.run_steps(3);
+    assert!(shown(&h, USUAL));
+    h.get_by_label(COMMANDER).click();
+    h.run_steps(3);
+    assert_eq!(h.state().state.keymap, commander());
+    // The user's keys before it are kept, to take back.
+    let kept = h.state().state.presets.get("Before Commander").cloned();
+    assert!(kept.unwrap().keys.bindings(Cmd::Themes).contains(&f12));
+    assert!(shown(&h, "kept as the preset"));
+    h.state_mut().run(Action::OpenShortcuts);
+    h.run_steps(3);
+    // A second Files pane, in letters, and back to the first one.
+    h.state_mut().run(Action::GoInNewPane(at.join("letters")));
+    wait_for(&mut h, "to-anna.txt");
+    h.state_mut().run(Action::StepFilesPane { forward: true });
+    wait_for(&mut h, "budget.csv");
+    h.run_steps(3);
+    h.key_press(Key::End);
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+    h.key_press(Key::F5);
+    wait_until(&mut h, "the copy", || at.join("letters/notes.txt").exists());
+    assert!(at.join("notes.txt").exists());
+    // F6 moves it there.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
+    h.key_press(Key::F6);
+    wait_until(&mut h, "the move", || {
+        at.join("letters/budget.csv").exists()
+    });
+    wait_until(&mut h, "the move", || !at.join("budget.csv").exists());
+    // F7 asks for the name of a new folder.
+    h.key_press(Key::F7);
+    wait_for(&mut h, "Name of the new folder in");
+}
+
+#[test]
+fn copying_to_the_other_pane_without_one_says_so() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.state_mut().run(Action::ToOtherPane { moving: false });
+    h.run_steps(2);
+    assert!(shown(&h, "There is no other Files pane here"));
+}

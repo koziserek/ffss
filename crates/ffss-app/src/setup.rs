@@ -12,7 +12,7 @@
 //!   offered and their order;
 //! - `bookmarks`: the folders that are bookmarks;
 //! - `shortcuts`: the keys of the commands that do not have their usual
-//!   ones;
+//!   ones, and the presets of keys the user kept (`presets`);
 //! - `look`: the theme in use, the user's own themes, the font and the
 //!   zoom;
 //! - `settings`: the switches under Edit and of the copies, and how much
@@ -45,7 +45,7 @@ use ffss_core::by_kind::Rule;
 use ffss_core::kept::Limits;
 use ffss_ui::desk::Desk;
 use ffss_ui::fonts::FontChoice;
-use ffss_ui::keymap::Keymap;
+use ffss_ui::keymap::{Keymap, Preset};
 use ffss_ui::pane::Modules;
 use ffss_ui::shell::Hidden;
 use ffss_ui::theme::Themes;
@@ -193,6 +193,17 @@ struct FileTypes {
     colours: Option<Vec<Rule>>,
 }
 
+/// The section of the shortcuts: the keys in use, as the app keeps them,
+/// and beside them the presets the user kept. A file from before there
+/// were presets has none, and the user's stay as they are.
+#[derive(Serialize, Deserialize)]
+struct Shortcuts {
+    #[serde(flatten)]
+    keymap: Keymap,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    presets: Option<Vec<Preset>>,
+}
+
 /// A setup as text for a file, and the parts that could not be written
 /// into it, each with the reason.
 pub struct Written {
@@ -281,11 +292,15 @@ impl Read {
                 many(folders.len(), "folder", "folders")
             }
             Part::Shortcuts => {
-                let keymap: Keymap = self.section(part)?;
-                match keymap.changed() {
-                    0 => "the usual keys for every command".into(),
+                let shortcuts: Shortcuts = self.section(part)?;
+                let mut said = match shortcuts.keymap.changed() {
+                    0 => "the usual keys for every command".to_string(),
                     n => many(n, "command with other keys", "commands with other keys"),
+                };
+                if let Some(presets) = shortcuts.presets.filter(|p| !p.is_empty()) {
+                    said += &format!(", {}", many(presets.len(), "preset", "presets"));
                 }
+                said
             }
             Part::Look => {
                 let look: Look = self.section(part)?;
@@ -434,7 +449,13 @@ impl FfssApp {
             (Part::Layout, serde_json::to_value(&self.desk)),
             (Part::View, serde_json::to_value(view)),
             (Part::Bookmarks, serde_json::to_value(bookmarks)),
-            (Part::Shortcuts, serde_json::to_value(&state.keymap)),
+            (
+                Part::Shortcuts,
+                serde_json::to_value(Shortcuts {
+                    keymap: state.keymap.clone(),
+                    presets: Some(state.presets.all().to_vec()),
+                }),
+            ),
             (Part::Look, serde_json::to_value(look)),
             (Part::Settings, serde_json::to_value(settings)),
             (Part::FileTypes, serde_json::to_value(types)),
@@ -452,9 +473,9 @@ impl FfssApp {
         }
     }
 
-    /// Takes `parts` of the setup from `file`. The user's own themes
-    /// stay beside the ones of the file, unless `exact` says that the
-    /// themes are to be those of the file and no others.
+    /// Takes `parts` of the setup from `file`. The user's own themes and
+    /// presets of keys stay beside the ones of the file, unless `exact`
+    /// says that they are to be those of the file and no others.
     ///
     /// Gives the parts that could not be taken, each with the reason;
     /// the others are in use.
@@ -504,7 +525,18 @@ impl FfssApp {
                 }
             }
             Part::Bookmarks => self.state.bookmarks = file.section(part)?,
-            Part::Shortcuts => self.state.keymap = file.section(part)?,
+            Part::Shortcuts => {
+                let shortcuts: Shortcuts = file.section(part)?;
+                self.state.keymap = shortcuts.keymap;
+                // The user's own presets stay beside those of the file,
+                // as their themes do, unless only the file's are wanted.
+                if let Some(presets) = shortcuts.presets {
+                    if exact {
+                        self.state.presets = Default::default();
+                    }
+                    self.state.presets.take(presets);
+                }
+            }
             Part::Look => {
                 let look: Look = file.section(part)?;
                 if let Some(themes) = look.themes {
@@ -1053,6 +1085,7 @@ mod tests {
         app.state.bookmarks = vec!["/srv/photos".into(), "/srv/music".into()];
         let keys = vec![KeyboardShortcut::new(Modifiers::ALT, Key::F9)];
         app.state.keymap.set(Cmd::Themes, keys);
+        (app.state.presets).keep("Mine", crate::commands::commander());
         app.themes
             .edit()
             .set(Slot::ALL[0], Color32::from_rgb(1, 2, 3));
@@ -1090,6 +1123,31 @@ mod tests {
         assert!(to.state.vim && to.state.verify);
         assert_eq!(to.state.kinds.openers(), from.state.kinds.openers());
         assert_eq!(to.state.kinds.colors(), from.state.kinds.colors());
+        assert_eq!(to.state.keymap, from.state.keymap);
+        assert_eq!(to.state.presets, from.state.presets);
+    }
+
+    #[test]
+    fn presets_of_keys_from_a_file_go_beside_the_user_s_own() {
+        let text = r#"{"ffss_setup": 1, "shortcuts": {"changed": {},
+            "presets": [{"name": "Theirs", "keys": {"changed": {}}}]}}"#;
+        let file = read(text).unwrap();
+        assert_eq!(
+            file.parts[0].1.as_deref(),
+            Ok("the usual keys for every command, 1 preset")
+        );
+        let (mut to, ctx) = changed();
+        assert_eq!(to.apply_setup(&ctx, &file, &[Part::Shortcuts], false), []);
+        assert_eq!(to.state.keymap, Keymap::default());
+        let names: Vec<_> = to.state.presets.all().iter().map(|p| &p.name).collect();
+        assert_eq!(names, ["Mine", "Theirs"]);
+        // A file from before there were presets leaves them as they are.
+        let old = read(r#"{"ffss_setup": 1, "shortcuts": {"changed": {}}}"#).unwrap();
+        assert_eq!(to.apply_setup(&ctx, &old, &[Part::Shortcuts], true), []);
+        assert_eq!(to.state.presets.len(), 2);
+        // Only the file's, where that is asked.
+        assert_eq!(to.apply_setup(&ctx, &file, &[Part::Shortcuts], true), []);
+        assert_eq!(to.state.presets.len(), 1);
     }
 
     #[test]

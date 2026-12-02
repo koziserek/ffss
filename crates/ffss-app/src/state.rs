@@ -50,7 +50,7 @@ use ffss_core::preview::Preview;
 use ffss_core::remote::{self, Answers, Ask as RemoteAsk, Need, Server};
 use ffss_core::{Listing, hardlinks, list, places, preview};
 use ffss_ui::diagnostics::{self, Diagnostics};
-use ffss_ui::keymap::Keymap;
+use ffss_ui::keymap::{Keymap, Presets};
 use ffss_ui::messages::Messages;
 use ffss_ui::shell::{Ask, Shell};
 use ffss_ui::ui_zoom::Step;
@@ -175,6 +175,16 @@ pub enum Action {
     FreeKept,
     /// Ask which program to open what the cursor is on with.
     AskOpenWith,
+    /// Open the file the cursor is on in the text editor.
+    Edit,
+    /// Show the file the cursor is on in a Preview pane, bringing one on
+    /// screen where there is none.
+    View,
+    /// Copy what is selected into the folder of the other Files pane, or
+    /// move it there.
+    ToOtherPane {
+        moving: bool,
+    },
     /// Open `path` with the program `program` names, and keep the name
     /// among those offered next time. With `always`, files of its kind
     /// are opened with it from now on.
@@ -1286,6 +1296,8 @@ pub type Trashed = Result<Arc<Vec<ffss_core::trashed::Item>>, String>;
 pub struct AppState {
     pub shell: Shell<PaneKind>,
     pub keymap: Keymap,
+    /// The sets of keys the user kept under a name, to take again.
+    pub presets: Presets,
     /// Whether letters are vim keys in a Files pane: see `vim`. Off
     /// until the user asks for them.
     pub vim: bool,
@@ -1587,6 +1599,7 @@ impl Default for AppState {
         AppState {
             shell: Shell::default(),
             keymap: Keymap::default(),
+            presets: Presets::default(),
             vim: false,
             queue: false,
             verify: false,
@@ -2234,10 +2247,20 @@ impl AppState {
         self.open_or_run(path, false);
     }
 
+    /// Opens the file at `path` to change its text, in the text editor
+    /// whatever kind of file it is (`open::to_edit`).
+    pub fn edit(&mut self, path: PathBuf) {
+        self.open_how(path, false, true);
+    }
+
     /// Opens `path` as [`AppState::open`] does, or, when `run` is asked
     /// and it is a program on the disk, has it run in a Terminal pane.
     /// The file is read for that on a thread, as it may be on a slow disk.
     pub fn open_or_run(&mut self, path: PathBuf, run: bool) {
+        self.open_how(path, run, false);
+    }
+
+    fn open_how(&mut self, path: PathBuf, run: bool, edit: bool) {
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         let (openers, desktop) = (self.kinds.opener_table(), self.desktop.clone());
         diagnostics::count_background();
@@ -2248,7 +2271,10 @@ impl AppState {
                 wake.call();
                 return;
             }
-            let open = |file: &Path| open_as_asked(file, &openers, &desktop);
+            let open = |file: &Path| match edit {
+                true => ffss_core::open::to_edit(file, &desktop.catalog()),
+                false => open_as_asked(file, &openers, &desktop),
+            };
             // A file on a server or in an archive is fetched first.
             let fetched = match remote::is_inside(&path) {
                 true => Some(remote::fetch(&path)),

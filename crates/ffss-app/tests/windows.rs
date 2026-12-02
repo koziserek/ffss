@@ -256,7 +256,9 @@ fn shortcuts() -> (tempfile::TempDir, Harness<'static, FfssApp>) {
 }
 
 fn filter(h: &mut Harness<'static, FfssApp>, text: &str) {
-    h.get_by_role(Role::TextInput).type_text(text);
+    // The first box: the one below names a preset.
+    let first = h.get_all_by_role(Role::TextInput).next();
+    first.expect("no filter").type_text(text);
     h.run_steps(3);
 }
 
@@ -362,4 +364,49 @@ fn the_shortcuts_window_closes_as_it_opened() {
     h.key_press(Key::F4);
     h.run_steps(3);
     assert_eq!(keys(&h, Cmd::Rename), vec![F2]);
+}
+
+#[test]
+fn the_keys_are_saved_as_a_preset_taken_again_and_the_preset_deleted() {
+    let (_dir, mut h) = shortcuts();
+    let f12 = KeyboardShortcut::new(Modifiers::NONE, Key::F12);
+    h.state_mut().state.keymap.assign(Cmd::Themes, None, f12);
+    h.run_steps(2);
+    // The second box names the new preset.
+    name_preset(&mut h, "Mine");
+    h.get_by_label("Save as preset").click();
+    h.run_steps(3);
+    assert!(shown(&h, "kept as the preset \"Mine\""));
+    let kept = h.state().state.presets.get("Mine").cloned().unwrap();
+    assert_eq!(kept.keys, h.state().state.keymap);
+    // The usual keys, then Mine again, from the list.
+    h.state_mut().state.keymap = Default::default();
+    h.run_steps(3);
+    (h.get_all_by_role(Role::ComboBox))
+        .find(|n| n.value().as_deref() == Some(ffss_ui::keymap::USUAL))
+        .expect("no list of presets")
+        .click();
+    h.run_steps(3);
+    h.get_by_label("Mine").click();
+    h.run_steps(3);
+    assert_eq!(keys(&h, Cmd::Themes), [f12]);
+    // A preset of the app's own cannot be saved over.
+    name_preset(&mut h, "Commander");
+    h.get_by_label("Save as preset").click();
+    h.run_steps(3);
+    assert!(shown(&h, "comes with the app"));
+    h.get_by_label("Delete preset").click();
+    h.run_steps(3);
+    assert!(h.state().state.presets.is_empty());
+    assert_eq!(keys(&h, Cmd::Themes), [f12]);
+}
+
+/// Types `name` in the box for the name of a new preset.
+fn name_preset(h: &mut Harness<'static, FfssApp>, name: &str) {
+    let first = h.get_all_by_role(Role::TextInput).nth(1);
+    first.expect("no box for a name").focus();
+    h.run_steps(2);
+    let first = h.get_all_by_role(Role::TextInput).nth(1);
+    first.expect("no box for a name").type_text(name);
+    h.run_steps(3);
 }

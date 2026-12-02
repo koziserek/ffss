@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 pub const FOLDER: &str = "inode/directory";
 /// The type of a file that nothing is known about.
 pub const UNKNOWN: &str = "application/octet-stream";
-const TEXT: &str = "text/plain";
+pub const TEXT: &str = "text/plain";
 
 /// The most of a file that is read to tell its type.
 const HEAD: usize = 64 * 1024;

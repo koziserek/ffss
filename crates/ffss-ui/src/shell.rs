@@ -5,8 +5,8 @@
 //! tabs nor the line of controls of a pane: only what the panes show.
 //! The user can also leave out one kind of bar at a time ([`Hidden`]):
 //! the tabs of the panels and the lines of controls of the panes, in
-//! every window, and the status bar and the workspace tabs, which are
-//! the app's to leave out.
+//! every window, and the status bar, the workspace tabs and the bar of
+//! the function keys, which are the app's to leave out.
 //!
 //! What is *in* a pane is the app's: it implements [`Host`], and gets a
 //! [`Head`] to put the pane's own controls and content into. What the
@@ -77,10 +77,19 @@ pub enum Bar {
     Tabs,
     /// The line of controls of every pane.
     Tools,
+    /// The line at the very bottom of the main window that says what the
+    /// function keys do. It starts left out.
+    Keys,
 }
 
 impl Bar {
-    pub const ALL: [Bar; 4] = [Bar::Status, Bar::Workspaces, Bar::Tabs, Bar::Tools];
+    pub const ALL: [Bar; 5] = [
+        Bar::Status,
+        Bar::Workspaces,
+        Bar::Tabs,
+        Bar::Tools,
+        Bar::Keys,
+    ];
 
     /// A stable name, for the keys the user gives it.
     pub fn id(self) -> &'static str {
@@ -89,6 +98,7 @@ impl Bar {
             Bar::Workspaces => "view.workspace_bar",
             Bar::Tabs => "view.tab_bars",
             Bar::Tools => "view.toolbars",
+            Bar::Keys => "view.key_bar",
         }
     }
 
@@ -99,6 +109,7 @@ impl Bar {
             Bar::Workspaces => "Workspace bar",
             Bar::Tabs => "Tab bars",
             Bar::Tools => "Toolbars",
+            Bar::Keys => "Function key bar",
         }
     }
 
@@ -109,18 +120,34 @@ impl Bar {
             Bar::Workspaces => "View: show or hide the workspace bar",
             Bar::Tabs => "View: show or hide the tab bars of the panels",
             Bar::Tools => "View: show or hide the toolbars of the panes",
+            Bar::Keys => "View: show or hide the bar of the function keys, F1 to F10",
         }
     }
 }
 
 /// The bars the user chose to leave out. Kept between runs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Hidden {
     status: bool,
     workspaces: bool,
     tabs: bool,
     tools: bool,
+    /// The bar of the function keys is left out until the user asks
+    /// for it, also in a state saved before there was one.
+    keys: bool,
+}
+
+impl Default for Hidden {
+    fn default() -> Self {
+        Hidden {
+            status: false,
+            workspaces: false,
+            tabs: false,
+            tools: false,
+            keys: true,
+        }
+    }
 }
 
 impl Hidden {
@@ -131,6 +158,7 @@ impl Hidden {
             Bar::Workspaces => self.workspaces,
             Bar::Tabs => self.tabs,
             Bar::Tools => self.tools,
+            Bar::Keys => self.keys,
         }
     }
 
@@ -141,6 +169,7 @@ impl Hidden {
             Bar::Workspaces => self.workspaces = hidden,
             Bar::Tabs => self.tabs = hidden,
             Bar::Tools => self.tools = hidden,
+            Bar::Keys => self.keys = hidden,
         }
     }
 }
@@ -852,6 +881,8 @@ mod tests {
         // A state saved by a version that knew fewer bars, or none.
         let old: Hidden = serde_json::from_str(r#"{"tabs":true}"#).unwrap();
         assert!(old.is(Bar::Tabs) && !old.is(Bar::Status));
+        // The bar of the function keys starts left out, there too.
+        assert!(old.is(Bar::Keys) && Hidden::default().is(Bar::Keys));
         assert_eq!(
             serde_json::from_str::<Hidden>("{}").unwrap(),
             Hidden::default()
