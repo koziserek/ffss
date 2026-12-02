@@ -1444,6 +1444,8 @@ pub struct AppState {
     /// The folder of the Files pane the pointer is over in this frame:
     /// where files dropped from another program go.
     pub drop_dir: Option<PathBuf>,
+    /// The Files pane under the mouse when the last frame was drawn.
+    pub pointer_files: Option<TileId>,
     /// The files in the air in this frame: see [`AppState::lift`].
     pub air: Option<Air>,
     /// Files another program holds over the window.
@@ -1678,6 +1680,7 @@ impl Default for AppState {
             next_task: 1,
             drop_hint: None,
             drop_dir: None,
+            pointer_files: None,
             air: None,
             outside: None,
             dialog: None,
@@ -1769,6 +1772,7 @@ impl AppState {
         self.views.start_frame();
         self.drop_hint = None;
         self.drop_dir = None;
+        self.pointer_files = None;
         if let Some(why) = self.folders.unwatched.take() {
             // Said once: the reason stays, as an empty one, so that
             // watching is not tried again.
