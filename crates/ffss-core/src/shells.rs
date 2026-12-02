@@ -74,6 +74,7 @@ fn here(_pid: u32) -> Option<Doing> {
 /// what `/proc/<pid>/stat` says of it, when that is not the process's
 /// own group. Its name is in brackets and may hold spaces and brackets
 /// itself, so the fields are counted from the last one.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn front(stat: &str) -> Option<u32> {
     let rest = stat.get(stat.rfind(')')? + 2..)?;
     let fields: Vec<&str> = rest.split(' ').collect();

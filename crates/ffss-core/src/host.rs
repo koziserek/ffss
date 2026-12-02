@@ -240,6 +240,7 @@ mod tests {
         assert!(!args.iter().any(|a| a.starts_with("--directory")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_shell_on_the_system_writes_its_number_where_it_is_asked_to() {
         let file = std::env::temp_dir().join(format!("ffss-number-{}", std::process::id()));
