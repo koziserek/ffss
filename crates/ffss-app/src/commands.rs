@@ -85,6 +85,8 @@ pub enum Cmd {
     FreeKept,
     /// Open what the cursor is on with a program the user names.
     OpenWith,
+    /// Run what the cursor is on, a program, in a Terminal pane.
+    Run,
     /// What is known about what the cursor is on, and who may use it.
     Properties,
     /// Show the file under the cursor as a folder: an archive, whatever
@@ -231,6 +233,7 @@ impl Command for Cmd {
             Cmd::NewFolder,
             Cmd::NewFile,
             Cmd::OpenWith,
+            Cmd::Run,
             Cmd::Properties,
             Cmd::Pack,
             Cmd::Unlock,
@@ -344,6 +347,7 @@ impl Command for Cmd {
             Cmd::KeptFiles => "kept_files".into(),
             Cmd::FreeKept => "kept_files.free".into(),
             Cmd::OpenWith => "open_with".into(),
+            Cmd::Run => "run".into(),
             Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
             Cmd::Pack => "pack".into(),
@@ -449,6 +453,7 @@ impl Command for Cmd {
             Cmd::KeptFiles => "Kept files: how much room they may take…".into(),
             Cmd::FreeKept => "Free the files kept for Undo".into(),
             Cmd::OpenWith => "Open with a program…".into(),
+            Cmd::Run => "Run in a terminal".into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
             Cmd::Pack => "Pack the selected files into an archive…".into(),
@@ -568,6 +573,7 @@ impl Command for Cmd {
             Cmd::Undo => vec![ks(cmd, Key::Z)],
             Cmd::Redo => vec![ks(cmd | Modifiers::SHIFT, Key::Z), ks(cmd, Key::Y)],
             Cmd::Properties => vec![ks(alt, Key::Enter)],
+            Cmd::Run => vec![ks(cmd, Key::Enter)],
             // With Shift, so that it also works from a terminal.
             Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
@@ -656,6 +662,7 @@ impl Cmd {
             Cmd::KeptFiles => Action::AskKept,
             Cmd::FreeKept => Action::FreeKept,
             Cmd::OpenWith => Action::AskOpenWith,
+            Cmd::Run => Action::RunPicked,
             Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,
             Cmd::Pack => Action::AskPack,

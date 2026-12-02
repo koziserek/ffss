@@ -784,6 +784,7 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
                 // go to.
                 names: 1,
                 complete: true,
+                program: false,
             }
         })
         .collect();

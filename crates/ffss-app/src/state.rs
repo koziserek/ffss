@@ -117,6 +117,13 @@ pub enum Action {
     /// Open a file with the program the system has for it. One in an
     /// archive is unpacked for that first.
     Open(PathBuf),
+    /// What Enter does on a file: run it in a Terminal pane when it is a
+    /// program (`ffss_core::run::on_enter`), else open it as [`Action::Open`].
+    Enter(PathBuf),
+    /// Run the file, a program, in a new Terminal pane in its folder.
+    Run(PathBuf),
+    /// Run what the cursor is on, as [`Action::Run`].
+    RunPicked,
     /// Show what the cursor is on as a folder: an archive, whatever its
     /// name says it is.
     OpenAsFolder,
@@ -524,6 +531,8 @@ enum Arrived {
     /// A file was handed to its program: one that was unpacked out of
     /// an archive for it, or why it could not be opened.
     Opened(Result<Option<Unpacked>, String>),
+    /// Enter was pressed on a file that is a program: it is to be run.
+    Run(PathBuf),
     /// A folder is watched from now on, and when it says it was changed
     /// last.
     Watched(PathBuf, Option<std::time::SystemTime>),
@@ -1974,6 +1983,7 @@ impl AppState {
                 Arrived::Opened(Ok(None)) => {}
                 Arrived::Opened(Err(e)) => self.error(e),
                 Arrived::Opened(Ok(Some(unpacked))) => self.watch_unpacked(unpacked),
+                Arrived::Run(path) => self.request(Action::Run(path)),
                 Arrived::Checked {
                     from,
                     to,
@@ -2221,10 +2231,23 @@ impl AppState {
     /// it. A file in an archive is unpacked first, in the background,
     /// and watched: see [`AppState::note_unpacked`].
     pub fn open(&mut self, path: PathBuf) {
+        self.open_or_run(path, false);
+    }
+
+    /// Opens `path` as [`AppState::open`] does, or, when `run` is asked
+    /// and it is a program on the disk, has it run in a Terminal pane.
+    /// The file is read for that on a thread, as it may be on a slow disk.
+    pub fn open_or_run(&mut self, path: PathBuf, run: bool) {
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         let (openers, desktop) = (self.kinds.opener_table(), self.desktop.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
+            let local = !remote::is_inside(&path) && !ffss_core::archive::is_inside(&path);
+            if run && local && ffss_core::run::on_enter(&path) {
+                let _ = tx.send(Arrived::Run(path));
+                wake.call();
+                return;
+            }
             let open = |file: &Path| open_as_asked(file, &openers, &desktop);
             // A file on a server or in an archive is fetched first.
             let fetched = match remote::is_inside(&path) {

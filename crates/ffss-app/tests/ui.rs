@@ -1789,6 +1789,53 @@ fn a_shell_that_ended_starts_again_and_goes_with_its_pane() {
     assert!(h.state().state.terminals.is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn enter_runs_a_program_in_a_terminal_and_a_shell_follows_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = sample();
+    let script = dir.path().join("zz-run.sh");
+    std::fs::write(&script, "#!/bin/sh\necho ran-$((6*7))\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "zz-run.sh");
+    // Once the shell is asked for, it is a plain one, whatever the shell
+    // of whoever runs the tests is.
+    h.state_mut().state.terminals.program = Some(("/bin/sh".into(), vec![]));
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "zz-run.sh ended.");
+    wait_for_terminal(&mut h, "ran-42");
+    // A shell takes its place in the same folder.
+    h.get_by_label("Open a shell").click();
+    wait_until(&mut h, "a shell", || true);
+    type_keys(&mut h, "ls -d p*; echo sh''ell");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "\nshell");
+    assert!(
+        terminal_text(&h).contains("\nphotos\n"),
+        "{}",
+        terminal_text(&h)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_script_that_is_not_marked_as_a_program_is_run_by_sh() {
+    let dir = sample();
+    let script = dir.path().join("plain.sh");
+    std::fs::write(&script, "echo plain-$((2+3)); exit 3\n").unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "plain.sh");
+    h.state_mut().run(Action::Run(script));
+    wait_for(&mut h, "plain.sh ended with code 3.");
+    wait_for_terminal(&mut h, "plain-5");
+    // A folder is not run.
+    h.state_mut().run(Action::Run(dir.path().join("photos")));
+    wait_for(&mut h, "photos is not a file that can be run");
+}
+
 #[test]
 fn many_selected_files_are_renamed_at_once_and_undone() {
     let dir = sample();
