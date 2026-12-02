@@ -1118,6 +1118,14 @@ impl FfssApp {
                 let tile = self.desk.insert_pane(pane, into);
                 self.state.shell.focused_pane = Some(tile);
             }
+            Action::LeaveTerminal => {
+                let tile = self.files_pane();
+                if let Some(tree) = self.desk.tree_mut(windows::window_of(tile)) {
+                    layout::reveal(tree, tile);
+                }
+                self.state.shell.focused_pane = Some(tile);
+                self.state.terminals.leave = true;
+            }
             Action::GoUp => self.in_files(|f| f.go_up(), "This is the top: no folder is above it"),
             Action::GoBack => self.in_files(|f| f.go_back(), "No folder was shown before this one"),
             Action::GoForward => self.in_files(|f| f.go_forward(), "Nothing to go forward to"),
@@ -1573,6 +1581,7 @@ impl FfssApp {
             ui.menu_button("File", |ui| {
                 menu_item(ui, s, Cmd::Reload, "Read the folder again");
                 menu_item(ui, s, Cmd::TerminalHere, "Open a terminal here");
+                menu_item(ui, s, Cmd::LeaveTerminal, "Leave the terminal");
                 menu_item(ui, s, Cmd::OpenWith, "Open with…");
                 menu_item(ui, s, Cmd::Properties, "Properties…");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
@@ -2235,6 +2244,7 @@ impl eframe::App for FfssApp {
             }
         }
         self.run_pending();
+        self.state.terminals.let_go(&ctx);
         self.follow_focus_mode(&ctx);
         self.focus_note(&ctx);
         self.follow_panes();

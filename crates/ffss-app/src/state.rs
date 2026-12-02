@@ -289,6 +289,9 @@ pub enum Action {
     /// Open a Terminal pane whose shell starts in the folder of the
     /// Files pane.
     TerminalHere,
+    /// The Terminal pane that has the keys lets them go, and the Files
+    /// pane last used is the one they act on.
+    LeaveTerminal,
     /// Make the pane of `tile` go by the Files pane of `to` from now on,
     /// or by the Files pane last used.
     Link {

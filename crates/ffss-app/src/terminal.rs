@@ -60,6 +60,8 @@ pub struct Terminals {
     /// A program to run in place of the user's shell, and what it is
     /// given: a test knows what its own program writes.
     pub program: Option<(String, Vec<String>)>,
+    /// The pane that has the keys is to let them go: see [`Self::let_go`].
+    pub leave: bool,
 }
 
 /// A session and what the pane keeps about it between frames.
@@ -105,6 +107,18 @@ impl Terminals {
     /// to the shell while one has the keys.
     pub fn has(&self, id: egui::Id) -> bool {
         self.live.keys().any(|session| widget_id(*session) == id)
+    }
+
+    /// A Terminal pane that has the keys lets them go, when it was asked
+    /// to. With no widget holding them, they are the app's again.
+    pub fn let_go(&mut self, ctx: &egui::Context) {
+        if !std::mem::take(&mut self.leave) {
+            return;
+        }
+        let held = ctx.memory(|m| m.focused()).filter(|id| self.has(*id));
+        if let Some(id) = held {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
     }
 
     /// Ends the shells no pane names any more. `named` are the numbers

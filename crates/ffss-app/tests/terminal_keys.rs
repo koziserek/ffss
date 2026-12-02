@@ -196,3 +196,36 @@ fn a_program_that_cannot_start_says_why_and_is_tried_again() {
     h.run_steps(5);
     assert!(shown(&h, "Try again"));
 }
+
+#[test]
+fn ctrl_shift_up_takes_the_keys_from_the_terminal_back_to_the_app() {
+    let (_dir, mut h) = terminal("/bin/sh", &["-c", "echo ready; exec cat"]);
+    wait_for(&mut h, "ready");
+    let focused = |h: &Harness<'static, FfssApp>| h.ctx.memory(|m| m.focused());
+    let held = focused(&h).expect("a new terminal has the keys");
+    assert!(h.state().state.terminals.has(held));
+    h.event(egui::Event::Text("before".into()));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    wait_for(&mut h, "before\nbefore");
+    press(&mut h, CTRL | Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(focused(&h), None);
+    // What is typed now is not the shell's, and a shortcut without
+    // Shift is the app's again: Ctrl+H shows the hidden files.
+    let hidden = |h: &Harness<'static, FfssApp>| {
+        let app = h.state();
+        let tile = app.state.active_files.unwrap();
+        (app.desk.trees())
+            .find_map(|tree| match tree.tiles.get(tile) {
+                Some(egui_tiles::Tile::Pane(Pane::Files(files))) => Some(files.hidden),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let was = hidden(&h);
+    h.event(egui::Event::Text("after".into()));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    press(&mut h, CTRL, Key::H);
+    h.run_steps(5);
+    assert!(!text(&h).contains("after"), "{}", text(&h));
+    assert_ne!(hidden(&h), was);
+}

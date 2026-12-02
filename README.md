@@ -202,8 +202,9 @@ the Files pane, with your shell in the folder that pane shows. Any pane
 can also become a terminal from its header.
 
 While a terminal has the keys, they go to the shell: F5 and Ctrl+L mean
-something to the programs in it. Click another pane to give the keys
-back. These still work in a terminal:
+something to the programs in it. Click another pane, or press
+Ctrl+Shift+↑, to give the keys back to the Files pane. These still work
+in a terminal:
 
 | Key | What it does |
 | --- | --- |
@@ -211,6 +212,7 @@ back. These still work in a terminal:
 | Ctrl+Shift+V, Ctrl+V | Paste |
 | Shift+Page Up, Shift+Page Down, the wheel | Scroll back through what was written |
 | Ctrl+Shift+P | Search the commands |
+| Ctrl+Shift+↑ | Leave the terminal: the keys go back to the Files pane, and every shortcut works again |
 | Any other shortcut with Ctrl+Shift | Its command |
 
 Drag to select, click twice for a word and three times for a line. A
