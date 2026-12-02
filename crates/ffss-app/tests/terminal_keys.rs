@@ -115,8 +115,9 @@ fn keys_without_a_letter_reach_the_program_as_their_sequences() {
         press(&mut h, Modifiers::NONE, key);
     }
     // With Ctrl, a key of a sign is the control character it stands for.
+    // Ctrl itself: on a Mac, Cmd is the app's and not the shell's.
     for key in [Key::Minus, Key::CloseBracket, Key::Slash] {
-        press(&mut h, CTRL, key);
+        press(&mut h, Modifiers::CTRL, key);
     }
     press(&mut h, Modifiers::NONE, Key::Enter);
     for sent in ["^[[B", "^[[C", "^[[5~^[[6~^[[2~", "^_^]^_"] {
