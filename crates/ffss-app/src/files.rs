@@ -940,6 +940,13 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                         if ui.button("Open with its usual program").clicked() {
                             asked.push(Action::Open(path.clone()));
                         }
+                        let runs = entry.program || ffss_core::run::is_shell_script(&entry.name);
+                        if runs
+                            && on_disk
+                            && widgets::menu_item(ui, "Run in a terminal", key_of(Cmd::Run))
+                        {
+                            asked.push(Action::Run(path.clone()));
+                        }
                         if !archive
                             && ui
                                 .button("Open as a folder")
@@ -1163,9 +1170,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if let Some(i) = enter {
         let entry = entries[i];
         let path = entry.path_in(&pane.dir);
-        // Enter goes into an archive as into a folder.
+        // Enter goes into an archive as into a folder, and runs a
+        // program, which it reads the start of first.
         match opens_as_folder(entry, &pane.dir) {
             true => pane.go(path),
+            false if entry.program => state.request(Action::Enter(path)),
             false => state.request(Action::Open(path)),
         }
     } else if let Some(path) = go_into {
