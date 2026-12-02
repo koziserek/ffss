@@ -4473,3 +4473,43 @@ fn the_edge_of_a_heading_is_dragged_to_make_its_column_wider() {
     let usual = changed.width();
     assert!(wider > usual + 30.0, "{wider} is not wider than {usual}");
 }
+
+#[test]
+fn a_shortcut_is_recorded_with_its_modifiers() {
+    use ffss_ui::keymap::Command;
+    use ffss_ui::shell::Bar;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let cmd = ffss_app::commands::Cmd::ToggleBar(Bar::Status);
+    h.state_mut().shortcuts_window.toggle();
+    h.run_steps(3);
+    // The filter has the cursor: leave only this command.
+    h.event(egui::Event::Text(cmd.label()));
+    h.run_steps(3);
+    // The panes have ➕ buttons too; the window's row comes after them.
+    h.query_all_by_label("➕").last().unwrap().click();
+    h.run_steps(3);
+    assert!(shown(&h, "Press keys…"), "it is not waiting for keys");
+    let before = h.state().state.keymap.clone();
+    // Ctrl comes as a key of its own first; it must not be taken alone.
+    let ctrl = Modifiers::COMMAND;
+    h.event_modifiers(
+        egui::Event::Key {
+            key: Key::ControlLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: ctrl,
+        },
+        ctrl,
+    );
+    h.run_steps(3);
+    assert!(shown(&h, "Press keys…"), "Ctrl alone ended the recording");
+    assert_eq!(h.state().state.keymap, before, "Ctrl alone was recorded");
+    h.key_press_modifiers(ctrl, Key::Y);
+    h.run_steps(3);
+    let keys = egui::KeyboardShortcut::new(ctrl, Key::Y);
+    assert_eq!(h.state().state.keymap.bindings(cmd), vec![keys]);
+    assert!(!shown(&h, "Press keys…"));
+}
