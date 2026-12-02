@@ -71,7 +71,14 @@ impl ThemesWindow {
                 // A narrow window, as on a phone, has no room for the
                 // picture.
                 let picture = ui.available_width() >= 760.0;
-                let mut strip = StripBuilder::new(ui)
+                // The columns get the room the window has and claim no
+                // more. A window that is resized keeps the size it was
+                // given unless what is in it is wider, so a column a
+                // fraction of a pixel too wide made it grow by that, and
+                // again the next frame, and the next.
+                let room = ui.available_rect_before_wrap();
+                let mut columns = ui.new_child(egui::UiBuilder::new().max_rect(room));
+                let mut strip = StripBuilder::new(&mut columns)
                     .size(Size::exact(170.0))
                     .size(Size::remainder().at_least(200.0));
                 if picture {
@@ -89,6 +96,7 @@ impl ThemesWindow {
                         });
                     }
                 });
+                ui.allocate_rect(room, Sense::hover());
             });
         self.open = open;
         before.0 != themes.chosen() || before.1 != *themes.current()
@@ -330,7 +338,9 @@ impl ThemesWindow {
                 .font(egui::TextStyle::Monospace)
                 .desired_width(HEX_WIDTH),
         );
-        let label = ui.label(slot.label());
+        // A long name is cut short to fit its column, and shown whole
+        // under the pointer.
+        let label = ui.add(egui::Label::new(slot.label()).truncate());
         button.labelled_by(label.id);
         if text.clone().labelled_by(label.id).has_focus() {
             if let Some(typed) = theme::from_hex(&hex) {

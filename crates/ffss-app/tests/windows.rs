@@ -453,3 +453,29 @@ fn name_preset(h: &mut Harness<'static, FfssApp>, name: &str) {
     first.expect("no box for a name").type_text(name);
     h.run_steps(3);
 }
+
+#[test]
+fn the_themes_window_keeps_its_width() {
+    // At some scales of the screen the window grew by a fraction of a
+    // pixel with every frame while it was open: 133% and 175% did.
+    for scale in [1.0, 4.0 / 3.0, 1.75] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().to_owned();
+        let mut h = Harness::builder()
+            .with_size([1600.0, 900.0])
+            .with_pixels_per_point(scale)
+            .build_eframe(move |cc| {
+                cc.egui_ctx.set_visuals(ffss_ui::theme::dark());
+                FfssApp::new(&at)
+            });
+        h.run_steps(3);
+        h.state_mut().run(Action::OpenThemes);
+        h.run_steps(3);
+        let width = |h: &Harness<'static, FfssApp>| {
+            (h.get_by_role_and_label(Role::Window, "Themes").rect()).width()
+        };
+        let was = width(&h);
+        h.run_steps(60);
+        assert_eq!(width(&h), was, "at a scale of {scale}");
+    }
+}
