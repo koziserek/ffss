@@ -64,7 +64,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-use egui::{Key, Modifiers, PointerButton, RichText, Ui};
+use egui::{Key, Modifiers, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
 use ffss_core::list::FolderSizes;
@@ -260,21 +260,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // Where a pane that is locked to this one finds it.
     let drawn = (body.ctx().viewport_id(), area);
     let over = (body.input(|i| i.pointer.latest_pos())).is_some_and(|p| area.contains(p));
-    // A mouse's own back and forward buttons, over this pane.
+    // A mouse button that is a shortcut, such as back and forward, acts on
+    // the pane under the mouse: see `mouse_shortcuts` in `lib.rs`.
     if over {
-        let (back, forward) = body.input(|i| {
-            let pressed = |b| i.pointer.button_pressed(b);
-            (
-                pressed(PointerButton::Extra1),
-                pressed(PointerButton::Extra2),
-            )
-        });
-        if back {
-            pane.go_back();
-        }
-        if forward {
-            pane.go_forward();
-        }
+        state.pointer_files = Some(tile);
         state.drop_dir = Some(pane.dir.clone());
     }
     // Two fingers slide the list aside, and the folder they lead to in:

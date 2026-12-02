@@ -3,7 +3,7 @@
 
 use egui::{Event, KeyboardShortcut, RichText};
 
-use crate::keymap::{self, Command, Keymap};
+use crate::keymap::{self, Command, Keymap, MouseShortcut};
 use crate::palette::fuzzy_score;
 
 /// Which shortcut is waiting for keys: one to replace, or a new one.
@@ -79,6 +79,24 @@ impl<C: Command> ShortcutsWindow<C> {
         });
     }
 
+    /// While waiting for keys, takes a mouse button instead: the middle
+    /// one or one on the side, perhaps with the right one held down. Says
+    /// whether it was taken.
+    pub fn capture_mouse(&mut self, button: MouseShortcut, keymap: &mut Keymap) -> bool {
+        let Some(rec) = self.recording.take() else {
+            return false;
+        };
+        let taken = keymap.assign(rec.cmd, rec.replace, button);
+        self.note = taken.map(|other| {
+            format!(
+                "{} was removed from \"{}\"",
+                keymap::format_mouse(&button),
+                other.label()
+            )
+        });
+        true
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, keymap: &mut Keymap) {
         if !self.open {
             return;
@@ -115,7 +133,11 @@ impl<C: Command> ShortcutsWindow<C> {
                         }
                     });
                 });
-                ui.weak("Click a shortcut to change it, then press the new keys. Esc cancels.");
+                ui.weak(
+                    "Click a shortcut to change it, then press the new keys or a mouse \
+                     button: the middle one, 4 or 5, also while holding the right one. \
+                     Esc cancels.",
+                );
                 if let Some(n) = &self.note {
                     ui.label(RichText::new(n).color(ui.visuals().warn_fg_color));
                 }
@@ -152,7 +174,7 @@ impl<C: Command> ShortcutsWindow<C> {
             }
         });
         ui.horizontal(|ui| {
-            let keys = keymap.bindings(cmd);
+            let keys = keymap.shortcuts(cmd);
             let mut remove = None;
             for (i, k) in keys.iter().enumerate() {
                 let rec = Recording {
@@ -163,7 +185,7 @@ impl<C: Command> ShortcutsWindow<C> {
                     ui.add(egui::Button::new("Press keys…").selected(true));
                 } else {
                     if ui
-                        .button(keymap::format(k))
+                        .button(keymap::format_any(k))
                         .on_hover_text("Change")
                         .clicked()
                     {

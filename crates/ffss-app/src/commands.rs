@@ -4,7 +4,7 @@
 
 use egui::{Key, KeyboardShortcut, Modifiers};
 use ffss_ui::drawers::Edge;
-use ffss_ui::keymap::Command;
+use ffss_ui::keymap::{Command, MouseShortcut};
 use ffss_ui::layout::PaneOp;
 use ffss_ui::pane::Kind as _;
 use ffss_ui::shell::{Ask, Bar};
@@ -527,6 +527,16 @@ impl Command for Cmd {
             Cmd::ToggleAsText => {
                 "Preview: show a Markdown or XML file as its text, or as a page or a tree".into()
             }
+        }
+    }
+
+    /// A mouse's own back and forward buttons, as in a browser.
+    fn mouse_defaults(self) -> Vec<MouseShortcut> {
+        let plain = |b| vec![MouseShortcut::new(Modifiers::NONE, b)];
+        match self {
+            Cmd::GoBack => plain(egui::PointerButton::Extra1),
+            Cmd::GoForward => plain(egui::PointerButton::Extra2),
+            _ => Vec::new(),
         }
     }
 

@@ -125,14 +125,13 @@ fn the_mouse_s_back_and_forward_buttons_go_back_and_forward() {
     h.hover_at(over);
     h.run_steps(2);
     let press = |h: &mut Harness<'static, FfssApp>, button| {
-        for pressed in [true, false] {
-            h.event(egui::Event::PointerButton {
-                pos: over,
-                button,
-                pressed,
-                modifiers: Modifiers::NONE,
-            });
-        }
+        let events = [true, false].map(|pressed| egui::Event::PointerButton {
+            pos: over,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        from_the_window(h, events.into());
     };
     press(&mut h, egui::PointerButton::Extra1);
     wait_for(&mut h, "budget.csv");
@@ -143,6 +142,77 @@ fn the_mouse_s_back_and_forward_buttons_go_back_and_forward() {
         h.state().state.active_dir.as_deref(),
         Some(dir.path().join("letters").as_path())
     );
+}
+
+/// Hands `events` to the app as the window does, before egui sees them:
+/// the harness leaves that step out.
+fn from_the_window(h: &mut Harness<'static, FfssApp>, events: Vec<egui::Event>) {
+    use eframe::App as _;
+    let ctx = h.ctx.clone();
+    let mut raw = egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    h.state_mut().raw_input_hook(&ctx, &mut raw);
+    for e in raw.events {
+        h.event(e);
+    }
+}
+
+#[test]
+fn a_mouse_chord_runs_its_command_and_opens_no_menu() {
+    use egui::PointerButton::{Extra1, Secondary};
+    use ffss_ui::keymap::MouseShortcut;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    // Back is now the right button held with 4, and 4 alone nothing.
+    let chord = MouseShortcut::new(Modifiers::NONE, Extra1).holding_right();
+    (h.state_mut().state.keymap).set_mouse(ffss_app::commands::Cmd::GoBack, vec![chord]);
+    let over = middle_of(&h, "to-anna.txt");
+    h.hover_at(over);
+    h.run_steps(2);
+    let button = |button, pressed| egui::Event::PointerButton {
+        pos: over,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    from_the_window(&mut h, vec![button(Extra1, true), button(Extra1, false)]);
+    h.run_steps(3);
+    assert!(shown(&h, "to-anna.txt"), "4 alone does not go back");
+
+    from_the_window(&mut h, vec![button(Secondary, true)]);
+    h.run_steps(1);
+    from_the_window(&mut h, vec![button(Extra1, true)]);
+    h.run_steps(1);
+    // The right button let go before 4: still no menu.
+    from_the_window(&mut h, vec![button(Secondary, false)]);
+    h.run_steps(1);
+    from_the_window(&mut h, vec![button(Extra1, false)]);
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(dir.path()));
+    assert!(!egui::Popup::is_any_open(&h.ctx), "no context menu");
+
+    // The right button alone still opens the menu.
+    let at = middle_of(&h, "budget.csv");
+    h.hover_at(at);
+    h.run_steps(2);
+    let right = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    from_the_window(&mut h, vec![right(true)]);
+    h.run_steps(1);
+    from_the_window(&mut h, vec![right(false)]);
+    h.run_steps(3);
+    assert!(egui::Popup::is_any_open(&h.ctx), "the context menu");
 }
 
 /// Two fingers moved sideways over the Files pane and lifted: to the

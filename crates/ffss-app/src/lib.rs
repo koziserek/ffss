@@ -286,6 +286,8 @@ pub struct FfssApp {
     /// go by.
     pub link: Palette,
     pub shortcuts_window: ShortcutsWindow<Cmd>,
+    /// The mouse buttons, followed for the ones that are shortcuts.
+    mouse_buttons: keymap::MouseButtons,
     pub themes_window: ThemesWindow,
     pub licences_window: LicencesWindow,
     pub kinds_window: kinds::KindsWindow,
@@ -336,6 +338,7 @@ impl FfssApp {
             bookmark_list: Numbered::default(),
             link: Palette::default(),
             shortcuts_window: ShortcutsWindow::default(),
+            mouse_buttons: keymap::MouseButtons::default(),
             themes_window: ThemesWindow::default(),
             licences_window: LicencesWindow::default(),
             kinds_window: Default::default(),
@@ -1980,6 +1983,37 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
 }
 
 impl FfssApp {
+    /// Runs the commands whose mouse buttons were pressed, before egui
+    /// sees them, or records one for the shortcuts window. A command run
+    /// from the mouse acts on the Files pane under it, as if it had been
+    /// clicked first.
+    fn mouse_shortcuts(&mut self, raw_input: &mut egui::RawInput) {
+        let FfssApp {
+            mouse_buttons,
+            shortcuts_window,
+            state,
+            ..
+        } = self;
+        mouse_buttons.filter(raw_input, |button, _| {
+            if shortcuts_window.capture_mouse(button, &mut state.keymap) {
+                return true;
+            }
+            let Some(cmd) = state.keymap.mouse_owner::<Cmd>(&button) else {
+                return false;
+            };
+            // A hidden module's shortcut does nothing, and leaves the button.
+            if matches!(cmd, Cmd::AddPane(k) if !state.shell.modules.shows(k)) {
+                return false;
+            }
+            if let Some(tile) = state.pointer_files {
+                state.shell.focused_pane = Some(tile);
+                state.active_files = Some(tile);
+            }
+            state.pending.push(cmd.action());
+            true
+        });
+    }
+
     /// Tells egui what the compositor said about files in the air over
     /// the main window, as if the mouse had done it.
     fn wayland_input(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -2063,6 +2097,7 @@ impl FfssApp {
 impl eframe::App for FfssApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crash::limit_textures(raw_input);
+        self.mouse_shortcuts(raw_input);
         if raw_input.viewport_id == egui::ViewportId::ROOT {
             self.wayland_input(ctx, raw_input);
         }

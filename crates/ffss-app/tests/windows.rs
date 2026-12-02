@@ -340,6 +340,49 @@ fn a_key_another_command_has_is_taken_from_it_and_that_is_said() {
 }
 
 #[test]
+fn a_mouse_button_held_with_the_right_one_becomes_a_shortcut() {
+    use eframe::App as _;
+    use egui::PointerButton::{Extra2, Secondary};
+    use ffss_ui::keymap::{MouseShortcut, Shortcut};
+    let (_dir, mut h) = shortcuts();
+    filter(&mut h, "Rename");
+    rename_row(&h, "➕").click();
+    h.run_steps(3);
+    assert!(shown(&h, "Press keys…"));
+    let pos = h.get_by_label("Press keys…").rect().center();
+    let button = |button, pressed| egui::Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let ctx = h.ctx.clone();
+    for events in [
+        vec![button(Secondary, true)],
+        vec![button(Extra2, true), button(Extra2, false)],
+        vec![button(Secondary, false)],
+    ] {
+        let mut raw = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        h.state_mut().raw_input_hook(&ctx, &mut raw);
+        for e in raw.events {
+            h.event(e);
+        }
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    let chord = MouseShortcut::new(Modifiers::NONE, Extra2).holding_right();
+    let all = h.state().state.keymap.shortcuts(Cmd::Rename);
+    assert_eq!(all, vec![Shortcut::Key(F2), Shortcut::Mouse(chord)]);
+    // Mouse 5 alone is still going forward's.
+    assert!(!h.state().state.keymap.mouse(Cmd::GoForward).is_empty());
+    assert!(shown(&h, "Hold right+Mouse 5"));
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+}
+
+#[test]
 fn a_shortcut_is_removed_with_its_cross() {
     let (_dir, mut h) = shortcuts();
     filter(&mut h, "Rename");
