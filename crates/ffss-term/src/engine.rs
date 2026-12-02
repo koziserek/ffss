@@ -77,6 +77,9 @@ pub struct Session {
     size: Size,
     palette: Option<Palette>,
     ended: bool,
+    /// The number the system gave the program on the terminal, where it
+    /// gives one.
+    pid: Option<u32>,
 }
 
 impl Session {
@@ -111,11 +114,18 @@ impl Session {
         };
         let pty = tty::new(&options, window_size(size), 0)
             .map_err(|e| format!("The shell could not be started: {e}"))?;
+        #[cfg(unix)]
+        let pid = Some(pty.child().id());
+        #[cfg(not(unix))]
+        let pid = None;
         let config = Config {
             scrolling_history: HISTORY,
             ..Config::default()
         };
-        let term = Term::new(config, &Room(size), listener.clone());
+        let mut term = Term::new(config, &Room(size), listener.clone());
+        if let Some(before) = &start.before {
+            show_before(&mut term, before);
+        }
         let term = Arc::new(FairMutex::new(term));
         let reader = EventLoop::new(term.clone(), listener, pty, true, false)
             .map_err(|e| format!("The shell could not be read: {e}"))?;
@@ -128,7 +138,24 @@ impl Session {
             size,
             palette: None,
             ended: false,
+            pid,
         })
+    }
+
+    /// The number the system gave the program on the terminal: the
+    /// shell, or what runs in its place. None where the system gives
+    /// none.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    /// What the terminal showed, to be shown again in the next run (see
+    /// [`Start::before`]): the lines scrolled off and the screen, the
+    /// last `most` of them, with their colours. None while a program
+    /// fills the screen, as an editor does: the lines of the shell are
+    /// hidden behind it then.
+    pub fn kept(&self, most: usize) -> Option<String> {
+        self.with(|term| kept(term, most))
     }
 
     /// Looks at the terminal, or changes it, while the reader waits.
@@ -392,6 +419,145 @@ impl Drop for Session {
     }
 }
 
+/// Writes what an earlier run showed (`before`, made by [`kept`]) into
+/// a terminal that is new, dim, and with the cursor on the line after.
+fn show_before<T: EventListener>(term: &mut Term<T>, before: &str) {
+    let mut parser: ansi::Processor = ansi::Processor::new();
+    parser.advance(term, before.as_bytes());
+    parser.advance(term, b"\x1b[0m\r\n");
+    let grid = term.grid_mut();
+    let (top, cursor) = (grid.topmost_line(), grid.cursor.point.line);
+    let cols = grid.columns();
+    for line in top.0..cursor.0 {
+        for col in 0..cols {
+            grid[Line(line)][Column(col)].flags.insert(Flags::DIM);
+        }
+    }
+}
+
+/// The text of the shell's lines with the colours and styles of its
+/// cells, as a program writes them: see [`Session::kept`].
+fn kept<T: EventListener>(term: &Term<T>, most: usize) -> Option<String> {
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return None;
+    }
+    let grid = term.grid();
+    let cols = grid.columns();
+    let mut rows: Vec<(String, bool)> = Vec::new();
+    for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+        let row = &grid[Line(line)];
+        let wraps = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+        // Up to the last cell that shows something.
+        let used = (0..cols)
+            .rposition(|c| {
+                let cell = &row[Column(c)];
+                cell.c != ' '
+                    || cell.bg != ansi::Color::Named(NamedColor::Background)
+                    || cell
+                        .flags
+                        .intersects(Flags::INVERSE | Flags::ALL_UNDERLINES)
+            })
+            .map_or(0, |c| c + 1);
+        let mut text = String::new();
+        let mut style = PLAIN;
+        for c in 0..used {
+            let cell = &row[Column(c)];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            let now = (cell.fg, cell.bg, cell.flags & STYLES);
+            if style != now {
+                sgr(&mut text, now);
+                style = now;
+            }
+            if cell.flags.contains(Flags::HIDDEN) {
+                text.push(' ');
+                continue;
+            }
+            text.push(cell.c);
+            text.extend(cell.zerowidth().into_iter().flatten());
+        }
+        if style != PLAIN {
+            text.push_str("\x1b[0m");
+        }
+        rows.push((text, wraps && used == cols));
+    }
+    while rows.last().is_some_and(|(text, _)| text.is_empty()) {
+        rows.pop();
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let from = rows.len().saturating_sub(most);
+    let mut out = String::new();
+    for i in from..rows.len() {
+        // A line that went on past the edge goes on without a new line,
+        // and is wrapped again at the width of the next run.
+        if i > from && !rows[i - 1].1 {
+            out.push_str("\r\n");
+        }
+        out.push_str(&rows[i].0);
+    }
+    Some(out)
+}
+
+/// The colours and styles of text that was given none.
+const PLAIN: (ansi::Color, ansi::Color, Flags) = (
+    ansi::Color::Named(NamedColor::Foreground),
+    ansi::Color::Named(NamedColor::Background),
+    Flags::empty(),
+);
+
+/// The styles of a cell that [`kept`] keeps.
+const STYLES: Flags = Flags::BOLD
+    .union(Flags::DIM)
+    .union(Flags::ITALIC)
+    .union(Flags::ALL_UNDERLINES)
+    .union(Flags::INVERSE)
+    .union(Flags::STRIKEOUT);
+
+/// What a program writes to give text the colours and styles `style`.
+fn sgr(out: &mut String, (fg, bg, flags): (ansi::Color, ansi::Color, Flags)) {
+    out.push_str("\x1b[0");
+    let codes = [
+        (Flags::BOLD, ";1"),
+        (Flags::DIM, ";2"),
+        (Flags::ITALIC, ";3"),
+        (Flags::ALL_UNDERLINES, ";4"),
+        (Flags::INVERSE, ";7"),
+        (Flags::STRIKEOUT, ";9"),
+    ];
+    for (flag, code) in codes {
+        if flags.intersects(flag) {
+            out.push_str(code);
+        }
+    }
+    sgr_color(out, fg, 30, 90, 38);
+    sgr_color(out, bg, 40, 100, 48);
+    out.push('m');
+}
+
+/// The part of [`sgr`] that gives a colour of the text (`plain` 30,
+/// `bright` 90, `any` 38) or of what is behind it (40, 100, 48).
+fn sgr_color(out: &mut String, color: ansi::Color, plain: usize, bright: usize, any: usize) {
+    use std::fmt::Write;
+    const DIM: usize = NamedColor::DimBlack as usize;
+    let _ = match color {
+        ansi::Color::Spec(Rgb { r, g, b }) => write!(out, ";{any};2;{r};{g};{b}"),
+        ansi::Color::Indexed(i) => write!(out, ";{any};5;{i}"),
+        ansi::Color::Named(name) => match name as usize {
+            i @ 0..8 => write!(out, ";{}", plain + i),
+            i @ 8..16 => write!(out, ";{}", bright + i - 8),
+            i if (DIM..DIM + 8).contains(&i) => write!(out, ";2;{}", plain + i - DIM),
+            // The colour of text or of the ground that was given none.
+            _ => Ok(()),
+        },
+    };
+}
+
 /// The colour a program asked about, by the number terminals give it.
 fn asked_color(palette: &Palette, index: usize) -> Option<Rgb> {
     let [r, g, b] = match index {
@@ -585,6 +751,63 @@ mod tests {
         assert_eq!(screen.cursor, None);
     }
 
+    #[test]
+    fn what_a_terminal_showed_is_kept_with_its_colours_and_shown_dim_again() {
+        let size = Size {
+            cols: 20,
+            rows: 4,
+            cell: (8, 16),
+        };
+        let mut term = Term::new(Config::default(), &Room(size), VoidListener);
+        let mut parser: ansi::Processor = ansi::Processor::new();
+        let long = "x".repeat(25);
+        for line in 0..6 {
+            parser.advance(&mut term, format!("line {line}\r\n").as_bytes());
+        }
+        let text = format!("\x1b[1;31mred\x1b[0m \x1b[38;5;67mfixed\x1b[0m 日\r\n{long}\r\n$ ");
+        parser.advance(&mut term, text.as_bytes());
+        let text = kept(&term, 1000).unwrap();
+        assert!(text.starts_with("line 0\r\n"), "{text:?}");
+        assert!(text.contains("\x1b[0;1;31mred"), "{text:?}");
+        assert!(text.contains("\x1b[0;38;5;67mfixed"), "{text:?}");
+        // A line wrapped at the edge is one line again.
+        assert!(text.contains(&format!("\r\n{long}\r\n$")), "{text:?}");
+        // Only the last lines, when there are more.
+        assert_eq!(kept(&term, 3).unwrap(), format!("{long}\r\n$"));
+
+        // The next run, in a wider terminal: the lines are back, dim,
+        // and the cursor is on the line after them.
+        let size = Size {
+            cols: 30,
+            rows: 4,
+            cell: (8, 16),
+        };
+        let mut again = Term::new(Config::default(), &Room(size), VoidListener);
+        show_before(&mut again, &text);
+        parser.advance(&mut again, b"new");
+        let mut screen = Screen::default();
+        show(&again, &mut screen);
+        assert_eq!(screen.row_text(1), long);
+        assert_eq!(screen.row_text(2), "$");
+        assert_eq!(screen.row_text(3), "new");
+        assert!(screen.cell(0, 1).dim && !screen.cell(0, 3).dim);
+        let red = screen.cell(0, 0);
+        assert_eq!(screen.row_text(0), "red fixed 日");
+        assert_eq!((red.fg, red.bold, red.dim), (Color::Ansi(1), true, true));
+    }
+
+    #[test]
+    fn nothing_is_kept_while_a_program_fills_the_screen() {
+        let mut term = Term::new(Config::default(), &Room(Size::default()), VoidListener);
+        let mut parser: ansi::Processor = ansi::Processor::new();
+        parser.advance(&mut term, b"shell\r\n");
+        assert_eq!(kept(&term, 10).as_deref(), Some("shell"));
+        parser.advance(&mut term, b"\x1b[?1049hedit");
+        assert_eq!(kept(&term, 10), None);
+        let empty = Term::new(Config::default(), &Room(Size::default()), VoidListener);
+        assert_eq!(kept(&empty, 10), None);
+    }
+
     /// Polls until `done` says so of the screen, and gives what was said
     /// on the way.
     #[cfg(unix)]
@@ -618,6 +841,7 @@ mod tests {
                 rows: 10,
                 cell: (8, 16),
             },
+            before: None,
         };
         let mut session = Session::start(start, move || {
             count.fetch_add(1, Ordering::Relaxed);

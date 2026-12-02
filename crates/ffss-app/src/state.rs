@@ -296,6 +296,9 @@ pub enum Action {
     /// Whether copies are read again and held against their files: on,
     /// or off again.
     ToggleVerify,
+    /// Whether what the terminals show is kept for the next run: on, or
+    /// off again.
+    ToggleKeepTerminalText,
     /// Take the finished tasks off the list.
     ClearTasks,
     /// Turn the vim keys of the Files pane on, or off again.
@@ -1311,6 +1314,9 @@ pub struct AppState {
     /// the file it was made from. Off until the user asks for it: it
     /// takes about as long again as the copy.
     pub verify: bool,
+    /// Whether what the terminals show is kept when ffss closes, and
+    /// shown again in the next run.
+    pub keep_terminal_text: bool,
     /// Whether typing in the list of bookmarks goes at once to the one
     /// it leaves. Off until the user asks for it: Enter is waited for.
     pub go_when_alone: bool,
@@ -1608,6 +1614,7 @@ impl Default for AppState {
             vim: false,
             queue: false,
             verify: false,
+            keep_terminal_text: true,
             go_when_alone: false,
             swipe_history: false,
             pending: Vec::new(),
@@ -2858,6 +2865,14 @@ impl AppState {
 
     /// Whether copies are read again and held against their files: on,
     /// or off again.
+    pub fn toggle_keep_terminal_text(&mut self) {
+        self.keep_terminal_text = !self.keep_terminal_text;
+        self.info(match self.keep_terminal_text {
+            true => "What the terminals show is kept when ffss closes, and shown again",
+            false => "What the terminals show is not kept when ffss closes",
+        });
+    }
+
     pub fn toggle_verify(&mut self) {
         self.verify = !self.verify;
         self.info(match self.verify {

@@ -83,6 +83,9 @@ Plasma's service menus),
 `host.rs` (running a program on the system from inside a Flatpak),
 `run.rs` (a file that is a program, and what a Terminal pane starts
 to run it),
+`shells.rs` (what the shell of a Terminal pane is doing: the folder it
+is in and the program in front, asked of `/proc` or, from a Flatpak, of
+the system),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
 `tags.rs` (the tags, the stars and the comment that other programs

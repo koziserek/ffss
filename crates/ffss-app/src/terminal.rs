@@ -15,11 +15,16 @@
 //! what is selected and Ctrl+Shift+V pastes. A click on another pane
 //! gives the keys back.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use egui_tiles::TileId;
+use ffss_core::shells::{self, Doing, Shell};
 use ffss_term::keys::{Button, Key, Mods, Motion};
 use ffss_term::{Cell, Color, CursorShape, Palette, Said, Screen, Select, Session, Size, Start};
 use ffss_ui::drawers::Edge;
@@ -45,6 +50,15 @@ pub struct TerminalPane {
     /// a program runs only when it is asked to.
     #[serde(skip)]
     pub run: Option<PathBuf>,
+    /// The program that ran in front in the shell when ffss closed, and
+    /// what it was given: the next run offers to run it again, and never
+    /// runs it by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<Vec<String>>,
+    /// The name of the file that keeps what the terminal showed, for the
+    /// next run: see [`Terminals::keep_for_next_run`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
 }
 
 impl TerminalPane {
@@ -52,8 +66,7 @@ impl TerminalPane {
     pub fn at(dir: PathBuf) -> Self {
         TerminalPane {
             dir: Some(dir),
-            id: 0,
-            run: None,
+            ..TerminalPane::default()
         }
     }
 
@@ -61,8 +74,8 @@ impl TerminalPane {
     pub fn running(file: PathBuf) -> Self {
         TerminalPane {
             dir: file.parent().map(PathBuf::from),
-            id: 0,
             run: Some(file),
+            ..TerminalPane::default()
         }
     }
 
@@ -88,7 +101,23 @@ pub struct Terminals {
     pub program: Option<(String, Vec<String>)>,
     /// The pane that has the keys is to let them go: see [`Self::let_go`].
     pub leave: bool,
+    /// The folder the text of the terminals is kept in between runs: the
+    /// app's own folder when none is given, as only a test does.
+    pub folder: Option<PathBuf>,
+    /// When the shells were last asked what they are doing, and where
+    /// the answers come.
+    asked: Option<Instant>,
+    answers: Option<Receiver<Answers>>,
 }
+
+/// What each shell said it is doing, by the number of its session.
+type Answers = Vec<(u64, Option<Doing>)>;
+
+/// How often the shells are asked what they are doing.
+const ASK_EVERY: Duration = Duration::from_secs(2);
+
+/// How many lines of a terminal are kept for the next run.
+const KEPT_LINES: usize = 1000;
 
 /// A session and what the pane keeps about it between frames.
 struct Live {
@@ -112,6 +141,15 @@ struct Live {
     seen: u64,
     /// How far the wheel has turned short of a whole line.
     wheel: f32,
+    /// The shell, to ask what it is doing; none for a program the user
+    /// asked to run.
+    shell: Option<Arc<Shell>>,
+    /// What the shell said it is doing, the last time it was asked.
+    doing: Option<Doing>,
+    /// The program that ran in the last run, offered to run again.
+    offer: Option<Vec<String>>,
+    /// What the text last written for the next run was, as a hash.
+    written: Option<u64>,
 }
 
 impl Terminals {
@@ -157,6 +195,161 @@ impl Terminals {
     pub fn text(&self, pane: &TerminalPane) -> Option<String> {
         self.live.get(&pane.id).map(|live| live.screen.text())
     }
+
+    /// The folder the text of the terminals is kept in.
+    fn folder(&self) -> Option<PathBuf> {
+        (self.folder.clone()).or_else(|| ffss_ui::folders::own().map(|d| d.join("terminals")))
+    }
+
+    /// Asks the shells what they are doing, every [`ASK_EVERY`], on a
+    /// thread: a shell on the system is asked by starting a program
+    /// there. Takes the answers in when they came.
+    pub fn ask(&mut self) {
+        if let Some(answers) = &self.answers {
+            match answers.try_recv() {
+                Ok(answers) => {
+                    for (id, doing) in answers {
+                        if let (Some(live), Some(doing)) = (self.live.get_mut(&id), doing) {
+                            live.doing = Some(doing);
+                        }
+                    }
+                    self.answers = None;
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.answers = None,
+            }
+        }
+        if self.asked.is_some_and(|at| at.elapsed() < ASK_EVERY) {
+            return;
+        }
+        let asked: Vec<(u64, Arc<Shell>)> = (self.live.iter())
+            .filter(|(_, live)| live.ended.is_none())
+            .filter_map(|(id, live)| Some((*id, live.shell.clone()?)))
+            .collect();
+        if asked.is_empty() {
+            return;
+        }
+        self.asked = Some(Instant::now());
+        let (tx, rx) = channel();
+        self.answers = Some(rx);
+        std::thread::spawn(move || {
+            let answers = asked.iter().map(|(id, shell)| (*id, shells::ask(shell)));
+            let _ = tx.send(answers.collect());
+        });
+    }
+
+    /// Notes in `panes` what their shells are doing, for the next run:
+    /// the folder each is in, and the program in front. When `keep_text`
+    /// says so, what each terminal shows is kept too, in a file of its
+    /// own, and the files of panes that are gone are taken away. The
+    /// lines of a shell hidden behind a program that fills the screen
+    /// cannot be read: the file written before stays then.
+    pub fn keep_for_next_run<'a>(
+        &mut self,
+        panes: impl IntoIterator<Item = &'a mut TerminalPane>,
+        keep_text: bool,
+    ) {
+        let folder = self.folder();
+        let mut names = HashSet::new();
+        for pane in panes {
+            let Some(live) = self.live.get_mut(&pane.id) else {
+                // A pane not drawn in this run keeps what it had.
+                if let Some(name) = pane.kept.clone().filter(|_| keep_text) {
+                    names.insert(name);
+                }
+                pane.kept = pane.kept.take().filter(|_| keep_text);
+                continue;
+            };
+            // A shell on this machine is asked again: that costs nothing.
+            if let Some(shell @ Shell::Here(_)) = live.shell.as_deref()
+                && live.ended.is_none()
+                && let Some(doing) = shells::ask(shell)
+            {
+                live.doing = Some(doing);
+            }
+            if let Some(doing) = &live.doing {
+                if let Some(dir) = doing.dir.clone().filter(|dir| dir.is_dir()) {
+                    pane.dir = Some(dir);
+                }
+                pane.was = doing.program.clone();
+            }
+            if live.ended.is_some() || pane.run.is_some() {
+                pane.was = None;
+            }
+            if !keep_text {
+                pane.kept = None;
+                continue;
+            }
+            let (Ok(session), Some(folder)) = (&live.session, &folder) else {
+                continue;
+            };
+            // A pane that was copied names the file of the first.
+            let name = (pane.kept.take())
+                .filter(|name| !names.contains(name))
+                .unwrap_or_else(new_name);
+            names.insert(name.clone());
+            pane.kept = Some(name.clone());
+            let Some(text) = session.kept(KEPT_LINES) else {
+                continue;
+            };
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut hasher);
+            let hash = hasher.finish();
+            if live.written != Some(hash) && write_kept(&folder.join(&name), &text).is_ok() {
+                live.written = Some(hash);
+            }
+        }
+        let Some(folder) = folder else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if !name.to_str().is_some_and(|name| names.contains(name)) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// A name for the file of a pane's text that no other pane has.
+fn new_name() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let now = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |d| d.as_nanos());
+    format!("{now:x}-{}", COUNT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Writes the text of a terminal to `file`, which only the user may
+/// read: a terminal shows what was typed and what programs said.
+fn write_kept(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(file)?.write_all(text.as_bytes())
+}
+
+/// A program and what it is given as a line the shell runs again: a
+/// word with a space or a sign the shell reads is put in quotes.
+fn command_line(words: &[String]) -> String {
+    let plain = |w: &str| {
+        !w.is_empty()
+            && w.chars()
+                .all(|c| c.is_alphanumeric() || "_-./=:@%+,".contains(c))
+    };
+    let quoted = words.iter().map(|w| match plain(w) {
+        true => w.clone(),
+        false => format!("'{}'", w.replace('\'', "'\\''")),
+    });
+    quoted.collect::<Vec<_>>().join(" ")
 }
 
 /// Whether a shortcut still runs its command while a Terminal pane has
@@ -190,11 +383,16 @@ fn cell_size(ui: &Ui, font: &FontId) -> egui::Vec2 {
 }
 
 pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut AppState) {
-    if pane.id == 0 {
+    // The first shell of the pane in this run, which takes up what the
+    // last run kept.
+    let first = pane.id == 0;
+    if first {
         pane.id = state.terminals.take_id();
     }
     let mut live = state.terminals.live.remove(&pane.id);
     let mut again = false;
+    // What is done with the program the last run offers to run again.
+    let mut offered = None;
     {
         let bar = head.bar();
         let ended = live.as_ref().and_then(|l| l.ended);
@@ -228,6 +426,17 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
                 Some(code) if code != 0 => format!("{what} ended with code {code}."),
                 _ => format!("{what} ended."),
             });
+        } else if let Some(words) = live.as_ref().and_then(|l| l.offer.as_ref()) {
+            let line = command_line(words);
+            let hover = format!("Run {line} in the shell again");
+            if bar.button("Run again").on_hover_text(hover).clicked() {
+                offered = Some(true);
+            }
+            if bar.button("Not now").clicked() {
+                offered = Some(false);
+            }
+            let said = format!("{line} was running when ffss closed.");
+            bar.add(egui::Label::new(RichText::new(said).weak()).truncate());
         } else {
             bar.add(egui::Label::new(RichText::new(title).strong()).truncate());
         }
@@ -249,18 +458,35 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
         // A program the user asked to run, also on the system from a
         // Flatpak; else the shell, which in a Flatpak is the user's shell
         // on the system.
+        // The shell on the system writes the number it has there to a
+        // file, to be asked about.
+        let mut number = None;
         let program = match &pane.run {
             Some(file) => ffss_core::run::in_terminal(file).map(Some),
-            None => Ok((state.terminals.program.clone()).or_else(|| ffss_core::host::shell(&dir))),
+            None => Ok((state.terminals.program.clone()).or_else(|| {
+                number = shells::number_file();
+                ffss_core::host::shell(&dir, number.as_deref())
+            })),
         };
+        // What the terminal showed when ffss closed, shown again dim.
+        let before = (pane.kept.as_ref())
+            .filter(|_| first && state.keep_terminal_text)
+            .zip(state.terminals.folder())
+            .and_then(|(name, folder)| std::fs::read_to_string(folder.join(name)).ok());
         let session = program.and_then(|program| {
             let start = Start {
                 dir: Some(dir.clone()),
                 program,
                 size,
+                before,
             };
             Session::start(start, move || wake.call())
         });
+        let shell = match (&session, number) {
+            (Ok(_), Some(number)) => Some(Shell::OnSystem(number)),
+            (Ok(session), None) if pane.run.is_none() => session.pid().map(Shell::Here),
+            _ => None,
+        };
         Live {
             session,
             screen: Screen::default(),
@@ -274,8 +500,20 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
             take_keys: true,
             seen: ui.ctx().cumulative_frame_nr(),
             wheel: 0.0,
+            shell: shell.map(Arc::new),
+            doing: None,
+            offer: pane.was.clone().filter(|_| first && pane.run.is_none()),
+            written: None,
         }
     });
+    if let Some(run) = offered {
+        if let (true, Some(words), Ok(session)) = (run, &live.offer, &live.session) {
+            session.text(&command_line(words));
+            session.key(Key::Enter, Mods::NONE);
+        }
+        live.offer = None;
+        live.take_keys = true;
+    }
     // A terminal in a drawer that slides in takes the keys, as one that
     // drops down from the top of a desktop does: the keys that showed it
     // are followed by a command.

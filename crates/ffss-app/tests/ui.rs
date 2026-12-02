@@ -1859,6 +1859,89 @@ fn a_shell_that_ended_starts_again_and_goes_with_its_pane() {
     assert!(h.state().state.terminals.is_empty());
 }
 
+/// The Terminal pane, as it would be saved.
+#[cfg(target_os = "linux")]
+fn terminal_pane(h: &Harness<'static, FfssApp>) -> ffss_app::terminal::TerminalPane {
+    use ffss_app::panes::Pane;
+    (h.state().desk.trees())
+        .flat_map(|tree| tree.tiles.tiles())
+        .find_map(|tile| match tile {
+            egui_tiles::Tile::Pane(Pane::Terminal(pane)) => Some(pane.clone()),
+            _ => None,
+        })
+        .expect("a Terminal pane")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_comes_back_in_its_folder_with_its_text_and_offers_its_program_again() {
+    use ffss_app::panes::Pane;
+    let dir = sample();
+    let kept = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    h.state_mut().state.terminals.folder = Some(kept.path().to_owned());
+    wait_for(&mut h, "budget.csv");
+    open_terminal(&mut h, "/bin/sh", &[]);
+    type_keys(
+        &mut h,
+        "cd photos; echo before-$((6*7)); sh -c 'echo hi-$((40+2)); read x'",
+    );
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, "\nhi-42");
+    // ffss closes: the pane notes the folder of its shell and what runs
+    // in it, and what it shows is kept in a file of its own.
+    h.state_mut().keep_terminals();
+    let pane = terminal_pane(&h);
+    let photos = dir.path().join("photos").canonicalize().unwrap();
+    assert_eq!(pane.dir.as_ref(), Some(&photos));
+    let was = ["sh", "-c", "echo hi-$((40+2)); read x"].map(String::from);
+    assert_eq!(pane.was.as_deref(), Some(&was[..]));
+    let name = pane.kept.clone().expect("a file for the text");
+    let text = std::fs::read_to_string(kept.path().join(&name)).unwrap();
+    assert!(text.contains("before-42"), "{text:?}");
+
+    // The next run: the pane as it was saved, with a new shell.
+    let json = serde_json::to_string(&pane).unwrap();
+    let saved: ffss_app::terminal::TerminalPane = serde_json::from_str(&json).unwrap();
+    for tree in h.state_mut().desk.trees_mut() {
+        for (_, tile) in tree.tiles.iter_mut() {
+            if let egui_tiles::Tile::Pane(Pane::Terminal(pane)) = tile {
+                *pane = saved.clone();
+            }
+        }
+    }
+    wait_for(&mut h, "was running when ffss closed.");
+    wait_for_terminal(&mut h, "before-42");
+    // The program is not run until the user asks.
+    assert_eq!(terminal_text(&h).matches("\nhi-42").count(), 1);
+    h.get_by_label("Run again").click();
+    for _ in 0..300 {
+        h.run_steps(3);
+        if terminal_text(&h).matches("\nhi-42").count() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        terminal_text(&h).matches("\nhi-42").count(),
+        2,
+        "{}",
+        terminal_text(&h)
+    );
+    assert!(!shown(&h, "was running when ffss closed."));
+    // The new shell is in the folder the last one was in.
+    h.key_press(Key::Enter);
+    type_keys(&mut h, "pwd");
+    h.key_press(Key::Enter);
+    wait_for_terminal(&mut h, &format!("\n{}", photos.display()));
+
+    // With the text no longer kept, its file goes.
+    h.state_mut().run(Action::ToggleKeepTerminalText);
+    h.state_mut().keep_terminals();
+    assert_eq!(terminal_pane(&h).kept, None);
+    assert!(!kept.path().join(&name).exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn enter_runs_a_program_in_a_terminal_and_a_shell_follows_it() {
