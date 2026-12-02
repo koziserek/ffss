@@ -71,7 +71,8 @@ the filter of a list and for selecting),
 `avif.rs` reads an AVIF file, `raw.rs` finds the picture a camera put
 in its raw file, `code.rs` says what each part of a text is in its
 language, `markdown.rs` reads a Markdown file as a page and says where
-its links lead, `xml.rs` reads an XML file as a tree),
+its links lead, `xml.rs` reads an XML file as a tree, `pdf.rs` draws
+a page of a PDF file as a picture),
 `open.rs` (the system's usual program, or one the user names),
 `mime.rs` (the type of a file as the desktops of Linux name it, read
 from their tables), `by_kind.rs` (a table of the user's that says

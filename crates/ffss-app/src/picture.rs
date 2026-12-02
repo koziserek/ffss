@@ -41,6 +41,26 @@ impl Zoom {
     pub const ALL: [Zoom; 4] = [Zoom::Fit, Zoom::Actual, Zoom::In, Zoom::Out];
 }
 
+/// A turn of the pages of a document, such as a PDF file, that a
+/// command asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    Next,
+    Previous,
+}
+
+impl Turn {
+    pub const ALL: [Turn; 2] = [Turn::Next, Turn::Previous];
+
+    /// The page this turn goes to from page `at` of `of`, counted from 0.
+    pub fn from(self, at: usize, of: usize) -> usize {
+        match self {
+            Turn::Next => (at + 1).min(of.saturating_sub(1)),
+            Turn::Previous => at.saturating_sub(1),
+        }
+    }
+}
+
 /// How much one step of [`Zoom::In`] or of the wheel zooms.
 const STEP: f32 = 1.25;
 
@@ -224,6 +244,9 @@ pub struct Views {
     /// What a command asked of the view of a pane, and for how many
     /// frames more a pane may take it up: none may show a picture.
     asked: HashMap<TileId, (Zoom, u8)>,
+    /// The same for a turn of the pages. Each pane turns the pages of
+    /// what it shows, anchored or not.
+    turns: HashMap<TileId, (Turn, u8)>,
 }
 
 impl Views {
@@ -350,10 +373,25 @@ impl Views {
         self.asked.remove(&root).map(|(zoom, _)| zoom)
     }
 
+    /// Notes that a command asks the pane of `tile` to turn the pages
+    /// of what it shows.
+    pub fn ask_turn(&mut self, tile: TileId, turn: Turn) {
+        self.turns.insert(tile, (turn, 2));
+    }
+
+    /// The turn a command asked of this pane, once.
+    pub fn take_turn(&mut self, tile: TileId) -> Option<Turn> {
+        self.turns.remove(&tile).map(|(turn, _)| turn)
+    }
+
     /// Call once a frame, before the panes are drawn: what was asked and
     /// taken up by no pane is forgotten.
     pub fn start_frame(&mut self) {
         self.asked.retain(|_, (_, frames)| {
+            *frames -= 1;
+            *frames > 0
+        });
+        self.turns.retain(|_, (_, frames)| {
             *frames -= 1;
             *frames > 0
         });
@@ -500,6 +538,25 @@ mod tests {
             title: "Preview".into(),
             anchor: anchor.map(tile),
         }
+    }
+
+    #[test]
+    fn pages_turn_within_the_document() {
+        assert_eq!(Turn::Next.from(0, 3), 1);
+        assert_eq!(Turn::Next.from(2, 3), 2);
+        assert_eq!(Turn::Previous.from(2, 3), 1);
+        assert_eq!(Turn::Previous.from(0, 3), 0);
+        assert_eq!(Turn::Next.from(0, 0), 0);
+        // A turn is taken once, by the pane it was asked of, and is
+        // forgotten when no pane takes it.
+        let mut views = Views::default();
+        views.ask_turn(tile(1), Turn::Next);
+        views.ask_turn(tile(2), Turn::Previous);
+        assert_eq!(views.take_turn(tile(1)), Some(Turn::Next));
+        assert_eq!(views.take_turn(tile(1)), None);
+        views.start_frame();
+        views.start_frame();
+        assert_eq!(views.take_turn(tile(2)), None);
     }
 
     #[test]

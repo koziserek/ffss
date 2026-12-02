@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::Cmd;
 use crate::files;
-use crate::picture::{Drawn, Room, View, Zoom};
+use crate::picture::{Drawn, Room, Turn, View, Zoom};
 use crate::space::SpacePane;
 use crate::state::{Action, AppState, Folder, Select, Shown, Task};
 use crate::tags;
@@ -1278,12 +1278,17 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
 /// What the buttons over a picture are called.
 pub const FIT: &str = "Fit";
 pub const ACTUAL: &str = "100%";
+/// And those over a page of a PDF file.
+pub const PAGE_BACK: &str = "⏶";
+pub const PAGE_ON: &str = "⏷";
 
 /// A picture, whole in the pane to start with: as large as the pane
 /// lets it be but no larger than it is. The wheel zooms it at the
 /// pointer, two fingers on a touchpad move it and pinched zoom it, the
 /// mouse drags it, and a double click shows it at 100 % or whole again.
-/// `anchor` is the Preview pane whose zoom and place it shares.
+/// `anchor` is the Preview pane whose zoom and place it shares. A page
+/// of a PDF file is a picture too, with buttons and keys that turn the
+/// pages, at the same zoom and place.
 fn picture_preview(
     ui: &mut egui::Ui,
     own: TileId,
@@ -1296,6 +1301,7 @@ fn picture_preview(
     let mut view = state.views.view(own, anchor, path);
     let shared = state.views.shared(own, anchor);
     let mut asked = state.views.take_asked(own, anchor);
+    let mut turn = state.views.take_turn(own);
     // The line over the picture: what it is, how large it is shown, and
     // the buttons that zoom it.
     let keys = |zoom: Zoom, does: &str| match state.keymap.text(Cmd::PictureZoom(zoom)) {
@@ -1306,8 +1312,34 @@ fn picture_preview(
     // in this one is known once the picture has its room, below.
     let percent_id = egui::Id::unique(("preview-percent", own));
     let percent = ui.data(|d| d.get_temp::<f32>(percent_id));
+    let turn_keys = |turn: Turn, does: &str| match state.keymap.text(Cmd::PictureTurn(turn)) {
+        keys if keys.is_empty() => does.to_owned(),
+        keys => format!("{does} ({keys})"),
+    };
     ui.horizontal_wrapped(|ui| {
-        ui.weak(format!("{w} × {h} pixels · {}", picture.kind));
+        match picture.page {
+            Some(page) => {
+                let (wide, high) = page.mm;
+                let at = page.at + 1;
+                ui.weak(format!(
+                    "Page {at} of {} · {wide} × {high} mm · {}",
+                    page.of, picture.kind
+                ));
+                let buttons = [
+                    (Turn::Previous, PAGE_BACK, page.at > 0, "Previous page"),
+                    (Turn::Next, PAGE_ON, at < page.of, "Next page"),
+                ];
+                for (to, label, can, does) in buttons {
+                    let button = ui.add_enabled(can, egui::Button::new(label).small());
+                    if button.on_hover_text(turn_keys(to, does)).clicked() {
+                        turn = Some(to);
+                    }
+                }
+            }
+            None => {
+                ui.weak(format!("{w} × {h} pixels · {}", picture.kind));
+            }
+        }
         let buttons = [
             (Zoom::Fit, FIT, "Show the whole picture"),
             (Zoom::Actual, ACTUAL, "Show each pixel as one of the screen"),
@@ -1327,6 +1359,13 @@ fn picture_preview(
             ui.weak(format!("{percent:.0}%"));
         }
     });
+    if let (Some(turn), Some(page)) = (turn, picture.page) {
+        let to = turn.from(state.page(path), page.of);
+        state.turn_page(path, to, page.of);
+    }
+    // The page shown, of a document: another one may be on its way.
+    let at = picture.page.map_or(0, |page| page.at);
+    let turning = picture.page.is_some() && state.page(path) != at;
     ui.separator();
     let (rect, response) = ui.allocate_exact_size(
         ui.available_size().max(egui::Vec2::splat(1.0)),
@@ -1404,10 +1443,10 @@ fn picture_preview(
     // does not read them twice.
     let dense = lies.width() * ui.ctx().pixels_per_point() > picture.width as f32 + 0.5;
     let more = picture.full.0 > picture.width || picture.full.1 > picture.height;
-    let zoomed = view.zoom > 1.01 && state.looks_closer(path);
+    let zoomed = view.zoom > 1.01 && state.looks_closer(path, at);
     let side = ffss_ui::crash::texture_side().min(ui.input(|i| i.max_texture_side));
     let sharp = match more && (dense || zoomed) {
-        true => state.closer_look(ui.ctx(), path, side),
+        true => state.closer_look(ui.ctx(), path, at, side),
         false => None,
     };
     if let Some(sharp) = sharp {
@@ -1419,6 +1458,9 @@ fn picture_preview(
             if at.intersects(rect) {
                 painter.image(texture.id(), at, whole, egui::Color32::WHITE);
             }
+        }
+        if turning {
+            corner_spinner(ui, rect);
         }
         return;
     }
@@ -1437,12 +1479,16 @@ fn picture_preview(
         }
     };
     painter.image(texture.id(), lies, whole, egui::Color32::WHITE);
-    if more && dense {
-        // The pixels are on their way.
-        let at =
-            egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::Vec2::splat(16.0));
-        egui::Spinner::new().paint_at(ui, at);
+    // The pixels, or the next page, are on their way.
+    if (more && dense) || turning {
+        corner_spinner(ui, rect);
     }
+}
+
+/// A spinner in the corner of a picture's room, for what is on its way.
+fn corner_spinner(ui: &mut egui::Ui, rect: egui::Rect) {
+    let at = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::Vec2::splat(16.0));
+    egui::Spinner::new().paint_at(ui, at);
 }
 
 /// The Places pane: the user's own folders and the disks. A click shows

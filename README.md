@@ -31,7 +31,7 @@ way to its edge of the window to close it.
 | --- | --- |
 | Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, and right-click the headings to hide a column or show it again. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
-| Preview | The file under the cursor: code in the colours of its language, a Markdown file as a page, an XML file as a tree, other text as it is, a picture, or its first bytes. The folder or archive under the cursor as a list. |
+| Preview | The file under the cursor: code in the colours of its language, a Markdown file as a page, an XML file as a tree, other text as it is, a picture, a page of a PDF file, or its first bytes. The folder or archive under the cursor as a list. |
 | Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be paused, resumed and stopped, and copies can be made to run one at a time. |
 | Messages | What the app said, newest last. |
@@ -89,6 +89,26 @@ from one picture to the next; a pane on its own starts each picture
 whole. The anchor is kept with the layout. The command search (F3) has
 it as "Preview: same zoom and place as the other Preview pane, or on
 its own".
+
+## PDF files
+
+The Preview pane shows a PDF file as a picture of its first page, with
+the page's number, how many there are and how large the page is on
+paper. Everything above works on it as on a picture, and two PDF files
+are compared the same way. A page that is zoomed into is drawn again
+at that size, so that its letters stay sharp: at 100 % it is drawn at
+288 pixels to an inch.
+
+| Do this | To |
+| --- | --- |
+| **⏶**, **⏷** over the page | Show the previous or the next page |
+| Alt+PgUp, Alt+PgDn | The same, in the Preview pane last clicked or in all of them |
+
+The zoom and the place stay as the pages turn. A file that is shown
+again starts at its first page. The pages are drawn by
+[hayro](https://github.com/LaurenzV/hayro), in Rust and built into ffss
+like the pictures' decoders. A PDF file that is locked with a password
+says so; one that cannot be drawn is shown as its first bytes.
 
 ## Code, pages and trees
 

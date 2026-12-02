@@ -52,6 +52,9 @@ static GRAPHICS: OnceLock<String> = OnceLock::new();
 static LAST: OnceLock<Option<Last>> = OnceLock::new();
 static TROUBLE: Mutex<Vec<Trouble>> = Mutex::new(Vec::new());
 /// The marker of this run: held open, and so locked, until it ends.
+/// Says whether a panic now is one that the app expects and catches:
+/// such a one leaves no note and is not told of.
+static EXPECTED: OnceLock<fn() -> bool> = OnceLock::new();
 static MARKER: Mutex<Option<(std::fs::File, PathBuf)>> = Mutex::new(None);
 
 /// Something that went wrong while the app goes on, for the window to say.
@@ -204,6 +207,9 @@ pub fn install() {
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if EXPECTED.get().is_some_and(|expected| expected()) {
+            return;
+        }
         let said = panic_text(info);
         let thread = std::thread::current();
         let place = match info.location() {
@@ -222,6 +228,14 @@ pub fn install() {
         }
         before(info);
     }));
+}
+
+/// Tells the panics that the app expects and catches, by `expected`,
+/// which says so on the thread that panics: they leave no note and are
+/// not told of. Code of another's that may panic on what it is given is
+/// such. Only the first call counts.
+pub fn expect_panics_when(expected: fn() -> bool) {
+    let _ = EXPECTED.set(expected);
 }
 
 /// The run closed as it should: the next start has nothing to say. A
