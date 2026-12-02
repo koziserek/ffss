@@ -477,12 +477,11 @@ fn who_may_use_a_file_on_a_server_is_changed_and_changed_back() {
 fn a_file_on_a_server_is_previewed_described_and_fetched() {
     let f = fixture("read");
     let preview = crate::preview::read(&f.far.join("docs").join("b.txt")).unwrap();
-    let text_of = crate::preview::Preview::Text {
-        text: "beta".into(),
-        more: false,
-        look: Default::default(),
-    };
-    assert_eq!(preview, text_of);
+    assert!(matches!(
+        preview,
+        crate::preview::Preview::Text { text, more: false, look, .. }
+            if &*text == "beta" && look == Default::default()
+    ));
     let info = crate::info::of(&f.far.join("docs")).unwrap();
     assert_eq!(
         (info.kind, info.size, info.inside),

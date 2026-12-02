@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use egui::text::LayoutJob;
 use egui::{Color32, FontId, RichText, TextFormat, TextStyle, Ui};
@@ -26,35 +26,6 @@ use ffss_ui::fonts;
 use ffss_ui::theme::{self, CodeColors};
 
 use crate::state::{AppState, Shown};
-
-/// The one thing something worked out for a pane is of, such as the
-/// page the heights of its blocks were measured on.
-///
-/// Where the thing is kept tells it apart, but only while it is kept:
-/// once it is let go, the next file read can be put in the same place,
-/// and what was worked out for the last one would be taken for the new
-/// one's (a page of three blocks drawn with the heights of a page of
-/// two, which ended the app in issue 90). A weak hold keeps the place
-/// from being given to another for as long as it is held, so the same
-/// place is the same thing.
-struct Of<T: ?Sized>(Weak<T>);
-
-impl<T: ?Sized> Of<T> {
-    fn new(of: &Arc<T>) -> Self {
-        Of(Arc::downgrade(of))
-    }
-
-    fn is(&self, of: &Arc<T>) -> bool {
-        std::ptr::addr_eq(self.0.as_ptr(), Arc::as_ptr(of))
-    }
-}
-
-/// Of nothing yet: no thing is it.
-impl<T> Default for Of<T> {
-    fn default() -> Self {
-        Of(Weak::new())
-    }
-}
 
 /// The colour of a part of code.
 fn colour(token: Token, code: &CodeColors, plain: Color32) -> Color32 {
@@ -112,16 +83,16 @@ fn coloured(
 /// Where the lines of a text start, and how many characters the longest
 /// has.
 struct Lines {
-    /// The text they are of.
-    of: Of<str>,
+    /// The reading of the text they are of (`preview::next_id`).
+    of: u64,
     starts: Vec<u32>,
     widest: usize,
 }
 
 /// The lines of `text`, worked out once for a text that a pane shows.
-fn lines(ui: &Ui, id: egui::Id, text: &Arc<str>) -> Arc<Lines> {
+fn lines(ui: &Ui, id: egui::Id, of: u64, text: &str) -> Arc<Lines> {
     if let Some(kept) = ui.data(|d| d.get_temp::<Arc<Lines>>(id))
-        && kept.of.is(text)
+        && kept.of == of
     {
         return kept;
     }
@@ -132,20 +103,17 @@ fn lines(ui: &Ui, id: egui::Id, text: &Arc<str>) -> Arc<Lines> {
             .filter(|at| (*at as usize) < text.len()),
     );
     let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
-    let lines = Arc::new(Lines {
-        of: Of::new(text),
-        starts,
-        widest,
-    });
+    let lines = Arc::new(Lines { of, starts, widest });
     ui.data_mut(|d| d.insert_temp(id, lines.clone()));
     lines
 }
 
 /// A text with its lines numbered, each part in the colour of what
 /// `code` says it is. Only the lines on screen are laid out, so a long
-/// file costs no more than a short one.
-pub fn text(ui: &mut Ui, own: TileId, text: &Arc<str>, code: Option<&Code>) {
-    let lines = lines(ui, egui::Id::unique(("preview-lines", own)), text);
+/// file costs no more than a short one. `read` is the number of the
+/// reading of the text.
+pub fn text(ui: &mut Ui, own: TileId, read: u64, text: &str, code: Option<&Code>) {
+    let lines = lines(ui, egui::Id::unique(("preview-lines", own)), read, text);
     let font = TextStyle::Monospace.resolve(ui.style());
     let (row, wide) = ui.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, '0')));
     let colors = theme::colors(ui.ctx());
@@ -274,10 +242,10 @@ impl Browse {
 /// them.
 #[derive(Default)]
 struct Pictures {
-    /// The page they are of.
-    of: Of<Page>,
-    /// Each with the pixels it was made of.
-    all: HashMap<PathBuf, (usize, egui::TextureHandle)>,
+    /// The reading of the page they are of.
+    of: u64,
+    /// Each with the reading of the picture it was made of.
+    all: HashMap<PathBuf, (u64, egui::TextureHandle)>,
 }
 
 /// A page while it is drawn.
@@ -301,12 +269,14 @@ struct Drawing<'a> {
 const HEADINGS: [f32; 6] = [1.7, 1.4, 1.2, 1.1, 1.0, 1.0];
 
 /// A Markdown file as the page it describes. `jump` is the heading to
-/// bring into view. Says where a link leads that was clicked.
+/// bring into view, and `read` the number of the reading of the file.
+/// Says where a link leads that was clicked.
 pub fn page(
     ui: &mut Ui,
     own: TileId,
+    read: u64,
     file: &Path,
-    page: &Arc<Page>,
+    page: &Page,
     state: &mut AppState,
     jump: Option<&str>,
 ) -> Option<Target> {
@@ -317,9 +287,9 @@ pub fn page(
     });
     {
         let mut pictures = pictures.lock().expect("no panic while it is held");
-        if !pictures.of.is(page) {
+        if pictures.of != read {
             *pictures = Pictures {
-                of: Of::new(page),
+                of: read,
                 all: HashMap::new(),
             };
         }
@@ -344,9 +314,9 @@ pub fn page(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let width = ui.available_width();
-            if !heights.of.is(page) || (heights.width - width).abs() > 0.5 {
+            if heights.of != read || (heights.width - width).abs() > 0.5 {
                 *heights = Heights {
-                    of: Of::new(page),
+                    of: read,
                     width,
                     all: vec![None; page.blocks.len()],
                 };
@@ -385,8 +355,8 @@ pub fn page(
 /// width they were drawn at.
 #[derive(Default)]
 struct Heights {
-    /// The page they are of.
-    of: Of<Page>,
+    /// The reading of the page they are of.
+    of: u64,
     width: f32,
     /// None for a block that was not drawn yet.
     all: Vec<Option<f32>>,
@@ -668,16 +638,15 @@ impl Drawing<'_> {
     /// the pixels that were read.
     fn texture(&mut self, ui: &Ui, path: &Path, picture: &Picture) -> egui::TextureHandle {
         let mut pictures = self.pictures.lock().expect("no panic while it is held");
-        let pixels = picture.rgba.as_ptr() as usize;
         if let Some((of, texture)) = pictures.all.get(path)
-            && *of == pixels
+            && *of == picture.id
         {
             return texture.clone();
         }
         let size = [picture.width as usize, picture.height as usize];
         let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
         let texture = (ui.ctx()).load_texture("page-picture", image, Default::default());
-        (pictures.all).insert(path.to_owned(), (pixels, texture.clone()));
+        (pictures.all).insert(path.to_owned(), (picture.id, texture.clone()));
         texture
     }
 }
@@ -696,8 +665,8 @@ enum Row {
 /// that leaves.
 #[derive(Default)]
 struct Folds {
-    /// The tree they are of.
-    of: Of<Tree>,
+    /// The reading of the tree they are of.
+    of: u64,
     folded: HashSet<u32>,
     rows: Arc<Vec<Row>>,
 }
@@ -735,14 +704,15 @@ pub const FOLD_ALL: &str = "Fold all";
 pub const UNFOLD_ALL: &str = "Unfold all";
 
 /// An XML file as a tree: an element on each row, what is in it one
-/// step further in, and a click on an element folds it.
-pub fn tree(ui: &mut Ui, own: TileId, tree: &Arc<Tree>) {
+/// step further in, and a click on an element folds it. `read` is the
+/// number of the reading of the file.
+pub fn tree(ui: &mut Ui, own: TileId, read: u64, tree: &Tree) {
     let id = egui::Id::unique(("preview-tree", own));
     let folds = ui.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Folds>>>(id).clone());
     let mut folds = folds.lock().expect("no panic while it is held");
-    if !folds.of.is(tree) {
+    if folds.of != read {
         *folds = Folds {
-            of: Of::new(tree),
+            of: read,
             folded: HashSet::new(),
             rows: Arc::new(rows(tree, &HashSet::new())),
         };
@@ -888,21 +858,6 @@ pub fn tree(ui: &mut Ui, own: TileId, tree: &Arc<Tree>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_new_thing_is_not_the_one_let_go_before_it() {
-        let first = Arc::new([1u8, 2]);
-        let of = Of::new(&first);
-        assert!(of.is(&first));
-        assert!(!of.is(&Arc::new([1u8, 2])));
-        drop(first);
-        // However many are read after it, in whatever places they are
-        // put, none is taken for the first.
-        for _ in 0..64 {
-            assert!(!of.is(&Arc::new([3u8, 4])));
-        }
-        assert!(!Of::<[u8; 2]>::default().is(&Arc::new([0, 0])));
-    }
 
     #[test]
     fn a_folded_element_leaves_one_row() {

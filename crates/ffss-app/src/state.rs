@@ -3396,6 +3396,19 @@ mod tests {
     use super::*;
 
     /// Waits for what the threads have to arrive.
+    /// The text of a preview that is a whole plain text, as it was read.
+    fn plain(shown: Shown) -> Option<String> {
+        match shown {
+            Shown::Ready(Preview::Text {
+                text,
+                more: false,
+                look,
+                ..
+            }) if look == Default::default() => Some(text.to_string()),
+            _ => None,
+        }
+    }
+
     fn settle(state: &mut AppState, done: impl Fn(&mut AppState) -> bool) {
         for _ in 0..500 {
             state.poll();
@@ -3499,12 +3512,7 @@ mod tests {
         let mut state = AppState::default();
         assert_eq!(state.preview_of(&path), Shown::Reading);
         settle(&mut state, |s| s.preview_of(&path) != Shown::Reading);
-        let text = Preview::Text {
-            text: "hello".into(),
-            more: false,
-            look: Default::default(),
-        };
-        assert_eq!(state.preview_of(&path), Shown::Ready(text));
+        assert_eq!(plain(state.preview_of(&path)).as_deref(), Some("hello"));
     }
 
     #[test]
@@ -3522,14 +3530,22 @@ mod tests {
         });
         // Neither is read again for the other.
         state.poll();
-        let text = |text: &str| {
-            Shown::Ready(Preview::Text {
-                text: text.into(),
-                more: false,
-                look: Default::default(),
-            })
+        let (one, two) = both(&mut state);
+        assert_eq!(
+            (plain(one).as_deref(), plain(two).as_deref()),
+            (Some("one"), Some("two"))
+        );
+        // It is the same reading each time it is asked for.
+        let id = |shown| match shown {
+            Shown::Ready(Preview::Text { id, .. }) => id,
+            other => panic!("{other:?}"),
         };
-        assert_eq!(both(&mut state), (text("one"), text("two")));
+        let (one, two) = both(&mut state);
+        let (one, two) = (id(one), id(two));
+        state.poll();
+        let (again, other) = both(&mut state);
+        assert_eq!((id(again), id(other)), (one, two));
+        assert_ne!(one, two);
         // One that no pane asks for any more is not kept.
         state.poll();
         state.preview_of(&a);
