@@ -1,16 +1,97 @@
 # ffss
 
-A file manager for Linux, macOS and Windows, written in Rust with egui.
+A file manager for Linux, macOS and Windows that takes the shape you
+give it. Written in Rust with egui.
 
-The window is made of panes. Any pane can become any other kind from its
-header, be split, moved into a tab, or taken out into a window of its
-own. Workspaces keep a layout each, and the app comes with three:
+Most file managers decide for you what a file manager looks like: two
+panes, or three columns, or a tree beside a list. ffss decides nothing
+of the kind. Its window is made of panes, and you say how many there
+are, what each one shows and where it lies. The same goes for the keys,
+the mouse, the colours, the font and the programs that open your files.
+What you see the first time it starts is one way to begin. None of it
+is how it has to stay.
+
+## Make it yours
+
+- **Any layout.** A pane can become any other kind from its header, be
+  split to the right or down, stacked as a tab, dragged somewhere else,
+  maximized, or taken out into a window of its own for a second
+  monitor. Open as many of a kind as you need: four Files panes, a
+  Preview for each, two terminals.
+- **Any number of workspaces.** Each has a name and a layout of its
+  own. The three that ffss starts with are examples: keep them, change
+  them, or close them and build your own from an empty window. See
+  [Workspaces](#workspaces).
+- **Three drawers** at the edges of the window, for the panes you want
+  now and then and in every workspace. See [Drawers](#drawers).
+- **Every key is yours.** Each command can have any keys, and as many
+  as you like. A whole set of keys is kept under a name, to take
+  again whenever you want it. See [Your own keys](#your-own-keys).
+- **The mouse too.** The middle button and the side buttons run
+  commands, alone or with Ctrl, Shift or Alt. Hold the right button and
+  press a key or another button, and that is one more shortcut. See
+  [The mouse](#the-mouse).
+- **Keys of other file managers.** A Commander preset with a bar for F1
+  to F10, and the letters of ranger, lf and yazi, for hands that learnt
+  them elsewhere. Both are off until you ask for them.
+- **A terminal that shares the keys your way.** For each command you say
+  whether its keys still work while a terminal has them, or go to the
+  program in it. See [The terminal](#the-terminal).
+- **Twenty themes and your own.** Each of a theme's 52 colours can be
+  changed, down to the colours of the terminal and of code, and a theme
+  travels as text to whoever you want to give it to. Four fonts, one of
+  them with sharp pixels, and a zoom for the whole interface. See
+  [Themes, fonts and zoom](#themes-fonts-and-zoom).
+- **Your programs and your colours for each kind of file.** `*.jpg`
+  opens in the program you name, and names that end in `.rs` are
+  orange in every list, if that is what you want. See Edit > File
+  types… under [Working with files](#working-with-files).
+- **As bare as you like.** The status bar, the workspace bar, the tab
+  bars and the toolbars each go away with a tick, and focus mode leaves
+  only the panes. Kinds of pane you never use can be taken off the
+  menus, and columns of a list hidden.
+- **All of it in one file.** Everything above is written to
+  `ffss-setup.json` and read again on another machine, whole or part by
+  part. See [The setup in a file](#the-setup-in-a-file).
+
+## Workspaces
+
+A workspace is a layout with a name: some panes, and where each of them
+lies. So that the window is not empty the first time, ffss starts with
+three:
 
 - **Browse**: Places, Files, and a Preview with Tasks and Messages as
   tabs beside it.
 - **Columns**: the parent folder, the folder, and what is under the
   cursor, side by side.
 - **Two panes**: Places and two Files panes.
+
+These are three examples, not the three ways to use ffss. You can work
+in one of them, change it until nothing of it is left, or close all
+three and never see them again. A single Files pane that fills the
+window is a workspace. So is one with four Files panes in a square, a
+Preview locked to each, the Space pane in a tab, two terminals below
+and the tasks in a drawer. ffss sets no number of panes for a workspace
+and no number of workspaces.
+
+- The ➕ after the last workspace makes a new one as a copy of the one
+  that shows. A right-click on it makes an empty one, to build from
+  nothing: right-click in it to add the first pane.
+- A double click on a workspace's name renames it, and its right-click
+  menu closes it.
+- The ☰ of a pane splits it, makes it a tab, maximizes it, merges it
+  with the panel beside it, and moves it to another window or a drawer.
+  Drag the ☰ to put the pane somewhere else, and drag the line between
+  two panes to give one more room.
+- A right-click on a tab gives it a name of your own, so that three
+  Files panes can be "Photos", "Backup" and "Inbox".
+- Ctrl+1 to Ctrl+9 go to a workspace, and Ctrl+S finds one, or any
+  pane in any of them, by name.
+
+Each workspace is kept as you left it, with every pane and the folder
+it showed, for the next time ffss starts.
+
+## Drawers
 
 The main window also has three drawers, at its left, right and bottom
 edge, that slide in when asked for and out again, and push the
@@ -143,6 +224,9 @@ Markdown or XML file.
 
 ## Keys
 
+These are the keys ffss starts with. Not one of them is fixed: see
+[Your own keys](#your-own-keys) below.
+
 | Key | What it does |
 | --- | --- |
 | Arrows, Page Up, Page Down, Home, End | Move the cursor |
@@ -184,7 +268,40 @@ Markdown or XML file.
 | Ctrl+Shift+F | Focus mode: the window full screen with only the panes. The same keys, or Esc, bring the bars back |
 | Ctrl+, | Change the shortcuts |
 
-Every command is in the search (F3) and can be given another shortcut.
+### Your own keys
+
+Every command is in the search (F3), also the ones that start without
+a key, and every one can be given keys in Edit > Keyboard shortcuts
+(Ctrl+,):
+
+- Click a shortcut there and press the new keys. ➕ gives a command one
+  more shortcut and ✖ takes one away, so a command can have several, or
+  none.
+- Keys that another command had are taken from it, and the window says
+  from which.
+- Reset puts one command back to the keys ffss came with, and Reset all
+  does so for every command.
+- The box at the top narrows the list to the commands whose name has
+  what you type.
+
+### The mouse
+
+The same window takes a mouse button where it takes keys. Click a
+shortcut, then press the button:
+
+| Pressed | Is written |
+| --- | --- |
+| The middle button, or one of the two at the side | Middle click, Mouse 4, Mouse 5 |
+| One of those with Ctrl, Shift or Alt held | Ctrl+Mouse 4 |
+| A key while the right button is held | Hold right+T |
+| One of those buttons while the right button is held | Hold right+Middle click |
+
+So a hand that stays on the mouse can open a terminal, make a folder,
+go to the next workspace or show a drawer without reaching for the
+keyboard. The right button alone still opens its menu: no menu opens
+only when a key or button was pressed while it was held. ffss starts
+with two mouse shortcuts, the back and forward buttons, and they can be
+changed as any other.
 
 The ticks under View leave out one kind of bar at a time: the status
 bar, the workspace bar, the tab bars of the panels and the toolbars of
@@ -203,8 +320,12 @@ they are, with your own changes, and starts hidden.
 Edit > Keyboard shortcuts keeps all the keys under a name, as a
 preset, and puts a preset's keys in place of them. "Save as preset"
 keeps the keys you have now under the name typed beside it, and the
-list at the top takes a preset again. ffss comes with two:
-"Usual keys", which are the ones in the tables above, and "Commander":
+list at the top takes a preset again. Keep as many as you like: one
+for work and one for the laptop, or one for each person at the
+machine. A preset holds the mouse buttons as well as the keys.
+
+ffss comes with two presets, to start from or to leave alone: "Usual
+keys", which are the ones in the tables above, and "Commander":
 
 | Key | With Commander |
 | --- | --- |
@@ -222,7 +343,9 @@ list at the top takes a preset again. ffss comes with two:
 | F9 | Search the commands and places |
 
 Every other key stays as it is: Ctrl+R reads the folder again, and
-Ctrl+Shift+P searches the commands. The other Files pane is the next
+Ctrl+Shift+P searches the commands. Commander is a set of keys like any
+other: take it, change the keys you do not like in it, and save the
+result under a name of your own. The other Files pane is the next
 one in the same workspace, the one "Go to the next Files pane" goes to.
 The text editor is the program your desktop opens plain text with,
 TextEdit on macOS, and Notepad on Windows.
@@ -274,10 +397,13 @@ in a terminal:
 | Ctrl+Shift+↑ | Leave the terminal: the keys go back to the Files pane, and every shortcut works again |
 | Any other shortcut with Ctrl+Shift | Its command |
 
-Edit > Keyboard shortcuts says the same for each command, with its
-**In terminal** box: tick it to have the command's keys work while a
-terminal has them (F5 to read the folder again, say), or untick it to
-leave a Ctrl+Shift chord to the program in the terminal.
+That is how it starts, and you draw the line elsewhere if you like.
+Edit > Keyboard shortcuts has an **In terminal** box for each command:
+tick it to have the command's keys work while a terminal has them (F5
+to read the folder again, say), or untick it to leave a Ctrl+Shift
+chord to the program in the terminal. Someone who lives in an editor
+there gives it nearly every key, and someone who only runs a command
+now and then keeps the keys of the file manager.
 
 Drag to select, click twice for a word and three times for a line. A
 program that asks for the mouse gets it: hold Shift to select there.
@@ -329,6 +455,48 @@ ranger, lf and yazi do not agree on every key. Where they differ, the
 key does what is safe for a hand used to another of them: `d` only
 notes the files to move them, and no letter deletes for good. `yy`,
 `dd` and `pp` of ranger work as well.
+
+## Themes, fonts and zoom
+
+View > Theme lists twenty themes that ffss comes with, and yours above
+them:
+
+- **Dark** and **Light**, ffss's own.
+- Sixteen colour schemes you may know from your editor or terminal:
+  Nord, Dracula, Catppuccin Mocha and Latte, Solarized Dark and Light,
+  macOS Dark and Light, Gruvbox Dark and Light, Tokyo Night, One Dark,
+  Monokai, GitHub Dark and Light, and Everforest.
+- **Commander Blue**, the colours of a two-pane file manager on a text
+  screen of the DOS years, and **Commander Modern**, a theme of today
+  that remembers them.
+
+If none of them is yours, make one. View > Theme > Edit themes… has
+every colour of a theme as a button, 52 of them: panes and windows,
+buttons, the selection and the signals, the sixteen colours of the
+terminal, and the colours of code. A small picture of the app beside
+them shows them together, and a change shows at once in the whole
+window.
+
+- A theme that comes with ffss stays as it is: the first change to one
+  makes a copy among your own, and changes that.
+- **Duplicate** copies a theme to start from, and **Load colours from**
+  gives a theme of yours the colours of another.
+- **Copy** puts a theme on the clipboard as text, and **Paste…** makes
+  a theme of such a text: that is how a theme goes to another person,
+  into a chat or into an issue.
+- The colours that Edit > File types… gives to names can be named after
+  a theme's own, and then change with the theme.
+
+View > Font has four: the default, Iosevka, IBM Plex (Sans for the
+interface and Mono for the lists), and Terminus at 12, 16 or 32 pixels,
+which is drawn without smoothing, every pixel on or off, as on a text
+screen. With Commander Blue and the function key bar that is a file
+manager of 1990; with Catppuccin and IBM Plex the same program is one
+of this year.
+
+View > Zoom makes everything larger or smaller, and so does Ctrl with
+the wheel (⌘ on a Mac). With Terminus the zoom stays at 100 %, since
+its pixels are sharp only at their own sizes.
 
 ## Working with files
 
@@ -858,14 +1026,18 @@ signed in to. WebDAV is to come.
 
 ## The setup in a file
 
-Edit > Export setup… writes everything you arranged and chose to one
-file, `ffss-setup.json`, to keep it or to take it to another machine:
+A setup that took an evening to get right should not live in one
+machine. Edit > Export setup… writes everything you arranged and chose
+to one file, `ffss-setup.json`: to keep it, to take it to another
+machine, or to give it to someone who wants ffss as you have it.
+
 
 - the workspaces, the windows beside the main one and the drawers, with
   every pane and what it shows;
 - which bars show, and which kinds of pane are offered;
 - the bookmarks;
-- the keys you gave to commands, and your presets of keys;
+- the keys and mouse buttons you gave to commands, and your presets of
+  them;
 - the theme in use, your own themes, the font and the zoom;
 - the settings: vim keys, where a search starts, what a swipe does,
   whether copies wait for one another and are checked, and how much room
