@@ -123,16 +123,27 @@ fn keys_without_a_letter_reach_the_program_as_their_sequences() {
     for sent in ["^[[B", "^[[C", "^[[5~^[[6~^[[2~", "^_^]^_"] {
         wait_for(&mut h, sent);
     }
-    // What a way of typing gives is typed, as what is cut is Ctrl+X.
+    // What a way of typing gives is typed, as what is cut is Ctrl+X but
+    // on a Mac, where Cmd+X is the app's.
+    let mac = cfg!(target_os = "macos");
     h.event(egui::Event::Ime(egui::ImeEvent::Commit("ä".into())));
     h.event(egui::Event::Cut);
     h.run_steps(2);
     press(&mut h, Modifiers::NONE, Key::Enter);
-    wait_for(&mut h, "M-CM-$^X");
+    match mac {
+        // The cat of a Mac writes the letter as it is: once as it is
+        // typed and once from cat, with nothing after it.
+        true => wait_until(&mut h, "the letter", |h| text(h).contains("ä\nä")),
+        false => wait_for(&mut h, "M-CM-$^X"),
+    }
     // Ctrl+Shift+C with nothing selected copies nothing.
     press(&mut h, CTRL | Modifiers::SHIFT, Key::C);
-    // And Ctrl+C with nothing selected stops the program.
-    h.event(egui::Event::Copy);
+    // And Ctrl+C with nothing selected stops the program. Elsewhere the
+    // window hands it over as a copy; on a Mac it is Ctrl and the key.
+    match mac {
+        true => press(&mut h, Modifiers::CTRL, Key::C),
+        false => h.event(egui::Event::Copy),
+    }
     wait_until(&mut h, "the end of the program", |h| {
         shown(h, "The shell ended")
     });
