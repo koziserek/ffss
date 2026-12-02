@@ -122,6 +122,8 @@ impl MouseShortcut {
 pub enum Shortcut {
     Key(KeyboardShortcut),
     Mouse(MouseShortcut),
+    /// A key pressed while the right mouse button is held down.
+    RightKey(KeyboardShortcut),
 }
 
 impl From<KeyboardShortcut> for Shortcut {
@@ -149,6 +151,10 @@ pub struct Keymap {
     through: BTreeMap<String, bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     mouse: BTreeMap<String, Vec<MouseShortcut>>,
+    /// Keys pressed while the right mouse button is held down. No command
+    /// comes with any, so only the user's are here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    right: BTreeMap<String, Vec<KeyboardShortcut>>,
 }
 
 impl Keymap {
@@ -167,10 +173,18 @@ impl Keymap {
             .unwrap_or_else(|| cmd.mouse_defaults())
     }
 
-    /// Every shortcut of `cmd`: its keys, then its mouse buttons.
+    /// The keys of `cmd` that work while the right button is held down.
+    pub fn right_keys<C: Command>(&self, cmd: C) -> Vec<KeyboardShortcut> {
+        self.right.get(&cmd.id()).cloned().unwrap_or_default()
+    }
+
+    /// Every shortcut of `cmd`: its keys, its mouse buttons, then its keys
+    /// with the right button held.
     pub fn shortcuts<C: Command>(&self, cmd: C) -> Vec<Shortcut> {
         let keys = self.bindings(cmd).into_iter().map(Shortcut::Key);
+        let right = self.right_keys(cmd).into_iter().map(Shortcut::RightKey);
         keys.chain(self.mouse(cmd).into_iter().map(Shortcut::Mouse))
+            .chain(right)
             .collect()
     }
 
@@ -179,6 +193,7 @@ impl Keymap {
     pub fn changed(&self) -> usize {
         let ids: std::collections::BTreeSet<_> = (self.changed.keys())
             .chain(self.mouse.keys())
+            .chain(self.right.keys())
             .chain(self.through.keys())
             .collect();
         ids.len()
@@ -188,6 +203,7 @@ impl Keymap {
         let id = cmd.id();
         self.changed.contains_key(&id)
             || self.mouse.contains_key(&id)
+            || self.right.contains_key(&id)
             || self.through.contains_key(&id)
     }
 
@@ -238,27 +254,34 @@ impl Keymap {
 
     /// Sets every shortcut of a command, keys and mouse buttons.
     pub fn set_shortcuts<C: Command>(&mut self, cmd: C, all: Vec<Shortcut>) {
-        let (mut keys, mut buttons) = (Vec::new(), Vec::new());
+        let (mut keys, mut buttons, mut right) = (Vec::new(), Vec::new(), Vec::new());
         for s in all {
             match s {
                 Shortcut::Key(k) => keys.push(k),
                 Shortcut::Mouse(m) => buttons.push(m),
+                Shortcut::RightKey(k) => right.push(k),
             }
         }
         self.set(cmd, keys);
         self.set_mouse(cmd, buttons);
+        match right.is_empty() {
+            true => self.right.remove(&cmd.id()),
+            false => self.right.insert(cmd.id(), right),
+        };
     }
 
     pub fn reset<C: Command>(&mut self, cmd: C) {
         self.changed.remove(&cmd.id());
         self.through.remove(&cmd.id());
         self.mouse.remove(&cmd.id());
+        self.right.remove(&cmd.id());
     }
 
     pub fn reset_all(&mut self) {
         self.changed.clear();
         self.through.clear();
         self.mouse.clear();
+        self.right.clear();
     }
 
     /// The command that `key`, a key or a mouse button, runs, if any.
@@ -312,12 +335,14 @@ impl Keymap {
             .unwrap_or_default()
     }
 
-    /// The command a mouse button runs, of those that work anywhere.
-    pub fn mouse_owner<C: Command>(&self, button: &MouseShortcut) -> Option<C> {
+    /// The command a mouse button, or a key with the right button held,
+    /// runs, of those that work anywhere.
+    pub fn mouse_owner<C: Command>(&self, chord: &(impl Into<Shortcut> + Copy)) -> Option<C> {
+        let chord: Shortcut = (*chord).into();
         C::all()
             .into_iter()
             .filter(|c| c.everywhere())
-            .find(|c| self.mouse(*c).contains(button))
+            .find(|c| self.shortcuts(*c).contains(&chord))
     }
 
     /// Global shortcuts, the most specific first: egui ignores extra Shift
@@ -509,11 +534,13 @@ pub fn format_any(s: &Shortcut) -> String {
     match s {
         Shortcut::Key(k) => format(k),
         Shortcut::Mouse(m) => format_mouse(m),
+        Shortcut::RightKey(k) => format!("Hold right+{}", format(k)),
     }
 }
 
 /// Follows the mouse buttons as they arrive from the window, before egui
-/// sees them, to run the ones that are shortcuts.
+/// sees them, to run the ones that are shortcuts, and the keys pressed
+/// while the right button is held down.
 ///
 /// A button that runs a command is taken out, pressed and let go, so that
 /// it does nothing else as well: a middle click does not open a folder in
@@ -523,6 +550,9 @@ pub fn format_any(s: &Shortcut) -> String {
 /// know whether a chord follows. A context menu opens when it is let go,
 /// as a click; after a chord the release is made to look like the end of
 /// a drag instead, so no menu opens.
+///
+/// A key that makes a chord is taken out too, with its repeats, the text
+/// it would type and its release.
 #[derive(Debug, Default)]
 pub struct MouseButtons {
     right_down: bool,
@@ -530,19 +560,54 @@ pub struct MouseButtons {
     chorded: bool,
     /// The buttons taken out when pressed, whose release is taken out too.
     taken: [bool; egui::NUM_POINTER_BUTTONS],
+    /// The keys taken out when pressed, whose release is taken out too.
+    taken_keys: Vec<Key>,
 }
 
 impl MouseButtons {
     /// Goes through this frame's events. `fire` is asked about each press
-    /// of a button that can be a shortcut, and says whether it used it.
-    pub fn filter(
-        &mut self,
-        raw: &mut RawInput,
-        mut fire: impl FnMut(MouseShortcut, egui::Pos2) -> bool,
-    ) {
+    /// of a button that can be a shortcut, and of each key pressed while
+    /// the right button is held, and says whether it used it.
+    pub fn filter(&mut self, raw: &mut RawInput, mut fire: impl FnMut(Shortcut) -> bool) {
         let mut out = Vec::with_capacity(raw.events.len());
+        // The text a taken key would type follows it.
+        let mut no_text = false;
         for event in raw.events.drain(..) {
             match event {
+                Event::Key {
+                    key,
+                    pressed,
+                    modifiers,
+                    ..
+                } => {
+                    no_text = false;
+                    let chord =
+                        self.right_down && pressed && key != Key::Escape && !is_modifier(key);
+                    let fired = chord
+                        && fire(Shortcut::RightKey(KeyboardShortcut::new(
+                            normalize(modifiers),
+                            key,
+                        )));
+                    if fired {
+                        if !self.taken_keys.contains(&key) {
+                            self.taken_keys.push(key);
+                        }
+                        self.chorded = true;
+                        no_text = true;
+                        continue;
+                    }
+                    let taken = self.taken_keys.iter().position(|k| *k == key);
+                    if let Some(i) = taken {
+                        // Its repeats and its release.
+                        if !pressed {
+                            self.taken_keys.swap_remove(i);
+                        }
+                        no_text = pressed;
+                        continue;
+                    }
+                    out.push(event);
+                }
+                Event::Text(_) if no_text => {}
                 Event::PointerButton {
                     pos,
                     button,
@@ -574,7 +639,7 @@ impl MouseButtons {
                     } else if pressed && MouseShortcut::can_be(button) {
                         let mut m = MouseShortcut::new(normalize(modifiers), button);
                         m.hold_right = self.right_down;
-                        if fire(m, pos) {
+                        if fire(Shortcut::Mouse(m)) {
                             self.taken[i] = true;
                             self.chorded |= m.hold_right;
                             continue;
@@ -902,14 +967,14 @@ mod tests {
     fn filtered(
         m: &mut MouseButtons,
         events: Vec<Event>,
-        bound: &[MouseShortcut],
-    ) -> (Vec<Event>, Vec<MouseShortcut>) {
+        bound: &[Shortcut],
+    ) -> (Vec<Event>, Vec<Shortcut>) {
         let mut raw = RawInput {
             events,
             ..Default::default()
         };
         let mut fired = Vec::new();
-        m.filter(&mut raw, |b, _| {
+        m.filter(&mut raw, |b| {
             let used = bound.contains(&b);
             if used {
                 fired.push(b);
@@ -922,7 +987,7 @@ mod tests {
     #[test]
     fn a_chord_is_taken_and_the_right_button_then_opens_no_menu() {
         use PointerButton::{Extra1, Secondary};
-        let chord = mouse(Extra1).holding_right();
+        let chord: Shortcut = mouse(Extra1).holding_right().into();
         let mut m = MouseButtons::default();
         let (out, _) = filtered(&mut m, vec![button(Secondary, true)], &[chord]);
         assert_eq!(out, vec![button(Secondary, true)]);
@@ -952,5 +1017,57 @@ mod tests {
         let (out, fired) = filtered(&mut m, events.clone(), &[]);
         assert_eq!(out, events);
         assert!(fired.is_empty());
+    }
+
+    fn key(key: Key, pressed: bool, repeat: bool) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn a_key_with_the_right_button_held_is_a_chord_and_types_nothing() {
+        use PointerButton::Secondary;
+        let chord = Shortcut::RightKey(ks(Modifiers::NONE, Key::K));
+        let mut m = MouseButtons::default();
+        // Without the right button held, K is typed.
+        let typed = vec![key(Key::K, true, false), Event::Text("k".into())];
+        let (out, fired) = filtered(&mut m, typed.clone(), &[chord]);
+        assert_eq!(out, typed);
+        assert!(fired.is_empty());
+
+        filtered(&mut m, vec![button(Secondary, true)], &[chord]);
+        let events = vec![
+            key(Key::K, true, false),
+            Event::Text("k".into()),
+            key(Key::K, true, true),
+            Event::Text("k".into()),
+        ];
+        let (out, fired) = filtered(&mut m, events, &[chord]);
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(fired, vec![chord, chord], "the repeat runs it again");
+        // A key that is no chord is left alone, and Escape always is.
+        let other = vec![key(Key::J, true, false), key(Key::Escape, true, false)];
+        let (out, _) = filtered(&mut m, other.clone(), &[chord]);
+        assert_eq!(out, other);
+        // The right button let go of first: no menu, and K's release is
+        // still taken.
+        let (out, _) = filtered(&mut m, vec![button(Secondary, false)], &[chord]);
+        assert_eq!(out.len(), 3);
+        let (out, _) = filtered(&mut m, vec![key(Key::K, false, false)], &[chord]);
+        assert!(out.is_empty());
+
+        let mut k = Keymap::default();
+        k.assign(Cmd::Save, None, chord);
+        assert_eq!(k.mouse_owner::<Cmd>(&chord), Some(Cmd::Save));
+        assert_eq!(format_any(&chord), "Hold right+K");
+        let json = serde_json::to_string(&k).unwrap();
+        assert_eq!(serde_json::from_str::<Keymap>(&json).unwrap(), k);
+        k.remove(Cmd::Save, 1);
+        assert_eq!(k, Keymap::default());
     }
 }
