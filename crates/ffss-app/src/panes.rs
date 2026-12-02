@@ -1105,6 +1105,15 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
         let shown = state.preview_of(&path);
         (path, shown)
     });
+    // The files next to it are read once it is, so that the cursor moved
+    // to one shows it at once.
+    if led.is_none()
+        && file
+            .as_ref()
+            .is_some_and(|(_, shown)| *shown != Shown::Reading)
+    {
+        state.read_ahead(&shows.around);
+    }
     match (&led, &picked) {
         (Some(path), _) => {
             head.bar().label(RichText::new(folder_name(path)).strong());
