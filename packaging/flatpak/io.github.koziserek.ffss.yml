@@ -16,7 +16,11 @@ finish-args:
   - --socket=fallback-x11
   - --device=dri
   # A file manager is for all of the user's files: every folder and disk,
-  # also the system's /usr and /etc, which are under /run/host here.
+  # also the system's /usr and /etc, which are under /run/host here. The
+  # sandbox's own / is not the system's: from Flatpak 1.17 host also
+  # brings the whole of the system's at /run/host/root, which ffss reads
+  # for the sizes and the names under / (see crates/ffss-core/src/host.rs).
+  # Before 1.17 only /usr, /etc and the user's folders are seen there.
   - --filesystem=host
   - --filesystem=host-os
   - --filesystem=host-etc

@@ -38,7 +38,10 @@
 //! says it has one until the table is read again, since the system
 //! tells of the new name only.
 
-use super::{FOLDER, GONE, Index, LINK, NONE, Read1, Table, disk_of, entry_of, os_name, seconds};
+use super::{
+    FOLDER, GONE, Index, LINK, NONE, Read1, Table, child_at, disk_of, entry_at, entry_of, os_name,
+    seconds,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -491,7 +494,8 @@ impl Follower {
         if let Some(old) = old {
             old.end();
         }
-        let Ok(meta) = std::fs::metadata(self.table.root()) else {
+        let at = crate::host::read_at(self.table.root());
+        let Some(Ok(meta)) = at.map(std::fs::metadata) else {
             self.sure.store(false, Relaxed);
             return;
         };
@@ -592,7 +596,10 @@ impl Follower {
         }
         for diff in &mut diffs {
             for (read, into) in std::mem::take(&mut diff.came) {
-                let path = diff.path.join(os_name(&read.name));
+                let name = os_name(&read.name);
+                let Some(path) = child_at(&diff.path, &name) else {
+                    continue;
+                };
                 let node = self.read_node(&path, read, into, &mut went);
                 diff.nodes.push(node);
             }
@@ -654,7 +661,11 @@ impl Follower {
                 return Looked::Skip;
             }
             let name = table.name_bytes(dir).to_vec();
-            (table.path(self.table.root(), dir), table.parent[at], name)
+            (
+                table.read_at(self.table.root(), dir),
+                table.parent[at],
+                name,
+            )
         };
         // The root may be a link to a folder; nothing under it is gone
         // into as one.
@@ -663,7 +674,9 @@ impl Follower {
             _ => std::fs::symlink_metadata(&path),
         };
         let own = match own {
-            Ok(own) if own.is_dir() && self.disks.contains(&disk_of(&own)) => own,
+            // The root is read whatever disk it is on: in a Flatpak `/`
+            // is the sandbox's, on none.
+            Ok(own) if own.is_dir() && (dir == 0 || self.disks.contains(&disk_of(&own))) => own,
             // Another disk is mounted here now.
             Ok(own) if own.is_dir() => return Looked::Skip,
             _ if parent == NONE => return Looked::Skip,
@@ -676,8 +689,9 @@ impl Follower {
                     return Looked::Skip;
                 };
                 for entry in entries.flatten() {
-                    if let Ok(meta) = entry.metadata() {
-                        seen.push(entry_of(&path, &entry.file_name(), &meta, &self.disks));
+                    let name = entry.file_name();
+                    if let Some((_, meta)) = entry_at(&path, &name, entry.metadata()) {
+                        seen.push(entry_of(&path, &name, &meta, &self.disks));
                     }
                 }
                 None
@@ -685,7 +699,8 @@ impl Follower {
             Names::Some(names) => {
                 for name in &names {
                     let name = os_name(name);
-                    if let Ok(meta) = std::fs::symlink_metadata(path.join(&name)) {
+                    let meta = std::fs::symlink_metadata(path.join(&name));
+                    if let Some((_, meta)) = entry_at(&path, &name, meta) {
                         seen.push(entry_of(&path, &name, &meta, &self.disks));
                     }
                 }

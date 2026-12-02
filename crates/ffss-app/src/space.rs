@@ -586,6 +586,7 @@ impl Asked {
     /// What a click on the folder or file at `path` asks for: to look
     /// inside a folder, and to see a file where it is.
     fn click(path: PathBuf, folder: bool) -> Asked {
+        let path = opened(&path);
         match folder {
             true => Asked::Into(path),
             false => Asked::InFiles(path, false),
@@ -593,8 +594,17 @@ impl Asked {
     }
 }
 
+/// Where this program opens what the picture names `path`. The picture
+/// joins names to the folder it shows, and in a Flatpak `/var` is then
+/// the sandbox's: the system's, which the table has, is elsewhere (see
+/// `ffss_core::host::shown_at`).
+fn opened(path: &Path) -> PathBuf {
+    ffss_core::host::shown_at(&ffss_core::host::system_of(path))
+}
+
 /// What the menu of a piece offers for the folder or file at `path`.
 fn menu(ui: &mut Ui, path: &Path, folder: bool, asked: &mut Option<Asked>) {
+    let path = &opened(path);
     if folder && ui.button("Look inside").clicked() {
         *asked = Some(Asked::Into(path.to_owned()));
     }

@@ -185,14 +185,16 @@ impl Index {
     /// that cannot be read is in the table without what is in it.
     pub fn build(root: &Path, building: &Building) -> io::Result<Index> {
         let built = SystemTime::now();
-        let meta = std::fs::metadata(root)?;
+        let at = crate::host::read_at(root)
+            .ok_or_else(|| io::Error::other("the sandbox does not show it"))?;
+        let meta = std::fs::metadata(&at)?;
         if !meta.is_dir() {
             return Err(io::Error::other("it is not a folder"));
         }
         let disks = disks_under(root, &meta);
         let disks = &disks[..];
         let waiting = Mutex::new(Waiting {
-            folders: vec![(root.to_owned(), 0)],
+            folders: vec![(at, 0)],
             reading: 0,
         });
         let wake = Condvar::new();
@@ -338,7 +340,7 @@ impl Index {
 
     /// Whether `path` is the root or under it.
     pub fn covers(&self, path: &Path) -> bool {
-        path.starts_with(&self.root)
+        crate::host::system_of(path).starts_with(&self.root)
     }
 
     /// The name of a row, as it is shown.
@@ -346,9 +348,10 @@ impl Index {
         String::from_utf8_lossy(self.table().name_bytes(row)).into_owned()
     }
 
-    /// Where a row is on the disk, or was when it is gone.
+    /// Where a row is on the disk, or was when it is gone: where this
+    /// program opens it (see [`crate::host::shown_at`]).
     pub fn path(&self, row: u32) -> PathBuf {
-        self.table().path(&self.root, row)
+        crate::host::shown_at(&self.table().path(&self.root, row))
     }
 
     /// The bytes of a file, or of all that is under a folder.
@@ -389,14 +392,14 @@ impl Index {
 
     /// The row of `path`, when it is in the table.
     pub fn find(&self, path: &Path) -> Option<u32> {
-        self.table().find(&self.root, path)
+        self.table().find(&self.root, &crate::host::system_of(path))
     }
 
     /// The bytes of all that is under each folder that is in the folder
     /// `dir`, by its name: what a list of `dir` shows as their sizes.
     pub fn folder_sizes(&self, dir: &Path) -> HashMap<std::ffi::OsString, u64> {
         let table = self.table();
-        let Some(row) = table.find(&self.root, dir) else {
+        let Some(row) = table.find(&self.root, &crate::host::system_of(dir)) else {
             return HashMap::new();
         };
         (table.entries(row))
@@ -410,7 +413,7 @@ impl Index {
     /// file is not in the table.
     pub fn other_names(&self, path: &Path) -> Option<(Vec<PathBuf>, bool)> {
         let table = self.table();
-        let row = table.find(&self.root, path)?;
+        let row = table.find(&self.root, &crate::host::system_of(path))?;
         let at = row as usize;
         if table.flags[at] != 0 {
             return None;
@@ -418,7 +421,7 @@ impl Index {
         let rows = (table.linked.get(&table.inode[at])).map_or(&[][..], Vec::as_slice);
         let others: Vec<PathBuf> = (rows.iter())
             .filter(|other| **other != row)
-            .map(|other| table.path(&self.root, *other))
+            .map(|other| crate::host::shown_at(&table.path(&self.root, *other)))
             .collect();
         let all = others.len() as u64 + 1 >= u64::from(table.names_of[at]);
         Some((others, all))
@@ -744,6 +747,14 @@ impl Table {
         path
     }
 
+    /// Where the disk is asked about a row, in the table of `root`: in a
+    /// Flatpak not always where the system has it (see
+    /// [`crate::host::read_at`]).
+    fn read_at(&self, root: &Path, row: u32) -> PathBuf {
+        let path = self.path(root, row);
+        crate::host::read_at(&path).unwrap_or(path)
+    }
+
     /// See [`Index::search`].
     fn search(&self, text: &str, at_most: usize, stop: &AtomicBool) -> Found {
         let mut words: Vec<Vec<u8>> = (text.split_whitespace())
@@ -901,18 +912,51 @@ fn read_folder(
     };
     for entry in read.flatten() {
         // Asked of the folder that is open, and never follows a link.
-        let Ok(meta) = entry.metadata() else {
+        let name = entry.file_name();
+        let Some((at, meta)) = entry_at(dir, &name, entry.metadata()) else {
             continue;
         };
-        let (mut read, into) = entry_of(dir, &entry.file_name(), &meta, disks);
+        let (mut read, into) = entry_of(dir, &name, &meta, disks);
         if into {
             read.folder = numbers.fetch_add(1, Relaxed);
-            below.push((entry.path(), read.folder));
+            below.push((at, read.folder));
         }
         entries.push(read);
     }
     building.entries.fetch_add(entries.len() as u64, Relaxed);
     (entries, below)
+}
+
+/// Where the entry `name` of the folder that was read at `dir` is read
+/// itself, and what the disk says of it (`meta`, as `dir` was read).
+/// That is where it is, but in a Flatpak that shows the system in
+/// parts and reads `/` as the sandbox's own: there the system's `usr`
+/// and `etc` are read from where the sandbox has them, and the folders
+/// that are the sandbox's alone, `/app` for one, are left out. See
+/// [`crate::host::read_at`].
+fn entry_at(
+    dir: &Path,
+    name: &std::ffi::OsStr,
+    meta: io::Result<std::fs::Metadata>,
+) -> Option<(PathBuf, std::fs::Metadata)> {
+    let at = child_at(dir, name)?;
+    match at.parent() == Some(dir) {
+        true => Some((at, meta.ok()?)),
+        false => {
+            let meta = std::fs::symlink_metadata(&at).ok()?;
+            Some((at, meta))
+        }
+    }
+}
+
+/// Where the entry `name` of the folder that was read at `dir` is read,
+/// as [`entry_at`] says. None when it is left out.
+fn child_at(dir: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
+    let path = dir.join(name);
+    match dir == Path::new("/") {
+        true => crate::host::read_at(&path),
+        false => Some(path),
+    }
 }
 
 /// What the table keeps of the entry `name` of `dir`, of which the disk
@@ -968,7 +1012,13 @@ fn seconds(at: Option<SystemTime>) -> i64 {
 /// a Mac the system and the user's files are two disks that show as one
 /// under `/`, so both are read there.
 fn disks_under(root: &Path, meta: &std::fs::Metadata) -> Vec<u64> {
-    let mut disks = vec![disk_of(meta)];
+    // In a Flatpak the sandbox's `/` is on no disk: it is the system's
+    // that is read under it (see `crate::host::disk_at`).
+    let disk = match crate::host::disk_at(root) {
+        at if at == root => disk_of(meta),
+        at => std::fs::metadata(at).map_or(disk_of(meta), |meta| disk_of(&meta)),
+    };
+    let mut disks = vec![disk];
     if cfg!(target_os = "macos")
         && root == Path::new("/")
         && let Ok(data) = std::fs::metadata(MAC_DATA)
