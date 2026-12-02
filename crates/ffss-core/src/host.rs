@@ -7,7 +7,7 @@
 //! is allowed to call. Outside a Flatpak a program runs as it is.
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -71,6 +71,160 @@ pub fn sandbox_path(dir: &Path) -> std::path::PathBuf {
     match in_flatpak() && moved.iter().any(|m| dir.starts_with(m)) {
         true => Path::new("/run/host").join(dir.strip_prefix("/").unwrap_or(dir)),
         false => dir.to_path_buf(),
+    }
+}
+
+/// How a Flatpak shows the system's own `/`. Its `/` is a folder of the
+/// sandbox, as small as a few files: what `--filesystem=host` gives,
+/// the user's folders (`/home`, `/opt`, `/media` and the like), is
+/// mounted in it, each by itself, and its `/usr`, `/etc` and `/app` are
+/// the runtime's and the app's. The system's own are elsewhere:
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// Not in a Flatpak: every path is where it is.
+    AsItIs,
+    /// Flatpak 1.17 and later: the system's whole `/`, with all that is
+    /// mounted under it, is at `/run/host/root` (`host-root`, which
+    /// `host` brings).
+    Whole,
+    /// Before that: only the system's `/usr` and `/etc` (`host-os` and
+    /// `host-etc`), at `/run/host/usr` and `/run/host/etc`. The rest of
+    /// what is the sandbox's own, `/var` for one, the sandbox does not
+    /// show at all.
+    Parts,
+}
+
+/// Where the system's `/` is.
+const HOST_ROOT: &str = "/run/host/root";
+
+/// The folders of `/` that a Flatpak has of its own even with
+/// `--filesystem=host`, Flatpak's `dont_mount_in_root` and its own file:
+/// the system's are not at the same place. `/run` is left out of it, as
+/// what of it is the user's (`/run/media`, `/run/user`) is shown where
+/// it is.
+const SANDBOX_OWN: [&str; 17] = [
+    ".flatpak-info",
+    "app",
+    "bin",
+    "boot",
+    "dev",
+    "efi",
+    "etc",
+    "lib",
+    "lib32",
+    "lib64",
+    "proc",
+    "root",
+    "sbin",
+    "sys",
+    "tmp",
+    "usr",
+    "var",
+];
+
+/// Of those, the ones a Flatpak that does not show the whole `/` shows
+/// under `/run/host`.
+const UNDER_RUN_HOST: [&str; 7] = ["usr", "etc", "bin", "sbin", "lib", "lib32", "lib64"];
+
+fn shown() -> Shown {
+    static SHOWN: OnceLock<Shown> = OnceLock::new();
+    *SHOWN.get_or_init(|| match () {
+        _ if !in_flatpak() => Shown::AsItIs,
+        _ if Path::new(HOST_ROOT).is_dir() => Shown::Whole,
+        _ => Shown::Parts,
+    })
+}
+
+/// The first folder of an absolute path, `usr` of `/usr/share`.
+fn top(path: &Path) -> Option<&OsStr> {
+    match path.strip_prefix("/").ok()?.components().next()? {
+        std::path::Component::Normal(name) => Some(name),
+        _ => None,
+    }
+}
+
+/// Whether `path` is a folder that the sandbox has of its own at that
+/// place, not the system's: `/usr` in a Flatpak. Never outside one.
+pub fn sandbox_own(path: &Path) -> bool {
+    shown() != Shown::AsItIs && own(path)
+}
+
+fn own(path: &Path) -> bool {
+    top(path).is_some_and(|top| SANDBOX_OWN.iter().any(|own| top == *own))
+}
+
+/// Where the system's `path` is read: the same path but in a Flatpak,
+/// where the system's `/` is under `/run/host/root`, or `/usr` under
+/// `/run/host/usr`. `None` for what a Flatpak does not show: the
+/// system's `/var` where only its `/usr` and `/etc` are shown. In such a
+/// Flatpak `/` itself is read where it is, the sandbox's: the user's
+/// folders are there, and its `usr` and `etc` are read from here too.
+pub fn read_at(path: &Path) -> Option<PathBuf> {
+    read_at_in(path, shown())
+}
+
+fn read_at_in(path: &Path, shown: Shown) -> Option<PathBuf> {
+    let rest = path.strip_prefix("/").unwrap_or(path);
+    match shown {
+        Shown::AsItIs => Some(path.to_owned()),
+        Shown::Whole if path == Path::new("/") || own(path) => {
+            Some(Path::new(HOST_ROOT).join(rest))
+        }
+        _ if !own(path) => Some(path.to_owned()),
+        Shown::Parts if top(path).is_some_and(|t| UNDER_RUN_HOST.iter().any(|u| t == *u)) => {
+            Some(Path::new("/run/host").join(rest))
+        }
+        _ => None,
+    }
+}
+
+/// The path to show for the system's `path`, one that opens it in this
+/// program: the same path, but in a Flatpak where the sandbox has
+/// another folder at that place, where the system's is ([`read_at`]).
+pub fn shown_at(path: &Path) -> PathBuf {
+    shown_at_in(path, shown())
+}
+
+fn shown_at_in(path: &Path, shown: Shown) -> PathBuf {
+    match shown != Shown::AsItIs && own(path) {
+        true => read_at_in(path, shown).unwrap_or_else(|| path.to_owned()),
+        false => path.to_owned(),
+    }
+}
+
+/// The system's path for what is shown at `path`: the reverse of
+/// [`shown_at`], `/usr/share` for `/run/host/usr/share` or for
+/// `/run/host/root/usr/share` in a Flatpak. Any other path is the
+/// system's as it is.
+pub fn system_of(path: &Path) -> std::borrow::Cow<'_, Path> {
+    system_of_in(path, shown())
+}
+
+fn system_of_in(path: &Path, shown: Shown) -> std::borrow::Cow<'_, Path> {
+    if shown == Shown::AsItIs {
+        return path.into();
+    }
+    if let Ok(rest) = path.strip_prefix(HOST_ROOT) {
+        return Path::new("/").join(rest).into();
+    }
+    match path.strip_prefix("/run/host") {
+        Ok(rest)
+            if top(&Path::new("/").join(rest))
+                .is_some_and(|t| UNDER_RUN_HOST.iter().any(|u| t == *u)) =>
+        {
+            Path::new("/").join(rest).into()
+        }
+        _ => path.into(),
+    }
+}
+
+/// A folder to ask about the disk the system's `path` is on: its number
+/// and its room. In a Flatpak that shows the system in parts, the
+/// sandbox's `/` is on no disk; the system's `/etc` is on that of `/`.
+pub fn disk_at(path: &Path) -> PathBuf {
+    match shown() == Shown::Parts && path == Path::new("/") {
+        true => PathBuf::from("/run/host/etc"),
+        false => read_at(path).unwrap_or_else(|| path.to_owned()),
     }
 }
 
@@ -245,6 +399,74 @@ mod tests {
         assert_eq!(serve(&words(&[])), None);
         assert_eq!(serve(&words(&["/home/anna"])), None);
         assert_eq!(serve(&words(&[LET_GO])), Some(2));
+    }
+
+    #[test]
+    fn a_flatpak_reads_the_systems_root_under_run_host() {
+        let read = |p: &str, shown| read_at_in(Path::new(p), shown);
+        let at = |p: &str| Some(PathBuf::from(p));
+        assert_eq!(read("/usr/share", Shown::AsItIs), at("/usr/share"));
+        // Flatpak 1.17 and later show the whole of it.
+        assert_eq!(read("/", Shown::Whole), at("/run/host/root"));
+        assert_eq!(read("/var/lib", Shown::Whole), at("/run/host/root/var/lib"));
+        assert_eq!(read("/usr", Shown::Whole), at("/run/host/root/usr"));
+        assert_eq!(read("/home/anna", Shown::Whole), at("/home/anna"));
+        // Before, only /usr and /etc, and / is the sandbox's.
+        assert_eq!(read("/", Shown::Parts), at("/"));
+        assert_eq!(read("/usr/share", Shown::Parts), at("/run/host/usr/share"));
+        assert_eq!(read("/etc", Shown::Parts), at("/run/host/etc"));
+        assert_eq!(read("/var/lib", Shown::Parts), None);
+        assert_eq!(read("/app", Shown::Parts), None);
+        assert_eq!(read("/.flatpak-info", Shown::Parts), None);
+        assert_eq!(read("/home/anna", Shown::Parts), at("/home/anna"));
+        assert_eq!(
+            read("/run/media/anna/stick", Shown::Parts),
+            at("/run/media/anna/stick")
+        );
+        // Only a whole part of the path counts.
+        assert_eq!(read("/usrdata", Shown::Parts), at("/usrdata"));
+    }
+
+    #[test]
+    fn what_a_flatpak_shows_of_the_system_is_named_as_the_system_names_it() {
+        let shown = |p: &str, s| shown_at_in(Path::new(p), s);
+        let system = |p: &str, s| system_of_in(Path::new(p), s).into_owned();
+        assert_eq!(shown("/", Shown::Whole), PathBuf::from("/"));
+        assert_eq!(
+            shown("/var/log", Shown::Whole),
+            PathBuf::from("/run/host/root/var/log")
+        );
+        assert_eq!(
+            shown("/home/anna", Shown::Whole),
+            PathBuf::from("/home/anna")
+        );
+        assert_eq!(
+            shown("/usr/bin", Shown::Parts),
+            PathBuf::from("/run/host/usr/bin")
+        );
+        assert_eq!(shown("/usr/bin", Shown::AsItIs), PathBuf::from("/usr/bin"));
+        for s in [Shown::Whole, Shown::Parts] {
+            assert_eq!(
+                system("/run/host/root/var/log", s),
+                PathBuf::from("/var/log")
+            );
+            assert_eq!(system("/run/host/root", s), PathBuf::from("/"));
+            assert_eq!(system("/run/host/usr/bin", s), PathBuf::from("/usr/bin"));
+            assert_eq!(
+                system("/run/host/fonts", s),
+                PathBuf::from("/run/host/fonts")
+            );
+            assert_eq!(system("/home/anna", s), PathBuf::from("/home/anna"));
+            for path in ["/var/log", "/usr/share", "/etc", "/home/anna"] {
+                if let Some(read) = read_at_in(Path::new(path), s) {
+                    assert_eq!(system(read.to_str().unwrap(), s), PathBuf::from(path));
+                }
+            }
+        }
+        assert_eq!(
+            system("/run/host/root/var", Shown::AsItIs),
+            PathBuf::from("/run/host/root/var")
+        );
     }
 
     #[test]

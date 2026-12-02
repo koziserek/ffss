@@ -57,7 +57,12 @@ pub fn of(path: &Path) -> Disk {
 /// say, as for a folder on a server.
 #[cfg(unix)]
 pub fn space(path: &Path) -> Option<Space> {
-    let said = rustix::fs::statvfs(path).ok()?;
+    // In a Flatpak the sandbox's `/` is a few files in memory: the room
+    // shown for it is that of the system's.
+    let said = match path == Path::new("/") {
+        true => rustix::fs::statvfs(crate::host::disk_at(path)).ok()?,
+        false => rustix::fs::statvfs(path).ok()?,
+    };
     let space = Space {
         total: said.f_blocks.saturating_mul(said.f_frsize),
         free: said.f_bavail.saturating_mul(said.f_frsize),

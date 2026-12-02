@@ -279,7 +279,7 @@ impl Inotify {
                 let to = table.rows().min(from + 4096);
                 for row in from..to {
                     if table.flags[row] == FOLDER {
-                        let path = table.path(index.root(), row as u32);
+                        let path = table.read_at(index.root(), row as u32);
                         some.push((row as u32, path, table.modified[row]));
                     }
                 }
@@ -292,7 +292,9 @@ impl Inotify {
                     _ => std::fs::symlink_metadata(&path),
                 };
                 match meta {
-                    Ok(meta) if meta.is_dir() && disks.contains(&disk_of(&meta)) => {
+                    // The root is read whatever disk it is on: in a
+                    // Flatpak `/` is the sandbox's, on none.
+                    Ok(meta) if meta.is_dir() && (row == 0 || disks.contains(&disk_of(&meta))) => {
                         self.settle(row, ticket);
                         let now = seconds(meta.modified().ok());
                         if now != modified || now >= built - 1 {
@@ -325,7 +327,7 @@ impl Inotify {
                 (rows.iter())
                     .filter(|row| table.flags[**row as usize] == FOLDER)
                     .map(|row| {
-                        let path = table.path(index.root(), *row);
+                        let path = table.read_at(index.root(), *row);
                         (*row, path, table.modified[*row as usize])
                     })
                     .collect()

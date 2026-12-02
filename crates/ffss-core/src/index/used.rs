@@ -50,7 +50,7 @@ impl Index {
     /// hundredth). None when `dir` is not a folder of the table.
     pub fn used(&self, dir: &Path, deep: usize, least: f64) -> Option<Used> {
         let table = self.table();
-        let row = table.find(&self.root, dir)?;
+        let row = table.find(&self.root, &crate::host::system_of(dir))?;
         if table.flags[row as usize] & (FOLDER | GONE) != FOLDER {
             return None;
         }

@@ -142,8 +142,11 @@ fn read_apart(mounted: Vec<PathBuf>) -> Vec<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let mut disks = Vec::new();
     let mut seen = Vec::new();
+    // In a Flatpak the system's folders are asked about where the
+    // sandbox shows them.
+    let ask = |at: &Path| std::fs::metadata(crate::host::disk_at(at));
     for at in mounted {
-        let Ok(meta) = std::fs::metadata(&at) else {
+        let Ok(meta) = ask(&at) else {
             continue;
         };
         // The same folder of the same disk, mounted in two places.
@@ -151,7 +154,7 @@ fn read_apart(mounted: Vec<PathBuf>) -> Vec<PathBuf> {
         if !meta.is_dir() || seen.contains(&same) {
             continue;
         }
-        let above = at.parent().and_then(|above| std::fs::metadata(above).ok());
+        let above = at.parent().and_then(|above| ask(above).ok());
         if above.is_some_and(|above| above.dev() == meta.dev()) {
             continue;
         }
@@ -230,6 +233,19 @@ const SYSTEMS: [&str; 5] = ["/proc", "/sys", "/dev", "/run", "/snap"];
 pub fn linux_disks(text: &str) -> Vec<PathBuf> {
     const WHERE: [&str; 3] = ["/media/", "/mnt/", "/run/media/"];
     let mut disks: Vec<PathBuf> = mount_lines(text)
+        // In a Flatpak, what the system has mounted is also seen under
+        // /run/host/root, and is named as the system names it; what is
+        // mounted at /usr is the sandbox's own.
+        .filter(|(_, at, _)| {
+            let at = Path::new(at);
+            crate::host::system_of(at) != at || !crate::host::sandbox_own(at)
+        })
+        .map(|(what, at, kind)| {
+            let at = crate::host::system_of(Path::new(&at))
+                .to_string_lossy()
+                .into_owned();
+            (what, at, kind)
+        })
         .filter(|(what, at, kind)| {
             let at = Path::new(at);
             let looked_for = WHERE.iter().any(|w| at.starts_with(w));
