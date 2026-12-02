@@ -2125,8 +2125,8 @@ impl FfssApp {
             state,
             ..
         } = self;
-        mouse_buttons.filter(raw_input, |button, _| {
-            if shortcuts_window.capture_mouse(button, &mut state.keymap) {
+        mouse_buttons.filter(raw_input, |button| {
+            if shortcuts_window.capture_chord(button, &mut state.keymap) {
                 return true;
             }
             let Some(cmd) = state.keymap.mouse_owner::<Cmd>(&button) else {

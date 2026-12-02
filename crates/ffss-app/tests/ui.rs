@@ -215,6 +215,47 @@ fn a_mouse_chord_runs_its_command_and_opens_no_menu() {
     assert!(egui::Popup::is_any_open(&h.ctx), "the context menu");
 }
 
+#[test]
+fn a_key_pressed_with_the_right_button_held_runs_its_command_and_opens_no_menu() {
+    use egui::PointerButton::Secondary;
+    use ffss_ui::keymap::Shortcut;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    let chord = Shortcut::RightKey(egui::KeyboardShortcut::new(Modifiers::NONE, Key::B));
+    (h.state_mut().state.keymap).assign(ffss_app::commands::Cmd::GoBack, None, chord);
+    let over = middle_of(&h, "to-anna.txt");
+    h.hover_at(over);
+    h.run_steps(2);
+    let right = |pressed| egui::Event::PointerButton {
+        pos: over,
+        button: Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let b = |pressed| egui::Event::Key {
+        key: Key::B,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    from_the_window(&mut h, vec![right(true)]);
+    h.run_steps(1);
+    from_the_window(&mut h, vec![b(true), egui::Event::Text("b".into())]);
+    h.run_steps(1);
+    from_the_window(&mut h, vec![b(false)]);
+    h.run_steps(1);
+    from_the_window(&mut h, vec![right(false)]);
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(dir.path()));
+    assert!(!egui::Popup::is_any_open(&h.ctx), "no context menu");
+}
+
 /// Two fingers moved sideways over the Files pane and lifted: to the
 /// right with `by` above zero.
 fn swipe(h: &mut Harness<'static, FfssApp>, by: f32, modifiers: Modifiers) {
