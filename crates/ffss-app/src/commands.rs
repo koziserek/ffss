@@ -142,6 +142,9 @@ pub enum Cmd {
     SearchNames,
     /// Open a Terminal pane in the folder of the Files pane.
     TerminalHere,
+    /// Take the keys from a Terminal pane and give them to the Files
+    /// pane, where every shortcut works again.
+    LeaveTerminal,
     NewWorkspace,
     /// A workspace without any pane.
     NewEmptyWorkspace,
@@ -267,6 +270,7 @@ impl Command for Cmd {
             Cmd::DeselectPattern,
             Cmd::Filter,
             Cmd::TerminalHere,
+            Cmd::LeaveTerminal,
             Cmd::ShowTasks,
             Cmd::PauseTasks,
             Cmd::QueueCopies,
@@ -385,6 +389,7 @@ impl Command for Cmd {
             Cmd::VerifyCopies => "tasks.verify".into(),
             Cmd::SearchNames => "search.names".into(),
             Cmd::TerminalHere => "terminal_here".into(),
+            Cmd::LeaveTerminal => "leave_terminal".into(),
             Cmd::Bookmark => "bookmark".into(),
             Cmd::Bookmarks => "go.bookmark".into(),
             Cmd::GoWhenAlone => "go.bookmark.when_alone".into(),
@@ -503,6 +508,7 @@ impl Command for Cmd {
             }
             Cmd::SearchNames => "Search the names of all your files…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
+            Cmd::LeaveTerminal => "Leave the terminal: the keys go back to the Files pane".into(),
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Bookmarks => {
                 "Go to a bookmark by its number or name, or to the folder of another pane…".into()
@@ -605,6 +611,9 @@ impl Command for Cmd {
             Cmd::Run => vec![ks(cmd, Key::Enter)],
             // With Shift, so that it also works from a terminal.
             Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
+            // With Shift, as it is pressed in a terminal. Up, out of it:
+            // the other arrows show and hide the drawers.
+            Cmd::LeaveTerminal => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowUp)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
             // The + and - of the number pad, as in the file managers
             // with two panes. On the other keys + is Shift and =.
@@ -795,6 +804,7 @@ impl Cmd {
             Cmd::VerifyCopies => Action::ToggleVerify,
             Cmd::SearchNames => Action::ShowSearch,
             Cmd::TerminalHere => Action::TerminalHere,
+            Cmd::LeaveTerminal => Action::LeaveTerminal,
             Cmd::Bookmark => Action::ToggleBookmark,
             Cmd::Bookmarks => Action::OpenBookmarks,
             Cmd::GoWhenAlone => Action::ToggleGoWhenAlone,
