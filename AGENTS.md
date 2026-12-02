@@ -308,7 +308,12 @@ only `main.rs` does: a test says its own folder. A job looks
   `asm` feature for that reason: with it, it needs an assembler.
 - **Pictures are decoded a few at a time, in the background**
   (`Slot` in `state.rs`), and a decoder is only started for a picture
-  that a Preview pane still shows. The pictures the tests read are in
+  that a Preview pane still shows. A Preview pane reads the files
+  before and after the cursor once its own is read
+  (`AppState::read_ahead`), and the few shown last are kept
+  (`KEPT_PREVIEWS`). A picture is decoded once: its preview and its
+  pixels for a closer look come from the same decoding
+  (`preview::read_keeping`). The pictures the tests read are in
   `ffss-core/tests/pictures`. The decoders are built optimized in a
   debug build too (the workspace's `Cargo.toml`): without that, one
   picture takes a minute.

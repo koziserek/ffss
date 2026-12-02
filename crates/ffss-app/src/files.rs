@@ -355,12 +355,13 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         Folder::Ready(listing) => Some(listing),
     };
     let Some(listing) = listing else {
-        (state.sources).show(tile, &pane.dir, pane.hidden, None, drawn);
+        (state.sources).show(tile, &pane.dir, pane.hidden, None, vec![], drawn);
         if active {
             state.active_dir = Some(pane.dir.clone());
             state.active_hidden = pane.hidden;
             state.active_archive = None;
             state.picked = None;
+            state.around.clear();
             state.targets.clear();
         }
         return;
@@ -1136,11 +1137,27 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // What the panes go by that are locked to this one, and, of the one
     // last used, the ones that follow.
     let picked = at.map(|i| (entries[i].path_in(&pane.dir), entries[i].clone()));
+    // The files before and after it, which a preview reads ahead. Not
+    // in an archive or on a server, where reading one costs more than
+    // waiting for it.
+    let around: Vec<PathBuf> = match (at, on_disk) {
+        (Some(i), true) => {
+            let file = |e: &&&Entry| e.kind == ffss_core::Kind::File;
+            // A few rows each way: a long run of folders has none.
+            let after = entries[i + 1..].iter().take(64).find(file);
+            let before = entries[..i].iter().rev().take(64).find(file);
+            (after.into_iter().chain(before))
+                .map(|e| e.path_in(&pane.dir))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
     if active {
         state.active_dir = Some(pane.dir.clone());
         state.active_hidden = pane.hidden;
         state.active_archive = listing.archive.clone();
         state.picked = picked.clone();
+        state.around = around.clone();
         state.targets = match pane.selected.is_empty() {
             true => at
                 .map(|i| entries[i].path_in(&pane.dir))
@@ -1152,7 +1169,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 .collect(),
         };
     }
-    (state.sources).show(tile, &pane.dir, pane.hidden, picked, drawn);
+    (state.sources).show(tile, &pane.dir, pane.hidden, picked, around, drawn);
     for action in asked {
         state.request(action);
     }

@@ -28,7 +28,7 @@
 //! ([`Slot`]), and one that no Preview pane shows any more by the time
 //! its turn comes is not decoded at all.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
@@ -507,7 +507,9 @@ enum Arrived {
     /// some of its entries.
     Step(PathBuf, Listing),
     Folder(PathBuf, Result<Listing, String>),
-    Preview(PathBuf, Result<Preview, String>),
+    /// The start of a file for a preview, and of a picture, the picture
+    /// with all its pixels from the same decoding, where it has more.
+    Preview(PathBuf, Result<Preview, String>, Option<preview::Picture>),
     /// A picture with all its pixels, cut into parts that fit a texture:
     /// of the file at the path, and of its page.
     Closer((PathBuf, usize), Result<Parts, String>),
@@ -1046,6 +1048,8 @@ pub struct Source {
     pub hidden: bool,
     /// The entry its cursor is on.
     pub picked: Option<(PathBuf, ffss_core::Entry)>,
+    /// The files next to it, which a preview reads ahead.
+    pub around: Vec<PathBuf>,
     /// Where it was drawn last, and in which window: a menu that names
     /// it frames it there.
     pub drawn: Option<(egui::ViewportId, egui::Rect)>,
@@ -1083,6 +1087,7 @@ impl Sources {
         dir: &Path,
         hidden: bool,
         picked: Option<(PathBuf, ffss_core::Entry)>,
+        around: Vec<PathBuf>,
         drawn: (egui::ViewportId, egui::Rect),
     ) {
         match self.by_tile.get_mut(&tile) {
@@ -1092,6 +1097,7 @@ impl Sources {
                 }
                 source.hidden = hidden;
                 source.picked = picked;
+                source.around = around;
                 source.drawn = Some(drawn);
             }
             None => {
@@ -1100,6 +1106,7 @@ impl Sources {
                     dir: dir.to_owned(),
                     hidden,
                     picked,
+                    around,
                     drawn: Some(drawn),
                 };
                 self.by_tile.insert(tile, source);
@@ -1125,6 +1132,7 @@ impl Sources {
                     dir: dir.to_owned(),
                     hidden,
                     picked: None,
+                    around: Vec::new(),
                     drawn: None,
                 };
                 self.by_tile.insert(tile, source);
@@ -1182,6 +1190,8 @@ pub struct Shows {
     pub dir: Option<PathBuf>,
     pub hidden: bool,
     pub picked: Option<(PathBuf, ffss_core::Entry)>,
+    /// The files next to it, to be read ahead.
+    pub around: Vec<PathBuf>,
 }
 
 /// What a Preview pane shows of the entry that is picked.
@@ -1221,6 +1231,10 @@ enum Closer {
 /// picture with more is made smaller. Each pixel takes four bytes here
 /// and four on the graphics card.
 pub const CLOSER_PIXELS: u64 = 32_000_000;
+
+/// How many previews are kept after no pane shows them, the ones shown
+/// last: going back to one shows it at once.
+const KEPT_PREVIEWS: usize = 8;
 
 /// How many pictures are decoded at a time. Each takes a processor for
 /// a while, and some decoders take several.
@@ -1355,6 +1369,8 @@ pub struct AppState {
     /// The entry the cursor of that pane is on: what the Preview pane
     /// shows.
     pub picked: Option<(PathBuf, ffss_core::Entry)>,
+    /// The files next to that entry, which the Preview pane reads ahead.
+    pub around: Vec<PathBuf>,
     /// What every Files pane on screen shows, for the panes that are
     /// locked to one of them.
     pub sources: Sources,
@@ -1362,6 +1378,18 @@ pub struct AppState {
     /// were read, and the ones asked for since the frame began.
     previews: HashMap<PathBuf, Shown>,
     previewed: HashSet<PathBuf>,
+    /// The files next to the ones shown that were asked to be read ahead
+    /// since the frame began, so that moving the cursor to one of them
+    /// shows it at once.
+    ahead: HashSet<PathBuf>,
+    /// The files shown lately, the last one first: [`KEPT_PREVIEWS`] of
+    /// them are kept after no pane shows them, so that going back to one
+    /// does not read it again.
+    lately: VecDeque<PathBuf>,
+    /// The pictures of the files shown and read ahead with all their
+    /// pixels, from the decoding of the preview: a closer look at one
+    /// needs no second decoding.
+    sharp: HashMap<PathBuf, preview::Picture>,
     /// For each of them that is being read: whether it is still wanted.
     previewing: HashMap<PathBuf, Arc<AtomicBool>>,
     /// The page shown of each of them that has pages, counted from 0,
@@ -1654,9 +1682,13 @@ impl Default for AppState {
             active_archive: None,
             unpacked: Vec::new(),
             picked: None,
+            around: Vec::new(),
             sources: Sources::default(),
             previews: HashMap::new(),
             previewed: HashSet::new(),
+            ahead: HashSet::new(),
+            lately: VecDeque::new(),
+            sharp: HashMap::new(),
             previewing: HashMap::new(),
             pages: HashMap::new(),
             turned: HashSet::new(),
@@ -1767,9 +1799,30 @@ impl AppState {
     pub fn poll(&mut self) {
         self.folders.end_frame();
         self.ask_passwords();
-        // The start of a file no Preview pane asked for is not kept.
+        // The start of a file no Preview pane asked for is kept a while,
+        // the few shown last, and those read ahead; the page of a
+        // document is not, as it comes back at its first page.
         let previewed = std::mem::take(&mut self.previewed);
-        self.previews.retain(|path, _| previewed.contains(path));
+        let ahead = std::mem::take(&mut self.ahead);
+        for path in &previewed {
+            match self.lately.iter().position(|p| p == path) {
+                Some(0) => {}
+                Some(at) => {
+                    let path = self.lately.remove(at).expect("it is there");
+                    self.lately.push_front(path);
+                }
+                None => self.lately.push_front(path.clone()),
+            }
+        }
+        self.lately.truncate(KEPT_PREVIEWS);
+        let lately = &self.lately;
+        self.previews.retain(|path, shown| {
+            let paged = matches!(shown, Shown::Ready(Preview::Image(p)) if p.page.is_some());
+            previewed.contains(path) || ahead.contains(path) || (!paged && lately.contains(path))
+        });
+        // All the pixels of a picture are many: they are kept for the
+        // ones shown and read ahead only.
+        (self.sharp).retain(|path, _| previewed.contains(path) || ahead.contains(path));
         // A file that comes back starts at its first page again.
         self.pages.retain(|path, _| previewed.contains(path));
         self.turned.clear();
@@ -2048,7 +2101,7 @@ impl AppState {
                         })
                     }
                 },
-                Arrived::Preview(path, read) => {
+                Arrived::Preview(path, read, sharp) => {
                     // Another page may be wanted by now.
                     let page = match &read {
                         Ok(Preview::Image(picture)) => picture.page.map(|page| page.at),
@@ -2063,6 +2116,9 @@ impl AppState {
                             Ok(preview) => Shown::Ready(preview),
                             Err(e) => Shown::Failed(e),
                         };
+                        if let Some(sharp) = sharp {
+                            self.sharp.insert(path, sharp);
+                        }
                     }
                 }
                 Arrived::Closer(path, read) => {
@@ -2159,19 +2215,22 @@ impl AppState {
                 dir: Some(source.dir.clone()),
                 hidden: source.hidden,
                 picked: source.picked.clone(),
+                around: source.around.clone(),
             },
             None => Shows {
                 tile: None,
                 dir: self.active_dir.clone(),
                 hidden: self.active_hidden,
                 picked: self.picked.clone(),
+                around: self.around.clone(),
             },
         }
     }
 
     /// The start of the file at `path`, as far as it was read. It is
-    /// kept for as long as a Preview pane asks for it in every frame:
-    /// two of them may show two files.
+    /// kept for as long as a Preview pane asks for it in every frame (two
+    /// of them may show two files), and a while after, among the
+    /// [`KEPT_PREVIEWS`] shown last.
     pub fn preview_of(&mut self, path: &Path) -> Shown {
         self.previewed.insert(path.to_owned());
         if let Some(shown) = self.previews.get(path) {
@@ -2186,6 +2245,20 @@ impl AppState {
     /// about to: counted from 0.
     pub fn page(&self, path: &Path) -> usize {
         self.pages.get(path).copied().unwrap_or(0)
+    }
+
+    /// Reads the files at `paths` for a preview before a pane shows them:
+    /// the ones next to the file shown, which the cursor may move to.
+    /// Ask in every frame, once what the pane shows is read: they are
+    /// read in its turn, and let go of when they are not asked for.
+    pub fn read_ahead(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            self.ahead.insert(path.clone());
+            if !self.previews.contains_key(path) {
+                self.previews.insert(path.clone(), Shown::Reading);
+                self.read_preview(path);
+            }
+        }
     }
 
     /// Shows page `to` of the file at `path`, counted from 0, which has
@@ -2215,14 +2288,18 @@ impl AppState {
             // A picture waits for its turn to be decoded, and is left
             // alone when no pane shows it any more by then.
             let mut slot = None;
-            let read = preview::read_if(&path, page, &mut || {
+            let read = preview::read_keeping(&path, page, CLOSER_PIXELS, &mut || {
                 slot = Some(Slot::take());
                 wanted.load(Relaxed)
             });
             drop(slot);
             diagnostics::count_read();
             if let Some(read) = read.transpose() {
-                let _ = tx.send(Arrived::Preview(path, read));
+                let (read, sharp) = match read {
+                    Ok((preview, sharp)) => (Ok(preview), sharp),
+                    Err(e) => (Err(e), None),
+                };
+                let _ = tx.send(Arrived::Preview(path, read, sharp));
                 wake.call();
             }
         });
@@ -2232,6 +2309,7 @@ impl AppState {
     /// is read again when a pane asks for it.
     fn forget_preview(&mut self, path: &Path) {
         self.previews.remove(path);
+        self.sharp.remove(path);
         if let Some(wanted) = self.previewing.remove(path) {
             wanted.store(false, Relaxed);
         }
@@ -2289,13 +2367,20 @@ impl AppState {
         let wanted = Arc::new(AtomicBool::new(true));
         (self.closer).insert(key.clone(), Closer::Reading(wanted.clone()));
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        // The pixels the preview was decoded with, where they are kept:
+        // then they only have to be cut into parts.
+        let sharp = self.sharp.get(path).filter(|_| page == 0).cloned();
         diagnostics::count_background();
         std::thread::spawn(move || {
-            let slot = Slot::take();
+            // Only a decoding waits for its turn.
+            let slot = sharp.is_none().then(Slot::take);
             if !wanted.load(Relaxed) {
                 return;
             }
-            let read = preview::picture(&key.0, page, CLOSER_PIXELS);
+            let read = match sharp {
+                Some(sharp) => Ok(sharp),
+                None => preview::picture(&key.0, page, CLOSER_PIXELS),
+            };
             drop(slot);
             diagnostics::count_read();
             let read = read.map(|picture| parts(&picture, side));
@@ -3470,7 +3555,7 @@ mod tests {
         }
     }
 
-    fn settle(state: &mut AppState, done: impl Fn(&mut AppState) -> bool) {
+    fn settle(state: &mut AppState, mut done: impl FnMut(&mut AppState) -> bool) {
         for _ in 0..500 {
             state.poll();
             if done(state) {
@@ -3607,11 +3692,81 @@ mod tests {
         let (again, other) = both(&mut state);
         assert_eq!((id(again), id(other)), (one, two));
         assert_ne!(one, two);
-        // One that no pane asks for any more is not kept.
+        // One that no pane asks for any more is kept a while, among the
+        // few shown last, and then let go of.
         state.poll();
         state.preview_of(&a);
         state.poll();
-        assert_eq!(state.previews.len(), 1);
+        assert_eq!(state.previews.len(), 2);
+        for n in 1..KEPT_PREVIEWS {
+            let other = dir.path().join(format!("{n}.txt"));
+            std::fs::write(&other, "more").unwrap();
+            state.preview_of(&other);
+            state.poll();
+        }
+        assert!(!state.previews.contains_key(&b));
+        assert!(state.previews.contains_key(&a));
+        state.preview_of(&dir.path().join("last.txt"));
+        state.poll();
+        assert!(!state.previews.contains_key(&a));
+        assert_eq!(state.previews.len(), KEPT_PREVIEWS);
+    }
+
+    #[test]
+    fn the_files_next_to_the_one_shown_are_read_ahead() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        std::fs::write(&a, "one").unwrap();
+        std::fs::write(&b, "two").unwrap();
+        let mut state = AppState::default();
+        let frame = |s: &mut AppState| {
+            s.preview_of(&a);
+            s.read_ahead(std::slice::from_ref(&b));
+        };
+        settle(&mut state, |s| {
+            frame(s);
+            matches!(s.previews.get(&b), Some(Shown::Ready(_)))
+        });
+        // Moved to, it is there at once.
+        assert_eq!(plain(state.preview_of(&b)).as_deref(), Some("two"));
+        // One read ahead and never shown is let go of with the others.
+        let mut state = AppState::default();
+        settle(&mut state, |s| {
+            frame(s);
+            matches!(s.previews.get(&b), Some(Shown::Ready(_)))
+        });
+        state.poll();
+        state.preview_of(&a);
+        state.poll();
+        assert!(!state.previews.contains_key(&b));
+    }
+
+    #[test]
+    fn a_closer_look_takes_the_pixels_the_preview_was_decoded_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.ppm");
+        let mut wide = b"P6 2048 512 255\n".to_vec();
+        wide.extend([200u8, 10, 10].repeat(2048 * 512));
+        std::fs::write(&path, wide).unwrap();
+        let mut state = AppState::default();
+        settle(&mut state, |s| {
+            matches!(s.preview_of(&path), Shown::Ready(Preview::Image(_)))
+        });
+        assert!(state.sharp.contains_key(&path));
+        // The file is gone: its pixels can only come from the preview.
+        std::fs::remove_file(&path).unwrap();
+        let ctx = egui::Context::default();
+        let mut sharp = None;
+        settle(&mut state, |s| {
+            s.preview_of(&path);
+            sharp = s.closer_look(&ctx, &path, 0, 4096);
+            sharp.is_some()
+        });
+        assert_eq!(sharp.unwrap().size, (2048, 512));
+        // They are let go of with the preview.
+        state.poll();
+        state.poll();
+        assert!(state.sharp.is_empty());
     }
 
     #[test]
@@ -3627,7 +3782,7 @@ mod tests {
         let at = (egui::ViewportId::ROOT, egui::Rect::ZERO);
         state
             .sources
-            .show(docs, Path::new("/home/anna/docs"), true, None, at);
+            .show(docs, Path::new("/home/anna/docs"), true, None, vec![], at);
         state
             .sources
             .note(tax, "Tax".into(), Path::new("/home/tax"), false);
@@ -3635,7 +3790,7 @@ mod tests {
         let far = TileId::from_u64((1 << 32) + 1);
         state
             .sources
-            .show(far, Path::new("/home/anna/docs"), false, None, at);
+            .show(far, Path::new("/home/anna/docs"), false, None, vec![], at);
         state.sources.order = vec![docs, tax, far, TileId::from_u64(9)];
         let locked = state.shown_to(Link { lock: Some(docs) });
         assert_eq!(locked.tile, Some(docs));
@@ -3653,7 +3808,7 @@ mod tests {
             .note(docs, "Papers".into(), Path::new("/home/anna/docs"), true);
         state
             .sources
-            .show(docs, Path::new("/home/anna/docs"), true, None, at);
+            .show(docs, Path::new("/home/anna/docs"), true, None, vec![], at);
         state.sources.moved(docs, far);
         assert_eq!(state.sources.get(far).unwrap().title, "Papers");
         // Locked to a pane that is not on screen, it follows.

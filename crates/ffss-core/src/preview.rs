@@ -1,9 +1,9 @@
 //! The start of a file, to show what is in it without opening it: its
 //! text, a picture made small enough to show, or its first bytes.
 //!
-//! A picture is read twice at most: small, for the preview ([`read`]),
-//! and with many more of its pixels when the user looks closer
-//! ([`picture`]). `preview/decode.rs` tells which kinds of picture are
+//! A picture is decoded once for the preview, and made small for it
+//! ([`read`]). Its pixels for a closer look can come from that same
+//! decoding ([`read_keeping`]), or be read again later ([`picture`]). `preview/decode.rs` tells which kinds of picture are
 //! read, and reads them.
 //!
 //! A text says more than its letters where it is written in a language:
@@ -193,10 +193,24 @@ pub fn read_if(
     page: usize,
     go: &mut dyn FnMut() -> bool,
 ) -> Result<Option<Preview>, String> {
+    read_keeping(path, page, 0, go).map(|read| read.map(|(preview, _)| preview))
+}
+
+/// As [`read_if`], and of a picture that has more pixels than its
+/// preview, also the picture with up to `closer` of them, as
+/// [`picture`] reads it, from the same decoding: a picture is not
+/// decoded twice when the user looks closer. None of a PDF file, whose
+/// page is drawn again for that, and where `closer` is 0.
+pub fn read_keeping(
+    path: &Path,
+    page: usize,
+    closer: u64,
+    go: &mut dyn FnMut() -> bool,
+) -> Result<Option<(Preview, Option<Picture>)>, String> {
     // A file on a server: its start is all that is fetched.
     let most = head_of(path);
     if let Some(head) = crate::remote::head(path, most + 1) {
-        return Ok(Some(of_file(path, head?, most)));
+        return Ok(Some((of_file(path, head?, most), None)));
     }
     let failed = |e: std::io::Error| format!("Could not read {}: {e}", path.display());
     let file = match std::fs::File::open(path) {
@@ -204,7 +218,7 @@ pub fn read_if(
         // It may be a file in an archive.
         Err(e) => {
             return match crate::archive::head(path, most + 1)? {
-                Some(head) => Ok(Some(of_file(path, head, most))),
+                Some(head) => Ok(Some((of_file(path, head, most), None))),
                 None => Err(failed(e)),
             };
         }
@@ -222,7 +236,7 @@ pub fn read_if(
         // One that cannot be read is shown as the bytes it is, and one
         // that is locked says so.
         match pdf::page(path, page, u64::from(SIDE) * u64::from(SIDE), SIDE) {
-            Ok(picture) => return Ok(Some(Preview::Image(picture))),
+            Ok(picture) => return Ok(Some((Preview::Image(picture), None))),
             Err(pdf::Unread::Locked) => return Err(pdf::Unread::Locked.said()),
             Err(pdf::Unread::Other(_)) => {}
         }
@@ -232,11 +246,12 @@ pub fn read_if(
             return Ok(None);
         }
         // One that cannot be read is shown as the bytes it is.
-        if let Ok(picture) = decoded(path, kind, u64::from(SIDE) * u64::from(SIDE), SIDE) {
-            return Ok(Some(Preview::Image(picture)));
+        let small = u64::from(SIDE) * u64::from(SIDE);
+        if let Ok((picture, sharp)) = decoded_twice(path, kind, small, SIDE, closer) {
+            return Ok(Some((Preview::Image(picture), sharp)));
         }
     }
-    Ok(Some(of_file(path, head, most)))
+    Ok(Some((of_file(path, head, most), None)))
 }
 
 /// The picture in the file at `path` with up to `most` pixels, for a
@@ -272,25 +287,46 @@ fn not_too_large(file: &std::fs::File) -> bool {
 /// The picture in a file, made small enough to have at most `most`
 /// pixels and no side longer than `side`.
 fn decoded(path: &Path, kind: decode::Kind, most: u64, side: u32) -> Result<Picture, String> {
+    decoded_twice(path, kind, most, side, 0).map(|(picture, _)| picture)
+}
+
+/// As [`decoded`], and from the same pixels, where the picture has more
+/// of them than that: the picture with up to `closer` pixels and sides
+/// of any length. None where `closer` is 0.
+fn decoded_twice(
+    path: &Path,
+    kind: decode::Kind,
+    most: u64,
+    side: u32,
+    closer: u64,
+) -> Result<(Picture, Option<Picture>), String> {
     let (pixels, kind) = decode::decode(path, kind)?;
     let full = pixels.dimensions();
     if full.0 == 0 || full.1 == 0 {
         return Err("it has no pixels".into());
     }
-    let (wide, high) = small(full, most, side);
-    let pixels = match (wide, high) == full {
-        true => pixels,
-        false => image::imageops::thumbnail(&pixels, wide, high),
-    };
-    Ok(Picture {
-        width: wide,
-        height: high,
+    let made = |pixels: image::RgbaImage| Picture {
+        width: pixels.width(),
+        height: pixels.height(),
         rgba: pixels.into_raw().into(),
         id: next_id(),
         full,
         kind,
         page: None,
-    })
+    };
+    let (wide, high) = small(full, most, side);
+    if (wide, high) == full {
+        return Ok((made(pixels), None));
+    }
+    let shown = made(image::imageops::thumbnail(&pixels, wide, high));
+    let sharp = (closer > 0).then(|| {
+        let (wide, high) = small(full, closer, u32::MAX);
+        match (wide, high) == full {
+            true => made(pixels),
+            false => made(image::imageops::thumbnail(&pixels, wide, high)),
+        }
+    });
+    Ok((shown, sharp))
 }
 
 /// The size a picture of the size `full` is made, to have at most `most`
@@ -443,6 +479,28 @@ mod tests {
         assert_eq!((picture.width, picture.height), (SIDE, 256));
         assert_eq!(picture.full, (2048, 512));
         assert_eq!(picture.rgba.len(), (SIDE * 256 * 4) as usize);
+        // Its pixels for a closer look come from the same decoding.
+        let keeping = read_keeping(&path, 0, 1024 * 256, &mut || true).unwrap();
+        let Some((Preview::Image(shown), Some(sharp))) = keeping else {
+            panic!("a picture, and its pixels")
+        };
+        assert_eq!((shown.width, shown.height), (SIDE, 256));
+        assert_eq!(
+            (sharp.width, sharp.height, sharp.full),
+            (1024, 256, (2048, 512))
+        );
+        assert_eq!(sharp.rgba.len(), 1024 * 256 * 4);
+        assert_ne!(shown.id, sharp.id);
+        let all = read_keeping(&path, 0, u64::MAX, &mut || true).unwrap();
+        let Some((_, Some(sharp))) = all else {
+            panic!("its pixels")
+        };
+        assert_eq!((sharp.width, sharp.height), (2048, 512));
+        // None where none are asked for, or the preview has them all.
+        let none = read_keeping(&path, 0, 0, &mut || true).unwrap();
+        assert!(matches!(none, Some((Preview::Image(_), None))));
+        let small = read_keeping(&sample("quad.png"), 0, u64::MAX, &mut || true).unwrap();
+        assert!(matches!(small, Some((Preview::Image(_), None))));
         // One whose bytes are not a picture after all is shown as bytes.
         std::fs::write(&path, b"\x89PNG\r\n\x1a\n\0\0broken").unwrap();
         assert!(matches!(read(&path).unwrap(), Preview::Binary(_)));
