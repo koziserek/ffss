@@ -83,15 +83,14 @@ fn coloured(
 /// Where the lines of a text start, and how many characters the longest
 /// has.
 struct Lines {
-    /// The text they are of, told by where it is kept.
-    of: usize,
+    /// The reading of the text they are of (`preview::next_id`).
+    of: u64,
     starts: Vec<u32>,
     widest: usize,
 }
 
 /// The lines of `text`, worked out once for a text that a pane shows.
-fn lines(ui: &Ui, id: egui::Id, text: &Arc<str>) -> Arc<Lines> {
-    let of = text.as_ptr() as usize;
+fn lines(ui: &Ui, id: egui::Id, of: u64, text: &str) -> Arc<Lines> {
     if let Some(kept) = ui.data(|d| d.get_temp::<Arc<Lines>>(id))
         && kept.of == of
     {
@@ -111,9 +110,10 @@ fn lines(ui: &Ui, id: egui::Id, text: &Arc<str>) -> Arc<Lines> {
 
 /// A text with its lines numbered, each part in the colour of what
 /// `code` says it is. Only the lines on screen are laid out, so a long
-/// file costs no more than a short one.
-pub fn text(ui: &mut Ui, own: TileId, text: &Arc<str>, code: Option<&Code>) {
-    let lines = lines(ui, egui::Id::unique(("preview-lines", own)), text);
+/// file costs no more than a short one. `read` is the number of the
+/// reading of the text.
+pub fn text(ui: &mut Ui, own: TileId, read: u64, text: &str, code: Option<&Code>) {
+    let lines = lines(ui, egui::Id::unique(("preview-lines", own)), read, text);
     let font = TextStyle::Monospace.resolve(ui.style());
     let (row, wide) = ui.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, '0')));
     let colors = theme::colors(ui.ctx());
@@ -242,10 +242,10 @@ impl Browse {
 /// them.
 #[derive(Default)]
 struct Pictures {
-    /// The page they are of, told by where it is kept.
-    of: usize,
-    /// Each with the pixels it was made of.
-    all: HashMap<PathBuf, (usize, egui::TextureHandle)>,
+    /// The reading of the page they are of.
+    of: u64,
+    /// Each with the reading of the picture it was made of.
+    all: HashMap<PathBuf, (u64, egui::TextureHandle)>,
 }
 
 /// A page while it is drawn.
@@ -269,12 +269,14 @@ struct Drawing<'a> {
 const HEADINGS: [f32; 6] = [1.7, 1.4, 1.2, 1.1, 1.0, 1.0];
 
 /// A Markdown file as the page it describes. `jump` is the heading to
-/// bring into view. Says where a link leads that was clicked.
+/// bring into view, and `read` the number of the reading of the file.
+/// Says where a link leads that was clicked.
 pub fn page(
     ui: &mut Ui,
     own: TileId,
+    read: u64,
     file: &Path,
-    page: &Arc<Page>,
+    page: &Page,
     state: &mut AppState,
     jump: Option<&str>,
 ) -> Option<Target> {
@@ -285,10 +287,9 @@ pub fn page(
     });
     {
         let mut pictures = pictures.lock().expect("no panic while it is held");
-        let of = Arc::as_ptr(page) as usize;
-        if pictures.of != of {
+        if pictures.of != read {
             *pictures = Pictures {
-                of,
+                of: read,
                 all: HashMap::new(),
             };
         }
@@ -312,10 +313,10 @@ pub fn page(
         .id_salt(("preview-page", file))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let (of, width) = (Arc::as_ptr(page) as usize, ui.available_width());
-            if heights.of != of || (heights.width - width).abs() > 0.5 {
+            let width = ui.available_width();
+            if heights.of != read || (heights.width - width).abs() > 0.5 {
                 *heights = Heights {
-                    of,
+                    of: read,
                     width,
                     all: vec![None; page.blocks.len()],
                 };
@@ -354,8 +355,8 @@ pub fn page(
 /// width they were drawn at.
 #[derive(Default)]
 struct Heights {
-    /// The page they are of, told by where it is kept.
-    of: usize,
+    /// The reading of the page they are of.
+    of: u64,
     width: f32,
     /// None for a block that was not drawn yet.
     all: Vec<Option<f32>>,
@@ -637,16 +638,15 @@ impl Drawing<'_> {
     /// the pixels that were read.
     fn texture(&mut self, ui: &Ui, path: &Path, picture: &Picture) -> egui::TextureHandle {
         let mut pictures = self.pictures.lock().expect("no panic while it is held");
-        let pixels = picture.rgba.as_ptr() as usize;
         if let Some((of, texture)) = pictures.all.get(path)
-            && *of == pixels
+            && *of == picture.id
         {
             return texture.clone();
         }
         let size = [picture.width as usize, picture.height as usize];
         let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
         let texture = (ui.ctx()).load_texture("page-picture", image, Default::default());
-        (pictures.all).insert(path.to_owned(), (pixels, texture.clone()));
+        (pictures.all).insert(path.to_owned(), (picture.id, texture.clone()));
         texture
     }
 }
@@ -665,8 +665,8 @@ enum Row {
 /// that leaves.
 #[derive(Default)]
 struct Folds {
-    /// The tree they are of, told by where it is kept.
-    of: usize,
+    /// The reading of the tree they are of.
+    of: u64,
     folded: HashSet<u32>,
     rows: Arc<Vec<Row>>,
 }
@@ -704,15 +704,15 @@ pub const FOLD_ALL: &str = "Fold all";
 pub const UNFOLD_ALL: &str = "Unfold all";
 
 /// An XML file as a tree: an element on each row, what is in it one
-/// step further in, and a click on an element folds it.
-pub fn tree(ui: &mut Ui, own: TileId, tree: &Arc<Tree>) {
+/// step further in, and a click on an element folds it. `read` is the
+/// number of the reading of the file.
+pub fn tree(ui: &mut Ui, own: TileId, read: u64, tree: &Tree) {
     let id = egui::Id::unique(("preview-tree", own));
     let folds = ui.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Folds>>>(id).clone());
     let mut folds = folds.lock().expect("no panic while it is held");
-    let of = Arc::as_ptr(tree) as usize;
-    if folds.of != of {
+    if folds.of != read {
         *folds = Folds {
-            of,
+            of: read,
             folded: HashSet::new(),
             rows: Arc::new(rows(tree, &HashSet::new())),
         };

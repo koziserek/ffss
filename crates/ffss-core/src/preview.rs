@@ -10,6 +10,11 @@
 //! [`Look`] has how its language reads it (`preview/code.rs`), the page
 //! a Markdown file describes (`preview/markdown.rs`) and the tree an XML
 //! file is (`preview/xml.rs`).
+//!
+//! Each text and picture that is read gets a number of its own
+//! ([`next_id`]), so that what a window works out to show it (the
+//! heights of a page, a picture on the graphics card) is kept for that
+//! reading and no other.
 
 mod avif;
 pub mod code;
@@ -21,6 +26,7 @@ pub mod xml;
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How much of a file a preview reads.
 pub const HEAD: usize = 64 * 1024;
@@ -38,12 +44,21 @@ pub enum Preview {
         text: Arc<str>,
         more: bool,
         look: Look,
+        /// The number of this reading: see [`next_id`].
+        id: u64,
     },
     /// Not text: its first [`BYTES`] bytes, to be shown as numbers.
     Binary(Vec<u8>),
     Empty,
     /// A picture, made at most [`SIDE`] pixels wide and high.
     Image(Picture),
+}
+
+/// A number that no text or picture read before it in this run has,
+/// and none after it will. Never 0, which stands for nothing read yet.
+pub fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What a text is beyond its letters. Each part is there for a text
@@ -108,9 +123,14 @@ fn of_file(path: &Path, mut head: Vec<u8>, most: usize) -> Preview {
     let more = head.len() > most;
     head.truncate(most);
     match of_bytes(&head, more) {
-        Preview::Text { text, more, .. } => {
+        Preview::Text { text, more, id, .. } => {
             let look = Look::of(&name_of(path), &text, more);
-            Preview::Text { text, more, look }
+            Preview::Text {
+                text,
+                more,
+                look,
+                id,
+            }
         }
         other => other,
     }
@@ -132,6 +152,8 @@ pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub rgba: Arc<[u8]>,
+    /// The number of this reading: see [`next_id`].
+    pub id: u64,
     /// How large the file's picture is, before it was made small.
     pub full: (u32, u32),
     /// What its kind is called: `JPEG`, `HEIC`.
@@ -220,6 +242,7 @@ fn decoded(path: &Path, kind: decode::Kind, most: u64, side: u32) -> Result<Pict
         width: wide,
         height: high,
         rgba: pixels.into_raw().into(),
+        id: next_id(),
         full,
         kind,
     })
@@ -284,13 +307,20 @@ pub fn of_bytes(head: &[u8], more: bool) -> Preview {
             text: text.into(),
             more,
             look: Look::default(),
+            id: next_id(),
         },
         // The cut may have fallen inside a character of several bytes:
         // what is before it is still text.
         Err(e) if more && e.error_len().is_none() => {
             let text = String::from_utf8_lossy(&head[..e.valid_up_to()]).into();
             let look = Look::default();
-            Preview::Text { text, more, look }
+            let id = next_id();
+            Preview::Text {
+                text,
+                more,
+                look,
+                id,
+            }
         }
         // Text in an older encoding: shown with what cannot be read
         // replaced, when most of it can be.
@@ -302,6 +332,7 @@ pub fn of_bytes(head: &[u8], more: bool) -> Preview {
                     text: text.into(),
                     more,
                     look: Look::default(),
+                    id: next_id(),
                 },
                 false => binary(head),
             }
@@ -315,18 +346,29 @@ mod tests {
 
     #[test]
     fn text_is_shown_and_anything_else_is_not() {
-        let text = |t: &str, more| Preview::Text {
-            text: t.into(),
-            more,
-            look: Look::default(),
+        // What was read, without the number of the reading.
+        let text = |t: &str, more| Some((Arc::<str>::from(t), more, Look::default()));
+        let read = |head: &[u8], more| match of_bytes(head, more) {
+            Preview::Text {
+                text, more, look, ..
+            } => Some((text, more, look)),
+            _ => None,
         };
         assert_eq!(of_bytes(b"", false), Preview::Empty);
-        assert_eq!(of_bytes(b"hello\n", false), text("hello\n", false));
+        assert_eq!(read(b"hello\n", false), text("hello\n", false));
         let png = b"\x89PNG\r\n\x1a\n\0\0";
         assert_eq!(of_bytes(png, false), Preview::Binary(png.to_vec()));
         // A character cut in two at the end of what was read.
         let cut = &"za\u{17c}".as_bytes()[..3];
-        assert_eq!(of_bytes(cut, true), text("za", true));
+        assert_eq!(read(cut, true), text("za", true));
+        // The same bytes read twice are two readings.
+        let id = |preview| match preview {
+            Preview::Text { id, .. } => id,
+            other => panic!("{other:?}"),
+        };
+        let first = id(of_bytes(b"hello", false));
+        assert_ne!(first, 0);
+        assert_ne!(first, id(of_bytes(b"hello", false)));
         // Latin-1 text reads with a few characters replaced.
         let latin = b"a long line of plain text with one \xe9 in it";
         assert!(matches!(of_bytes(latin, false), Preview::Text { .. }));
@@ -407,8 +449,11 @@ mod tests {
             assert_eq!(picture.kind, kind);
             assert!(four_colours(&picture), "{name}");
             assert_eq!(at(&picture, 10, 10)[3], 255, "{name}");
-            // The closer look is the same picture, of so few pixels.
-            assert_eq!(picture, super::picture(&sample(name), 1 << 20).unwrap());
+            // The closer look is the same picture, of so few pixels, in
+            // a reading of its own.
+            let closer = super::picture(&sample(name), 1 << 20).unwrap();
+            assert_ne!(closer.id, picture.id);
+            assert_eq!(Picture { id: 0, ..picture }, Picture { id: 0, ..closer });
         }
         // The left quarter of these two cannot be seen.
         let mut see_through = vec!["alpha.avif"];
@@ -540,7 +585,9 @@ mod tests {
         let path = dir.path().join("long.txt");
         std::fs::write(&path, "x".repeat(HEAD + 10)).unwrap();
         match read(&path).unwrap() {
-            Preview::Text { text, more, look } => {
+            Preview::Text {
+                text, more, look, ..
+            } => {
                 assert_eq!(text.len(), HEAD);
                 assert!(more);
                 assert_eq!(look, Look::default());
