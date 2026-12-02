@@ -180,8 +180,11 @@ main() {
     fi
     say "#$number $title"
     git fetch --quiet origin main
-    git fetch --quiet origin "pull/$number/head"
-    head=$(git rev-parse FETCH_HEAD)
+    # The commit GitHub listed as the head, fetched by its hash: GitHub
+    # does not always make refs/pull/N/head for a pull request (#88 had
+    # only refs/pull/N/merge), and the hash is what gets merged anyway.
+    git fetch --quiet origin "$head" ||
+      stop "Could not fetch #$number (at ${head:0:7}) from GitHub. Run this again, or leave it out with --skip $number."
     # What main will be once this is merged; that is what gets tested.
     git checkout -q --detach origin/main
     base=$(git rev-parse --short origin/main)
