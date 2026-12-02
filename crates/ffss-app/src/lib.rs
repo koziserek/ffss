@@ -1137,16 +1137,8 @@ impl FfssApp {
                 self.state.active_files = Some(tile);
             }
             Action::TerminalHere => {
-                // Beside the Files pane whose folder it starts in, as a
-                // tab. The pane finds the folder when it is drawn.
-                let beside = self.state.active_files;
-                let into = beside.and_then(|t| {
-                    let tree = self.desk.tree_mut(windows::window_of(t))?;
-                    tree.tiles.parent_of(t)
-                });
-                let pane = Pane::Terminal(terminal::TerminalPane::default());
-                let tile = self.desk.insert_pane(pane, into);
-                self.state.shell.focused_pane = Some(tile);
+                // The pane finds the folder when it is drawn.
+                self.add_terminal(terminal::TerminalPane::default());
             }
             Action::GoUp => self.in_files(|f| f.go_up(), "This is the top: no folder is above it"),
             Action::GoBack => self.in_files(|f| f.go_back(), "No folder was shown before this one"),
@@ -1175,6 +1167,12 @@ impl FfssApp {
                 "",
             ),
             Action::Open(path) => self.state.open(path),
+            Action::Enter(path) => self.state.open_or_run(path, true),
+            Action::RunPicked => match self.state.picked.clone() {
+                Some((path, _)) => self.run(Action::Run(path)),
+                None => self.state.info("The cursor is on nothing to run"),
+            },
+            Action::Run(path) => self.run_in_terminal(path),
             Action::OpenAsFolder => match self.state.picked.clone() {
                 Some((path, _)) => self.run(Action::Go {
                     tile: None,
@@ -1627,6 +1625,35 @@ impl FfssApp {
         e
     }
 
+    /// Puts `pane` beside the Files pane last used, as a tab, and gives
+    /// it the keys.
+    fn add_terminal(&mut self, pane: terminal::TerminalPane) {
+        let beside = self.state.active_files;
+        let into = beside.and_then(|t| {
+            let tree = self.desk.tree_mut(windows::window_of(t))?;
+            tree.tiles.parent_of(t)
+        });
+        let tile = self.desk.insert_pane(Pane::Terminal(pane), into);
+        self.state.shell.focused_pane = Some(tile);
+    }
+
+    /// Runs the file at `path` in a new Terminal pane, in its folder, so
+    /// that what it writes can be read and what it asks answered.
+    fn run_in_terminal(&mut self, path: PathBuf) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let name = name.unwrap_or_else(|| path.display().to_string());
+        if ffss_core::remote::is_inside(&path) || ffss_core::archive::is_inside(&path) {
+            let msg = format!("Copy {name} to this machine's disk to run it");
+            return self.state.info(msg);
+        }
+        if !path.is_file() {
+            return self
+                .state
+                .info(format!("{name} is not a file that can be run"));
+        }
+        self.add_terminal(terminal::TerminalPane::running(path));
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             let s = &mut self.state;
@@ -1634,6 +1661,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Reload, "Read the folder again");
                 menu_item(ui, s, Cmd::TerminalHere, "Open a terminal here");
                 menu_item(ui, s, Cmd::OpenWith, "Open with…");
+                menu_item(ui, s, Cmd::Run, "Run in a terminal");
                 menu_item(ui, s, Cmd::Properties, "Properties…");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
                 ui.separator();

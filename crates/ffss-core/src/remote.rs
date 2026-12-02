@@ -467,6 +467,7 @@ pub fn list(dir: &Path) -> Option<Result<Listing, String>> {
                     modified: of.modified,
                     names: 1,
                     complete: true,
+                    program: false,
                 }
             })
             .collect();

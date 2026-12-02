@@ -100,6 +100,23 @@ pub const LET_GO: &str = "--let-go-of-the-terminal";
 
 /// What [`shell`] runs in a Flatpak, where `me` is the program of ffss.
 fn host_shell(me: &str, dir: &Path) -> (String, Vec<String>) {
+    // $SHELL is read by the system's sh, so it is the user's shell there.
+    let words = ["/bin/sh", "-c", "exec \"${SHELL:-/bin/sh}\""].map(str::to_owned);
+    on_terminal_as(me, &words, dir)
+}
+
+/// What a Terminal pane runs in a Flatpak to have the system run
+/// `words` (a program and what it is given) in the folder `dir`, with
+/// the pane's terminal as its own, as [`shell`] has the user's shell
+/// run. The paths in `words` are the system's. `None` when ffss's own
+/// program cannot be named.
+pub fn on_terminal(words: &[String], dir: &Path) -> Option<(String, Vec<String>)> {
+    let me = std::env::current_exe().ok()?;
+    Some(on_terminal_as(me.to_str()?, words, dir))
+}
+
+/// What [`on_terminal`] runs, where `me` is the program of ffss.
+fn on_terminal_as(me: &str, words: &[String], dir: &Path) -> (String, Vec<String>) {
     let mut args = vec![
         LET_GO.to_owned(),
         "flatpak-spawn".to_owned(),
@@ -112,8 +129,8 @@ fn host_shell(me: &str, dir: &Path) -> (String, Vec<String>) {
     if let Some(dir) = system_path(dir).and_then(|dir| dir.to_str().map(str::to_owned)) {
         args.push(format!("--directory={dir}"));
     }
-    // $SHELL is read by the system's sh, so it is the user's shell there.
-    args.extend(["--", "/bin/sh", "-c", "exec \"${SHELL:-/bin/sh}\""].map(str::to_owned));
+    args.push("--".to_owned());
+    args.extend(words.iter().cloned());
     (me.to_owned(), args)
 }
 
@@ -176,7 +193,7 @@ fn let_go_of_the_terminal() {}
 /// The system's own /usr and /etc are under /run/host in the sandbox;
 /// the sandbox's /usr, /etc and /app are not on the system at all, and
 /// give `None`, which starts the shell in the home folder.
-fn system_path(dir: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn system_path(dir: &Path) -> Option<std::path::PathBuf> {
     if let Ok(rest) = dir.strip_prefix("/run/host") {
         return Some(Path::new("/").join(rest));
     }
@@ -210,6 +227,16 @@ mod tests {
         // A folder of the sandbox's own is not on the system.
         let (_, args) = host_shell("ffss", Path::new("/app/share"));
         assert!(!args.iter().any(|a| a.starts_with("--directory")));
+    }
+
+    #[test]
+    fn in_a_flatpak_a_program_runs_on_the_system_in_its_folder() {
+        let words = ["/home/anna/go.sh".to_owned()];
+        let (program, args) = on_terminal_as("ffss", &words, Path::new("/home/anna"));
+        assert_eq!(program, "ffss");
+        assert_eq!(args[..2], [LET_GO, "flatpak-spawn"]);
+        assert!(args.contains(&"--directory=/home/anna".to_owned()));
+        assert_eq!(args[args.len() - 2..], ["--", "/home/anna/go.sh"]);
     }
 
     #[test]

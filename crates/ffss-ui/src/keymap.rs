@@ -279,6 +279,24 @@ pub fn text_box_uses(k: &KeyboardShortcut) -> bool {
     ) || (clipboard && matches!(k.logical_key, A | C | V | X | Z))
 }
 
+/// Whether `key` is Ctrl, Shift, Alt or Super pressed on its own. egui
+/// sends these as keys too, but a shortcut holds them as its modifiers and
+/// is never one of them alone.
+pub fn is_modifier(key: Key) -> bool {
+    use Key::*;
+    matches!(
+        key,
+        ShiftLeft
+            | ShiftRight
+            | ControlLeft
+            | ControlRight
+            | AltLeft
+            | AltRight
+            | SuperLeft
+            | SuperRight
+    )
+}
+
 /// A shortcut as text, such as "Ctrl+Shift+Z".
 pub fn format(k: &KeyboardShortcut) -> String {
     k.format(&ModifierNames::NAMES, cfg!(target_os = "macos"))
@@ -463,6 +481,21 @@ mod tests {
         assert!(!works_while_typing(&ks(Modifiers::NONE, Key::Delete)));
         assert!(!works_while_typing(&ks(Modifiers::SHIFT, Key::A)));
         assert!(!is_function_key(Key::Escape));
+    }
+
+    #[test]
+    fn modifiers_alone_are_not_keys_of_a_shortcut() {
+        for key in [
+            Key::ControlLeft,
+            Key::ShiftRight,
+            Key::AltLeft,
+            Key::SuperLeft,
+        ] {
+            assert!(is_modifier(key), "{key:?}");
+        }
+        for key in [Key::Y, Key::F3, Key::Escape, Key::Space] {
+            assert!(!is_modifier(key), "{key:?}");
+        }
     }
 
     #[test]

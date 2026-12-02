@@ -97,6 +97,8 @@ pub enum Cmd {
     CopyToOther,
     /// Move it there.
     MoveToOther,
+    /// Run what the cursor is on, a program, in a Terminal pane.
+    Run,
     /// What is known about what the cursor is on, and who may use it.
     Properties,
     /// Show the file under the cursor as a folder: an archive, whatever
@@ -247,6 +249,7 @@ impl Command for Cmd {
             Cmd::Edit,
             Cmd::CopyToOther,
             Cmd::MoveToOther,
+            Cmd::Run,
             Cmd::Properties,
             Cmd::Pack,
             Cmd::Unlock,
@@ -365,6 +368,7 @@ impl Command for Cmd {
             Cmd::Edit => "edit".into(),
             Cmd::CopyToOther => "copy.to_other_pane".into(),
             Cmd::MoveToOther => "move.to_other_pane".into(),
+            Cmd::Run => "run".into(),
             Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
             Cmd::Pack => "pack".into(),
@@ -478,6 +482,7 @@ impl Command for Cmd {
             Cmd::MoveToOther => {
                 "Move the selected files to the folder of the other Files pane".into()
             }
+            Cmd::Run => "Run in a terminal".into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
             Cmd::Pack => "Pack the selected files into an archive…".into(),
@@ -597,6 +602,7 @@ impl Command for Cmd {
             Cmd::Undo => vec![ks(cmd, Key::Z)],
             Cmd::Redo => vec![ks(cmd | Modifiers::SHIFT, Key::Z), ks(cmd, Key::Y)],
             Cmd::Properties => vec![ks(alt, Key::Enter)],
+            Cmd::Run => vec![ks(cmd, Key::Enter)],
             // With Shift, so that it also works from a terminal.
             Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
@@ -774,6 +780,7 @@ impl Cmd {
             Cmd::Edit => Action::Edit,
             Cmd::CopyToOther => Action::ToOtherPane { moving: false },
             Cmd::MoveToOther => Action::ToOtherPane { moving: true },
+            Cmd::Run => Action::RunPicked,
             Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,
             Cmd::Pack => Action::AskPack,

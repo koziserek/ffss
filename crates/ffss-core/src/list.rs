@@ -43,6 +43,10 @@ pub struct Entry {
     /// Whether file managers leave it out unless asked: a name that starts
     /// with a dot, or on Windows a file marked hidden.
     pub hidden: bool,
+    /// Whether it is a file marked as a program that may be run: see
+    /// [`run::is_marked`](crate::run::is_marked). Known once the entry is
+    /// complete.
+    pub program: bool,
 }
 
 impl Entry {
@@ -162,6 +166,7 @@ pub fn read_in_steps(dir: &Path, mut step: impl FnMut(&Listing)) -> Result<Listi
             modified: quick.as_ref().and_then(|m| m.modified().ok()),
             names: 1,
             complete: false,
+            program: false,
         });
         listed.push(entry);
     }
@@ -244,6 +249,7 @@ impl Details {
             .map(|m| m.len());
         entry.modified = meta.as_ref().and_then(|m| m.modified().ok());
         entry.names = self.names;
+        entry.program = (meta.as_ref()).is_some_and(|m| crate::run::is_marked(&entry.name, m));
         entry.complete = true;
     }
 }
@@ -311,6 +317,7 @@ fn entry_named(dir: &Path, name: &std::ffi::OsStr) -> Option<Entry> {
         modified: None,
         names: 1,
         complete: false,
+        program: false,
         hidden: false,
     };
     Details { meta, names }.put_in(&mut entry);
@@ -534,6 +541,7 @@ mod tests {
             names: 1,
             complete: true,
             hidden: name.starts_with('.'),
+            program: false,
         }
     }
 

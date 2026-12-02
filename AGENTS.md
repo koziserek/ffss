@@ -81,6 +81,8 @@ says to run with files), `offers.rs` (what the desktop offers for
 files: the programs that open their kind, and the actions of KDE
 Plasma's service menus),
 `host.rs` (running a program on the system from inside a Flatpak),
+`run.rs` (a file that is a program, and what a Terminal pane starts
+to run it),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
 `tags.rs` (the tags, the stars and the comment that other programs
