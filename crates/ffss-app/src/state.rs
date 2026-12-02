@@ -50,7 +50,7 @@ use ffss_core::preview::Preview;
 use ffss_core::remote::{self, Answers, Ask as RemoteAsk, Need, Server};
 use ffss_core::{Listing, hardlinks, list, places, preview};
 use ffss_ui::diagnostics::{self, Diagnostics};
-use ffss_ui::keymap::Keymap;
+use ffss_ui::keymap::{Keymap, Presets};
 use ffss_ui::messages::Messages;
 use ffss_ui::shell::{Ask, Shell};
 use ffss_ui::ui_zoom::Step;
@@ -117,6 +117,13 @@ pub enum Action {
     /// Open a file with the program the system has for it. One in an
     /// archive is unpacked for that first.
     Open(PathBuf),
+    /// What Enter does on a file: run it in a Terminal pane when it is a
+    /// program (`ffss_core::run::on_enter`), else open it as [`Action::Open`].
+    Enter(PathBuf),
+    /// Run the file, a program, in a new Terminal pane in its folder.
+    Run(PathBuf),
+    /// Run what the cursor is on, as [`Action::Run`].
+    RunPicked,
     /// Show what the cursor is on as a folder: an archive, whatever its
     /// name says it is.
     OpenAsFolder,
@@ -168,6 +175,16 @@ pub enum Action {
     FreeKept,
     /// Ask which program to open what the cursor is on with.
     AskOpenWith,
+    /// Open the file the cursor is on in the text editor.
+    Edit,
+    /// Show the file the cursor is on in a Preview pane, bringing one on
+    /// screen where there is none.
+    View,
+    /// Copy what is selected into the folder of the other Files pane, or
+    /// move it there.
+    ToOtherPane {
+        moving: bool,
+    },
     /// Open `path` with the program `program` names, and keep the name
     /// among those offered next time. With `always`, files of its kind
     /// are opened with it from now on.
@@ -524,6 +541,8 @@ enum Arrived {
     /// A file was handed to its program: one that was unpacked out of
     /// an archive for it, or why it could not be opened.
     Opened(Result<Option<Unpacked>, String>),
+    /// Enter was pressed on a file that is a program: it is to be run.
+    Run(PathBuf),
     /// A folder is watched from now on, and when it says it was changed
     /// last.
     Watched(PathBuf, Option<std::time::SystemTime>),
@@ -1277,6 +1296,8 @@ pub type Trashed = Result<Arc<Vec<ffss_core::trashed::Item>>, String>;
 pub struct AppState {
     pub shell: Shell<PaneKind>,
     pub keymap: Keymap,
+    /// The sets of keys the user kept under a name, to take again.
+    pub presets: Presets,
     /// Whether letters are vim keys in a Files pane: see `vim`. Off
     /// until the user asks for them.
     pub vim: bool,
@@ -1580,6 +1601,7 @@ impl Default for AppState {
         AppState {
             shell: Shell::default(),
             keymap: Keymap::default(),
+            presets: Presets::default(),
             vim: false,
             queue: false,
             verify: false,
@@ -1978,6 +2000,7 @@ impl AppState {
                 Arrived::Opened(Ok(None)) => {}
                 Arrived::Opened(Err(e)) => self.error(e),
                 Arrived::Opened(Ok(Some(unpacked))) => self.watch_unpacked(unpacked),
+                Arrived::Run(path) => self.request(Action::Run(path)),
                 Arrived::Checked {
                     from,
                     to,
@@ -2225,11 +2248,37 @@ impl AppState {
     /// it. A file in an archive is unpacked first, in the background,
     /// and watched: see [`AppState::note_unpacked`].
     pub fn open(&mut self, path: PathBuf) {
+        self.open_or_run(path, false);
+    }
+
+    /// Opens the file at `path` to change its text, in the text editor
+    /// whatever kind of file it is (`open::to_edit`).
+    pub fn edit(&mut self, path: PathBuf) {
+        self.open_how(path, false, true);
+    }
+
+    /// Opens `path` as [`AppState::open`] does, or, when `run` is asked
+    /// and it is a program on the disk, has it run in a Terminal pane.
+    /// The file is read for that on a thread, as it may be on a slow disk.
+    pub fn open_or_run(&mut self, path: PathBuf, run: bool) {
+        self.open_how(path, run, false);
+    }
+
+    fn open_how(&mut self, path: PathBuf, run: bool, edit: bool) {
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         let (openers, desktop) = (self.kinds.opener_table(), self.desktop.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
-            let open = |file: &Path| open_as_asked(file, &openers, &desktop);
+            let local = !remote::is_inside(&path) && !ffss_core::archive::is_inside(&path);
+            if run && local && ffss_core::run::on_enter(&path) {
+                let _ = tx.send(Arrived::Run(path));
+                wake.call();
+                return;
+            }
+            let open = |file: &Path| match edit {
+                true => ffss_core::open::to_edit(file, &desktop.catalog()),
+                false => open_as_asked(file, &openers, &desktop),
+            };
             // A file on a server or in an archive is fetched first.
             let fetched = match remote::is_inside(&path) {
                 true => Some(remote::fetch(&path)),

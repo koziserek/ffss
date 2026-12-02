@@ -81,6 +81,8 @@ says to run with files), `offers.rs` (what the desktop offers for
 files: the programs that open their kind, and the actions of KDE
 Plasma's service menus),
 `host.rs` (running a program on the system from inside a Flatpak),
+`run.rs` (a file that is a program, and what a Terminal pane starts
+to run it),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
 `tags.rs` (the tags, the stars and the comment that other programs
@@ -144,7 +146,9 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 (changes to a tree), `windows.rs` (panes in windows of their own),
 `drawers.rs` (panes that slide in from an edge of the main window),
 `app.rs` (the app's name, version and icon, given by the app),
-`keymap.rs`, `shortcuts.rs`, `palette.rs` (the search), `numbered.rs`
+`keymap.rs` (the keys of the commands, and presets of them),
+`shortcuts.rs`, `keybar.rs` (the bar of the function keys),
+`palette.rs` (the search), `numbered.rs`
 (a list to pick from by number, as the bookmarks are), `theme.rs`,
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `report.rs` (Help > Report

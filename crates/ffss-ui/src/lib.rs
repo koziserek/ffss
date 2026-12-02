@@ -35,6 +35,7 @@ pub mod drawers;
 pub mod folders;
 pub mod fonts;
 pub mod grip;
+pub mod keybar;
 pub mod keymap;
 pub mod layout;
 pub mod long_list;

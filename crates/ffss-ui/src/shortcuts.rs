@@ -1,9 +1,9 @@
 //! The keyboard shortcuts window: see, change, add and remove the keys of
-//! any command.
+//! any command, and keep all of them as a preset or take a preset.
 
 use egui::{Event, KeyboardShortcut, RichText};
 
-use crate::keymap::{self, Command, Keymap, MouseShortcut};
+use crate::keymap::{self, Command, Keymap, MouseShortcut, Preset, Presets};
 use crate::palette::fuzzy_score;
 
 /// Which shortcut is waiting for keys: one to replace, or a new one.
@@ -21,6 +21,8 @@ pub struct ShortcutsWindow<C> {
     note: Option<String>,
     /// Put the cursor in the filter on the next frame.
     focus_filter: bool,
+    /// The name typed to keep the keys under.
+    preset_name: String,
 }
 
 impl<C> Default for ShortcutsWindow<C> {
@@ -31,6 +33,7 @@ impl<C> Default for ShortcutsWindow<C> {
             recording: None,
             note: None,
             focus_filter: false,
+            preset_name: String::new(),
         }
     }
 }
@@ -43,8 +46,12 @@ impl<C: Command> ShortcutsWindow<C> {
         self.focus_filter = self.open;
     }
 
-    /// While waiting for keys, takes this frame's key press before any
-    /// shortcut sees it. Escape alone cancels.
+    /// While waiting for keys, takes this frame's key presses before any
+    /// shortcut sees them. Escape alone cancels.
+    ///
+    /// Ctrl, Shift, Alt and Super come as keys of their own when pressed,
+    /// before the key they go with: they are passed over, so the shortcut
+    /// recorded is the whole of Ctrl+Y and not Ctrl alone.
     pub fn capture(&mut self, ctx: &egui::Context, keymap: &mut Keymap) {
         let Some(rec) = self.recording else { return };
         let pressed = ctx.input_mut(|i| {
@@ -55,13 +62,15 @@ impl<C: Command> ShortcutsWindow<C> {
                     repeat: false,
                     modifiers,
                     ..
-                } => Some(KeyboardShortcut::new(keymap::normalize(*modifiers), *key)),
+                } if !keymap::is_modifier(*key) => {
+                    Some(KeyboardShortcut::new(keymap::normalize(*modifiers), *key))
+                }
                 _ => None,
             });
-            if first.is_some() {
-                i.events
-                    .retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_)));
-            }
+            // Nothing else gets the keys while they are being recorded,
+            // modifiers on their own included.
+            i.events
+                .retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_)));
             first
         });
         let Some(key) = pressed else { return };
@@ -97,7 +106,7 @@ impl<C: Command> ShortcutsWindow<C> {
         true
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, keymap: &mut Keymap) {
+    pub fn show(&mut self, ctx: &egui::Context, keymap: &mut Keymap, presets: &mut Presets) {
         if !self.open {
             return;
         }
@@ -133,6 +142,7 @@ impl<C: Command> ShortcutsWindow<C> {
                         }
                     });
                 });
+                self.presets(ui, keymap, presets);
                 ui.weak(
                     "Click a shortcut to change it, then press the new keys or a mouse \
                      button: the middle one, 4 or 5, also while holding the right one. \
@@ -164,6 +174,87 @@ impl<C: Command> ShortcutsWindow<C> {
             self.open = false;
             self.recording = None;
         }
+    }
+
+    /// The line of the presets: the one in use, to take another, and to
+    /// keep the keys as one.
+    fn presets(&mut self, ui: &mut egui::Ui, keymap: &mut Keymap, presets: &mut Presets) {
+        let current = keymap::current_preset::<C>(keymap, presets);
+        ui.horizontal(|ui| {
+            let label = ui.label("Preset:");
+            let shown = current.clone().unwrap_or_else(|| "Your own keys".into());
+            let mut take = None;
+            let combo = egui::ComboBox::from_id_salt("ffss::shortcut presets")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (preset, built_in) in keymap::every_preset::<C>(presets) {
+                        let on = current.as_deref() == Some(preset.name.as_str());
+                        let r = ui.selectable_label(on, &preset.name);
+                        let r = match built_in {
+                            true => r.on_hover_text("Comes with the app"),
+                            false => r.on_hover_text("Kept by you"),
+                        };
+                        if r.clicked() {
+                            take = Some(preset);
+                        }
+                    }
+                });
+            combo.response.labelled_by(label.id);
+            if let Some(preset) = take {
+                self.take(keymap, presets, current.is_none(), preset);
+            }
+            let own = current.clone().filter(|n| !keymap::is_built_in::<C>(n));
+            if let Some(name) = own
+                && ui
+                    .button("Delete preset")
+                    .on_hover_text(format!("Forget the preset \"{name}\"; the keys stay"))
+                    .clicked()
+            {
+                presets.forget(&name);
+                self.note = Some(format!("The preset \"{name}\" was deleted"));
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.preset_name)
+                    .hint_text("Name of a new preset…")
+                    .desired_width(200.0),
+            );
+            let name = self.preset_name.trim().to_owned();
+            let save = ui
+                .add_enabled(!name.is_empty(), egui::Button::new("Save as preset"))
+                .on_hover_text("Keep the keys as they are now under this name, to take again");
+            if save.clicked() {
+                if keymap::is_built_in::<C>(&name) {
+                    self.note = Some(format!(
+                        "\"{name}\" comes with the app: choose another name"
+                    ));
+                } else {
+                    let again = presets.get(&name).is_some();
+                    presets.keep(&name, keymap.clone());
+                    self.preset_name.clear();
+                    self.note = Some(match again {
+                        true => format!("The preset \"{name}\" now has these keys"),
+                        false => format!("These keys are kept as the preset \"{name}\""),
+                    });
+                }
+            }
+        });
+    }
+
+    /// Puts the keys of `preset` in place of all the keys. Keys of the
+    /// user's own that no preset has are kept as one first, so that
+    /// nothing they set up is lost.
+    fn take(&mut self, keymap: &mut Keymap, presets: &mut Presets, own: bool, preset: Preset) {
+        self.recording = None;
+        let mut said = format!("The keys of \"{}\" are in use", preset.name);
+        if own && *keymap != Keymap::default() {
+            let kept = format!("Before {}", preset.name);
+            presets.keep(&kept, keymap.clone());
+            said += &format!(". Your keys before are kept as the preset \"{kept}\"");
+        }
+        *keymap = preset.keys;
+        self.note = Some(said);
     }
 
     fn row(&mut self, ui: &mut egui::Ui, keymap: &mut Keymap, cmd: C) {

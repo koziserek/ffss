@@ -1,10 +1,13 @@
 //! Every command of ffss that can be given keys: the command search (F3)
 //! offers them, Edit > Keyboard shortcuts changes their keys, and a menu
 //! entry shows them.
+//!
+//! Besides its usual keys ffss comes with the preset "Commander", the
+//! function keys of the file managers with two panes ([`commander`]).
 
 use egui::{Key, KeyboardShortcut, Modifiers};
 use ffss_ui::drawers::Edge;
-use ffss_ui::keymap::{Command, MouseShortcut};
+use ffss_ui::keymap::{Command, Keymap, MouseShortcut, Preset};
 use ffss_ui::layout::PaneOp;
 use ffss_ui::pane::Kind as _;
 use ffss_ui::shell::{Ask, Bar};
@@ -85,6 +88,17 @@ pub enum Cmd {
     FreeKept,
     /// Open what the cursor is on with a program the user names.
     OpenWith,
+    /// Show the file under the cursor in a Preview pane.
+    View,
+    /// Open the file under the cursor in the text editor.
+    Edit,
+    /// Copy what is selected into the folder of the other Files pane, as
+    /// in a file manager with two panes.
+    CopyToOther,
+    /// Move it there.
+    MoveToOther,
+    /// Run what the cursor is on, a program, in a Terminal pane.
+    Run,
     /// What is known about what the cursor is on, and who may use it.
     Properties,
     /// Show the file under the cursor as a folder: an archive, whatever
@@ -231,6 +245,11 @@ impl Command for Cmd {
             Cmd::NewFolder,
             Cmd::NewFile,
             Cmd::OpenWith,
+            Cmd::View,
+            Cmd::Edit,
+            Cmd::CopyToOther,
+            Cmd::MoveToOther,
+            Cmd::Run,
             Cmd::Properties,
             Cmd::Pack,
             Cmd::Unlock,
@@ -281,6 +300,7 @@ impl Command for Cmd {
             Cmd::ToggleBar(Bar::Workspaces),
             Cmd::ToggleBar(Bar::Tabs),
             Cmd::ToggleBar(Bar::Tools),
+            Cmd::ToggleBar(Bar::Keys),
             Cmd::Zoom(Step::In),
             Cmd::Zoom(Step::Out),
             Cmd::Zoom(Step::Reset),
@@ -344,6 +364,11 @@ impl Command for Cmd {
             Cmd::KeptFiles => "kept_files".into(),
             Cmd::FreeKept => "kept_files.free".into(),
             Cmd::OpenWith => "open_with".into(),
+            Cmd::View => "view".into(),
+            Cmd::Edit => "edit".into(),
+            Cmd::CopyToOther => "copy.to_other_pane".into(),
+            Cmd::MoveToOther => "move.to_other_pane".into(),
+            Cmd::Run => "run".into(),
             Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
             Cmd::Pack => "pack".into(),
@@ -449,6 +474,15 @@ impl Command for Cmd {
             Cmd::KeptFiles => "Kept files: how much room they may take…".into(),
             Cmd::FreeKept => "Free the files kept for Undo".into(),
             Cmd::OpenWith => "Open with a program…".into(),
+            Cmd::View => "View the file in a Preview pane".into(),
+            Cmd::Edit => "Edit the file in the text editor".into(),
+            Cmd::CopyToOther => {
+                "Copy the selected files to the folder of the other Files pane".into()
+            }
+            Cmd::MoveToOther => {
+                "Move the selected files to the folder of the other Files pane".into()
+            }
+            Cmd::Run => "Run in a terminal".into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
             Cmd::Pack => "Pack the selected files into an archive…".into(),
@@ -578,6 +612,7 @@ impl Command for Cmd {
             Cmd::Undo => vec![ks(cmd, Key::Z)],
             Cmd::Redo => vec![ks(cmd | Modifiers::SHIFT, Key::Z), ks(cmd, Key::Y)],
             Cmd::Properties => vec![ks(alt, Key::Enter)],
+            Cmd::Run => vec![ks(cmd, Key::Enter)],
             // With Shift, so that it also works from a terminal.
             Cmd::TerminalHere => vec![ks(cmd | Modifiers::SHIFT, Key::T)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
@@ -624,6 +659,91 @@ impl Command for Cmd {
             _ => Vec::new(),
         }
     }
+
+    fn short(self) -> String {
+        let short = match self {
+            Cmd::OpenSearch => "Commands",
+            Cmd::SearchPanes => "Panes",
+            Cmd::NewPane => "New pane",
+            Cmd::GoUp => "Up",
+            Cmd::GoBack => "Back",
+            Cmd::GoForward => "Forward",
+            Cmd::GoHome => "Home",
+            Cmd::GoTo => "Go to",
+            Cmd::Reload => "Reload",
+            Cmd::ToggleHidden => "Hidden",
+            Cmd::Copy | Cmd::CopyToOther => "Copy",
+            Cmd::Cut => "Cut",
+            Cmd::Paste => "Paste",
+            Cmd::MoveToOther => "Move",
+            Cmd::View => "View",
+            Cmd::Edit => "Edit",
+            Cmd::Rename => "Rename",
+            Cmd::NewFolder => "New folder",
+            Cmd::NewFile => "New file",
+            Cmd::Trash => "Trash",
+            Cmd::Delete => "Delete",
+            Cmd::Undo => "Undo",
+            Cmd::Redo => "Redo",
+            Cmd::Properties => "Properties",
+            Cmd::OpenWith => "Open with",
+            Cmd::Pack => "Pack",
+            Cmd::SearchNames => "Find",
+            Cmd::Filter => "Filter",
+            Cmd::SelectPattern => "Select",
+            Cmd::DeselectPattern => "Deselect",
+            Cmd::Select(Select::All) => "Select all",
+            Cmd::Select(Select::None) => "Select none",
+            Cmd::Select(Select::Invert) => "Invert",
+            Cmd::TerminalHere => "Terminal",
+            Cmd::Bookmarks => "Bookmarks",
+            Cmd::Recent => "Recent",
+            Cmd::ShowTasks => "Tasks",
+            Cmd::ShowHistory => "History",
+            Cmd::Shortcuts => "Shortcuts",
+            Cmd::FocusMode => "Focus",
+            Cmd::Themes => "Themes",
+            _ => return self.label(),
+        };
+        short.into()
+    }
+
+    fn presets() -> Vec<Preset> {
+        vec![Preset::new(COMMANDER, commander())]
+    }
+}
+
+/// The name of the preset with the keys of the file managers with two
+/// panes.
+pub const COMMANDER: &str = "Commander";
+
+/// The usual keys, with the function keys as the file managers with two
+/// panes have them, since the days of text screens: F3 to view, F4 to
+/// edit, F5 to copy to the other pane, F6 to move there, F7 for a new
+/// folder and F8 to delete. Each command keeps its other keys: the search
+/// of the commands, which gives F3 to View, is on F9 and Ctrl+Shift+P.
+pub fn commander() -> Keymap {
+    let (none, shift, alt) = (Modifiers::NONE, Modifiers::SHIFT, Modifiers::ALT);
+    let ks = KeyboardShortcut::new;
+    let mut keys = Keymap::default();
+    for (cmd, key) in [
+        (Cmd::View, ks(none, Key::F3)),
+        (Cmd::Edit, ks(none, Key::F4)),
+        (Cmd::NewFile, ks(shift, Key::F4)),
+        (Cmd::CopyToOther, ks(none, Key::F5)),
+        (Cmd::Pack, ks(alt, Key::F5)),
+        (Cmd::MoveToOther, ks(none, Key::F6)),
+        (Cmd::Rename, ks(shift, Key::F6)),
+        (Cmd::NewFolder, ks(none, Key::F7)),
+        (Cmd::SearchNames, ks(alt, Key::F7)),
+        // To the trash, as the Delete key: Shift for good, as with it.
+        (Cmd::Trash, ks(none, Key::F8)),
+        (Cmd::Delete, ks(shift, Key::F8)),
+        (Cmd::OpenSearch, ks(none, Key::F9)),
+    ] {
+        keys.assign(cmd, None, key);
+    }
+    keys
 }
 
 impl Cmd {
@@ -666,6 +786,11 @@ impl Cmd {
             Cmd::KeptFiles => Action::AskKept,
             Cmd::FreeKept => Action::FreeKept,
             Cmd::OpenWith => Action::AskOpenWith,
+            Cmd::View => Action::View,
+            Cmd::Edit => Action::Edit,
+            Cmd::CopyToOther => Action::ToOtherPane { moving: false },
+            Cmd::MoveToOther => Action::ToOtherPane { moving: true },
+            Cmd::Run => Action::RunPicked,
             Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,
             Cmd::Pack => Action::AskPack,
@@ -754,6 +879,34 @@ mod tests {
         }
         let up = KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp);
         assert_eq!(k.owner::<Cmd>(&up), Some(Cmd::GoUp));
+    }
+
+    #[test]
+    fn the_commander_preset_has_the_function_keys_of_two_panes() {
+        let k = commander();
+        let f = |m, key| k.owner::<Cmd>(&KeyboardShortcut::new(m, key));
+        let none = Modifiers::NONE;
+        assert_eq!(f(none, Key::F2), Some(Cmd::Rename));
+        assert_eq!(f(none, Key::F3), Some(Cmd::View));
+        assert_eq!(f(none, Key::F4), Some(Cmd::Edit));
+        assert_eq!(f(none, Key::F5), Some(Cmd::CopyToOther));
+        assert_eq!(f(none, Key::F6), Some(Cmd::MoveToOther));
+        assert_eq!(f(none, Key::F7), Some(Cmd::NewFolder));
+        assert_eq!(f(none, Key::F8), Some(Cmd::Trash));
+        assert_eq!(f(Modifiers::SHIFT, Key::F8), Some(Cmd::Delete));
+        assert_eq!(f(none, Key::F9), Some(Cmd::OpenSearch));
+        // What gave its key away keeps its others.
+        assert_eq!(f(Modifiers::COMMAND, Key::R), Some(Cmd::Reload));
+        assert_eq!(f(none, Key::Delete), Some(Cmd::Trash));
+        let search = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+        assert!(k.bindings(Cmd::OpenSearch).contains(&search));
+        // Still one command to a key.
+        let all: Vec<_> = Cmd::all().into_iter().flat_map(|c| k.bindings(c)).collect();
+        for key in &all {
+            assert_eq!(all.iter().filter(|o| *o == key).count(), 1, "{key:?}");
+        }
+        assert_eq!(Cmd::presets()[0].name, COMMANDER);
+        assert_eq!(Cmd::CopyToOther.short(), "Copy");
     }
 
     #[test]

@@ -40,6 +40,11 @@ pub struct TerminalPane {
     /// first, and again in the next run: a shell does not outlive ffss.
     #[serde(skip)]
     pub id: u64,
+    /// The program the pane runs in place of a shell, a file the user
+    /// asked to run. Not kept for the next run, where the pane is a shell:
+    /// a program runs only when it is asked to.
+    #[serde(skip)]
+    pub run: Option<PathBuf>,
 }
 
 impl TerminalPane {
@@ -48,7 +53,28 @@ impl TerminalPane {
         TerminalPane {
             dir: Some(dir),
             id: 0,
+            run: None,
         }
+    }
+
+    /// A pane that runs the program `file` in its folder.
+    pub fn running(file: PathBuf) -> Self {
+        TerminalPane {
+            dir: file.parent().map(PathBuf::from),
+            id: 0,
+            run: Some(file),
+        }
+    }
+
+    /// The name of the program the pane runs, if it runs one.
+    fn program_name(&self) -> Option<String> {
+        let file = self.run.as_ref()?;
+        Some(
+            file.file_name()
+                .unwrap_or(file.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+        )
     }
 }
 
@@ -158,20 +184,35 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
     {
         let bar = head.bar();
         let ended = live.as_ref().and_then(|l| l.ended);
+        let program = pane.program_name();
         let title = (live.as_ref().and_then(|l| l.title.clone()))
+            .or_else(|| program.clone())
             .or_else(|| pane.dir.as_ref().map(|dir| dir.display().to_string()))
             .unwrap_or_default();
         if let Some(code) = ended {
-            if bar
-                .button("Start again")
-                .on_hover_text("Start a new shell in the same folder (Enter)")
-                .clicked()
+            let (again_label, hover, what) = match &program {
+                Some(name) => ("Run again", "Run it again (Enter)", name.clone()),
+                None => (
+                    "Start again",
+                    "Start a new shell in the same folder (Enter)",
+                    "The shell".to_owned(),
+                ),
+            };
+            if bar.button(again_label).on_hover_text(hover).clicked() {
+                again = true;
+            }
+            if program.is_some()
+                && bar
+                    .button("Open a shell")
+                    .on_hover_text("Start a shell in the same folder")
+                    .clicked()
             {
+                pane.run = None;
                 again = true;
             }
             bar.weak(match code {
-                Some(code) if code != 0 => format!("The shell ended with code {code}."),
-                _ => "The shell ended.".to_owned(),
+                Some(code) if code != 0 => format!("{what} ended with code {code}."),
+                _ => format!("{what} ended."),
             });
         } else {
             bar.add(egui::Label::new(RichText::new(title).strong()).truncate());
@@ -191,14 +232,23 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
         let dir = (pane.dir.clone().filter(|dir| dir.is_dir())).unwrap_or_else(|| start_dir(state));
         pane.dir = Some(dir.clone());
         let wake = state.wake.clone();
-        let start = Start {
-            dir: Some(dir.clone()),
-            // In a Flatpak, the user's shell on the system.
-            program: (state.terminals.program.clone()).or_else(|| ffss_core::host::shell(&dir)),
-            size,
+        // A program the user asked to run, also on the system from a
+        // Flatpak; else the shell, which in a Flatpak is the user's shell
+        // on the system.
+        let program = match &pane.run {
+            Some(file) => ffss_core::run::in_terminal(file).map(Some),
+            None => Ok((state.terminals.program.clone()).or_else(|| ffss_core::host::shell(&dir))),
         };
+        let session = program.and_then(|program| {
+            let start = Start {
+                dir: Some(dir.clone()),
+                program,
+                size,
+            };
+            Session::start(start, move || wake.call())
+        });
         Live {
-            session: Session::start(start, move || wake.call()),
+            session,
             screen: Screen::default(),
             title: None,
             ended: None,

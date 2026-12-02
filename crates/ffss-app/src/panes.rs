@@ -2555,6 +2555,7 @@ mod tests {
             names: 1,
             complete: true,
             hidden: false,
+            program: false,
         };
         let all = [
             entry("a", EntryKind::Folder, 0),

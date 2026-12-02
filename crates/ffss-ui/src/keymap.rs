@@ -1,5 +1,10 @@
 //! Shortcuts: the keys and mouse buttons of every command an app has, the
 //! ones it starts with and the user's changes, which are kept between runs.
+//!
+//! A whole set of keys can be kept under a name as a [`Preset`] and taken
+//! again later. The app comes with some ([`Command::presets`]), the user
+//! keeps their own ([`Presets`]), and taking one puts its keys in place of
+//! all the keys there were.
 
 use std::collections::BTreeMap;
 
@@ -40,6 +45,18 @@ pub trait Command: Copy + PartialEq + 'static {
     /// shortcuts window says after its name.
     fn place(self) -> Option<&'static str> {
         None
+    }
+
+    /// A word or two for it where there is little room, as on the bar of
+    /// the function keys.
+    fn short(self) -> String {
+        self.label()
+    }
+
+    /// The sets of keys the app comes with besides its usual ones, such
+    /// as those of another program its users may know.
+    fn presets() -> Vec<Preset> {
+        Vec::new()
     }
 }
 
@@ -263,6 +280,92 @@ impl Keymap {
     }
 }
 
+/// The name of the preset that is the keys the app came with.
+pub const USUAL: &str = "Usual keys";
+
+/// A whole set of keys under a name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    pub name: String,
+    pub keys: Keymap,
+}
+
+impl Preset {
+    pub fn new(name: impl Into<String>, keys: Keymap) -> Preset {
+        Preset {
+            name: name.into(),
+            keys,
+        }
+    }
+}
+
+/// The presets the user kept, in the order they were first kept.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Presets {
+    kept: Vec<Preset>,
+}
+
+impl Presets {
+    pub fn all(&self) -> &[Preset] {
+        &self.kept
+    }
+
+    pub fn len(&self) -> usize {
+        self.kept.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Preset> {
+        self.kept.iter().find(|p| p.name == name)
+    }
+
+    /// Keeps `keys` as `name`, in place of a preset of that name.
+    pub fn keep(&mut self, name: &str, keys: Keymap) {
+        match self.kept.iter_mut().find(|p| p.name == name) {
+            Some(p) => p.keys = keys,
+            None => self.kept.push(Preset::new(name, keys)),
+        }
+    }
+
+    pub fn forget(&mut self, name: &str) {
+        self.kept.retain(|p| p.name != name);
+    }
+
+    /// Takes in presets from elsewhere: one of the same name is replaced,
+    /// the others stay.
+    pub fn take(&mut self, from: Vec<Preset>) {
+        for p in from {
+            self.keep(&p.name, p.keys);
+        }
+    }
+}
+
+/// Every preset there is: the usual keys, those the app comes with, then
+/// the user's own.
+pub fn every_preset<C: Command>(own: &Presets) -> Vec<(Preset, bool)> {
+    let mut v = vec![(Preset::new(USUAL, Keymap::default()), true)];
+    v.extend(C::presets().into_iter().map(|p| (p, true)));
+    v.extend(own.all().iter().cloned().map(|p| (p, false)));
+    v
+}
+
+/// The name of the preset whose keys `keymap` has now, the user's own
+/// first, if any has them.
+pub fn current_preset<C: Command>(keymap: &Keymap, own: &Presets) -> Option<String> {
+    let all = every_preset::<C>(own);
+    let found = (all.iter().rev()).find(|(p, _)| p.keys == *keymap);
+    found.map(|(p, _)| p.name.clone())
+}
+
+/// Whether `name` is taken by a preset the app comes with.
+pub fn is_built_in<C: Command>(name: &str) -> bool {
+    name == USUAL || C::presets().iter().any(|p| p.name == name)
+}
+
 fn modifier_count(m: Modifiers) -> usize {
     [m.alt, m.shift, m.ctrl || m.command || m.mac_cmd]
         .into_iter()
@@ -300,6 +403,24 @@ pub fn text_box_uses(k: &KeyboardShortcut) -> bool {
         k.logical_key,
         ArrowLeft | ArrowRight | ArrowUp | ArrowDown | Home | End | Backspace | Delete
     ) || (clipboard && matches!(k.logical_key, A | C | V | X | Z))
+}
+
+/// Whether `key` is Ctrl, Shift, Alt or Super pressed on its own. egui
+/// sends these as keys too, but a shortcut holds them as its modifiers and
+/// is never one of them alone.
+pub fn is_modifier(key: Key) -> bool {
+    use Key::*;
+    matches!(
+        key,
+        ShiftLeft
+            | ShiftRight
+            | ControlLeft
+            | ControlRight
+            | AltLeft
+            | AltRight
+            | SuperLeft
+            | SuperRight
+    )
 }
 
 /// A shortcut as text, such as "Ctrl+Shift+Z".
@@ -477,6 +598,12 @@ mod tests {
         fn everywhere(self) -> bool {
             self != Cmd::Complete
         }
+
+        fn presets() -> Vec<Preset> {
+            let mut k = Keymap::default();
+            k.assign(Cmd::SaveAs, None, ks(Modifiers::NONE, Key::F2));
+            vec![Preset::new("Editor", k)]
+        }
     }
 
     fn ks(m: Modifiers, k: Key) -> KeyboardShortcut {
@@ -538,12 +665,79 @@ mod tests {
     }
 
     #[test]
+    fn presets_are_found_by_their_keys_and_the_user_s_own_win() {
+        let mut own = Presets::default();
+        let mut k = Keymap::default();
+        assert_eq!(current_preset::<Cmd>(&k, &own).as_deref(), Some(USUAL));
+        let editor = Cmd::presets().remove(0).keys;
+        k = editor.clone();
+        assert_eq!(current_preset::<Cmd>(&k, &own).as_deref(), Some("Editor"));
+        own.keep("Mine", editor.clone());
+        assert_eq!(current_preset::<Cmd>(&k, &own).as_deref(), Some("Mine"));
+        k.reset(Cmd::SaveAs);
+        k.assign(Cmd::Undo, None, ks(Modifiers::NONE, Key::F9));
+        assert_eq!(current_preset::<Cmd>(&k, &own), None);
+        assert!(is_built_in::<Cmd>("Editor") && is_built_in::<Cmd>(USUAL));
+        assert!(!is_built_in::<Cmd>("Mine"));
+        let names: Vec<_> = (every_preset::<Cmd>(&own).into_iter())
+            .map(|(p, built_in)| (p.name, built_in))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (USUAL.to_string(), true),
+                ("Editor".into(), true),
+                ("Mine".into(), false)
+            ]
+        );
+    }
+
+    #[test]
+    fn kept_presets_are_replaced_by_name_and_saved_as_a_list() {
+        let mut own = Presets::default();
+        own.keep("A", Keymap::default());
+        let mut k = Keymap::default();
+        k.assign(Cmd::Save, Some(0), ks(Modifiers::NONE, Key::F2));
+        own.keep("B", k.clone());
+        own.keep("A", k.clone());
+        assert_eq!(own.len(), 2);
+        assert_eq!(own.get("A").unwrap().keys, k);
+        let json = serde_json::to_string(&own).unwrap();
+        assert!(json.starts_with('['));
+        let back: Presets = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, own);
+        let mut other = Presets::default();
+        other.keep("C", Keymap::default());
+        other.keep("A", Keymap::default());
+        own.take(other.all().to_vec());
+        assert_eq!(own.len(), 3);
+        assert_eq!(own.get("A").unwrap().keys, Keymap::default());
+        own.forget("B");
+        assert!(own.get("B").is_none());
+    }
+
+    #[test]
     fn plain_keys_do_not_fire_while_typing() {
         assert!(works_while_typing(&ks(Modifiers::NONE, Key::F3)));
         assert!(works_while_typing(&ks(Modifiers::COMMAND, Key::S)));
         assert!(!works_while_typing(&ks(Modifiers::NONE, Key::Delete)));
         assert!(!works_while_typing(&ks(Modifiers::SHIFT, Key::A)));
         assert!(!is_function_key(Key::Escape));
+    }
+
+    #[test]
+    fn modifiers_alone_are_not_keys_of_a_shortcut() {
+        for key in [
+            Key::ControlLeft,
+            Key::ShiftRight,
+            Key::AltLeft,
+            Key::SuperLeft,
+        ] {
+            assert!(is_modifier(key), "{key:?}");
+        }
+        for key in [Key::Y, Key::F3, Key::Escape, Key::Space] {
+            assert!(!is_modifier(key), "{key:?}");
+        }
     }
 
     #[test]

@@ -77,6 +77,37 @@ pub fn with_program(program: &str, path: &Path) -> Result<(), String> {
         })
 }
 
+/// Opens `path` to change its text, whatever kind of file it is: in the
+/// system's text editor on macOS, in Notepad on Windows, and on a Linux
+/// desktop in the program it opens plain text with. Where the desktop
+/// names none, the file is opened as with [`with_system`].
+pub fn to_edit(path: &Path, catalog: &crate::offers::Catalog) -> Result<(), String> {
+    let program = if cfg!(target_os = "macos") {
+        // `open -t` is the system's own way to the text editor.
+        let mut c = Command::new("open");
+        c.arg("-t");
+        c
+    } else if cfg!(windows) {
+        Command::new("notepad")
+    } else {
+        return match catalog.text_editors().first() {
+            Some(run) => run.start(&[path.to_owned()]),
+            None => with_system(path),
+        };
+    };
+    let mut command = program;
+    command
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|mut child| {
+            std::thread::spawn(move || child.wait());
+        })
+        .map_err(|e| format!("Could not open {} to edit it: {e}", path.display()))
+}
+
 /// Whether `program` names the file of a desktop that describes a
 /// program (`gimp.desktop`), not a command.
 pub fn is_desktop_file(program: &str) -> bool {

@@ -172,6 +172,45 @@ the panes. Each can be given a shortcut and starts without one. What is
 left out stays out the next time ffss starts. Without the status bar,
 what it says shows over the panes for a moment.
 
+### The function keys and presets
+
+View > Function key bar puts a row along the bottom of the window that
+says what F1 to F10 do, as the file managers with two panes have it.
+While Shift, Ctrl or Alt is held, it says what the keys do with that
+key. A click on a key does what pressing it does. It shows the keys as
+they are, with your own changes, and starts hidden.
+
+Edit > Keyboard shortcuts keeps all the keys under a name, as a
+preset, and puts a preset's keys in place of them. "Save as preset"
+keeps the keys you have now under the name typed beside it, and the
+list at the top takes a preset again. ffss comes with two:
+"Usual keys", which are the ones in the tables above, and "Commander":
+
+| Key | With Commander |
+| --- | --- |
+| F2, Shift+F6 | Rename |
+| F3 | View: show the file in a Preview pane |
+| F4 | Edit: open the file in the text editor |
+| Shift+F4 | New empty file |
+| F5 | Copy the selected files to the folder of the other Files pane |
+| Alt+F5 | Pack the selected files into an archive |
+| F6 | Move them there |
+| F7 | New folder |
+| Alt+F7 | Search the names of all your files |
+| F8 | Move to the trash |
+| Shift+F8 | Delete for good, after asking |
+| F9 | Search the commands and places |
+
+Every other key stays as it is: Ctrl+R reads the folder again, and
+Ctrl+Shift+P searches the commands. The other Files pane is the next
+one in the same workspace, the one "Go to the next Files pane" goes to.
+The text editor is the program your desktop opens plain text with,
+TextEdit on macOS, and Notepad on Windows.
+
+When a preset is taken and your keys are no preset yet, they are kept
+first as the preset "Before" and its name, so nothing you set up is
+lost. The presets go into the setup that Edit > Export setup writes.
+
 In a pattern `*` stands for any run of characters and `?` for one, and
 the case of letters does not count: `*.jpg` is every name that ends in
 `.jpg`. A text without them is looked for anywhere in a name. Put `;`
@@ -791,7 +830,7 @@ file, `ffss-setup.json`, to keep it or to take it to another machine:
   every pane and what it shows;
 - which bars show, and which kinds of pane are offered;
 - the bookmarks;
-- the keys you gave to commands;
+- the keys you gave to commands, and your presets of keys;
 - the theme in use, your own themes, the font and the zoom;
 - the settings: vim keys, where a search starts, what a swipe does,
   whether copies wait for one another and are checked, and how much room
