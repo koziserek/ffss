@@ -43,8 +43,12 @@ impl<C: Command> ShortcutsWindow<C> {
         self.focus_filter = self.open;
     }
 
-    /// While waiting for keys, takes this frame's key press before any
-    /// shortcut sees it. Escape alone cancels.
+    /// While waiting for keys, takes this frame's key presses before any
+    /// shortcut sees them. Escape alone cancels.
+    ///
+    /// Ctrl, Shift, Alt and Super come as keys of their own when pressed,
+    /// before the key they go with: they are passed over, so the shortcut
+    /// recorded is the whole of Ctrl+Y and not Ctrl alone.
     pub fn capture(&mut self, ctx: &egui::Context, keymap: &mut Keymap) {
         let Some(rec) = self.recording else { return };
         let pressed = ctx.input_mut(|i| {
@@ -55,13 +59,15 @@ impl<C: Command> ShortcutsWindow<C> {
                     repeat: false,
                     modifiers,
                     ..
-                } => Some(KeyboardShortcut::new(keymap::normalize(*modifiers), *key)),
+                } if !keymap::is_modifier(*key) => {
+                    Some(KeyboardShortcut::new(keymap::normalize(*modifiers), *key))
+                }
                 _ => None,
             });
-            if first.is_some() {
-                i.events
-                    .retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_)));
-            }
+            // Nothing else gets the keys while they are being recorded,
+            // modifiers on their own included.
+            i.events
+                .retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_)));
             first
         });
         let Some(key) = pressed else { return };
