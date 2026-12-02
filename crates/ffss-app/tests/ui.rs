@@ -1860,7 +1860,7 @@ fn a_shell_that_ended_starts_again_and_goes_with_its_pane() {
 }
 
 /// The Terminal pane, as it would be saved.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn terminal_pane(h: &Harness<'static, FfssApp>) -> ffss_app::terminal::TerminalPane {
     use ffss_app::panes::Pane;
     (h.state().desk.trees())
