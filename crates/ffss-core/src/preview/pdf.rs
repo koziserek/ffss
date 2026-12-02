@@ -118,6 +118,7 @@ fn draw(data: Vec<u8>, at: usize, most: u64, side: u32) -> Result<Picture, Unrea
         width: w,
         height: h,
         rgba: drawn.take_rgba8(ImageAlphaType::Alpha).into(),
+        id: super::next_id(),
         full,
         kind: "PDF",
         page: Some(Page {

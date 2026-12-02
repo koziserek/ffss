@@ -1235,7 +1235,12 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
         Shown::Ready(Preview::Image(picture)) => {
             picture_preview(ui, own, pane.anchor, &file, &picture, state)
         }
-        Shown::Ready(Preview::Text { text, more, look }) => {
+        Shown::Ready(Preview::Text {
+            text,
+            more,
+            look,
+            id,
+        }) => {
             if more {
                 let shown = size::human(text.len() as u64);
                 ui.weak(format!("The first {shown} of the file."));
@@ -1244,7 +1249,7 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
                 (Some(page), _) if !pane.plain => {
                     ui.separator();
                     let jump = browse.as_mut().and_then(crate::rich::Browse::take_jump);
-                    let led = crate::rich::page(ui, own, &file, page, state, jump.as_deref());
+                    let led = crate::rich::page(ui, own, id, &file, page, state, jump.as_deref());
                     match (led, &mut browse) {
                         // A place on the web is for the browser.
                         (Some(Target::Web(link)), _) => {
@@ -1257,10 +1262,10 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
                         _ => {}
                     }
                 }
-                (_, Some(tree)) if !pane.plain => crate::rich::tree(ui, own, tree),
+                (_, Some(tree)) if !pane.plain => crate::rich::tree(ui, own, id, tree),
                 _ => {
                     ui.separator();
-                    crate::rich::text(ui, own, &text, look.code.as_deref());
+                    crate::rich::text(ui, own, id, &text, look.code.as_deref());
                 }
             }
         }
@@ -1462,15 +1467,14 @@ fn picture_preview(
     // Two Preview panes may show two pictures. The texture is kept while
     // the pane shows the same pixels.
     let id = egui::Id::unique(("preview-picture", own));
-    let pixels = picture.rgba.as_ptr() as usize;
-    let kept = ui.data(|d| d.get_temp::<(usize, egui::TextureHandle)>(id));
+    let kept = ui.data(|d| d.get_temp::<(u64, egui::TextureHandle)>(id));
     let texture = match kept {
-        Some((of, texture)) if of == pixels => texture,
+        Some((of, texture)) if of == picture.id => texture,
         _ => {
             let size = [picture.width as usize, picture.height as usize];
             let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
             let texture = ui.ctx().load_texture("preview", image, Default::default());
-            ui.data_mut(|d| d.insert_temp(id, (pixels, texture.clone())));
+            ui.data_mut(|d| d.insert_temp(id, (picture.id, texture.clone())));
             texture
         }
     };
