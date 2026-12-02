@@ -2523,7 +2523,8 @@ fn drops(state: &mut AppState, ctx: &egui::Context) {
 fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
     let typing = ctx.egui_wants_keyboard_input();
     // While a Terminal pane has the keys, they are the shell's, but for
-    // Ctrl and Shift with another key: see `terminal.rs`.
+    // Ctrl and Shift with another key (see `terminal.rs`) and the keys of
+    // the commands the user said work in a terminal.
     let focused = ctx.memory(|m| m.focused());
     let shell = !state.modal && focused.is_some_and(|id| state.terminals.has(id));
     let vim = state.vim && !typing && !state.modal && state.active_files.is_some();
@@ -2535,11 +2536,11 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
             // cursor or change its text are its own. A shell is no text
             // box: which keys it leaves is said below.
             let own = keymap::text_box_uses(&key) && !shell;
-            let skip = typing && (!keymap::works_while_typing(&key) || own);
+            let skip = !shell && typing && (!keymap::works_while_typing(&key) || own);
             // With the vim keys on, Ctrl with D, U, F or B moves the
             // cursor of the Files pane.
             let skip = skip || (vim && vim::claims(&key));
-            let skip = skip || (shell && !terminal::leaves(&key));
+            let skip = skip || (shell && !state.keymap.passes(cmd, &key));
             // A hidden module's shortcut does nothing, and leaves the key.
             let hidden = matches!(cmd, Cmd::AddPane(k) if !state.shell.modules.shows(k));
             if !skip && !hidden && i.consume_shortcut(&key) {

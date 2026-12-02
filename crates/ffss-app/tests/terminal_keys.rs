@@ -123,16 +123,27 @@ fn keys_without_a_letter_reach_the_program_as_their_sequences() {
     for sent in ["^[[B", "^[[C", "^[[5~^[[6~^[[2~", "^_^]^_"] {
         wait_for(&mut h, sent);
     }
-    // What a way of typing gives is typed, as what is cut is Ctrl+X.
+    // What a way of typing gives is typed, as what is cut is Ctrl+X but
+    // on a Mac, where Cmd+X is the app's.
+    let mac = cfg!(target_os = "macos");
     h.event(egui::Event::Ime(egui::ImeEvent::Commit("ä".into())));
     h.event(egui::Event::Cut);
     h.run_steps(2);
     press(&mut h, Modifiers::NONE, Key::Enter);
-    wait_for(&mut h, "M-CM-$^X");
+    match mac {
+        // The cat of a Mac writes the letter as it is: once as it is
+        // typed and once from cat, with nothing after it.
+        true => wait_until(&mut h, "the letter", |h| text(h).contains("ä\nä")),
+        false => wait_for(&mut h, "M-CM-$^X"),
+    }
     // Ctrl+Shift+C with nothing selected copies nothing.
     press(&mut h, CTRL | Modifiers::SHIFT, Key::C);
-    // And Ctrl+C with nothing selected stops the program.
-    h.event(egui::Event::Copy);
+    // And Ctrl+C with nothing selected stops the program. Elsewhere the
+    // window hands it over as a copy; on a Mac it is Ctrl and the key.
+    match mac {
+        true => press(&mut h, Modifiers::CTRL, Key::C),
+        false => h.event(egui::Event::Copy),
+    }
     wait_until(&mut h, "the end of the program", |h| {
         shown(h, "The shell ended")
     });
@@ -229,4 +240,32 @@ fn ctrl_shift_up_takes_the_keys_from_the_terminal_back_to_the_app() {
     h.run_steps(5);
     assert!(!text(&h).contains("after"), "{}", text(&h));
     assert_ne!(hidden(&h), was);
+}
+
+#[test]
+fn a_command_the_user_lets_through_works_while_the_terminal_has_the_keys() {
+    let (_dir, mut h) = terminal("/bin/sh", &["-c", "echo ready; exec cat"]);
+    wait_for(&mut h, "ready");
+    let hidden = |h: &Harness<'static, FfssApp>| {
+        let app = h.state();
+        let tile = app.state.active_files.unwrap();
+        (app.desk.trees())
+            .find_map(|tree| match tree.tiles.get(tile) {
+                Some(egui_tiles::Tile::Pane(Pane::Files(files))) => Some(files.hidden),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let was = hidden(&h);
+    // Ctrl+H is the shell's at first.
+    press(&mut h, CTRL, Key::H);
+    assert_eq!(hidden(&h), was);
+    // Once the user ticks it, it shows the hidden files from the
+    // terminal, and the terminal keeps the keys.
+    (h.state_mut().state.keymap).set_passes(ffss_app::commands::Cmd::ToggleHidden, true);
+    press(&mut h, CTRL, Key::H);
+    h.run_steps(3);
+    assert_ne!(hidden(&h), was);
+    let held = h.ctx.memory(|m| m.focused());
+    assert!(held.is_some_and(|id| h.state().state.terminals.has(id)));
 }

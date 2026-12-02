@@ -254,6 +254,11 @@ in a terminal:
 | Ctrl+Shift+↑ | Leave the terminal: the keys go back to the Files pane, and every shortcut works again |
 | Any other shortcut with Ctrl+Shift | Its command |
 
+Edit > Keyboard shortcuts says the same for each command, with its
+**In terminal** box: tick it to have the command's keys work while a
+terminal has them (F5 to read the folder again, say), or untick it to
+leave a Ctrl+Shift chord to the program in the terminal.
+
 Drag to select, click twice for a word and three times for a line. A
 program that asks for the mouse gets it: hold Shift to select there.
 When the shell ends, the pane keeps what it wrote, and Enter starts a

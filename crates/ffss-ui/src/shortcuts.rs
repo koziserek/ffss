@@ -1,5 +1,6 @@
 //! The keyboard shortcuts window: see, change, add and remove the keys of
-//! any command, and keep all of them as a preset or take a preset.
+//! any command, say whether they work in a pane that takes every key, and
+//! keep all of them as a preset or take a preset.
 
 use egui::{Event, KeyboardShortcut, RichText};
 
@@ -301,6 +302,17 @@ impl<C: Command> ShortcutsWindow<C> {
             }
             if let Some(i) = remove {
                 keymap.remove(cmd, i);
+            }
+            if let Some(pane) = C::grabbing_pane() {
+                let mut on = keymap.any_passes(cmd);
+                let r = ui
+                    .checkbox(&mut on, format!("In {pane}"))
+                    .on_hover_text(format!(
+                        "Whether the keys work while a {pane} has them. Otherwise they go to the {pane}"
+                    ));
+                if r.changed() {
+                    keymap.set_passes(cmd, on);
+                }
             }
         });
         if ui
