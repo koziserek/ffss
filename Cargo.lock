@@ -1968,6 +1968,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_extras",
+ "egui_kittest",
  "egui_tiles",
  "epaint",
  "fontique",

@@ -40,6 +40,8 @@ raw-window-handle = "0.6"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# Drives the editor of code and the table in tests, with no display.
+egui_kittest = "0.37.0"
 
 [lints]
 workspace = true
