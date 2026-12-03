@@ -31,6 +31,7 @@
 
 pub mod app;
 pub mod bars;
+pub mod code_editor;
 pub mod crash;
 pub mod desk;
 pub mod diagnostics;
