@@ -9,7 +9,8 @@
 //!
 //! Off, which it is unless asked for, it costs a check of one flag per
 //! pane and frame and two counters that are added to. On (View >
-//! Diagnostics, or `FFSS_DIAGNOSTICS=1` when the app starts) it takes the
+//! Diagnostics, or the app's name in capitals and `_DIAGNOSTICS=1` when
+//! the app starts: `EDITOR_DIAGNOSTICS=1` for an app called editor) it takes the
 //! time of every frame and of every pane in it, and once a second it
 //! writes a line to a log file and shows the same in a corner of the
 //! window: how many frames were drawn and what asked for them, the
@@ -21,7 +22,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use std::time::{Duration, Instant};
+// The clock of a browser where the app is a page, the system's elsewhere.
+use web_time::{Duration, Instant};
 
 /// Reads of sources that were asked for, since the app started.
 static READS: AtomicU64 = AtomicU64::new(0);
@@ -106,6 +108,12 @@ struct Process {
 }
 
 impl Process {
+    #[cfg(target_arch = "wasm32")]
+    fn now() -> Process {
+        Process::default()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn now() -> Process {
         let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let field = |name: &str| {
@@ -252,17 +260,28 @@ impl Diagnostics {
         self.log.as_ref().map(|(path, _)| path.as_path())
     }
 
-    /// Whether the environment asks for diagnostics from the start.
+    /// Whether the environment asks for diagnostics from the start: by
+    /// the variable named after the app ([`Self::variable`]).
     pub fn asked_for() -> bool {
-        std::env::var("FFSS_DIAGNOSTICS").is_ok_and(|v| !matches!(v.trim(), "" | "0"))
+        std::env::var(Self::variable()).is_ok_and(|v| !matches!(v.trim(), "" | "0"))
+    }
+
+    /// The variable of the environment that turns the diagnostics on:
+    /// the app's name in capitals, then `_DIAGNOSTICS`.
+    pub fn variable() -> String {
+        format!("{}_DIAGNOSTICS", crate::app::name().to_uppercase())
     }
 
     /// Turns the diagnostics on, with a new log file in the app's own
     /// folder, or off.
     pub fn set(&mut self, on: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
         let dir = crate::folders::own()
             .unwrap_or_else(std::env::temp_dir)
             .join("diagnostics");
+        // A page in a browser has no folder: nothing is written there.
+        #[cfg(target_arch = "wasm32")]
+        let dir = PathBuf::new();
         self.set_in(on, &dir);
     }
 
@@ -278,6 +297,10 @@ impl Diagnostics {
         }
         self.counting.reads_before = READS.load(Relaxed);
         self.counting.background_before = BACKGROUND.load(Relaxed);
+        if cfg!(target_arch = "wasm32") {
+            self.no_log = Some("a page in a browser writes no log file".into());
+            return;
+        }
         match open_log(dir) {
             Ok(log) => self.log = Some(log),
             Err(e) => self.no_log = Some(format!("no log file: {e}")),

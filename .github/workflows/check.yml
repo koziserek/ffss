@@ -36,6 +36,22 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 tools/third-party.py --check
 
+  # ffss-ui is also what apps that run as a page in a browser are built
+  # on, so it has to build for one: nothing else here checks that.
+  browser:
+    name: ffss-ui for a browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo check -p ffss-ui --target wasm32-unknown-unknown --locked
+        env:
+          RUSTFLAGS: -D warnings
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest

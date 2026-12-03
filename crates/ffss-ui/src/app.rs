@@ -50,6 +50,10 @@ pub fn icon() -> Option<Arc<egui::IconData>> {
 /// Which app this is and what it runs on, in one line: for a note of a
 /// crash or a report.
 pub fn version_line() -> String {
+    if cfg!(target_arch = "wasm32") {
+        // A page says nothing of the system under the browser.
+        return format!("{} {}, in a browser", name(), version());
+    }
     format!(
         "{} {}, {} {}",
         name(),
