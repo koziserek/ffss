@@ -69,6 +69,16 @@ impl Text {
     }
 }
 
+impl Text {
+    /// Where the text is in `line`, a line as it is shown: the part of
+    /// it to mark.
+    pub fn place_in(&self, line: &str) -> Option<std::ops::Range<usize>> {
+        let found = self.regex.find(line.as_bytes())?.range();
+        let whole = line.is_char_boundary(found.start) && line.is_char_boundary(found.end);
+        (whole && !found.is_empty()).then_some(found)
+    }
+}
+
 /// A line of a file that has the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {

@@ -36,6 +36,7 @@ pub mod panes;
 pub mod picture;
 pub mod restore;
 pub mod rich;
+pub mod search;
 pub mod setup;
 pub mod space;
 pub mod state;
@@ -250,6 +251,10 @@ struct Saved {
     /// folder only.
     #[serde(default)]
     search_all: bool,
+    /// The searches that were saved and used lately, and the folders a
+    /// search passes over.
+    #[serde(default)]
+    searches: search::Searches,
     /// Whether two fingers moved sideways go back and forward, and up
     /// and down the folders only with Ctrl held.
     #[serde(default)]
@@ -472,6 +477,7 @@ impl FfssApp {
             state.go_when_alone = s.go_when_alone;
             state.folders_first = s.folders_first;
             state.names.all = s.search_all;
+            state.searches = s.searches;
             state.swipe_history = s.swipe_history;
             state.new_columns = s.new_columns;
             state.queue = s.queue;
@@ -1467,6 +1473,17 @@ impl FfssApp {
                 self.state.shell.focused_pane = Some(tile);
                 self.state.search_asked = true;
             }
+            Action::SearchHere => {
+                let is = |p: &Pane| matches!(p, Pane::Search(_)).then_some(0);
+                let new = || Pane::Search(Default::default());
+                let tile = (self.desk).show_pane(&mut self.state.shell, is, new);
+                let here = self.state.active_dir.clone();
+                if let Some(Pane::Search(search)) = self.desk.pane_mut(tile) {
+                    search.under = here;
+                }
+                self.state.shell.focused_pane = Some(tile);
+                self.state.search_asked = true;
+            }
             Action::ToggleSearchAll => {
                 self.state.names.all = !self.state.names.all;
                 self.state.info(match self.state.names.all {
@@ -2198,6 +2215,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 }
                 ui.separator();
                 menu_item(ui, s, Cmd::SearchNames, "Search names…");
+                menu_item(ui, s, Cmd::SearchHere, "Search names under this folder…");
                 menu_item(ui, s, Cmd::ShowTasks, "Tasks");
                 menu_item(ui, s, Cmd::ShowMessages, "Messages");
                 menu_item(ui, s, Cmd::ShowHistory, "History");
@@ -2964,6 +2982,7 @@ impl eframe::App for FfssApp {
             go_when_alone: self.state.go_when_alone,
             folders_first: self.state.folders_first,
             search_all: self.state.names.all,
+            searches: self.state.searches.clone(),
             swipe_history: self.state.swipe_history,
             queue: self.state.queue,
             verify: self.state.verify,

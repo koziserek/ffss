@@ -170,6 +170,12 @@ struct Settings {
     go_when_alone: Option<bool>,
     folders_first: Option<bool>,
     search_all_disks: Option<bool>,
+    /// The names of the folders a search passes over, with commas
+    /// between.
+    search_passes_over: Option<String>,
+    /// The searches the user saved. Those used lately belong to one
+    /// machine and are not here.
+    saved_searches: Option<Vec<crate::search::Kept>>,
     swipe_history: Option<bool>,
     queue_copies: Option<bool>,
     verify_copies: Option<bool>,
@@ -193,6 +199,8 @@ impl Settings {
         switches.iter().flatten().count()
             + usize::from(self.kept_files.is_some())
             + usize::from(self.user_commands.is_some())
+            + usize::from(self.search_passes_over.is_some())
+            + usize::from(self.saved_searches.is_some())
     }
 }
 
@@ -454,6 +462,8 @@ impl FfssApp {
             go_when_alone: Some(state.go_when_alone),
             folders_first: Some(state.folders_first),
             search_all_disks: Some(state.names.all),
+            search_passes_over: Some(state.searches.skip.clone()),
+            saved_searches: Some(state.searches.saved.clone()),
             swipe_history: Some(state.swipe_history),
             queue_copies: Some(state.queue),
             verify_copies: Some(state.verify),
@@ -596,6 +606,12 @@ impl FfssApp {
                 set(&mut state.go_when_alone, settings.go_when_alone);
                 set(&mut state.folders_first, settings.folders_first);
                 set(&mut state.names.all, settings.search_all_disks);
+                if let Some(names) = settings.search_passes_over {
+                    state.searches.skip = names;
+                }
+                if let Some(saved) = settings.saved_searches {
+                    state.searches.saved = saved;
+                }
                 set(&mut state.swipe_history, settings.swipe_history);
                 set(&mut state.queue, settings.queue_copies);
                 set(&mut state.verify, settings.verify_copies);
@@ -1130,6 +1146,13 @@ mod tests {
             percent: None,
         };
         app.state.recent = vec!["/srv/shown-lately".into()];
+        let search = |text: &str| crate::search::Kept {
+            text: text.to_owned(),
+            ..Default::default()
+        };
+        app.state.searches.saved = vec![search("*.pdf size:>10mb")];
+        app.state.searches.recent = vec![search("searched-lately")];
+        app.state.searches.skip = "node_modules, .git".to_owned();
         app.state.programs = vec!["some-editor".into()];
         app.state.kinds.set(
             vec![Rule::new("*.csv", "a-table-editor")],
@@ -1160,6 +1183,8 @@ mod tests {
         assert_eq!(to.state.kinds.colors(), from.state.kinds.colors());
         assert_eq!(to.state.keymap, from.state.keymap);
         assert_eq!(to.state.presets, from.state.presets);
+        assert_eq!(to.state.searches.saved, from.state.searches.saved);
+        assert_eq!(to.state.searches.skip, "node_modules, .git");
     }
 
     #[test]
@@ -1206,6 +1231,10 @@ mod tests {
         let (from, ctx) = changed();
         let text = from.setup(&ctx).text;
         assert!(!text.contains("shown-lately"), "the folders shown lately");
+        assert!(
+            !text.contains("searched-lately"),
+            "the searches used lately"
+        );
         assert!(
             !text.contains("some-editor"),
             "the programs files were opened with"
