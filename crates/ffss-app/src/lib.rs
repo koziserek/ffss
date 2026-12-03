@@ -22,6 +22,7 @@
 // may start to: the calls into the system are in `ffss-core` and `ffss-ui`.
 #![forbid(unsafe_code)]
 
+pub mod checksums;
 pub mod clipboard;
 pub mod commands;
 pub mod compare;
@@ -359,6 +360,7 @@ pub struct FfssApp {
     pub licences_window: LicencesWindow,
     pub kinds_window: kinds::KindsWindow,
     pub user_commands_window: usercmds::UserCommandsWindow,
+    pub checksums_window: checksums::ChecksumsWindow,
     pub setup_window: setup::SetupWindow,
     pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
@@ -414,6 +416,7 @@ impl FfssApp {
             licences_window: LicencesWindow::default(),
             kinds_window: Default::default(),
             user_commands_window: Default::default(),
+            checksums_window: Default::default(),
             setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
@@ -1237,6 +1240,26 @@ impl FfssApp {
             Action::OpenKinds => self.kinds_window.toggle(),
             Action::OpenUserCommands => self.user_commands_window.toggle(),
             Action::RunUser(at) => self.run_user(at),
+            Action::MakeChecksums => {
+                let files: Vec<PathBuf> = (self.state.targets.iter())
+                    .filter(|p| !ffss_core::remote::is_inside(p) && p.is_file())
+                    .cloned()
+                    .collect();
+                match files.is_empty() {
+                    true => self
+                        .state
+                        .info("Select files on this machine's disk to make their checksums"),
+                    false => self.checksums_window.make(files, &self.state),
+                }
+            }
+            Action::CheckChecksums => match self.state.picked.clone() {
+                Some((path, entry)) if !entry.is_folder() => {
+                    self.checksums_window.check(path, &self.state)
+                }
+                _ => self.state.info(
+                    "Put the cursor on a list of checksums, such as SHA256SUMS or a .md5 file",
+                ),
+            },
             Action::AskExportSetup => self.ask_export_setup(),
             Action::AskImportSetup => self.ask_import_setup(),
             Action::OpenReport => self.report_window.toggle(),
@@ -1954,6 +1977,8 @@ impl FfssApp {
                     "Compare with the other Files pane",
                 );
                 menu_item(ui, s, Cmd::CompareFiles, "Compare two files");
+                menu_item(ui, s, Cmd::Checksums, "Checksums…");
+                menu_item(ui, s, Cmd::CheckChecksums, "Check checksums…");
                 ui.separator();
                 menu_item(ui, s, Cmd::ShowTrash, "Trash");
                 menu_item(ui, s, Cmd::EmptyTrash, "Empty the trash…");
@@ -2369,6 +2394,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             || self.licences_window.open
             || self.kinds_window.open
             || self.user_commands_window.open
+            || self.checksums_window.open
             || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
@@ -2622,6 +2648,7 @@ impl eframe::App for FfssApp {
             || self.licences_window.open
             || self.kinds_window.open
             || self.user_commands_window.open
+            || self.checksums_window.open
             || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
@@ -2781,6 +2808,7 @@ impl eframe::App for FfssApp {
         self.licences_window.show(&ctx);
         self.kinds_window.show(&ctx, &mut self.state);
         self.user_commands_window.show(&ctx, &mut self.state);
+        self.checksums_window.show(&ctx, &mut self.state);
         if let Some(asked) = self.setup_window.show(&ctx, &self.state.wake) {
             self.setup_asked(&ctx, asked);
         }

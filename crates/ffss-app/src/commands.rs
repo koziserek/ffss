@@ -230,6 +230,11 @@ pub enum Cmd {
     User(u8),
     /// The window that lists the user's own commands.
     UserCommands,
+    /// Make the checksums of the selected files.
+    Checksums,
+    /// Check the files that the list of checksums under the cursor
+    /// names.
+    CheckChecksums,
 }
 
 impl Command for Cmd {
@@ -288,6 +293,8 @@ impl Command for Cmd {
             Cmd::Eject,
             Cmd::CompareFolders,
             Cmd::CompareFiles,
+            Cmd::Checksums,
+            Cmd::CheckChecksums,
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
@@ -473,6 +480,8 @@ impl Command for Cmd {
             Cmd::CompareFiles => "compare.files".into(),
             Cmd::User(at) => format!("user.{}", usize::from(at) + 1),
             Cmd::UserCommands => "user_commands".into(),
+            Cmd::Checksums => "checksums.make".into(),
+            Cmd::CheckChecksums => "checksums.check".into(),
         }
     }
 
@@ -627,6 +636,10 @@ impl Command for Cmd {
             }
             Cmd::User(at) => crate::usercmds::name(usize::from(at)),
             Cmd::UserCommands => "Your commands: add, change or take away…".into(),
+            Cmd::Checksums => "Checksums of the selected files: SHA-256, MD5 and others…".into(),
+            Cmd::CheckChecksums => {
+                "Check the files that the list of checksums under the cursor names…".into()
+            }
         }
     }
 
@@ -945,6 +958,8 @@ impl Cmd {
             Cmd::CompareFiles => Action::CompareFiles(None),
             Cmd::User(at) => Action::RunUser(usize::from(at)),
             Cmd::UserCommands => Action::OpenUserCommands,
+            Cmd::Checksums => Action::MakeChecksums,
+            Cmd::CheckChecksums => Action::CheckChecksums,
         }
     }
 }

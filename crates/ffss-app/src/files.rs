@@ -1044,6 +1044,12 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     ui.separator();
                     item(ui, "Open with…", Cmd::OpenWith);
                     item(ui, "Properties…", Cmd::Properties);
+                    if !entry.is_folder() {
+                        item(ui, "Checksums…", Cmd::Checksums);
+                    }
+                    if ffss_core::checksum::is_list(&path) {
+                        item(ui, "Check the files it lists", Cmd::CheckChecksums);
+                    }
                     ui.separator();
                     item(ui, "New folder…", Cmd::NewFolder);
                     item(ui, "New file…", Cmd::NewFile);

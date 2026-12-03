@@ -364,6 +364,11 @@ pub enum Action {
     RunUser(usize),
     /// Open the window that lists the user's own commands.
     OpenUserCommands,
+    /// Make the checksums of what is selected.
+    MakeChecksums,
+    /// Check the files that the list of checksums under the cursor
+    /// names.
+    CheckChecksums,
 }
 
 /// The files that are being dragged with the mouse.

@@ -131,7 +131,8 @@ and limits on size, date and kind), `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
 for), `compare.rs` (two folders held against each other, and the copies
 that make them the same), `diff.rs` (two files held against each other
-line by line; the only module that names `similar`), `rename.rs` (new names
+line by line; the only module that names `similar`), `checksum.rs` (checksums of files, made and
+checked against a list), `rename.rs` (new names
 for many files by a rule, or one to a line), `usercmd.rs` (the
 user's own commands: a line for the shell with marks for the files, and
 running it).
@@ -193,6 +194,7 @@ moved, and how panes anchored to one another share that),
 `rich.rs` (what a Preview pane draws of a text that is more than its
 letters: code in colours, a Markdown page and the way gone by its
 links, an XML tree),
+`checksums.rs` (the Checksums window),
 `usercmds.rs` (the window of the user's own commands, and their names
 for the command search), `compare.rs` (the Compare pane: two folders made the same, two files
 line by line),

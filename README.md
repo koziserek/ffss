@@ -793,6 +793,23 @@ the same are kept only around a change. Two files that are not both text
 are compared byte by byte, and the first place they differ is said.
 Files up to 8 MB are compared.
 
+## Checksums
+
+File > Checksums… makes the checksums of the selected files: SHA-256 to
+start with, or SHA-512, SHA-1, MD5 or CRC32, picked in the window, which
+reads the files again for it. **Copy** puts the list on the clipboard as
+`sha256sum` writes it, and **Save as** writes it beside the files: as
+`name.sha256` for one file, as `SHA256SUMS` for many. A file that is
+there already is not replaced.
+
+File > Check checksums…, or the menu of a row, takes a list of
+checksums under the cursor (`SHA256SUMS`, `MD5SUMS`, `*.sha256`,
+`*.md5`, an `.sfv` file, or a list in the form BSD writes) and reads
+each file it names, beside it, and says which have the checksum the list
+says and which do not. The kind of checksum is told by the name of the
+list, or else by the length of its checksums. Files are read beside the
+window, and a reading can be stopped.
+
 ## The trash
 
 The Trash pane (File > Trash) lists what is in the trash of the system,

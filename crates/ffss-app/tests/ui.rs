@@ -5311,3 +5311,35 @@ fn many_files_are_renamed_by_a_regex_or_one_name_to_a_line() {
         at.join("first.jpg").exists() && at.join("second.jpg").exists()
     });
 }
+
+#[test]
+fn checksums_are_made_saved_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("abc.txt"), "abc").unwrap();
+    let mut h = harness(at);
+    wait_for(&mut h, "abc.txt");
+    h.key_press(Key::End);
+    h.run_steps(3);
+    h.state_mut().run(Action::MakeChecksums);
+    wait_for(
+        &mut h,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    h.get_by_label("Save as abc.txt.sha256").click();
+    wait_until(&mut h, "the list", || at.join("abc.txt.sha256").exists());
+    wait_for(&mut h, "abc.txt.sha256");
+    // The cursor goes to the list once the folder lists it.
+    let list = at.join("abc.txt.sha256");
+    for _ in 0..200 {
+        let on = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+        if on.as_ref() == Some(&list) {
+            break;
+        }
+        h.state_mut().run(Action::GoToPath(list.clone()));
+        h.run_steps(3);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.state_mut().run(Action::CheckChecksums);
+    wait_for(&mut h, "1 as listed, 0 not");
+}

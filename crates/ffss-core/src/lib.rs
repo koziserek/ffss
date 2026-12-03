@@ -27,6 +27,7 @@
 pub mod admin;
 pub mod archive;
 pub mod by_kind;
+pub mod checksum;
 pub mod compare;
 pub mod contents;
 mod copy;
