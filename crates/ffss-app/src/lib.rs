@@ -32,6 +32,7 @@ pub mod kinds;
 pub mod licences;
 pub mod panes;
 pub mod picture;
+pub mod restore;
 pub mod rich;
 pub mod setup;
 pub mod space;
@@ -206,6 +207,9 @@ fn two_panes_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
 /// What is kept between runs.
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    /// Missing only where it could not be read (see `restore`): the
+    /// layout a new install starts with then takes its place.
+    #[serde(default = "Desk::unread")]
     desk: Desk<Pane>,
     #[serde(default)]
     keymap: Keymap,
@@ -281,6 +285,41 @@ struct Saved {
 }
 
 const STORAGE_KEY: &str = "ffss";
+
+/// The file eframe keeps the state in between runs: under the app's
+/// name, not the window's id, so that it stays where it is in a Flatpak
+/// too, in `~/.var/app/<id>/data/ffss` there.
+pub fn storage_file() -> Option<PathBuf> {
+    eframe::storage_dir(ffss_ui::app::name()).map(|dir| dir.join("app.ron"))
+}
+
+/// What the status line says when the state of the last run could not
+/// be read in full, and a copy of its file was kept, at `file`'s side.
+fn unread_text(read: Option<&restore::Read<Saved>>, file: Option<&std::path::Path>) -> String {
+    let what = match read {
+        Some(r) if r.value.is_some() => {
+            let parts: Vec<String> = r.left_out.iter().map(|p| part_name(p)).collect();
+            format!("Could not read {} from the last run", parts.join(", "))
+        }
+        _ => "Could not read the layout, shortcuts and settings of the last run".to_owned(),
+    };
+    match file.and_then(restore::keep_copy) {
+        Some(copy) => format!("{what}. A copy of them is kept in {}.", copy.display()),
+        None => format!("{what}."),
+    }
+}
+
+/// A part of the saved state as the user knows it.
+fn part_name(part: &str) -> String {
+    match part {
+        "desk" => "the workspaces and panes".into(),
+        "keymap" => "the keyboard shortcuts".into(),
+        "presets" => "the presets of keys".into(),
+        "themes" | "theme" => "the theme".into(),
+        "modules" => "the kinds of pane offered".into(),
+        other => format!("the setting {}", other.replace('_', " ")),
+    }
+}
 
 /// How what is said when focus mode starts begins.
 const FOCUS_HINT: &str = "Focus mode: ";
@@ -385,9 +424,18 @@ impl FfssApp {
 
     /// Restores the last session from eframe's storage, if there is one.
     pub fn from_creation_context(cc: &eframe::CreationContext<'_>) -> Self {
-        let saved: Option<Saved> = cc.storage.and_then(|s| eframe::get_value(s, STORAGE_KEY));
-        let restored = saved.and_then(|s| {
-            let desk = s.desk.restored()?;
+        let text = cc.storage.and_then(|s| s.get_string(STORAGE_KEY));
+        let read = text.as_deref().map(restore::read::<Saved>);
+        // What could not be read is kept in a copy of the file, before
+        // the next save writes over it.
+        let unread = read
+            .as_ref()
+            .is_some_and(|r| r.value.is_none() || !r.left_out.is_empty());
+        let said = unread.then(|| unread_text(read.as_ref(), storage_file().as_deref()));
+        let saved = read.and_then(|r| r.value);
+        let restored = saved.map(|s| {
+            let desk = (s.desk.restored())
+                .unwrap_or_else(|| Desk::new(default_workspaces(&places::start())));
             let mut state = AppState::default();
             state.keymap = s.keymap;
             state.presets = s.presets;
@@ -415,7 +463,7 @@ impl FfssApp {
                 app.state.shell.only_panes = true;
                 app.say_focus_mode();
             }
-            Some(app)
+            app
         });
         let mut app = restored.unwrap_or_else(|| Self::new(&places::start()));
         app.apply_look(&cc.egui_ctx);
@@ -437,6 +485,9 @@ impl FfssApp {
         app.state.clipboard = clipboard::Clipboard::new();
         if diagnostics::Diagnostics::asked_for() {
             app.state.diagnostics.set(true);
+        }
+        if let Some(said) = said {
+            app.state.error(said);
         }
         // What the last run left, when it did not close as asked.
         if let Some(last) = crash::last() {
@@ -2798,5 +2849,68 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
 fn menu_item<'a>(ui: &mut egui::Ui, s: &mut AppState, cmd: Cmd, label: impl egui::IntoAtoms<'a>) {
     if widgets::menu_item(ui, label, s.keymap.text(cmd)) {
         s.request(cmd.action());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::Cmd;
+    use crate::panes::Link;
+    use egui::{Key, KeyboardShortcut, Modifiers};
+
+    /// eframe's storage, in memory.
+    #[derive(Default)]
+    struct Memory(std::collections::HashMap<String, String>);
+
+    impl eframe::Storage for Memory {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.into(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// The state of an app whose user changed a shortcut and locked a
+    /// Parent pane to a Files pane, as eframe keeps it.
+    fn saved_text() -> String {
+        let mut app = FfssApp::new(std::path::Path::new("/tmp/restore-test"));
+        let keys = vec![KeyboardShortcut::new(Modifiers::ALT, Key::F9)];
+        app.state.keymap.set(Cmd::Themes, keys);
+        let lock = Some(app.desk.insert_pane(Pane::files("/tmp".into()), None));
+        app.desk.insert_pane(Pane::Parent(Link { lock }), None);
+        let mut storage = Memory::default();
+        eframe::App::save(&mut app, &mut storage);
+        storage.0.remove(STORAGE_KEY).unwrap()
+    }
+
+    #[test]
+    fn the_state_with_a_locked_pane_is_read_whole_at_the_next_start() {
+        let read = restore::read::<Saved>(&saved_text());
+        assert!(read.left_out.is_empty(), "{:?}", read.left_out);
+        assert_eq!(read.value.unwrap().keymap.changed(), 1);
+    }
+
+    #[test]
+    fn the_shortcuts_stay_when_the_panes_cannot_be_read() {
+        // A kind of pane that this version does not know, as a later
+        // version may write.
+        let text = saved_text().replacen(r#"kind:"Parent""#, r#"kind:"Later""#, 1);
+        assert!(ron::from_str::<Saved>(&text).is_err());
+        let read = restore::read::<Saved>(&text);
+        assert_eq!(read.left_out, ["desk"]);
+        let saved = read.value.unwrap();
+        assert_eq!(saved.keymap.changed(), 1);
+        assert!(saved.desk.restored().is_none());
+        let said = unread_text(Some(&restore::read::<Saved>(&text)), None);
+        assert_eq!(
+            said,
+            "Could not read the workspaces and panes from the last run."
+        );
     }
 }

@@ -380,6 +380,76 @@ impl SearchHit {
 /// How many of the names that were found are listed.
 const SEARCH_SHOWN: usize = 2000;
 
+/// A tile a pane goes by, kept as its bare number.
+///
+/// A pane is kept with its kind beside what it holds (`tag = "kind"`),
+/// and a Preview or Space pane takes in its [`Link`] (`flatten`). serde
+/// reads such a pane in two steps, first as a value of no type, and
+/// eframe's RON writes a tile as `(7)`, which that first step takes for
+/// a list: the tile then could not be read, nor all that was kept with
+/// it, and a pane locked to a Files pane cost the user every shortcut and
+/// setting at the next start. A bare `7` reads in both steps. Both are
+/// read, so the state of an ffss that wrote `(7)` is still taken.
+mod tile_number {
+    use std::fmt;
+
+    use egui_tiles::TileId;
+    use serde::de::{self, Deserializer, SeqAccess, Visitor};
+    use serde::{Deserialize, Serializer};
+
+    pub fn serialize<S: Serializer>(tile: &Option<TileId>, to: S) -> Result<S::Ok, S::Error> {
+        match tile {
+            Some(tile) => to.serialize_some(&tile.0),
+            None => to.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<TileId>, D::Error> {
+        Ok(Option::<Number>::deserialize(from)?.map(|n| TileId::from_u64(n.0)))
+    }
+
+    /// `7`, or `(7)` as an older ffss wrote it.
+    struct Number(u64);
+
+    impl<'de> Deserialize<'de> for Number {
+        fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+            from.deserialize_any(NumberVisitor)
+        }
+    }
+
+    struct NumberVisitor;
+
+    impl<'de> Visitor<'de> for NumberVisitor {
+        type Value = Number;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("the number of a tile")
+        }
+
+        fn visit_u64<E: de::Error>(self, n: u64) -> Result<Number, E> {
+            Ok(Number(n))
+        }
+
+        fn visit_i64<E: de::Error>(self, n: i64) -> Result<Number, E> {
+            u64::try_from(n).map(Number).map_err(E::custom)
+        }
+
+        fn visit_newtype_struct<D: Deserializer<'de>>(self, from: D) -> Result<Number, D::Error> {
+            u64::deserialize(from).map(Number)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Number, A::Error> {
+            let n = seq
+                .next_element::<u64>()?
+                .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+            if seq.next_element::<de::IgnoredAny>()?.is_some() {
+                return Err(de::Error::invalid_length(2, &self));
+            }
+            Ok(Number(n))
+        }
+    }
+}
+
 /// Which Files pane a Parent, Preview, Places or Space pane goes by.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
@@ -390,7 +460,7 @@ pub struct Link {
     /// copy of a workspace has the locks of the first one among its own
     /// panes. A pane in a window of its own that is locked to a pane of
     /// a workspace goes by it while that workspace shows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "tile_number")]
     pub lock: Option<TileId>,
 }
 
@@ -406,7 +476,7 @@ pub struct PreviewPane {
     ///
     /// As with a lock, the tile is one of the same workspace or of a
     /// window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "tile_number")]
     pub anchor: Option<TileId>,
     /// Whether a Markdown file is shown as its text and not as the page
     /// it describes, and an XML file as its text and not as a tree.
@@ -2467,6 +2537,49 @@ fn trash_pane(mut head: Head<'_>, pane: &mut TrashPane, state: &mut AppState) {
 mod tests {
     use super::*;
     use ffss_ui::pane::Pane as _;
+
+    /// Panes locked to a Files pane, each kind that can be, and a
+    /// Preview pane anchored to another.
+    fn locked_panes() -> Vec<Pane> {
+        let link = Link {
+            lock: Some(TileId::from_u64(7)),
+        };
+        let mut space = SpacePane::default();
+        space.link = link;
+        vec![
+            Pane::Parent(link),
+            Pane::Places(link),
+            Pane::Preview(PreviewPane {
+                link,
+                anchor: Some(TileId::from_u64(9)),
+                plain: true,
+            }),
+            Pane::Space(space),
+        ]
+    }
+
+    #[test]
+    fn a_locked_pane_is_the_same_after_it_is_kept_as_eframe_keeps_it() {
+        for pane in locked_panes() {
+            let text = ron::ser::to_string(&pane).unwrap();
+            let back: Pane = ron::from_str(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(back, pane, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_locked_pane_as_an_older_ffss_kept_it_is_read() {
+        let older = [
+            r#"{"kind":"Parent","lock":Some((7))}"#,
+            r#"{"kind":"Places","lock":Some((7))}"#,
+            r#"{"kind":"Preview","lock":Some((7)),"anchor":Some((9)),"plain":true}"#,
+            r#"{"kind":"Space","lock":Some((7))}"#,
+        ];
+        for (text, pane) in older.iter().zip(locked_panes()) {
+            let back: Pane = ron::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(back, pane, "{text}");
+        }
+    }
 
     #[test]
     fn below_is_the_folder_under_the_cursor_or_the_one_last_gone_up_from() {
