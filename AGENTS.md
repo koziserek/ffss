@@ -261,7 +261,11 @@ key, of pasted text and of the mouse).
   and can be stopped. Nothing replaces a file without a question first,
   and a file is only ever replaced by a rename of a whole copy over it
   (`part_name` and `put_in_place` in `ops.rs`), never by writing into
-  it. A new job that can be undone sets `Outcome::undo`, and the job it
+  it. The one exception is a file with other names (hard links) that the
+  user asked to have written into (`How::into`, `copy::write_into`): it
+  stays the same file, so that its other names get the new content. The
+  whole copy is made beside it first and stays until the file reached
+  the disk, and the job cannot be undone. A new job that can be undone sets `Outcome::undo`, and the job it
 names there sets it too, to what does the change again: Redo runs that.
 Each task that changed something becomes a step of `AppState::history`.
 The History pane (`history.rs` of the app) draws `History::rows` and

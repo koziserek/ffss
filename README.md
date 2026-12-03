@@ -519,6 +519,14 @@ be pasted in any other, also in another workspace or window.
 - **Choose for each…** lists the names that are there, with how large
   and how old both files are, and takes an answer for each: skip,
   replace, replace if newer, or keep both.
+- **A file there that has other names** (hard links) is said in the
+  question. Replaced, it is a new file under that one name, and the
+  other names keep the old file. Tick **Write into files that have
+  other names** to have the file there stay the file it is and get the
+  new content, so that each of its names has it. The copy is still made
+  whole beside it first, but the old content is not kept, so that
+  cannot be undone. A link that is there is replaced as the link it is:
+  what it leads to is left alone.
 - **A task can be paused** and resumed in the Tasks pane, and
   *Edit > Pause or resume the tasks* does it for all that run. A paused
   copy waits after the piece it is copying, so nothing is left half
