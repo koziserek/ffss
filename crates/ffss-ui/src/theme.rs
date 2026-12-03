@@ -19,9 +19,15 @@
 //!
 //! A pane takes the colours of the theme in use from [`colors`], never a
 //! literal.
+//!
+//! The slots here are the ones any app has. What only one app draws, as
+//! the kinds of step of a job, the app names itself ([`AppSlot`],
+//! [`set_app_slots`]): its slots are written, read, listed in the Themes
+//! window and changed there as the others are, and it finds their colours
+//! in [`Colors::app`].
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use egui::{Color32, CornerRadius, Stroke, Visuals};
 use serde::{Deserialize, Serialize};
@@ -174,6 +180,56 @@ impl Slot {
     }
 }
 
+/// A thing on screen that only this app draws, which a theme gives a
+/// colour as it does a [`Slot`]. The app says which there are, once, as it
+/// starts ([`set_app_slots`]).
+#[derive(Debug)]
+pub struct AppSlot {
+    /// What a written theme calls the slot. Never change one: themes that
+    /// users saved name their colours by it. No [`Slot`] has the same.
+    pub key: &'static str,
+    /// What the Themes window calls the slot.
+    pub label: &'static str,
+    /// The heading the Themes window lists the slot under, after the
+    /// headings of the slots every app has. Slots under one heading
+    /// stand together in the list the app gives.
+    pub group: &'static str,
+    /// The colour of the slot in a theme that does not name it, as every
+    /// built-in theme and a theme written by another app: made from the
+    /// colours the theme does have, so that it goes with them.
+    pub usual: fn(&ThemeSpec) -> Color32,
+}
+
+static APP_SLOTS: OnceLock<&'static [AppSlot]> = OnceLock::new();
+
+/// Says which slots the app has beyond [`Slot`]. The first call counts;
+/// call it before a theme is read or a window opens, as the built-in
+/// themes take their colours for these slots the first time they are
+/// asked for.
+pub fn set_app_slots(slots: &'static [AppSlot]) {
+    debug_assert!(
+        slots.iter().all(|s| Slot::of_key(s.key).is_none()),
+        "a slot of the app has the key of a slot every app has"
+    );
+    let _ = APP_SLOTS.set(slots);
+}
+
+/// The slots the app said it has, in its order. None until it says.
+pub fn app_slots() -> &'static [AppSlot] {
+    APP_SLOTS.get().copied().unwrap_or_default()
+}
+
+/// The headings of the app's own slots, in order.
+pub fn app_groups() -> Vec<&'static str> {
+    let mut groups: Vec<&'static str> = Vec::new();
+    for s in app_slots() {
+        if groups.last() != Some(&s.group) {
+            groups.push(s.group);
+        }
+    }
+    groups
+}
+
 /// A theme: its name, whether it is a dark one, and the colour of every
 /// slot.
 ///
@@ -191,6 +247,8 @@ pub struct ThemeSpec {
     /// that a written theme leaves out.
     pub dark: bool,
     colors: [Color32; Slot::COUNT],
+    /// The colours of the app's own slots, in the order of [`app_slots`].
+    app: Vec<Color32>,
 }
 
 /// A theme as it is saved, copied and pasted.
@@ -210,10 +268,19 @@ impl From<Written> for ThemeSpec {
             name: w.name,
             dark: w.dark,
             colors: base.colors,
+            app: Vec::new(),
         };
         for (key, hex) in &w.colors {
             if let (Some(slot), Some(color)) = (Slot::of_key(key), from_hex(hex)) {
                 spec.set(slot, color);
+            }
+        }
+        // The app's own slots that the theme leaves out go with the
+        // colours it does give, so they are made after those are known.
+        spec.usual_app();
+        for (at, slot) in app_slots().iter().enumerate() {
+            if let Some(color) = w.colors.get(slot.key).and_then(|hex| from_hex(hex)) {
+                spec.set_app(at, color);
             }
         }
         spec
@@ -225,6 +292,10 @@ impl From<ThemeSpec> for Written {
         Written {
             colors: (Slot::ALL.iter())
                 .map(|s| (s.key().to_owned(), to_hex(spec.get(*s))))
+                .chain(
+                    (app_slots().iter().enumerate())
+                        .map(|(at, s)| (s.key.to_owned(), to_hex(spec.app(at)))),
+                )
                 .collect(),
             name: spec.name,
             dark: spec.dark,
@@ -264,6 +335,24 @@ impl ThemeSpec {
 
     pub fn set(&mut self, slot: Slot, color: Color32) {
         self.colors[slot as usize] = color;
+    }
+
+    /// The colour of the app's own slot at place `at` of [`app_slots`].
+    /// A place that no slot has is the colour of text.
+    pub fn app(&self, at: usize) -> Color32 {
+        (self.app.get(at).copied()).unwrap_or_else(|| self.get(Slot::Text))
+    }
+
+    pub fn set_app(&mut self, at: usize, color: Color32) {
+        if let Some(c) = self.app.get_mut(at) {
+            *c = color;
+        }
+    }
+
+    /// Gives each of the app's own slots its usual colour in this theme
+    /// ([`AppSlot::usual`]).
+    fn usual_app(&mut self) {
+        self.app = app_slots().iter().map(|s| (s.usual)(self)).collect();
     }
 
     /// The theme as text that [`ThemeSpec::from_text`] reads: what Copy
@@ -349,6 +438,7 @@ impl ThemeSpec {
         Colors {
             accent: c(Slot::Accent),
             ok: c(Slot::Ok),
+            app: self.app.clone(),
             terminal: TERMINAL.map(c),
             code: CodeColors {
                 comment: c(Slot::CodeComment),
@@ -372,6 +462,8 @@ pub struct Colors {
     pub accent: Color32,
     /// A check that passed.
     pub ok: Color32,
+    /// The colours of the app's own slots, in the order of [`app_slots`].
+    pub app: Vec<Color32>,
     /// The sixteen colours a program in a terminal names: black, red,
     /// green, yellow, blue, magenta, cyan and white, then the bright
     /// ones. Text that names none has the colour of text, on the
@@ -468,6 +560,9 @@ pub fn builtins() -> &'static [ThemeSpec] {
         let mut all = vec![own_dark(), own_light()];
         all.extend(PALETTES.iter().map(Palette::theme));
         all.extend([commander_blue(), commander_modern()]);
+        for theme in &mut all {
+            theme.usual_app();
+        }
         all
     });
     &ALL
@@ -681,6 +776,8 @@ fn theme(name: &str, dark: bool, colors: &[(Slot, Color32)]) -> ThemeSpec {
         name: name.to_owned(),
         dark,
         colors: [MISSING; Slot::COUNT],
+        // Filled in when all of the app's themes are there: `builtins`.
+        app: Vec::new(),
     };
     for (slot, color) in colors {
         spec.set(*slot, *color);

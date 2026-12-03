@@ -225,7 +225,9 @@ key, of pasted text and of the mouse).
 - **Commands.** Add a new one to `commands::Cmd`, so that it is in the
   command search (F3) and can be given a shortcut, as well as to its menu
   or button.
-- **Theme and font.** A new colour is a new `Slot` in `theme.rs`. Take
+- **Theme and font.** A new colour is a new `Slot` in `theme.rs`, if any
+  app could draw the thing. A colour of something only one app draws is
+  a slot that app names (`theme::AppSlot`, `theme::set_app_slots`). Take
   colours from `theme::colors(ctx)` and egui's visuals, never a literal
   in a pane. Names, sizes and dates of files are drawn in
   `fonts::list_font`, which is a font of its own in the IBM Plex choice. Check a new layout in dark, in light and in Terminus 16.

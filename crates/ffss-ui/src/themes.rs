@@ -12,7 +12,7 @@
 //! text: Copy puts the one in use on the clipboard, and Paste takes one
 //! from text put in a box.
 
-use egui::{Align2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use egui_extras::{Size, StripBuilder};
 
 use crate::theme::{self, Slot, ThemeSpec, Themes};
@@ -315,7 +315,17 @@ impl ThemesWindow {
                     // Each row begins with two things of a fixed width,
                     // so the rows line up without a grid.
                     for slot in Slot::ALL.iter().filter(|s| s.group() == group) {
-                        ui.horizontal(|ui| self.slot(ui, themes, *slot));
+                        ui.horizontal(|ui| self.slot(ui, themes, Named::Own(*slot)));
+                    }
+                }
+                // What only this app draws comes after what every app has.
+                for group in theme::app_groups() {
+                    ui.add_space(4.0);
+                    ui.strong(group);
+                    for (at, slot) in theme::app_slots().iter().enumerate() {
+                        if slot.group == group {
+                            ui.horizontal(|ui| self.slot(ui, themes, Named::App(at)));
+                        }
                     }
                 }
             });
@@ -323,8 +333,8 @@ impl ThemesWindow {
 
     /// One row: the colour as a button that changes it, the colour as
     /// text, and what it is the colour of.
-    fn slot(&mut self, ui: &mut Ui, themes: &mut Themes, slot: Slot) {
-        let was = themes.current().get(slot);
+    fn slot(&mut self, ui: &mut Ui, themes: &mut Themes, slot: Named) {
+        let was = slot.get(themes.current());
         let mut color = was;
         let button = ui.color_edit_button_srgba(&mut color);
         // The colour as text can be typed over, for a colour known by
@@ -351,7 +361,38 @@ impl ThemesWindow {
             ui.data_mut(|d| d.remove::<String>(id));
         }
         if color != was {
-            self.edit(themes).set(slot, color);
+            slot.set(self.edit(themes), color);
+        }
+    }
+}
+
+/// A slot in the list: one every app has, or one of the app's own by its
+/// place in [`theme::app_slots`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Named {
+    Own(Slot),
+    App(usize),
+}
+
+impl Named {
+    fn label(self) -> &'static str {
+        match self {
+            Named::Own(slot) => slot.label(),
+            Named::App(at) => theme::app_slots().get(at).map_or("", |s| s.label),
+        }
+    }
+
+    fn get(self, theme: &ThemeSpec) -> Color32 {
+        match self {
+            Named::Own(slot) => theme.get(slot),
+            Named::App(at) => theme.app(at),
+        }
+    }
+
+    fn set(self, theme: &mut ThemeSpec, color: Color32) {
+        match self {
+            Named::Own(slot) => theme.set(slot, color),
+            Named::App(at) => theme.set_app(at, color),
         }
     }
 }
