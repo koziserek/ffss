@@ -54,7 +54,7 @@ mkdir -p "$(dirname "$entry")" "$(dirname "$icon")"
 # ffss-app on the PATH. awk prints the path as it is; sed would read its
 # \ and & as its own.
 EXEC_PATH=$exec_path awk '
-  /^Exec=/ { print "Exec=\"" ENVIRON["EXEC_PATH"] "\" %f"; next }
+  /^Exec=/ { print "Exec=\"" ENVIRON["EXEC_PATH"] "\" %U"; next }
   { print }
 ' "$here/ffss.desktop" > "$entry"
 install -m644 "$here/ffss.png" "$icon"

@@ -1105,6 +1105,27 @@ flatpak install --user https://koziserek.github.io/ffss/ffss.flatpakref
 
 On NixOS, use the flake instead (see Build and run).
 
+### Folders that other programs open
+
+On Linux, one ffss runs for you. Starting it again while it runs, from
+the menu or as `ffss-app some/folder`, shows that folder in a new Files
+pane of the window that is there and brings it forward. Started with no
+folder, it only brings the window forward. `ffss-app --new-instance`
+opens a window of its own all the same.
+
+ffss's menu entry says it opens folders, so the desktop offers it for
+them. To have the folders that other programs open with the desktop
+(`xdg-open ~/Music`) shown in ffss, make it the program for folders:
+
+```sh
+xdg-mime default ffss.desktop inode/directory                     # tar.xz
+xdg-mime default io.github.koziserek.ffss.desktop inode/directory  # Flatpak
+```
+
+or choose it under Default Applications in your desktop's settings,
+where it lists a file manager. `xdg-mime query default inode/directory`
+says which one it is now.
+
 ## Build and run
 
 ```sh
