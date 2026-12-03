@@ -595,7 +595,7 @@ impl Command for Cmd {
             }
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
-            Cmd::Connect => "Connect to a server (SFTP)…".into(),
+            Cmd::Connect => "Connect to a server (SFTP, WebDAV)…".into(),
             Cmd::NewWorkspace => "New workspace".into(),
             Cmd::NewEmptyWorkspace => "New empty workspace".into(),
             Cmd::CloseWorkspace => "Close workspace".into(),

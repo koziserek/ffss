@@ -61,6 +61,9 @@ sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes2
 # in Rust: the other choice, `regex-onig`, builds a C library.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 tar = { version = "0.4.46", default-features = false }
+# WebDAV servers (see remote/webdav.rs), with TLS in Rust (rustls, on
+# `ring`, as the SSH library already uses it).
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync"] }
 # The grammars of some two hundred languages for `syntect`, as the
 # program `bat` collects them.
@@ -73,6 +76,11 @@ zip = { version = "9", default-features = false, features = ["aes-crypto", "defl
 # Android has no trash for an app to use (see trashed.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]
 trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop", "jiff"] }
+# Certificates are checked as the system checks them, so that a server
+# whose certificate the user added to the system is taken. Android needs
+# more for that than a library can do on its own: there the certificates
+# of the Mozilla list are taken.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }
 
 # What the system has to copy a file fast, and to make a disk take what
 # was written to it (see copy.rs).

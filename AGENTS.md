@@ -37,7 +37,7 @@ its licence file beside it.
 
 | Crate | What it is | Depends on |
 | --- | --- | --- |
-| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file, archives as folders, folders on servers (SFTP) | no other crate here |
+| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file, archives as folders, folders on servers (SFTP, WebDAV) | no other crate here |
 | `ffss-ui` | The interface without files: panes, workspaces, windows, commands and shortcuts, the search, themes, fonts, zoom | no other crate here |
 | `ffss-term` | A terminal without a window: a shell in a folder, the screen its programs draw, and what a key is sent to them as | no other crate here |
 | `ffss-app` | `ffss`: the file manager, made of the three | core, ui, term |
@@ -156,8 +156,9 @@ server (`sftp://anna@nas.local/srv/a.jpg`, a path whose first part is
 `sftp:`), and `list.rs`, `preview.rs`, `info.rs` and `ops.rs` ask
 `remote` about it before they ask the disk. `remote.rs` has what a
 server must be able to do (`Backend`), the connections that are held,
-and what signing in can ask for (`Need`, `Ask`, `Answers`). `sftp.rs` is
-the one kind of server so far, `ssh_config.rs` reads `~/.ssh/config`,
+and what signing in can ask for (`Need`, `Ask`, `Answers`). `sftp.rs` and
+`webdav.rs` are the kinds of server (`webdav/server.rs` is a WebDAV
+server for its tests), `ssh_config.rs` reads `~/.ssh/config`,
 `jobs.rs` carries out the jobs that a server is part of, and
 `test_server.rs` serves a folder of this machine as `test://name/…` so
 that tests need no server. `tests/sftp_live.rs` tries a real one, named

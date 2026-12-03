@@ -1109,7 +1109,7 @@ The system does not tell what another machine changes in such a folder,
 so one on screen is read again every 15 seconds on Linux. F5 reads it at
 once.
 
-## Servers (SFTP)
+## Servers (SFTP, WebDAV)
 
 A folder on a server that speaks SSH is gone to without mounting it.
 Connect to a server… in the Go menu and in the command list, or a path
@@ -1140,7 +1140,29 @@ Not there yet: an archive on a server opens as a file, not as a folder;
 a picture there is not previewed as a picture; nothing is copied straight
 between an archive and a server; a server that asks more than a password
 when signing in, or whose key is signed by a certificate, cannot be
-signed in to. WebDAV is to come.
+signed in to.
+
+### WebDAV
+
+Nextcloud, ownCloud, many NAS boxes and web servers set up for it share
+files over WebDAV, which is HTTP with a few more requests. Such a folder
+is written `davs://` for HTTPS and `dav://` for plain HTTP, with the
+folder the server gives: `davs://anna@cloud.example.com/remote.php/dav/files/anna`
+for Nextcloud. An address that starts with `https://` is taken as well.
+
+- **Signing in.** With a name before the server, the password is asked
+  for and sent with each request (HTTP Basic). Over `dav://` it goes
+  unencrypted: use `davs://` wherever the server has it. Without a name,
+  nothing is sent, and a server that wants one says so. The certificate
+  of an HTTPS server is checked as the system checks it, so one you
+  added to the system is taken (on Android, against the usual list).
+- **Files** are listed, previewed, copied and moved there and back,
+  renamed, deleted and made, as on an SFTP server. A file that is
+  written is kept on this machine until it is whole and then sent at
+  once, since not every server takes a file whose length it is not told.
+- WebDAV has no links and no permissions of Unix, and most servers keep
+  the time a file arrived, not the time it was changed: a copy there is
+  as new as the copy.
 
 ## The setup in a file
 

@@ -780,6 +780,7 @@ fn go_to(
     }
     ui.weak("~ is the home folder. A path without a start is taken from the folder that shows.");
     ui.weak("sftp://name@machine is the home folder of name on another machine, over SSH.");
+    ui.weak("davs://name@machine/folder is a folder on a WebDAV server, as Nextcloud has.");
     if let Some(why) = wrong {
         ui.colored_label(ui.visuals().error_fg_color, why.as_str());
     }

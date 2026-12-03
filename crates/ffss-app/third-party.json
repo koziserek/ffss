@@ -895,6 +895,25 @@
 ]
 },
 {
+"name": "base64",
+"version": "0.23.1",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Marshall Pierce <marshall@mpierce.org>"
+],
+"repository": "https://github.com/marshallpierce/rust-base64",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-MIT",
+"text": 42
+}
+]
+},
+{
 "name": "base64ct",
 "version": "1.8.3",
 "license": "Apache-2.0 OR MIT",
@@ -909,7 +928,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 42
+"text": 43
 }
 ]
 },
@@ -928,7 +947,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 43
+"text": 44
 }
 ]
 },
@@ -946,7 +965,7 @@
 "texts": [
 {
 "file": "LICENSE.md",
-"text": 44
+"text": 45
 }
 ]
 },
@@ -965,7 +984,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 45
+"text": 46
 }
 ]
 },
@@ -984,7 +1003,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 46
+"text": 47
 }
 ]
 },
@@ -1003,7 +1022,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 46
+"text": 47
 }
 ]
 },
@@ -1022,7 +1041,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 46
+"text": 47
 }
 ]
 },
@@ -1037,11 +1056,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 48
+"text": 49
 }
 ]
 },
@@ -1060,7 +1079,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -1079,7 +1098,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -1098,7 +1117,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 50
+"text": 51
 }
 ]
 },
@@ -1117,7 +1136,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 51
+"text": 52
 }
 ]
 },
@@ -1136,7 +1155,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 51
+"text": 52
 }
 ]
 },
@@ -1152,7 +1171,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 52
+"text": 53
 }
 ]
 },
@@ -1167,7 +1186,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 53
+"text": 54
 }
 ]
 },
@@ -1203,7 +1222,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 54
+"text": 55
 }
 ]
 },
@@ -1223,7 +1242,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 55
+"text": 56
 }
 ]
 },
@@ -1254,7 +1273,7 @@
 "texts": [
 {
 "file": "COPYING",
-"text": 56
+"text": 57
 },
 {
 "file": "LICENSE-APACHE",
@@ -1262,7 +1281,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 57
+"text": 58
 }
 ]
 },
@@ -1277,15 +1296,15 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 58
-},
-{
-"file": "LICENSE-MIT",
 "text": 59
 },
 {
-"file": "LICENSE-ZLIB",
+"file": "LICENSE-MIT",
 "text": 60
+},
+{
+"file": "LICENSE-ZLIB",
+"text": 61
 }
 ]
 },
@@ -1300,15 +1319,15 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 58
-},
-{
-"file": "LICENSE-MIT",
 "text": 59
 },
 {
-"file": "LICENSE-ZLIB",
+"file": "LICENSE-MIT",
 "text": 60
+},
+{
+"file": "LICENSE-ZLIB",
+"text": 61
 }
 ]
 },
@@ -1364,7 +1383,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 61
+"text": 62
 }
 ]
 },
@@ -1381,7 +1400,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 62
+"text": 63
 }
 ]
 },
@@ -1411,7 +1430,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 63
+"text": 64
 }
 ]
 },
@@ -1426,7 +1445,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 63
+"text": 64
 }
 ]
 },
@@ -1441,7 +1460,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 64
+"text": 65
 }
 ]
 },
@@ -1456,7 +1475,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 64
+"text": 65
 }
 ]
 },
@@ -1475,7 +1494,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 65
+"text": 66
 }
 ]
 },
@@ -1494,7 +1513,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 66
+"text": 67
 }
 ]
 },
@@ -1509,7 +1528,7 @@
 "texts": [
 {
 "file": "COPYING",
-"text": 67
+"text": 68
 },
 {
 "file": "LICENSE-APACHE",
@@ -1517,7 +1536,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 68
+"text": 69
 }
 ]
 },
@@ -1549,7 +1568,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 69
+"text": 70
 }
 ]
 },
@@ -1568,7 +1587,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 70
+"text": 71
 }
 ]
 },
@@ -1583,7 +1602,7 @@
 "texts": [
 {
 "file": "BSL-1.0 (standard text)",
-"text": 71
+"text": 72
 }
 ]
 },
@@ -1602,7 +1621,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 72
+"text": 73
 }
 ]
 },
@@ -1649,7 +1668,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 73
+"text": 74
 }
 ]
 },
@@ -1664,7 +1683,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 74
+"text": 75
 }
 ]
 },
@@ -1704,7 +1723,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 75
+"text": 76
 }
 ]
 },
@@ -1723,11 +1742,30 @@
 },
 {
 "file": "LICENSE-CC0",
-"text": 76
+"text": 77
 },
 {
 "file": "LICENSE-MIT0",
-"text": 77
+"text": 78
+}
+]
+},
+{
+"name": "core-foundation",
+"version": "0.10.1",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"The Servo Project Developers"
+],
+"repository": "https://github.com/servo/core-foundation-rs",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-MIT",
+"text": 69
 }
 ]
 },
@@ -1746,7 +1784,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 68
+"text": 69
 }
 ]
 },
@@ -1765,7 +1803,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 68
+"text": 69
 }
 ]
 },
@@ -1780,7 +1818,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 67
+"text": 68
 },
 {
 "file": "LICENSE-APACHE",
@@ -1788,7 +1826,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 68
+"text": 69
 }
 ]
 },
@@ -1807,7 +1845,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 68
+"text": 69
 }
 ]
 },
@@ -1822,7 +1860,7 @@
 "texts": [
 {
 "file": "LICENSE.md",
-"text": 78
+"text": 79
 }
 ]
 },
@@ -1841,7 +1879,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 79
+"text": 80
 }
 ]
 },
@@ -1860,7 +1898,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 75
+"text": 76
 }
 ]
 },
@@ -1876,11 +1914,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 80
+"text": 81
 }
 ]
 },
@@ -1897,7 +1935,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 81
+"text": 82
 }
 ]
 },
@@ -1914,7 +1952,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 81
+"text": 82
 }
 ]
 },
@@ -1931,7 +1969,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 81
+"text": 82
 }
 ]
 },
@@ -1969,7 +2007,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 82
+"text": 83
 }
 ]
 },
@@ -1986,7 +2024,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 83
+"text": 84
 }
 ]
 },
@@ -2005,7 +2043,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 65
+"text": 66
 }
 ]
 },
@@ -2024,7 +2062,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 84
+"text": 85
 }
 ]
 },
@@ -2039,15 +2077,15 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 85
-},
-{
-"file": "LICENSE-MIT",
 "text": 86
 },
 {
-"file": "LICENSE-ZLIB",
+"file": "LICENSE-MIT",
 "text": 87
+},
+{
+"file": "LICENSE-ZLIB",
+"text": 88
 }
 ]
 },
@@ -2063,7 +2101,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 88
+"text": 89
 }
 ]
 },
@@ -2095,7 +2133,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 89
+"text": 90
 }
 ]
 },
@@ -2108,7 +2146,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 90
+"text": 91
 }
 ]
 },
@@ -2123,7 +2161,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 91
+"text": 92
 }
 ]
 },
@@ -2143,7 +2181,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 92
+"text": 93
 }
 ]
 },
@@ -2158,11 +2196,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 93
+"text": 94
 },
 {
 "file": "LICENSE-MIT",
-"text": 94
+"text": 95
 }
 ]
 },
@@ -2181,7 +2219,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 75
+"text": 76
 }
 ]
 },
@@ -2196,11 +2234,11 @@
 "texts": [
 {
 "file": "LICENSE-Apache",
-"text": 95
+"text": 96
 },
 {
 "file": "LICENSE-MIT",
-"text": 96
+"text": 97
 }
 ]
 },
@@ -2215,11 +2253,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 97
+"text": 98
 },
 {
 "file": "LICENSE-MIT",
-"text": 98
+"text": 99
 }
 ]
 },
@@ -2238,7 +2276,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 99
+"text": 100
 }
 ]
 },
@@ -2253,7 +2291,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 100
+"text": 101
 }
 ]
 },
@@ -2273,11 +2311,11 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 101
+"text": 102
 },
 {
 "file": "Zlib (standard text)",
-"text": 102
+"text": 103
 }
 ]
 },
@@ -2311,7 +2349,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 103
+"text": 104
 }
 ]
 },
@@ -2326,11 +2364,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 104
+"text": 105
 },
 {
 "file": "LICENSE-MIT",
-"text": 105
+"text": 106
 }
 ]
 },
@@ -2350,7 +2388,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 106
+"text": 107
 }
 ]
 },
@@ -2363,11 +2401,11 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-LIBM-MIT",
-"text": 107
+"text": 108
 }
 ]
 },
@@ -2382,11 +2420,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 108
+"text": 109
 },
 {
 "file": "LICENSE-MIT",
-"text": 109
+"text": 110
 }
 ]
 },
@@ -2406,7 +2444,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 110
+"text": 111
 }
 ]
 },
@@ -2421,11 +2459,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 108
+"text": 109
 },
 {
 "file": "LICENSE-MIT",
-"text": 109
+"text": 110
 }
 ]
 },
@@ -2442,7 +2480,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 111
+"text": 112
 }
 ]
 },
@@ -2461,7 +2499,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 112
+"text": 113
 }
 ]
 },
@@ -2480,7 +2518,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 112
+"text": 113
 }
 ]
 },
@@ -2501,7 +2539,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 113
+"text": 114
 }
 ]
 },
@@ -2520,7 +2558,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 112
+"text": 113
 }
 ]
 },
@@ -2541,7 +2579,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 114
+"text": 115
 }
 ]
 },
@@ -2560,7 +2598,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 112
+"text": 113
 }
 ]
 },
@@ -2579,7 +2617,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 112
+"text": 113
 }
 ]
 },
@@ -2599,7 +2637,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 115
+"text": 116
 }
 ]
 },
@@ -2616,7 +2654,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 116
+"text": 117
 }
 ]
 },
@@ -2635,7 +2673,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 117
+"text": 118
 }
 ]
 },
@@ -2654,7 +2692,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 112
+"text": 113
 }
 ]
 },
@@ -2688,7 +2726,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 118
+"text": 119
 }
 ]
 },
@@ -2707,7 +2745,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 118
+"text": 119
 }
 ]
 },
@@ -2722,7 +2760,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 119
+"text": 120
 }
 ]
 },
@@ -2738,11 +2776,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 120
+"text": 121
 },
 {
 "file": "LICENSE-MIT",
-"text": 121
+"text": 122
 }
 ]
 },
@@ -2758,11 +2796,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 122
+"text": 123
 },
 {
 "file": "LICENSE-MIT",
-"text": 123
+"text": 124
 }
 ]
 },
@@ -2800,7 +2838,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 112
+"text": 113
 }
 ]
 },
@@ -2815,23 +2853,23 @@
 "texts": [
 {
 "file": "fonts/Hack-Regular.txt",
-"text": 124
-},
-{
-"file": "fonts/OFL.txt",
 "text": 125
 },
 {
-"file": "fonts/UFL.txt",
+"file": "fonts/OFL.txt",
 "text": 126
 },
 {
-"file": "fonts/egui-icons.txt",
+"file": "fonts/UFL.txt",
 "text": 127
 },
 {
-"file": "fonts/emoji-icon-font-mit-license.txt",
+"file": "fonts/egui-icons.txt",
 "text": 128
+},
+{
+"file": "fonts/emoji-icon-font-mit-license.txt",
+"text": 129
 }
 ]
 },
@@ -2848,7 +2886,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 129
+"text": 130
 }
 ]
 },
@@ -2868,7 +2906,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 130
+"text": 131
 }
 ]
 },
@@ -2883,7 +2921,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 71
+"text": 72
 }
 ]
 },
@@ -2898,7 +2936,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 67
+"text": 68
 },
 {
 "file": "LICENSE-APACHE",
@@ -2906,7 +2944,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 68
+"text": 69
 }
 ]
 },
@@ -2960,7 +2998,7 @@
 "texts": [
 {
 "file": "LICENSE.md",
-"text": 131
+"text": 132
 }
 ]
 },
@@ -2977,7 +3015,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 132
+"text": 133
 }
 ]
 },
@@ -3011,7 +3049,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 133
+"text": 134
 }
 ]
 },
@@ -3030,7 +3068,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 134
+"text": 135
 }
 ]
 },
@@ -3049,7 +3087,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 135
+"text": 136
 }
 ]
 },
@@ -3068,7 +3106,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 135
+"text": 136
 }
 ]
 },
@@ -3087,7 +3125,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 135
+"text": 136
 }
 ]
 },
@@ -3107,7 +3145,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 136
+"text": 137
 }
 ]
 },
@@ -3126,7 +3164,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 66
+"text": 67
 }
 ]
 },
@@ -3145,7 +3183,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 137
+"text": 138
 }
 ]
 },
@@ -3165,7 +3203,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 138
+"text": 139
 }
 ]
 },
@@ -3184,7 +3222,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 139
+"text": 140
 }
 ]
 },
@@ -3199,7 +3237,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 140
+"text": 141
 }
 ]
 },
@@ -3214,7 +3252,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 140
+"text": 141
 }
 ]
 },
@@ -3227,11 +3265,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 141
+"text": 142
 },
 {
 "file": "LICENSE-MIT",
-"text": 142
+"text": 143
 }
 ]
 },
@@ -3248,7 +3286,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 143
+"text": 144
 }
 ]
 },
@@ -3263,11 +3301,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 144
+"text": 145
 }
 ]
 },
@@ -3282,11 +3320,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 144
+"text": 145
 }
 ]
 },
@@ -3301,11 +3339,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 144
+"text": 145
 }
 ]
 },
@@ -3324,7 +3362,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 145
+"text": 146
 }
 ]
 },
@@ -3337,11 +3375,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3354,11 +3392,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3371,11 +3409,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3388,11 +3426,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3405,11 +3443,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3446,11 +3484,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3463,11 +3501,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3480,11 +3518,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3497,11 +3535,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 146
+"text": 147
 },
 {
 "file": "LICENSE-MIT",
-"text": 147
+"text": 148
 }
 ]
 },
@@ -3531,11 +3569,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 148
+"text": 149
 },
 {
 "file": "LICENSE-MIT",
-"text": 149
+"text": 150
 }
 ]
 },
@@ -3550,11 +3588,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 148
+"text": 149
 },
 {
 "file": "LICENSE-MIT",
-"text": 150
+"text": 151
 }
 ]
 },
@@ -3569,11 +3607,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 148
+"text": 149
 },
 {
 "file": "LICENSE-MIT",
-"text": 151
+"text": 152
 }
 ]
 },
@@ -3611,7 +3649,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 152
+"text": 153
 }
 ]
 },
@@ -3628,7 +3666,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 153
+"text": 154
 }
 ]
 },
@@ -3645,7 +3683,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 153
+"text": 154
 }
 ]
 },
@@ -3669,7 +3707,7 @@
 },
 {
 "file": "LICENSE-ZLIB",
-"text": 154
+"text": 155
 }
 ]
 },
@@ -3684,7 +3722,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 155
+"text": 156
 }
 ]
 },
@@ -3699,7 +3737,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 156
+"text": 157
 }
 ]
 },
@@ -3714,7 +3752,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 155
+"text": 156
 }
 ]
 },
@@ -3729,7 +3767,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 155
+"text": 156
 }
 ]
 },
@@ -3744,7 +3782,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 155
+"text": 156
 }
 ]
 },
@@ -3759,11 +3797,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 157
+"text": 158
 },
 {
 "file": "LICENSE-MIT",
-"text": 158
+"text": 159
 }
 ]
 },
@@ -3779,7 +3817,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 159
+"text": 160
 },
 {
 "file": "LICENSE-APACHE",
@@ -3802,11 +3840,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 160
+"text": 161
 },
 {
 "file": "LICENSE-MIT",
-"text": 161
+"text": 162
 }
 ]
 },
@@ -3838,7 +3876,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 162
+"text": 163
 }
 ]
 },
@@ -3857,7 +3895,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 163
+"text": 164
 }
 ]
 },
@@ -3876,7 +3914,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 163
+"text": 164
 }
 ]
 },
@@ -3895,7 +3933,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 163
+"text": 164
 }
 ]
 },
@@ -3912,7 +3950,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 163
+"text": 164
 }
 ]
 },
@@ -3931,7 +3969,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 }
 ]
 },
@@ -3950,7 +3988,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 }
 ]
 },
@@ -3969,11 +4007,11 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 },
 {
 "file": "assets/LICENSE.txt",
-"text": 165
+"text": 166
 }
 ]
 },
@@ -3992,11 +4030,11 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 },
 {
 "file": "assets/LICENSE_FOXIT",
-"text": 166
+"text": 167
 }
 ]
 },
@@ -4015,7 +4053,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 }
 ]
 },
@@ -4034,7 +4072,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 }
 ]
 },
@@ -4053,11 +4091,11 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 },
 {
 "file": "assets/LICENSE.txt",
-"text": 167
+"text": 168
 }
 ]
 },
@@ -4076,7 +4114,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 }
 ]
 },
@@ -4095,7 +4133,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 164
+"text": 165
 }
 ]
 },
@@ -4112,7 +4150,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 168
+"text": 169
 }
 ]
 },
@@ -4129,11 +4167,11 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 169
+"text": 170
 },
 {
 "file": "NOTICE",
-"text": 170
+"text": 171
 }
 ]
 },
@@ -4148,11 +4186,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 171
+"text": 172
 }
 ]
 },
@@ -4171,7 +4209,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 172
+"text": 173
 }
 ]
 },
@@ -4190,7 +4228,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 173
+"text": 174
 }
 ]
 },
@@ -4209,7 +4247,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 174
+"text": 175
 }
 ]
 },
@@ -4233,6 +4271,46 @@
 ]
 },
 {
+"name": "http",
+"version": "1.6.0",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Alex Crichton <alex@alexcrichton.com>",
+"Carl Lerche <me@carllerche.com>",
+"Sean McArthur <sean@seanmonstar.com>"
+],
+"repository": "https://github.com/hyperium/http",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 176
+},
+{
+"file": "LICENSE-MIT",
+"text": 177
+}
+]
+},
+{
+"name": "httparse",
+"version": "1.10.1",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Sean McArthur <sean@seanmonstar.com>"
+],
+"repository": "https://github.com/seanmonstar/httparse",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-MIT",
+"text": 178
+}
+]
+},
+{
 "name": "hybrid-array",
 "version": "0.4.15",
 "license": "MIT OR Apache-2.0",
@@ -4247,7 +4325,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 72
+"text": 73
 }
 ]
 },
@@ -4264,11 +4342,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 175
+"text": 179
 },
 {
 "file": "LICENSE-MIT",
-"text": 176
+"text": 180
 }
 ]
 },
@@ -4283,7 +4361,7 @@
 "texts": [
 {
 "file": "OFL-IBMPlex.txt",
-"text": 177
+"text": 181
 }
 ]
 },
@@ -4298,7 +4376,7 @@
 "texts": [
 {
 "file": "OFL-IBMPlex.txt",
-"text": 177
+"text": 181
 }
 ]
 },
@@ -4313,7 +4391,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -4328,7 +4406,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -4343,7 +4421,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -4358,7 +4436,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -4373,7 +4451,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -4388,7 +4466,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -4403,7 +4481,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -4422,7 +4500,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 179
+"text": 183
 }
 ]
 },
@@ -4441,7 +4519,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 180
+"text": 184
 }
 ]
 },
@@ -4460,7 +4538,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 134
+"text": 135
 }
 ]
 },
@@ -4477,7 +4555,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 134
+"text": 135
 }
 ]
 },
@@ -4494,7 +4572,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 181
+"text": 185
 }
 ]
 },
@@ -4507,7 +4585,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 182
+"text": 186
 }
 ]
 },
@@ -4522,7 +4600,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 182
+"text": 186
 }
 ]
 },
@@ -4541,7 +4619,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 183
+"text": 187
 }
 ]
 },
@@ -4556,7 +4634,7 @@
 "texts": [
 {
 "file": "OFL-Iosevka.txt",
-"text": 184
+"text": 188
 }
 ]
 },
@@ -4575,7 +4653,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 116
+"text": 117
 }
 ]
 },
@@ -4659,7 +4737,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 185
+"text": 189
 }
 ]
 },
@@ -4676,7 +4754,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 186
+"text": 190
 }
 ]
 },
@@ -4691,11 +4769,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 187
+"text": 191
 }
 ]
 },
@@ -4711,11 +4789,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 187
+"text": 191
 }
 ]
 },
@@ -4734,7 +4812,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 188
+"text": 192
 }
 ]
 },
@@ -5000,7 +5078,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 189
+"text": 193
 }
 ]
 },
@@ -5015,11 +5093,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 190
+"text": 194
 },
 {
 "file": "LICENSE-MIT",
-"text": 82
+"text": 83
 }
 ]
 },
@@ -5056,7 +5134,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 135
+"text": 136
 }
 ]
 },
@@ -5071,7 +5149,7 @@
 "texts": [
 {
 "file": "LICENSE-BSD-3-Clause",
-"text": 191
+"text": 195
 }
 ]
 },
@@ -5084,7 +5162,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 192
+"text": 196
 }
 ]
 },
@@ -5101,7 +5179,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 193
+"text": 197
 }
 ]
 },
@@ -5116,7 +5194,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 194
+"text": 198
 }
 ]
 },
@@ -5134,7 +5212,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 195
+"text": 199
 }
 ]
 },
@@ -5166,7 +5244,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 196
+"text": 200
 },
 {
 "file": "LICENSE-APACHE",
@@ -5174,7 +5252,7 @@
 },
 {
 "file": "LICENSE-Apache-2.0_WITH_LLVM-exception",
-"text": 197
+"text": 201
 },
 {
 "file": "LICENSE-MIT",
@@ -5193,7 +5271,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 196
+"text": 200
 },
 {
 "file": "LICENSE-APACHE",
@@ -5201,7 +5279,7 @@
 },
 {
 "file": "LICENSE-Apache-2.0_WITH_LLVM-exception",
-"text": 197
+"text": 201
 },
 {
 "file": "LICENSE-MIT",
@@ -5220,7 +5298,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -5239,7 +5317,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 198
+"text": 202
 }
 ]
 },
@@ -5258,7 +5336,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 199
+"text": 203
 }
 ]
 },
@@ -5277,7 +5355,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -5294,7 +5372,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 200
+"text": 204
 }
 ]
 },
@@ -5339,7 +5417,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 201
+"text": 205
 }
 ]
 },
@@ -5363,7 +5441,7 @@
 "texts": [
 {
 "file": "LICENSE.md",
-"text": 202
+"text": 206
 }
 ]
 },
@@ -5404,11 +5482,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 203
+"text": 207
 },
 {
 "file": "LICENSE-MIT",
-"text": 204
+"text": 208
 }
 ]
 },
@@ -5427,7 +5505,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 205
+"text": 209
 }
 ]
 },
@@ -5442,7 +5520,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 206
+"text": 210
 }
 ]
 },
@@ -5459,7 +5537,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 207
+"text": 211
 },
 {
 "file": "LICENSE-APACHE.md",
@@ -5467,11 +5545,11 @@
 },
 {
 "file": "LICENSE-MIT.md",
-"text": 208
+"text": 212
 },
 {
 "file": "LICENSE-ZLIB.md",
-"text": 209
+"text": 213
 }
 ]
 },
@@ -5488,7 +5566,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 207
+"text": 211
 },
 {
 "file": "LICENSE-APACHE.md",
@@ -5496,11 +5574,11 @@
 },
 {
 "file": "LICENSE-MIT.md",
-"text": 208
+"text": 212
 },
 {
 "file": "LICENSE-ZLIB.md",
-"text": 209
+"text": 213
 }
 ]
 },
@@ -5517,7 +5595,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 210
+"text": 214
 }
 ]
 },
@@ -5536,7 +5614,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 66
+"text": 67
 }
 ]
 },
@@ -5553,7 +5631,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 211
+"text": 215
 }
 ]
 },
@@ -5570,7 +5648,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 211
+"text": 215
 }
 ]
 },
@@ -5585,11 +5663,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE.md",
-"text": 212
+"text": 216
 },
 {
 "file": "LICENSE.md",
-"text": 213
+"text": 217
 }
 ]
 },
@@ -5608,7 +5686,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 214
+"text": 218
 }
 ]
 },
@@ -5627,7 +5705,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 214
+"text": 218
 }
 ]
 },
@@ -5646,7 +5724,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -5665,7 +5743,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -5684,7 +5762,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 216
+"text": 220
 }
 ]
 },
@@ -5703,7 +5781,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 217
+"text": 221
 }
 ]
 },
@@ -5722,7 +5800,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 217
+"text": 221
 }
 ]
 },
@@ -5735,7 +5813,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 218
+"text": 222
 }
 ]
 },
@@ -5748,7 +5826,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 218
+"text": 222
 }
 ]
 },
@@ -5767,7 +5845,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 219
+"text": 223
 }
 ]
 },
@@ -5782,7 +5860,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 220
+"text": 224
 }
 ]
 },
@@ -5799,7 +5877,7 @@
 "texts": [
 {
 "file": "LICENSE-CC0",
-"text": 221
+"text": 225
 }
 ]
 },
@@ -5814,11 +5892,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 222
+"text": 226
 },
 {
 "file": "LICENSE-MIT",
-"text": 223
+"text": 227
 }
 ]
 },
@@ -5835,7 +5913,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -5854,7 +5932,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 224
+"text": 228
 }
 ]
 },
@@ -5873,7 +5951,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -5892,7 +5970,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -5913,7 +5991,7 @@
 },
 {
 "file": "LICENSE-BSD",
-"text": 225
+"text": 229
 },
 {
 "file": "LICENSE-MIT",
@@ -5938,7 +6016,7 @@
 },
 {
 "file": "LICENSE-BSD",
-"text": 225
+"text": 229
 },
 {
 "file": "LICENSE-MIT",
@@ -5957,7 +6035,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 53
+"text": 54
 }
 ]
 },
@@ -5973,7 +6051,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 52
+"text": 53
 }
 ]
 },
@@ -5988,7 +6066,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 53
+"text": 54
 }
 ]
 },
@@ -6001,7 +6079,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 226
+"text": 230
 }
 ]
 },
@@ -6018,11 +6096,11 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 226
+"text": 230
 },
 {
 "file": "Zlib (standard text)",
-"text": 227
+"text": 231
 }
 ]
 },
@@ -6035,7 +6113,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 228
+"text": 232
 }
 ]
 },
@@ -6052,11 +6130,11 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 229
+"text": 233
 },
 {
 "file": "Zlib (standard text)",
-"text": 230
+"text": 234
 }
 ]
 },
@@ -6073,11 +6151,11 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 231
+"text": 235
 },
 {
 "file": "Zlib (standard text)",
-"text": 232
+"text": 236
 }
 ]
 },
@@ -6090,7 +6168,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 233
+"text": 237
 }
 ]
 },
@@ -6107,11 +6185,11 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 234
+"text": 238
 },
 {
 "file": "Zlib (standard text)",
-"text": 235
+"text": 239
 }
 ]
 },
@@ -6128,11 +6206,11 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 236
+"text": 240
 },
 {
 "file": "Zlib (standard text)",
-"text": 237
+"text": 241
 }
 ]
 },
@@ -6147,7 +6225,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 53
+"text": 54
 }
 ]
 },
@@ -6160,7 +6238,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 238
+"text": 242
 }
 ]
 },
@@ -6173,7 +6251,7 @@
 "texts": [
 {
 "file": "MIT (standard text)",
-"text": 238
+"text": 242
 }
 ]
 },
@@ -6190,79 +6268,79 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 239
-},
-{
-"file": "Zlib (standard text)",
-"text": 240
-}
-]
-},
-{
-"name": "objc2-metal",
-"version": "0.2.2",
-"license": "MIT",
-"authors": [],
-"repository": "https://github.com/madsmtm/objc2",
-"texts": [
-{
-"file": "MIT (standard text)",
-"text": 241
-}
-]
-},
-{
-"name": "objc2-metal",
-"version": "0.3.2",
-"license": "Zlib OR Apache-2.0 OR MIT",
-"authors": [],
-"repository": "https://github.com/madsmtm/objc2",
-"texts": [
-{
-"file": "Apache-2.0 (standard text)",
-"text": 1
-},
-{
-"file": "MIT (standard text)",
-"text": 241
-},
-{
-"file": "Zlib (standard text)",
-"text": 242
-}
-]
-},
-{
-"name": "objc2-quartz-core",
-"version": "0.2.2",
-"license": "MIT",
-"authors": [],
-"repository": "https://github.com/madsmtm/objc2",
-"texts": [
-{
-"file": "MIT (standard text)",
-"text": 243
-}
-]
-},
-{
-"name": "objc2-quartz-core",
-"version": "0.3.2",
-"license": "Zlib OR Apache-2.0 OR MIT",
-"authors": [],
-"repository": "https://github.com/madsmtm/objc2",
-"texts": [
-{
-"file": "Apache-2.0 (standard text)",
-"text": 1
-},
-{
-"file": "MIT (standard text)",
 "text": 243
 },
 {
 "file": "Zlib (standard text)",
 "text": 244
+}
+]
+},
+{
+"name": "objc2-metal",
+"version": "0.2.2",
+"license": "MIT",
+"authors": [],
+"repository": "https://github.com/madsmtm/objc2",
+"texts": [
+{
+"file": "MIT (standard text)",
+"text": 245
+}
+]
+},
+{
+"name": "objc2-metal",
+"version": "0.3.2",
+"license": "Zlib OR Apache-2.0 OR MIT",
+"authors": [],
+"repository": "https://github.com/madsmtm/objc2",
+"texts": [
+{
+"file": "Apache-2.0 (standard text)",
+"text": 1
+},
+{
+"file": "MIT (standard text)",
+"text": 245
+},
+{
+"file": "Zlib (standard text)",
+"text": 246
+}
+]
+},
+{
+"name": "objc2-quartz-core",
+"version": "0.2.2",
+"license": "MIT",
+"authors": [],
+"repository": "https://github.com/madsmtm/objc2",
+"texts": [
+{
+"file": "MIT (standard text)",
+"text": 247
+}
+]
+},
+{
+"name": "objc2-quartz-core",
+"version": "0.3.2",
+"license": "Zlib OR Apache-2.0 OR MIT",
+"authors": [],
+"repository": "https://github.com/madsmtm/objc2",
+"texts": [
+{
+"file": "Apache-2.0 (standard text)",
+"text": 1
+},
+{
+"file": "MIT (standard text)",
+"text": 247
+},
+{
+"file": "Zlib (standard text)",
+"text": 248
 }
 ]
 },
@@ -6286,6 +6364,25 @@
 ]
 },
 {
+"name": "openssl-probe",
+"version": "0.2.2",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Alex Crichton <alex@alexcrichton.com>"
+],
+"repository": "https://github.com/rustls/openssl-probe",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-MIT",
+"text": 67
+}
+]
+},
+{
 "name": "ordered-float",
 "version": "5.5.1",
 "license": "MIT",
@@ -6297,7 +6394,7 @@
 "texts": [
 {
 "file": "LICENSE-MIT",
-"text": 245
+"text": 249
 }
 ]
 },
@@ -6332,7 +6429,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 246
+"text": 250
 }
 ]
 },
@@ -6366,7 +6463,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 117
+"text": 118
 }
 ]
 },
@@ -6386,7 +6483,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 247
+"text": 251
 }
 ]
 },
@@ -6405,7 +6502,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 117
+"text": 118
 }
 ]
 },
@@ -6444,7 +6541,7 @@
 },
 {
 "file": "LICENSE-THIRD-PARTY",
-"text": 248
+"text": 252
 }
 ]
 },
@@ -6463,7 +6560,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 199
+"text": 203
 }
 ]
 },
@@ -6482,7 +6579,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 199
+"text": 203
 }
 ]
 },
@@ -6499,7 +6596,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 249
+"text": 253
 }
 ]
 },
@@ -6518,7 +6615,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 117
+"text": 118
 }
 ]
 },
@@ -6556,7 +6653,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 250
+"text": 254
 }
 ]
 },
@@ -6575,7 +6672,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 251
+"text": 255
 }
 ]
 },
@@ -6592,7 +6689,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 135
+"text": 136
 }
 ]
 },
@@ -6611,7 +6708,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 179
+"text": 183
 }
 ]
 },
@@ -6631,7 +6728,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 116
+"text": 117
 }
 ]
 },
@@ -6665,7 +6762,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 252
+"text": 256
 }
 ]
 },
@@ -6680,7 +6777,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 252
+"text": 256
 }
 ]
 },
@@ -6695,7 +6792,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 252
+"text": 256
 }
 ]
 },
@@ -6710,7 +6807,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 252
+"text": 256
 }
 ]
 },
@@ -6725,7 +6822,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 252
+"text": 256
 }
 ]
 },
@@ -6740,7 +6837,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 252
+"text": 256
 }
 ]
 },
@@ -6755,7 +6852,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 252
+"text": 256
 }
 ]
 },
@@ -6770,7 +6867,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 252
+"text": 256
 }
 ]
 },
@@ -6785,11 +6882,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE.md",
-"text": 212
+"text": 216
 },
 {
 "file": "LICENSE.md",
-"text": 213
+"text": 217
 }
 ]
 },
@@ -6883,7 +6980,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 75
+"text": 76
 }
 ]
 },
@@ -6902,7 +6999,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 253
+"text": 257
 }
 ]
 },
@@ -6921,7 +7018,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 254
+"text": 258
 }
 ]
 },
@@ -6960,7 +7057,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 255
+"text": 259
 }
 ]
 },
@@ -6979,7 +7076,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 256
+"text": 260
 }
 ]
 },
@@ -6996,7 +7093,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 135
+"text": 136
 }
 ]
 },
@@ -7030,7 +7127,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -7045,11 +7142,11 @@
 "texts": [
 {
 "file": "LICENSE-Apache",
-"text": 257
+"text": 261
 },
 {
 "file": "LICENSE-MIT",
-"text": 258
+"text": 262
 }
 ]
 },
@@ -7062,11 +7159,11 @@
 "texts": [
 {
 "file": "LICENSE-CC0.md",
-"text": 259
+"text": 263
 },
 {
 "file": "LICENSE-MIT-0.md",
-"text": 260
+"text": 264
 }
 ]
 },
@@ -7086,7 +7183,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 254
+"text": 258
 }
 ]
 },
@@ -7105,7 +7202,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 261
+"text": 265
 }
 ]
 },
@@ -7124,7 +7221,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 262
+"text": 266
 }
 ]
 },
@@ -7182,7 +7279,7 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 263
+"text": 267
 }
 ]
 },
@@ -7198,7 +7295,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 264
+"text": 268
 }
 ]
 },
@@ -7213,11 +7310,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE.md",
-"text": 212
+"text": 216
 },
 {
 "file": "LICENSE.md",
-"text": 213
+"text": 217
 }
 ]
 },
@@ -7236,7 +7333,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 265
+"text": 269
 }
 ]
 },
@@ -7252,11 +7349,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 47
+"text": 48
 },
 {
 "file": "LICENSE-MIT",
-"text": 266
+"text": 270
 }
 ]
 },
@@ -7269,7 +7366,7 @@
 "texts": [
 {
 "file": "LICENSE-MIT.md",
-"text": 267
+"text": 271
 }
 ]
 },
@@ -7304,15 +7401,15 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 268
+"text": 272
 },
 {
 "file": "LICENSE-APACHE",
-"text": 269
+"text": 273
 },
 {
 "file": "LICENSE-MIT",
-"text": 270
+"text": 274
 }
 ]
 },
@@ -7327,15 +7424,15 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 271
+"text": 275
 },
 {
 "file": "LICENSE-APACHE",
-"text": 272
+"text": 276
 },
 {
 "file": "LICENSE-MIT",
-"text": 273
+"text": 277
 }
 ]
 },
@@ -7354,7 +7451,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 274
+"text": 278
 }
 ]
 },
@@ -7367,11 +7464,11 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 275
+"text": 279
 },
 {
 "file": "NOTICE",
-"text": 276
+"text": 280
 }
 ]
 },
@@ -7387,7 +7484,7 @@
 "texts": [
 {
 "file": "COPYING",
-"text": 277
+"text": 281
 }
 ]
 },
@@ -7402,7 +7499,7 @@
 "texts": [
 {
 "file": "LICENSE.md",
-"text": 278
+"text": 282
 }
 ]
 },
@@ -7421,11 +7518,11 @@
 },
 {
 "file": "LICENSE-MIT.md",
-"text": 279
+"text": 283
 },
 {
 "file": "LICENSE-ZLIB.md",
-"text": 280
+"text": 284
 }
 ]
 },
@@ -7442,7 +7539,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 281
+"text": 285
 }
 ]
 },
@@ -7459,7 +7556,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 282
+"text": 286
 }
 ]
 },
@@ -7476,7 +7573,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 282
+"text": 286
 }
 ]
 },
@@ -7489,11 +7586,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 141
+"text": 142
 },
 {
 "file": "LICENSE-MIT",
-"text": 142
+"text": 143
 }
 ]
 },
@@ -7506,11 +7603,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 141
+"text": 142
 },
 {
 "file": "LICENSE-MIT",
-"text": 142
+"text": 143
 }
 ]
 },
@@ -7530,7 +7627,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -7550,7 +7647,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -7570,7 +7667,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 49
+"text": 50
 }
 ]
 },
@@ -7589,7 +7686,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 283
+"text": 287
 }
 ]
 },
@@ -7604,11 +7701,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 108
+"text": 109
 },
 {
 "file": "LICENSE-MIT",
-"text": 109
+"text": 110
 }
 ]
 },
@@ -7621,15 +7718,15 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 284
+"text": 288
 },
 {
 "file": "LICENSE-BoringSSL",
-"text": 285
+"text": 289
 },
 {
 "file": "LICENSE-other-bits",
-"text": 286
+"text": 290
 }
 ]
 },
@@ -7651,7 +7748,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 287
+"text": 291
 }
 ]
 },
@@ -7670,7 +7767,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 288
+"text": 292
 }
 ]
 },
@@ -7801,7 +7898,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 289
+"text": 293
 },
 {
 "file": "LICENSE-APACHE",
@@ -7809,7 +7906,7 @@
 },
 {
 "file": "LICENSE-Apache-2.0_WITH_LLVM-exception",
-"text": 197
+"text": 201
 },
 {
 "file": "LICENSE-MIT",
@@ -7829,7 +7926,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 289
+"text": 293
 },
 {
 "file": "LICENSE-APACHE",
@@ -7837,7 +7934,7 @@
 },
 {
 "file": "LICENSE-Apache-2.0_WITH_LLVM-exception",
-"text": 197
+"text": 201
 },
 {
 "file": "LICENSE-MIT",
@@ -7856,7 +7953,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 290
+"text": 294
 },
 {
 "file": "LICENSE-APACHE",
@@ -7864,11 +7961,121 @@
 },
 {
 "file": "LICENSE-Apache-2.0_WITH_LLVM-exception",
-"text": 197
+"text": 201
 },
 {
 "file": "LICENSE-MIT",
 "text": 5
+}
+]
+},
+{
+"name": "rustls",
+"version": "0.23.48",
+"license": "Apache-2.0 OR ISC OR MIT",
+"authors": [],
+"repository": "https://github.com/rustls/rustls",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-ISC",
+"text": 295
+},
+{
+"file": "LICENSE-MIT",
+"text": 296
+}
+]
+},
+{
+"name": "rustls-native-certs",
+"version": "0.8.5",
+"license": "Apache-2.0 OR ISC OR MIT",
+"authors": [],
+"repository": "https://github.com/rustls/rustls-native-certs",
+"texts": [
+{
+"file": "LICENSE",
+"text": 297
+},
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-ISC",
+"text": 295
+},
+{
+"file": "LICENSE-MIT",
+"text": 296
+}
+]
+},
+{
+"name": "rustls-pki-types",
+"version": "1.16.0",
+"license": "MIT OR Apache-2.0",
+"authors": [],
+"repository": "https://github.com/rustls/pki-types",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 298
+},
+{
+"file": "LICENSE-MIT",
+"text": 299
+}
+]
+},
+{
+"name": "rustls-platform-verifier",
+"version": "0.7.1",
+"license": "MIT OR Apache-2.0",
+"authors": [],
+"repository": "https://github.com/rustls/rustls-platform-verifier",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 28
+},
+{
+"file": "LICENSE-MIT",
+"text": 300
+}
+]
+},
+{
+"name": "rustls-platform-verifier-android",
+"version": "0.2.0",
+"license": "MIT OR Apache-2.0",
+"authors": [],
+"repository": "https://github.com/rustls/rustls-platform-verifier",
+"texts": [
+{
+"file": "Apache-2.0 (standard text)",
+"text": 1
+},
+{
+"file": "MIT (standard text)",
+"text": 301
+}
+]
+},
+{
+"name": "rustls-webpki",
+"version": "0.103.17",
+"license": "ISC",
+"authors": [],
+"repository": "https://github.com/rustls/webpki",
+"texts": [
+{
+"file": "LICENSE",
+"text": 302
 }
 ]
 },
@@ -7902,7 +8109,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 291
+"text": 303
 }
 ]
 },
@@ -7921,7 +8128,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 292
+"text": 304
 }
 ]
 },
@@ -7940,7 +8147,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 293
+"text": 305
 },
 {
 "file": "UNLICENSE",
@@ -7963,7 +8170,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 66
+"text": 67
 }
 ]
 },
@@ -7982,7 +8189,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 294
+"text": 306
 }
 ]
 },
@@ -8016,7 +8223,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 295
+"text": 307
 }
 ]
 },
@@ -8040,6 +8247,46 @@
 ]
 },
 {
+"name": "security-framework",
+"version": "3.7.0",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Steven Fackler <sfackler@gmail.com>",
+"Kornel <kornel@geekhood.net>"
+],
+"repository": "https://github.com/kornelski/rust-security-framework",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-MIT",
+"text": 308
+}
+]
+},
+{
+"name": "security-framework-sys",
+"version": "2.17.0",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Steven Fackler <sfackler@gmail.com>",
+"Kornel <kornel@geekhood.net>"
+],
+"repository": "https://github.com/kornelski/rust-security-framework",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 10
+},
+{
+"file": "LICENSE-MIT",
+"text": 308
+}
+]
+},
+{
 "name": "self_cell",
 "version": "1.3.0",
 "license": "Apache-2.0 OR GPL-2.0-only",
@@ -8054,7 +8301,7 @@
 },
 {
 "file": "LICENSE-GPLv2",
-"text": 296
+"text": 309
 }
 ]
 },
@@ -8188,7 +8435,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 297
+"text": 310
 }
 ]
 },
@@ -8220,7 +8467,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 298
+"text": 311
 }
 ]
 },
@@ -8239,7 +8486,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 298
+"text": 311
 }
 ]
 },
@@ -8258,7 +8505,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 299
+"text": 312
 }
 ]
 },
@@ -8277,7 +8524,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 300
+"text": 313
 }
 ]
 },
@@ -8297,7 +8544,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 301
+"text": 314
 }
 ]
 },
@@ -8317,7 +8564,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 301
+"text": 314
 }
 ]
 },
@@ -8336,7 +8583,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 109
+"text": 110
 }
 ]
 },
@@ -8351,7 +8598,7 @@
 "texts": [
 {
 "file": "LICENSE.md",
-"text": 302
+"text": 315
 }
 ]
 },
@@ -8421,7 +8668,7 @@
 "texts": [
 {
 "file": "COPYING",
-"text": 303
+"text": 316
 },
 {
 "file": "LICENSE-APACHE",
@@ -8429,7 +8676,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 281
+"text": 285
 }
 ]
 },
@@ -8442,11 +8689,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 141
+"text": 142
 },
 {
 "file": "LICENSE-MIT",
-"text": 142
+"text": 143
 }
 ]
 },
@@ -8459,11 +8706,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 141
+"text": 142
 },
 {
 "file": "LICENSE-MIT",
-"text": 142
+"text": 143
 }
 ]
 },
@@ -8478,7 +8725,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 304
+"text": 317
 }
 ]
 },
@@ -8497,7 +8744,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 305
+"text": 318
 }
 ]
 },
@@ -8514,7 +8761,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 63
+"text": 64
 }
 ]
 },
@@ -8531,7 +8778,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 63
+"text": 64
 }
 ]
 },
@@ -8547,7 +8794,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 306
+"text": 319
 }
 ]
 },
@@ -8586,7 +8833,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 66
+"text": 67
 }
 ]
 },
@@ -8639,7 +8886,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 300
+"text": 313
 }
 ]
 },
@@ -8658,7 +8905,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 79
+"text": 80
 }
 ]
 },
@@ -8715,7 +8962,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 307
+"text": 320
 }
 ]
 },
@@ -8734,7 +8981,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 308
+"text": 321
 }
 ]
 },
@@ -8749,7 +8996,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 309
+"text": 322
 }
 ]
 },
@@ -8764,7 +9011,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 310
+"text": 323
 }
 ]
 },
@@ -8779,7 +9026,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 310
+"text": 323
 }
 ]
 },
@@ -8795,7 +9042,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 311
+"text": 324
 }
 ]
 },
@@ -8811,7 +9058,7 @@
 "texts": [
 {
 "file": "LICENSE-NerdFonts.txt",
-"text": 312
+"text": 325
 }
 ]
 },
@@ -8864,7 +9111,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 313
+"text": 326
 }
 ]
 },
@@ -8879,7 +9126,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 314
+"text": 327
 }
 ]
 },
@@ -8898,7 +9145,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 315
+"text": 328
 }
 ]
 },
@@ -8917,7 +9164,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 316
+"text": 329
 }
 ]
 },
@@ -8936,7 +9183,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 317
+"text": 330
 }
 ]
 },
@@ -8975,7 +9222,7 @@
 "texts": [
 {
 "file": "OFL-Terminus.txt",
-"text": 318
+"text": 331
 }
 ]
 },
@@ -9066,7 +9313,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 319
+"text": 332
 }
 ]
 },
@@ -9086,7 +9333,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 320
+"text": 333
 }
 ]
 },
@@ -9106,7 +9353,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 320
+"text": 333
 }
 ]
 },
@@ -9121,7 +9368,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 321
+"text": 334
 }
 ]
 },
@@ -9136,7 +9383,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 321
+"text": 334
 }
 ]
 },
@@ -9151,7 +9398,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -9166,7 +9413,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 76
+"text": 77
 }
 ]
 },
@@ -9181,7 +9428,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 322
+"text": 335
 }
 ]
 },
@@ -9196,7 +9443,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 323
+"text": 336
 }
 ]
 },
@@ -9211,7 +9458,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 322
+"text": 335
 }
 ]
 },
@@ -9224,11 +9471,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 324
+"text": 337
 },
 {
 "file": "LICENSE-MIT",
-"text": 325
+"text": 338
 }
 ]
 },
@@ -9241,11 +9488,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 324
+"text": 337
 },
 {
 "file": "LICENSE-MIT",
-"text": 325
+"text": 338
 }
 ]
 },
@@ -9258,11 +9505,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 324
+"text": 337
 },
 {
 "file": "LICENSE-MIT",
-"text": 325
+"text": 338
 }
 ]
 },
@@ -9278,7 +9525,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 326
+"text": 339
 }
 ]
 },
@@ -9295,7 +9542,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 326
+"text": 339
 }
 ]
 },
@@ -9310,7 +9557,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 326
+"text": 339
 }
 ]
 },
@@ -9325,7 +9572,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 327
+"text": 340
 }
 ]
 },
@@ -9341,7 +9588,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 328
+"text": 341
 }
 ]
 },
@@ -9363,7 +9610,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 329
+"text": 342
 }
 ]
 },
@@ -9378,11 +9625,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 330
+"text": 343
 },
 {
 "file": "LICENSE-MIT",
-"text": 331
+"text": 344
 }
 ]
 },
@@ -9397,7 +9644,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 332
+"text": 345
 }
 ]
 },
@@ -9412,11 +9659,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 333
+"text": 346
 },
 {
 "file": "LICENSE-MIT",
-"text": 334
+"text": 347
 }
 ]
 },
@@ -9467,15 +9714,15 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 335
+"text": 348
 },
 {
 "file": "LICENSE-APACHE",
-"text": 336
+"text": 349
 },
 {
 "file": "LICENSE-MIT",
-"text": 337
+"text": 350
 }
 ]
 },
@@ -9494,7 +9741,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 338
+"text": 351
 }
 ]
 },
@@ -9509,7 +9756,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 47
+"text": 48
 }
 ]
 },
@@ -9532,7 +9779,7 @@
 },
 {
 "file": "LICENSE-UNICODE",
-"text": 339
+"text": 352
 }
 ]
 },
@@ -9548,7 +9795,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 340
+"text": 353
 },
 {
 "file": "LICENSE-APACHE",
@@ -9556,11 +9803,11 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 168
+"text": 169
 },
 {
 "file": "LICENSE-UNICODE",
-"text": 341
+"text": 354
 }
 ]
 },
@@ -9575,11 +9822,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 342
+"text": 355
 },
 {
 "file": "LICENSE-MIT",
-"text": 343
+"text": 356
 }
 ]
 },
@@ -9595,7 +9842,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 340
+"text": 353
 },
 {
 "file": "LICENSE-APACHE",
@@ -9603,7 +9850,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 168
+"text": 169
 }
 ]
 },
@@ -9619,7 +9866,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 340
+"text": 353
 },
 {
 "file": "LICENSE-APACHE",
@@ -9627,7 +9874,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 168
+"text": 169
 }
 ]
 },
@@ -9646,7 +9893,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 344
+"text": 357
 }
 ]
 },
@@ -9661,7 +9908,46 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 345
+"text": 358
+}
+]
+},
+{
+"name": "ureq",
+"version": "3.5.2",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Martin Algesten <martin@algesten.se>",
+"Jacob Hoffman-Andrews <ureq@hoffman-andrews.com>"
+],
+"repository": "https://github.com/algesten/ureq",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 28
+},
+{
+"file": "LICENSE-MIT",
+"text": 359
+}
+]
+},
+{
+"name": "ureq-proto",
+"version": "0.7.1",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Martin Algesten <martin@algesten.se>"
+],
+"repository": "https://github.com/algesten/ureq-proto",
+"texts": [
+{
+"file": "LICENSE-APACHE.txt",
+"text": 28
+},
+{
+"file": "LICENSE-MIT.txt",
+"text": 360
 }
 ]
 },
@@ -9680,7 +9966,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 179
+"text": 183
 }
 ]
 },
@@ -9696,7 +9982,27 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 346
+"text": 361
+}
+]
+},
+{
+"name": "utf8-zero",
+"version": "0.8.1",
+"license": "MIT OR Apache-2.0",
+"authors": [
+"Simon Sapin <simon.sapin@exyr.org>",
+"Martin Algesten <martin@algesten.se>"
+],
+"repository": "https://github.com/algesten/utf8-zero",
+"texts": [
+{
+"file": "LICENSE-APACHE",
+"text": 1
+},
+{
+"file": "LICENSE-MIT",
+"text": 5
 }
 ]
 },
@@ -9711,7 +10017,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 347
+"text": 362
 },
 {
 "file": "LICENSE-APACHE",
@@ -9719,7 +10025,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 348
+"text": 363
 }
 ]
 },
@@ -9734,7 +10040,7 @@
 "texts": [
 {
 "file": "COPYRIGHT",
-"text": 349
+"text": 364
 },
 {
 "file": "LICENSE-APACHE",
@@ -9742,7 +10048,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 348
+"text": 363
 }
 ]
 },
@@ -9759,7 +10065,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 350
+"text": 365
 }
 ]
 },
@@ -9776,7 +10082,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 351
+"text": 366
 }
 ]
 },
@@ -9793,7 +10099,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 351
+"text": 366
 }
 ]
 },
@@ -9810,7 +10116,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 351
+"text": 366
 }
 ]
 },
@@ -9827,7 +10133,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 351
+"text": 366
 }
 ]
 },
@@ -9847,7 +10153,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 352
+"text": 367
 }
 ]
 },
@@ -9885,7 +10191,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -9900,7 +10206,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -9915,7 +10221,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 86
+"text": 87
 }
 ]
 },
@@ -9930,7 +10236,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -9945,7 +10251,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -9960,7 +10266,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -9975,7 +10281,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -9990,7 +10296,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -10005,7 +10311,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -10020,7 +10326,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -10035,7 +10341,7 @@
 "texts": [
 {
 "file": "LICENSE.txt",
-"text": 353
+"text": 368
 }
 ]
 },
@@ -10048,11 +10354,11 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 354
+"text": 369
 },
 {
 "file": "LICENSE-MIT",
-"text": 355
+"text": 370
 }
 ]
 },
@@ -10067,11 +10373,24 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 356
+"text": 371
 },
 {
 "file": "LICENSE-MIT",
-"text": 357
+"text": 372
+}
+]
+},
+{
+"name": "webpki-roots",
+"version": "1.0.12",
+"license": "CDLA-Permissive-2.0",
+"authors": [],
+"repository": "https://github.com/rustls/webpki-roots",
+"texts": [
+{
+"file": "LICENSE",
+"text": 373
 }
 ]
 },
@@ -10090,7 +10409,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 358
+"text": 374
 }
 ]
 },
@@ -10109,7 +10428,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -10128,7 +10447,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -10147,7 +10466,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -10166,7 +10485,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -10185,7 +10504,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -10204,7 +10523,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -10223,7 +10542,7 @@
 },
 {
 "file": "LICENSE.MIT",
-"text": 215
+"text": 219
 }
 ]
 },
@@ -10242,7 +10561,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 293
+"text": 305
 },
 {
 "file": "UNLICENSE",
@@ -10259,11 +10578,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10276,11 +10595,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10293,11 +10612,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10310,11 +10629,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10327,11 +10646,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10344,11 +10663,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10361,11 +10680,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10378,11 +10697,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10395,11 +10714,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10412,11 +10731,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10431,11 +10750,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10450,11 +10769,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10467,11 +10786,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10486,11 +10805,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10503,11 +10822,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10522,11 +10841,11 @@
 "texts": [
 {
 "file": "license-apache-2.0",
-"text": 359
+"text": 375
 },
 {
 "file": "license-mit",
-"text": 360
+"text": 376
 }
 ]
 },
@@ -10542,7 +10861,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 47
+"text": 48
 }
 ]
 },
@@ -10555,7 +10874,7 @@
 "texts": [
 {
 "file": "LICENSE-MIT",
-"text": 361
+"text": 377
 }
 ]
 },
@@ -10574,7 +10893,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 362
+"text": 378
 }
 ]
 },
@@ -10593,7 +10912,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 363
+"text": 379
 }
 ]
 },
@@ -10608,7 +10927,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -10646,7 +10965,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 364
+"text": 380
 }
 ]
 },
@@ -10667,7 +10986,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 364
+"text": 380
 }
 ]
 },
@@ -10682,7 +11001,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 365
+"text": 381
 }
 ]
 },
@@ -10697,7 +11016,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 366
+"text": 382
 }
 ]
 },
@@ -10712,15 +11031,15 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 367
+"text": 383
 },
 {
 "file": "LICENSE-MIT",
-"text": 368
+"text": 384
 },
 {
 "file": "LICENSE-ZLIB",
-"text": 369
+"text": 385
 }
 ]
 },
@@ -10735,7 +11054,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 71
+"text": 72
 }
 ]
 },
@@ -10752,7 +11071,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 370
+"text": 386
 }
 ]
 },
@@ -10767,7 +11086,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -10782,7 +11101,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -10797,7 +11116,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 371
+"text": 387
 }
 ]
 },
@@ -10844,7 +11163,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 371
+"text": 387
 }
 ]
 },
@@ -10859,7 +11178,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 371
+"text": 387
 }
 ]
 },
@@ -10874,7 +11193,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 371
+"text": 387
 }
 ]
 },
@@ -10889,7 +11208,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 372
+"text": 388
 }
 ]
 },
@@ -10904,15 +11223,15 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 373
+"text": 389
 },
 {
 "file": "LICENSE-BSD",
-"text": 374
+"text": 390
 },
 {
 "file": "LICENSE-MIT",
-"text": 375
+"text": 391
 }
 ]
 },
@@ -10925,15 +11244,15 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 373
+"text": 389
 },
 {
 "file": "LICENSE-BSD",
-"text": 374
+"text": 390
 },
 {
 "file": "LICENSE-MIT",
-"text": 375
+"text": 391
 }
 ]
 },
@@ -10948,15 +11267,15 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 373
+"text": 389
 },
 {
 "file": "LICENSE-BSD",
-"text": 374
+"text": 390
 },
 {
 "file": "LICENSE-MIT",
-"text": 375
+"text": 391
 }
 ]
 },
@@ -10969,15 +11288,15 @@
 "texts": [
 {
 "file": "LICENSE-APACHE",
-"text": 373
+"text": 389
 },
 {
 "file": "LICENSE-BSD",
-"text": 374
+"text": 390
 },
 {
 "file": "LICENSE-MIT",
-"text": 375
+"text": 391
 }
 ]
 },
@@ -10992,7 +11311,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -11007,7 +11326,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -11026,7 +11345,7 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 189
+"text": 193
 }
 ]
 },
@@ -11060,7 +11379,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -11075,7 +11394,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -11090,7 +11409,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 178
+"text": 182
 }
 ]
 },
@@ -11108,7 +11427,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 376
+"text": 392
 }
 ]
 },
@@ -11121,7 +11440,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 377
+"text": 393
 }
 ]
 },
@@ -11153,11 +11472,11 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 378
+"text": 394
 },
 {
 "file": "LICENSE-ZLIB",
-"text": 379
+"text": 395
 }
 ]
 },
@@ -11174,11 +11493,11 @@
 },
 {
 "file": "MIT (standard text)",
-"text": 380
+"text": 396
 },
 {
 "file": "Zlib (standard text)",
-"text": 381
+"text": 397
 }
 ]
 },
@@ -11197,11 +11516,11 @@
 },
 {
 "file": "LICENSE-MIT",
-"text": 378
+"text": 394
 },
 {
 "file": "LICENSE-ZLIB",
-"text": 379
+"text": 395
 }
 ]
 },
@@ -11216,7 +11535,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 371
+"text": 387
 }
 ]
 },
@@ -11231,7 +11550,7 @@
 "texts": [
 {
 "file": "LICENSE",
-"text": 371
+"text": 387
 }
 ]
 },
@@ -11295,6 +11614,7 @@
 "Copyright (c) 2022 Tait Hoyem <tait@tait.tech>\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
 "Copyright (c) 2014 Steve \"Sc00bz\" Thomas (steve at tobtu dot com)\nCopyright (c) 2022-2025 The RustCrypto Project Developers\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "The MIT License (MIT)\n\nCopyright (c) 2015 Alice Maz\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
+"The MIT License (MIT)\n\nCopyright (c) 2025 Alice Maz, Marshall Pierce\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
 "Copyright (c) 2014 Steve \"Sc00bz\" Thomas (steve at tobtu dot com)\nCopyright (c) 2021-2025 The RustCrypto Project Developers\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "Copyright (c) 2019 Jack Grigg\nCopyright (c) 2019-2026 The RustCrypto Project Developers\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "The MIT License (MIT)\n\nCopyright (c) 2014 Ty Overby\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
@@ -11428,6 +11748,9 @@
 "Copyright (c) 2018-2025 The RustCrypto Project Developers\nCopyright (c) 2018 Artyom Pavlov\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "Copyright (c) 2015-2018 Vlad Filippov\nCopyright (c) 2018-2021 RustCrypto Developers\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "Copyright (c) 2017 Artyom Pavlov\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
+"Apache License\n                        Version 2.0, January 2004\n                     http://www.apache.org/licenses/\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n1. Definitions.\n\n   \"License\" shall mean the terms and conditions for use, reproduction,\n   and distribution as defined by Sections 1 through 9 of this document.\n\n   \"Licensor\" shall mean the copyright owner or entity authorized by\n   the copyright owner that is granting the License.\n\n   \"Legal Entity\" shall mean the union of the acting entity and all\n   other entities that control, are controlled by, or are under common\n   control with that entity. For the purposes of this definition,\n   \"control\" means (i) the power, direct or indirect, to cause the\n   direction or management of such entity, whether by contract or\n   otherwise, or (ii) ownership of fifty percent (50%) or more of the\n   outstanding shares, or (iii) beneficial ownership of such entity.\n\n   \"You\" (or \"Your\") shall mean an individual or Legal Entity\n   exercising permissions granted by this License.\n\n   \"Source\" form shall mean the preferred form for making modifications,\n   including but not limited to software source code, documentation\n   source, and configuration files.\n\n   \"Object\" form shall mean any form resulting from mechanical\n   transformation or translation of a Source form, including but\n   not limited to compiled object code, generated documentation,\n   and conversions to other media types.\n\n   \"Work\" shall mean the work of authorship, whether in Source or\n   Object form, made available under the License, as indicated by a\n   copyright notice that is included in or attached to the work\n   (an example is provided in the Appendix below).\n\n   \"Derivative Works\" shall mean any work, whether in Source or Object\n   form, that is based on (or derived from) the Work and for which the\n   editorial revisions, annotations, elaborations, or other modifications\n   represent, as a whole, an original work of authorship. For the purposes\n   of this License, Derivative Works shall not include works that remain\n   separable from, or merely link (or bind by name) to the interfaces of,\n   the Work and Derivative Works thereof.\n\n   \"Contribution\" shall mean any work of authorship, including\n   the original version of the Work and any modifications or additions\n   to that Work or Derivative Works thereof, that is intentionally\n   submitted to Licensor for inclusion in the Work by the copyright owner\n   or by an individual or Legal Entity authorized to submit on behalf of\n   the copyright owner. For the purposes of this definition, \"submitted\"\n   means any form of electronic, verbal, or written communication sent\n   to the Licensor or its representatives, including but not limited to\n   communication on electronic mailing lists, source code control systems,\n   and issue tracking systems that are managed by, or on behalf of, the\n   Licensor for the purpose of discussing and improving the Work, but\n   excluding communication that is conspicuously marked or otherwise\n   designated in writing by the copyright owner as \"Not a Contribution.\"\n\n   \"Contributor\" shall mean Licensor and any individual or Legal Entity\n   on behalf of whom a Contribution has been received by Licensor and\n   subsequently incorporated within the Work.\n\n2. Grant of Copyright License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   copyright license to reproduce, prepare Derivative Works of,\n   publicly display, publicly perform, sublicense, and distribute the\n   Work and such Derivative Works in Source or Object form.\n\n3. Grant of Patent License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   (except as stated in this section) patent license to make, have made,\n   use, offer to sell, sell, import, and otherwise transfer the Work,\n   where such license applies only to those patent claims licensable\n   by such Contributor that are necessarily infringed by their\n   Contribution(s) alone or by combination of their Contribution(s)\n   with the Work to which such Contribution(s) was submitted. If You\n   institute patent litigation against any entity (including a\n   cross-claim or counterclaim in a lawsuit) alleging that the Work\n   or a Contribution incorporated within the Work constitutes direct\n   or contributory patent infringement, then any patent licenses\n   granted to You under this License for that Work shall terminate\n   as of the date such litigation is filed.\n\n4. Redistribution. You may reproduce and distribute copies of the\n   Work or Derivative Works thereof in any medium, with or without\n   modifications, and in Source or Object form, provided that You\n   meet the following conditions:\n\n   (a) You must give any other recipients of the Work or\n       Derivative Works a copy of this License; and\n\n   (b) You must cause any modified files to carry prominent notices\n       stating that You changed the files; and\n\n   (c) You must retain, in the Source form of any Derivative Works\n       that You distribute, all copyright, patent, trademark, and\n       attribution notices from the Source form of the Work,\n       excluding those notices that do not pertain to any part of\n       the Derivative Works; and\n\n   (d) If the Work includes a \"NOTICE\" text file as part of its\n       distribution, then any Derivative Works that You distribute must\n       include a readable copy of the attribution notices contained\n       within such NOTICE file, excluding those notices that do not\n       pertain to any part of the Derivative Works, in at least one\n       of the following places: within a NOTICE text file distributed\n       as part of the Derivative Works; within the Source form or\n       documentation, if provided along with the Derivative Works; or,\n       within a display generated by the Derivative Works, if and\n       wherever such third-party notices normally appear. The contents\n       of the NOTICE file are for informational purposes only and\n       do not modify the License. You may add Your own attribution\n       notices within Derivative Works that You distribute, alongside\n       or as an addendum to the NOTICE text from the Work, provided\n       that such additional attribution notices cannot be construed\n       as modifying the License.\n\n   You may add Your own copyright statement to Your modifications and\n   may provide additional or different license terms and conditions\n   for use, reproduction, or distribution of Your modifications, or\n   for any such Derivative Works as a whole, provided Your use,\n   reproduction, and distribution of the Work otherwise complies with\n   the conditions stated in this License.\n\n5. Submission of Contributions. Unless You explicitly state otherwise,\n   any Contribution intentionally submitted for inclusion in the Work\n   by You to the Licensor shall be under the terms and conditions of\n   this License, without any additional terms or conditions.\n   Notwithstanding the above, nothing herein shall supersede or modify\n   the terms of any separate license agreement you may have executed\n   with Licensor regarding such Contributions.\n\n6. Trademarks. This License does not grant permission to use the trade\n   names, trademarks, service marks, or product names of the Licensor,\n   except as required for reasonable and customary use in describing the\n   origin of the Work and reproducing the content of the NOTICE file.\n\n7. Disclaimer of Warranty. Unless required by applicable law or\n   agreed to in writing, Licensor provides the Work (and each\n   Contributor provides its Contributions) on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n   implied, including, without limitation, any warranties or conditions\n   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n   PARTICULAR PURPOSE. You are solely responsible for determining the\n   appropriateness of using or redistributing the Work and assume any\n   risks associated with Your exercise of permissions under this License.\n\n8. Limitation of Liability. In no event and under no legal theory,\n   whether in tort (including negligence), contract, or otherwise,\n   unless required by applicable law (such as deliberate and grossly\n   negligent acts) or agreed to in writing, shall any Contributor be\n   liable to You for damages, including any direct, indirect, special,\n   incidental, or consequential damages of any character arising as a\n   result of this License or out of the use or inability to use the\n   Work (including but not limited to damages for loss of goodwill,\n   work stoppage, computer failure or malfunction, or any and all\n   other commercial damages or losses), even if such Contributor\n   has been advised of the possibility of such damages.\n\n9. Accepting Warranty or Additional Liability. While redistributing\n   the Work or Derivative Works thereof, You may choose to offer,\n   and charge a fee for, acceptance of support, warranty, indemnity,\n   or other liability obligations and/or rights consistent with this\n   License. However, in accepting such obligations, You may act only\n   on Your own behalf and on Your sole responsibility, not on behalf\n   of any other Contributor, and only if You agree to indemnify,\n   defend, and hold each Contributor harmless for any liability\n   incurred by, or claims asserted against, such Contributor by reason\n   of your accepting any such warranty or additional liability.\n\nEND OF TERMS AND CONDITIONS\n\nAPPENDIX: How to apply the Apache License to your work.\n\n   To apply the Apache License to your work, attach the following\n   boilerplate notice, with the fields enclosed by brackets \"[]\"\n   replaced with your own identifying information. (Don't include\n   the brackets!)  The text should be enclosed in the appropriate\n   comment syntax for the file format. We also recommend that a\n   file or class name and description of purpose be included on the\n   same \"printed page\" as the copyright notice for easier\n   identification within third-party archives.\n\nCopyright 2017 http-rs authors\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\n\n\thttp://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.",
+"Copyright (c) 2017 http-rs authors\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
+"Copyright (c) 2015-2025 Sean McArthur\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
 "Apache License\n                        Version 2.0, January 2004\n                     http://www.apache.org/licenses/\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n1. Definitions.\n\n   \"License\" shall mean the terms and conditions for use, reproduction,\n   and distribution as defined by Sections 1 through 9 of this document.\n\n   \"Licensor\" shall mean the copyright owner or entity authorized by\n   the copyright owner that is granting the License.\n\n   \"Legal Entity\" shall mean the union of the acting entity and all\n   other entities that control, are controlled by, or are under common\n   control with that entity. For the purposes of this definition,\n   \"control\" means (i) the power, direct or indirect, to cause the\n   direction or management of such entity, whether by contract or\n   otherwise, or (ii) ownership of fifty percent (50%) or more of the\n   outstanding shares, or (iii) beneficial ownership of such entity.\n\n   \"You\" (or \"Your\") shall mean an individual or Legal Entity\n   exercising permissions granted by this License.\n\n   \"Source\" form shall mean the preferred form for making modifications,\n   including but not limited to software source code, documentation\n   source, and configuration files.\n\n   \"Object\" form shall mean any form resulting from mechanical\n   transformation or translation of a Source form, including but\n   not limited to compiled object code, generated documentation,\n   and conversions to other media types.\n\n   \"Work\" shall mean the work of authorship, whether in Source or\n   Object form, made available under the License, as indicated by a\n   copyright notice that is included in or attached to the work\n   (an example is provided in the Appendix below).\n\n   \"Derivative Works\" shall mean any work, whether in Source or Object\n   form, that is based on (or derived from) the Work and for which the\n   editorial revisions, annotations, elaborations, or other modifications\n   represent, as a whole, an original work of authorship. For the purposes\n   of this License, Derivative Works shall not include works that remain\n   separable from, or merely link (or bind by name) to the interfaces of,\n   the Work and Derivative Works thereof.\n\n   \"Contribution\" shall mean any work of authorship, including\n   the original version of the Work and any modifications or additions\n   to that Work or Derivative Works thereof, that is intentionally\n   submitted to Licensor for inclusion in the Work by the copyright owner\n   or by an individual or Legal Entity authorized to submit on behalf of\n   the copyright owner. For the purposes of this definition, \"submitted\"\n   means any form of electronic, verbal, or written communication sent\n   to the Licensor or its representatives, including but not limited to\n   communication on electronic mailing lists, source code control systems,\n   and issue tracking systems that are managed by, or on behalf of, the\n   Licensor for the purpose of discussing and improving the Work, but\n   excluding communication that is conspicuously marked or otherwise\n   designated in writing by the copyright owner as \"Not a Contribution.\"\n\n   \"Contributor\" shall mean Licensor and any individual or Legal Entity\n   on behalf of whom a Contribution has been received by Licensor and\n   subsequently incorporated within the Work.\n\n2. Grant of Copyright License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   copyright license to reproduce, prepare Derivative Works of,\n   publicly display, publicly perform, sublicense, and distribute the\n   Work and such Derivative Works in Source or Object form.\n\n3. Grant of Patent License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   (except as stated in this section) patent license to make, have made,\n   use, offer to sell, sell, import, and otherwise transfer the Work,\n   where such license applies only to those patent claims licensable\n   by such Contributor that are necessarily infringed by their\n   Contribution(s) alone or by combination of their Contribution(s)\n   with the Work to which such Contribution(s) was submitted. If You\n   institute patent litigation against any entity (including a\n   cross-claim or counterclaim in a lawsuit) alleging that the Work\n   or a Contribution incorporated within the Work constitutes direct\n   or contributory patent infringement, then any patent licenses\n   granted to You under this License for that Work shall terminate\n   as of the date such litigation is filed.\n\n4. Redistribution. You may reproduce and distribute copies of the\n   Work or Derivative Works thereof in any medium, with or without\n   modifications, and in Source or Object form, provided that You\n   meet the following conditions:\n\n   (a) You must give any other recipients of the Work or\n       Derivative Works a copy of this License; and\n\n   (b) You must cause any modified files to carry prominent notices\n       stating that You changed the files; and\n\n   (c) You must retain, in the Source form of any Derivative Works\n       that You distribute, all copyright, patent, trademark, and\n       attribution notices from the Source form of the Work,\n       excluding those notices that do not pertain to any part of\n       the Derivative Works; and\n\n   (d) If the Work includes a \"NOTICE\" text file as part of its\n       distribution, then any Derivative Works that You distribute must\n       include a readable copy of the attribution notices contained\n       within such NOTICE file, excluding those notices that do not\n       pertain to any part of the Derivative Works, in at least one\n       of the following places: within a NOTICE text file distributed\n       as part of the Derivative Works; within the Source form or\n       documentation, if provided along with the Derivative Works; or,\n       within a display generated by the Derivative Works, if and\n       wherever such third-party notices normally appear. The contents\n       of the NOTICE file are for informational purposes only and\n       do not modify the License. You may add Your own attribution\n       notices within Derivative Works that You distribute, alongside\n       or as an addendum to the NOTICE text from the Work, provided\n       that such additional attribution notices cannot be construed\n       as modifying the License.\n\n   You may add Your own copyright statement to Your modifications and\n   may provide additional or different license terms and conditions\n   for use, reproduction, or distribution of Your modifications, or\n   for any such Derivative Works as a whole, provided Your use,\n   reproduction, and distribution of the Work otherwise complies with\n   the conditions stated in this License.\n\n5. Submission of Contributions. Unless You explicitly state otherwise,\n   any Contribution intentionally submitted for inclusion in the Work\n   by You to the Licensor shall be under the terms and conditions of\n   this License, without any additional terms or conditions.\n   Notwithstanding the above, nothing herein shall supersede or modify\n   the terms of any separate license agreement you may have executed\n   with Licensor regarding such Contributions.\n\n6. Trademarks. This License does not grant permission to use the trade\n   names, trademarks, service marks, or product names of the Licensor,\n   except as required for reasonable and customary use in describing the\n   origin of the Work and reproducing the content of the NOTICE file.\n\n7. Disclaimer of Warranty. Unless required by applicable law or\n   agreed to in writing, Licensor provides the Work (and each\n   Contributor provides its Contributions) on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n   implied, including, without limitation, any warranties or conditions\n   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n   PARTICULAR PURPOSE. You are solely responsible for determining the\n   appropriateness of using or redistributing the Work and assume any\n   risks associated with Your exercise of permissions under this License.\n\n8. Limitation of Liability. In no event and under no legal theory,\n   whether in tort (including negligence), contract, or otherwise,\n   unless required by applicable law (such as deliberate and grossly\n   negligent acts) or agreed to in writing, shall any Contributor be\n   liable to You for damages, including any direct, indirect, special,\n   incidental, or consequential damages of any character arising as a\n   result of this License or out of the use or inability to use the\n   Work (including but not limited to damages for loss of goodwill,\n   work stoppage, computer failure or malfunction, or any and all\n   other commercial damages or losses), even if such Contributor\n   has been advised of the possibility of such damages.\n\n9. Accepting Warranty or Additional Liability. While redistributing\n   the Work or Derivative Works thereof, You may choose to offer,\n   and charge a fee for, acceptance of support, warranty, indemnity,\n   or other liability obligations and/or rights consistent with this\n   License. However, in accepting such obligations, You may act only\n   on Your own behalf and on Your sole responsibility, not on behalf\n   of any other Contributor, and only if You agree to indemnify,\n   defend, and hold each Contributor harmless for any liability\n   incurred by, or claims asserted against, such Contributor by reason\n   of your accepting any such warranty or additional liability.\n\nEND OF TERMS AND CONDITIONS\n\nAPPENDIX: How to apply the Apache License to your work.\n\n   To apply the Apache License to your work, attach the following\n   boilerplate notice, with the fields enclosed by brackets \"[]\"\n   replaced with your own identifying information. (Don't include\n   the brackets!)  The text should be enclosed in the appropriate\n   comment syntax for the file format. We also recommend that a\n   file or class name and description of purpose be included on the\n   same \"printed page\" as the copyright notice for easier\n   identification within third-party archives.\n\nCopyright 2020 Andrew Straw\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\n\n\thttp://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.",
 "Copyright (c) 2020 Andrew D. Straw\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "Copyright © 2017 IBM Corp. with Reserved Font Name \"Plex\"\n\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\n\nThis license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL\n\n\n-----------------------------------------------------------\nSIL OPEN FONT LICENSE Version 1.1 - 26 February 2007\n-----------------------------------------------------------\n\nPREAMBLE\nThe goals of the Open Font License (OFL) are to stimulate worldwide\ndevelopment of collaborative font projects, to support the font creation\nefforts of academic and linguistic communities, and to provide a free and\nopen framework in which fonts may be shared and improved in partnership\nwith others.\n\nThe OFL allows the licensed fonts to be used, studied, modified and\nredistributed freely as long as they are not sold by themselves. The\nfonts, including any derivative works, can be bundled, embedded, \nredistributed and/or sold with any software provided that any reserved\nnames are not used by derivative works. The fonts and derivatives,\nhowever, cannot be released under any other type of license. The\nrequirement for fonts to remain under this license does not apply\nto any document created using the fonts or their derivatives.\n\nDEFINITIONS\n\"Font Software\" refers to the set of files released by the Copyright\nHolder(s) under this license and clearly marked as such. This may\ninclude source files, build scripts and documentation.\n\n\"Reserved Font Name\" refers to any names specified as such after the\ncopyright statement(s).\n\n\"Original Version\" refers to the collection of Font Software components as\ndistributed by the Copyright Holder(s).\n\n\"Modified Version\" refers to any derivative made by adding to, deleting,\nor substituting -- in part or in whole -- any of the components of the\nOriginal Version, by changing formats or by porting the Font Software to a\nnew environment.\n\n\"Author\" refers to any designer, engineer, programmer, technical\nwriter or other person who contributed to the Font Software.\n\nPERMISSION & CONDITIONS\nPermission is hereby granted, free of charge, to any person obtaining\na copy of the Font Software, to use, study, copy, merge, embed, modify,\nredistribute, and sell modified and unmodified copies of the Font\nSoftware, subject to the following conditions:\n\n1) Neither the Font Software nor any of its individual components,\nin Original or Modified Versions, may be sold by itself.\n\n2) Original or Modified Versions of the Font Software may be bundled,\nredistributed and/or sold with any software, provided that each copy\ncontains the above copyright notice and this license. These can be\nincluded either as stand-alone text files, human-readable headers or\nin the appropriate machine-readable metadata fields within text or\nbinary files as long as those fields can be easily viewed by the user.\n\n3) No Modified Version of the Font Software may use the Reserved Font\nName(s) unless explicit written permission is granted by the corresponding\nCopyright Holder. This restriction only applies to the primary font name as\npresented to the users.\n\n4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font\nSoftware shall not be used to promote, endorse or advertise any\nModified Version, except to acknowledge the contribution(s) of the\nCopyright Holder(s) and the Author(s) or with their explicit written\npermission.\n\n5) The Font Software, modified or unmodified, in part or in whole,\nmust be distributed entirely under this license, and must not be\ndistributed under any other license. The requirement for fonts to\nremain under this license does not apply to any document created\nusing the Font Software.\n\nTERMINATION\nThis license becomes null and void if any of the above conditions are\nnot met.\n\nDISCLAIMER\nTHE FONT SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT\nOF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE\nCOPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,\nINCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL\nDAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING\nFROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM\nOTHER DEALINGS IN THE FONT SOFTWARE.",
@@ -11544,11 +11867,20 @@
 "The MIT License (MIT)\n\nCopyright (c) 2018 Yevhenii Reizner\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
 "Short version for non-lawyers:\n\n`rustix` is triple-licensed under Apache 2.0 with the LLVM Exception,\nApache 2.0, and MIT terms.\n\n\nLonger version:\n\nCopyrights in the `rustix` project are retained by their contributors.\nNo copyright assignment is required to contribute to the `rustix`\nproject.\n\nSome files include code derived from Rust's `libstd`; see the comments in\nthe code for details.\n\nExcept as otherwise noted (below and/or in individual files), `rustix`\nis licensed under:\n\n - the Apache License, Version 2.0, with the LLVM Exception\n   <LICENSE-Apache-2.0_WITH_LLVM-exception> or\n   <http://llvm.org/foundation/relicensing/LICENSE.txt>\n - the Apache License, Version 2.0\n   <LICENSE-APACHE> or\n   <http://www.apache.org/licenses/LICENSE-2.0>,\n - or the MIT license\n   <LICENSE-MIT> or\n   <http://opensource.org/licenses/MIT>,\n\nat your option.",
 "Short version for non-lawyers:\n\n`rustix-openpty` is triple-licensed under Apache 2.0 with the LLVM Exception,\nApache 2.0, and MIT terms.\n\n\nLonger version:\n\nCopyrights in the `rustix-openpty` project are retained by their contributors.\nNo copyright assignment is required to contribute to the `rustix-openpty`\nproject.\n\nSome files include code derived from Rust's `libstd`; see the comments in\nthe code for details.\n\nExcept as otherwise noted (below and/or in individual files), `rustix-openpty`\nis licensed under:\n\n - the Apache License, Version 2.0, with the LLVM Exception\n   <LICENSE-Apache-2.0_WITH_LLVM-exception> or\n   <http://llvm.org/foundation/relicensing/LICENSE.txt>\n - the Apache License, Version 2.0\n   <LICENSE-APACHE> or\n   <http://www.apache.org/licenses/LICENSE-2.0>,\n - or the MIT license\n   <LICENSE-MIT> or\n   <http://opensource.org/licenses/MIT>,\n\nat your option.",
+"ISC License (ISC)\nCopyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>\n\nPermission to use, copy, modify, and/or distribute this software for\nany purpose with or without fee is hereby granted, provided that the\nabove copyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL\nWARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED\nWARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE\nAUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL\nDAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR\nPROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS\nACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF\nTHIS SOFTWARE.",
+"Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
+"Rustls is distributed under the following three licenses:\n\n- Apache License version 2.0.\n- MIT license.\n- ISC license.\n\nThese are included as LICENSE-APACHE, LICENSE-MIT and LICENSE-ISC\nrespectively.  You may use this software under the terms of any\nof these licenses, at your option.",
+"Apache License\n                        Version 2.0, January 2004\n                     http://www.apache.org/licenses/\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n1. Definitions.\n\n   \"License\" shall mean the terms and conditions for use, reproduction,\n   and distribution as defined by Sections 1 through 9 of this document.\n\n   \"Licensor\" shall mean the copyright owner or entity authorized by\n   the copyright owner that is granting the License.\n\n   \"Legal Entity\" shall mean the union of the acting entity and all\n   other entities that control, are controlled by, or are under common\n   control with that entity. For the purposes of this definition,\n   \"control\" means (i) the power, direct or indirect, to cause the\n   direction or management of such entity, whether by contract or\n   otherwise, or (ii) ownership of fifty percent (50%) or more of the\n   outstanding shares, or (iii) beneficial ownership of such entity.\n\n   \"You\" (or \"Your\") shall mean an individual or Legal Entity\n   exercising permissions granted by this License.\n\n   \"Source\" form shall mean the preferred form for making modifications,\n   including but not limited to software source code, documentation\n   source, and configuration files.\n\n   \"Object\" form shall mean any form resulting from mechanical\n   transformation or translation of a Source form, including but\n   not limited to compiled object code, generated documentation,\n   and conversions to other media types.\n\n   \"Work\" shall mean the work of authorship, whether in Source or\n   Object form, made available under the License, as indicated by a\n   copyright notice that is included in or attached to the work\n   (an example is provided in the Appendix below).\n\n   \"Derivative Works\" shall mean any work, whether in Source or Object\n   form, that is based on (or derived from) the Work and for which the\n   editorial revisions, annotations, elaborations, or other modifications\n   represent, as a whole, an original work of authorship. For the purposes\n   of this License, Derivative Works shall not include works that remain\n   separable from, or merely link (or bind by name) to the interfaces of,\n   the Work and Derivative Works thereof.\n\n   \"Contribution\" shall mean any work of authorship, including\n   the original version of the Work and any modifications or additions\n   to that Work or Derivative Works thereof, that is intentionally\n   submitted to Licensor for inclusion in the Work by the copyright owner\n   or by an individual or Legal Entity authorized to submit on behalf of\n   the copyright owner. For the purposes of this definition, \"submitted\"\n   means any form of electronic, verbal, or written communication sent\n   to the Licensor or its representatives, including but not limited to\n   communication on electronic mailing lists, source code control systems,\n   and issue tracking systems that are managed by, or on behalf of, the\n   Licensor for the purpose of discussing and improving the Work, but\n   excluding communication that is conspicuously marked or otherwise\n   designated in writing by the copyright owner as \"Not a Contribution.\"\n\n   \"Contributor\" shall mean Licensor and any individual or Legal Entity\n   on behalf of whom a Contribution has been received by Licensor and\n   subsequently incorporated within the Work.\n\n2. Grant of Copyright License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   copyright license to reproduce, prepare Derivative Works of,\n   publicly display, publicly perform, sublicense, and distribute the\n   Work and such Derivative Works in Source or Object form.\n\n3. Grant of Patent License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   (except as stated in this section) patent license to make, have made,\n   use, offer to sell, sell, import, and otherwise transfer the Work,\n   where such license applies only to those patent claims licensable\n   by such Contributor that are necessarily infringed by their\n   Contribution(s) alone or by combination of their Contribution(s)\n   with the Work to which such Contribution(s) was submitted. If You\n   institute patent litigation against any entity (including a\n   cross-claim or counterclaim in a lawsuit) alleging that the Work\n   or a Contribution incorporated within the Work constitutes direct\n   or contributory patent infringement, then any patent licenses\n   granted to You under this License for that Work shall terminate\n   as of the date such litigation is filed.\n\n4. Redistribution. You may reproduce and distribute copies of the\n   Work or Derivative Works thereof in any medium, with or without\n   modifications, and in Source or Object form, provided that You\n   meet the following conditions:\n\n   (a) You must give any other recipients of the Work or\n       Derivative Works a copy of this License; and\n\n   (b) You must cause any modified files to carry prominent notices\n       stating that You changed the files; and\n\n   (c) You must retain, in the Source form of any Derivative Works\n       that You distribute, all copyright, patent, trademark, and\n       attribution notices from the Source form of the Work,\n       excluding those notices that do not pertain to any part of\n       the Derivative Works; and\n\n   (d) If the Work includes a \"NOTICE\" text file as part of its\n       distribution, then any Derivative Works that You distribute must\n       include a readable copy of the attribution notices contained\n       within such NOTICE file, excluding those notices that do not\n       pertain to any part of the Derivative Works, in at least one\n       of the following places: within a NOTICE text file distributed\n       as part of the Derivative Works; within the Source form or\n       documentation, if provided along with the Derivative Works; or,\n       within a display generated by the Derivative Works, if and\n       wherever such third-party notices normally appear. The contents\n       of the NOTICE file are for informational purposes only and\n       do not modify the License. You may add Your own attribution\n       notices within Derivative Works that You distribute, alongside\n       or as an addendum to the NOTICE text from the Work, provided\n       that such additional attribution notices cannot be construed\n       as modifying the License.\n\n   You may add Your own copyright statement to Your modifications and\n   may provide additional or different license terms and conditions\n   for use, reproduction, or distribution of Your modifications, or\n   for any such Derivative Works as a whole, provided Your use,\n   reproduction, and distribution of the Work otherwise complies with\n   the conditions stated in this License.\n\n5. Submission of Contributions. Unless You explicitly state otherwise,\n   any Contribution intentionally submitted for inclusion in the Work\n   by You to the Licensor shall be under the terms and conditions of\n   this License, without any additional terms or conditions.\n   Notwithstanding the above, nothing herein shall supersede or modify\n   the terms of any separate license agreement you may have executed\n   with Licensor regarding such Contributions.\n\n6. Trademarks. This License does not grant permission to use the trade\n   names, trademarks, service marks, or product names of the Licensor,\n   except as required for reasonable and customary use in describing the\n   origin of the Work and reproducing the content of the NOTICE file.\n\n7. Disclaimer of Warranty. Unless required by applicable law or\n   agreed to in writing, Licensor provides the Work (and each\n   Contributor provides its Contributions) on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n   implied, including, without limitation, any warranties or conditions\n   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n   PARTICULAR PURPOSE. You are solely responsible for determining the\n   appropriateness of using or redistributing the Work and assume any\n   risks associated with Your exercise of permissions under this License.\n\n8. Limitation of Liability. In no event and under no legal theory,\n   whether in tort (including negligence), contract, or otherwise,\n   unless required by applicable law (such as deliberate and grossly\n   negligent acts) or agreed to in writing, shall any Contributor be\n   liable to You for damages, including any direct, indirect, special,\n   incidental, or consequential damages of any character arising as a\n   result of this License or out of the use or inability to use the\n   Work (including but not limited to damages for loss of goodwill,\n   work stoppage, computer failure or malfunction, or any and all\n   other commercial damages or losses), even if such Contributor\n   has been advised of the possibility of such damages.\n\n9. Accepting Warranty or Additional Liability. While redistributing\n   the Work or Derivative Works thereof, You may choose to offer,\n   and charge a fee for, acceptance of support, warranty, indemnity,\n   or other liability obligations and/or rights consistent with this\n   License. However, in accepting such obligations, You may act only\n   on Your own behalf and on Your sole responsibility, not on behalf\n   of any other Contributor, and only if You agree to indemnify,\n   defend, and hold each Contributor harmless for any liability\n   incurred by, or claims asserted against, such Contributor by reason\n   of your accepting any such warranty or additional liability.\n\nEND OF TERMS AND CONDITIONS\n\nAPPENDIX: How to apply the Apache License to your work.\n\n   To apply the Apache License to your work, attach the following\n   boilerplate notice, with the fields enclosed by brackets \"[]\"\n   replaced with your own identifying information. (Don't include\n   the brackets!)  The text should be enclosed in the appropriate\n   comment syntax for the file format. We also recommend that a\n   file or class name and description of purpose be included on the\n   same \"printed page\" as the copyright notice for easier\n   identification within third-party archives.\n\nCopyright 2023 Dirkjan Ochtman\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\n\n\thttp://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.",
+"Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
+"MIT License\n\nCopyright (c) 2022 1Password\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
+"MIT License\n\nCopyright (c) the rustls-platform-verifier-android authors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
+"Except as otherwise noted, this project is licensed under the following\n(ISC-style) terms:\n\nCopyright 2015 Brian Smith.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHORS DISCLAIM ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n\nThe files under third-party/chromium are licensed as described in\nthird-party/chromium/LICENSE.",
 "MIT License\n\nCopyright (c) 2019 Moritz Borcherding\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
 "Copyright (c) 2019-2026 The RustCrypto Project Developers\nCopyright (c) 2019 Eric McCorkle\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "The MIT License (MIT)\n\nCopyright (c) 2017 Andrew Gallant\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
 "Copyright (c) 2016-2019 Ulrik Sverdrup \"bluss\" and scopeguard developers\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "MIT License\n\nCopyright (c) 2022 Bartłomiej Maryńczak\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
+"The MIT License (MIT)\n\nCopyright (c) 2015 Steven Fackler\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of\nthis software and associated documentation files (the \"Software\"), to deal in\nthe Software without restriction, including without limitation the rights to\nuse, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software is furnished to do so,\nsubject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS\nFOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR\nCOPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER\nIN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN\nCONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
 "GNU GENERAL PUBLIC LICENSE\n                       Version 2, June 1991\n\n Copyright (C) 1989, 1991 Free Software Foundation, Inc.,\n 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA\n Everyone is permitted to copy and distribute verbatim copies\n of this license document, but changing it is not allowed.\n\n                            Preamble\n\n  The licenses for most software are designed to take away your\nfreedom to share and change it.  By contrast, the GNU General Public\nLicense is intended to guarantee your freedom to share and change free\nsoftware--to make sure the software is free for all its users.  This\nGeneral Public License applies to most of the Free Software\nFoundation's software and to any other program whose authors commit to\nusing it.  (Some other Free Software Foundation software is covered by\nthe GNU Lesser General Public License instead.)  You can apply it to\nyour programs, too.\n\n  When we speak of free software, we are referring to freedom, not\nprice.  Our General Public Licenses are designed to make sure that you\nhave the freedom to distribute copies of free software (and charge for\nthis service if you wish), that you receive source code or can get it\nif you want it, that you can change the software or use pieces of it\nin new free programs; and that you know you can do these things.\n\n  To protect your rights, we need to make restrictions that forbid\nanyone to deny you these rights or to ask you to surrender the rights.\nThese restrictions translate to certain responsibilities for you if you\ndistribute copies of the software, or if you modify it.\n\n  For example, if you distribute copies of such a program, whether\ngratis or for a fee, you must give the recipients all the rights that\nyou have.  You must make sure that they, too, receive or can get the\nsource code.  And you must show them these terms so they know their\nrights.\n\n  We protect your rights with two steps: (1) copyright the software, and\n(2) offer you this license which gives you legal permission to copy,\ndistribute and/or modify the software.\n\n  Also, for each author's protection and ours, we want to make certain\nthat everyone understands that there is no warranty for this free\nsoftware.  If the software is modified by someone else and passed on, we\nwant its recipients to know that what they have is not the original, so\nthat any problems introduced by others will not reflect on the original\nauthors' reputations.\n\n  Finally, any free program is threatened constantly by software\npatents.  We wish to avoid the danger that redistributors of a free\nprogram will individually obtain patent licenses, in effect making the\nprogram proprietary.  To prevent this, we have made it clear that any\npatent must be licensed for everyone's free use or not licensed at all.\n\n  The precise terms and conditions for copying, distribution and\nmodification follow.\n\n                    GNU GENERAL PUBLIC LICENSE\n   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION\n\n  0. This License applies to any program or other work which contains\na notice placed by the copyright holder saying it may be distributed\nunder the terms of this General Public License.  The \"Program\", below,\nrefers to any such program or work, and a \"work based on the Program\"\nmeans either the Program or any derivative work under copyright law:\nthat is to say, a work containing the Program or a portion of it,\neither verbatim or with modifications and/or translated into another\nlanguage.  (Hereinafter, translation is included without limitation in\nthe term \"modification\".)  Each licensee is addressed as \"you\".\n\nActivities other than copying, distribution and modification are not\ncovered by this License; they are outside its scope.  The act of\nrunning the Program is not restricted, and the output from the Program\nis covered only if its contents constitute a work based on the\nProgram (independent of having been made by running the Program).\nWhether that is true depends on what the Program does.\n\n  1. You may copy and distribute verbatim copies of the Program's\nsource code as you receive it, in any medium, provided that you\nconspicuously and appropriately publish on each copy an appropriate\ncopyright notice and disclaimer of warranty; keep intact all the\nnotices that refer to this License and to the absence of any warranty;\nand give any other recipients of the Program a copy of this License\nalong with the Program.\n\nYou may charge a fee for the physical act of transferring a copy, and\nyou may at your option offer warranty protection in exchange for a fee.\n\n  2. You may modify your copy or copies of the Program or any portion\nof it, thus forming a work based on the Program, and copy and\ndistribute such modifications or work under the terms of Section 1\nabove, provided that you also meet all of these conditions:\n\n    a) You must cause the modified files to carry prominent notices\n    stating that you changed the files and the date of any change.\n\n    b) You must cause any work that you distribute or publish, that in\n    whole or in part contains or is derived from the Program or any\n    part thereof, to be licensed as a whole at no charge to all third\n    parties under the terms of this License.\n\n    c) If the modified program normally reads commands interactively\n    when run, you must cause it, when started running for such\n    interactive use in the most ordinary way, to print or display an\n    announcement including an appropriate copyright notice and a\n    notice that there is no warranty (or else, saying that you provide\n    a warranty) and that users may redistribute the program under\n    these conditions, and telling the user how to view a copy of this\n    License.  (Exception: if the Program itself is interactive but\n    does not normally print such an announcement, your work based on\n    the Program is not required to print an announcement.)\n\nThese requirements apply to the modified work as a whole.  If\nidentifiable sections of that work are not derived from the Program,\nand can be reasonably considered independent and separate works in\nthemselves, then this License, and its terms, do not apply to those\nsections when you distribute them as separate works.  But when you\ndistribute the same sections as part of a whole which is a work based\non the Program, the distribution of the whole must be on the terms of\nthis License, whose permissions for other licensees extend to the\nentire whole, and thus to each and every part regardless of who wrote it.\n\nThus, it is not the intent of this section to claim rights or contest\nyour rights to work written entirely by you; rather, the intent is to\nexercise the right to control the distribution of derivative or\ncollective works based on the Program.\n\nIn addition, mere aggregation of another work not based on the Program\nwith the Program (or with a work based on the Program) on a volume of\na storage or distribution medium does not bring the other work under\nthe scope of this License.\n\n  3. You may copy and distribute the Program (or a work based on it,\nunder Section 2) in object code or executable form under the terms of\nSections 1 and 2 above provided that you also do one of the following:\n\n    a) Accompany it with the complete corresponding machine-readable\n    source code, which must be distributed under the terms of Sections\n    1 and 2 above on a medium customarily used for software interchange; or,\n\n    b) Accompany it with a written offer, valid for at least three\n    years, to give any third party, for a charge no more than your\n    cost of physically performing source distribution, a complete\n    machine-readable copy of the corresponding source code, to be\n    distributed under the terms of Sections 1 and 2 above on a medium\n    customarily used for software interchange; or,\n\n    c) Accompany it with the information you received as to the offer\n    to distribute corresponding source code.  (This alternative is\n    allowed only for noncommercial distribution and only if you\n    received the program in object code or executable form with such\n    an offer, in accord with Subsection b above.)\n\nThe source code for a work means the preferred form of the work for\nmaking modifications to it.  For an executable work, complete source\ncode means all the source code for all modules it contains, plus any\nassociated interface definition files, plus the scripts used to\ncontrol compilation and installation of the executable.  However, as a\nspecial exception, the source code distributed need not include\nanything that is normally distributed (in either source or binary\nform) with the major components (compiler, kernel, and so on) of the\noperating system on which the executable runs, unless that component\nitself accompanies the executable.\n\nIf distribution of executable or object code is made by offering\naccess to copy from a designated place, then offering equivalent\naccess to copy the source code from the same place counts as\ndistribution of the source code, even though third parties are not\ncompelled to copy the source along with the object code.\n\n  4. You may not copy, modify, sublicense, or distribute the Program\nexcept as expressly provided under this License.  Any attempt\notherwise to copy, modify, sublicense or distribute the Program is\nvoid, and will automatically terminate your rights under this License.\nHowever, parties who have received copies, or rights, from you under\nthis License will not have their licenses terminated so long as such\nparties remain in full compliance.\n\n  5. You are not required to accept this License, since you have not\nsigned it.  However, nothing else grants you permission to modify or\ndistribute the Program or its derivative works.  These actions are\nprohibited by law if you do not accept this License.  Therefore, by\nmodifying or distributing the Program (or any work based on the\nProgram), you indicate your acceptance of this License to do so, and\nall its terms and conditions for copying, distributing or modifying\nthe Program or works based on it.\n\n  6. Each time you redistribute the Program (or any work based on the\nProgram), the recipient automatically receives a license from the\noriginal licensor to copy, distribute or modify the Program subject to\nthese terms and conditions.  You may not impose any further\nrestrictions on the recipients' exercise of the rights granted herein.\nYou are not responsible for enforcing compliance by third parties to\nthis License.\n\n  7. If, as a consequence of a court judgment or allegation of patent\ninfringement or for any other reason (not limited to patent issues),\nconditions are imposed on you (whether by court order, agreement or\notherwise) that contradict the conditions of this License, they do not\nexcuse you from the conditions of this License.  If you cannot\ndistribute so as to satisfy simultaneously your obligations under this\nLicense and any other pertinent obligations, then as a consequence you\nmay not distribute the Program at all.  For example, if a patent\nlicense would not permit royalty-free redistribution of the Program by\nall those who receive copies directly or indirectly through you, then\nthe only way you could satisfy both it and this License would be to\nrefrain entirely from distribution of the Program.\n\nIf any portion of this section is held invalid or unenforceable under\nany particular circumstance, the balance of the section is intended to\napply and the section as a whole is intended to apply in other\ncircumstances.\n\nIt is not the purpose of this section to induce you to infringe any\npatents or other property right claims or to contest validity of any\nsuch claims; this section has the sole purpose of protecting the\nintegrity of the free software distribution system, which is\nimplemented by public license practices.  Many people have made\ngenerous contributions to the wide range of software distributed\nthrough that system in reliance on consistent application of that\nsystem; it is up to the author/donor to decide if he or she is willing\nto distribute software through any other system and a licensee cannot\nimpose that choice.\n\nThis section is intended to make thoroughly clear what is believed to\nbe a consequence of the rest of this License.\n\n  8. If the distribution and/or use of the Program is restricted in\ncertain countries either by patents or by copyrighted interfaces, the\noriginal copyright holder who places the Program under this License\nmay add an explicit geographical distribution limitation excluding\nthose countries, so that distribution is permitted only in or among\ncountries not thus excluded.  In such case, this License incorporates\nthe limitation as if written in the body of this License.\n\n  9. The Free Software Foundation may publish revised and/or new versions\nof the General Public License from time to time.  Such new versions will\nbe similar in spirit to the present version, but may differ in detail to\naddress new problems or concerns.\n\nEach version is given a distinguishing version number.  If the Program\nspecifies a version number of this License which applies to it and \"any\nlater version\", you have the option of following the terms and conditions\neither of that version or of any later version published by the Free\nSoftware Foundation.  If the Program does not specify a version number of\nthis License, you may choose any version ever published by the Free Software\nFoundation.\n\n  10. If you wish to incorporate parts of the Program into other free\nprograms whose distribution conditions are different, write to the author\nto ask for permission.  For software which is copyrighted by the Free\nSoftware Foundation, write to the Free Software Foundation; we sometimes\nmake exceptions for this.  Our decision will be guided by the two goals\nof preserving the free status of all derivatives of our free software and\nof promoting the sharing and reuse of software generally.\n\n                            NO WARRANTY\n\n  11. BECAUSE THE PROGRAM IS LICENSED FREE OF CHARGE, THERE IS NO WARRANTY\nFOR THE PROGRAM, TO THE EXTENT PERMITTED BY APPLICABLE LAW.  EXCEPT WHEN\nOTHERWISE STATED IN WRITING THE COPYRIGHT HOLDERS AND/OR OTHER PARTIES\nPROVIDE THE PROGRAM \"AS IS\" WITHOUT WARRANTY OF ANY KIND, EITHER EXPRESSED\nOR IMPLIED, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.  THE ENTIRE RISK AS\nTO THE QUALITY AND PERFORMANCE OF THE PROGRAM IS WITH YOU.  SHOULD THE\nPROGRAM PROVE DEFECTIVE, YOU ASSUME THE COST OF ALL NECESSARY SERVICING,\nREPAIR OR CORRECTION.\n\n  12. IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING\nWILL ANY COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MAY MODIFY AND/OR\nREDISTRIBUTE THE PROGRAM AS PERMITTED ABOVE, BE LIABLE TO YOU FOR DAMAGES,\nINCLUDING ANY GENERAL, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING\nOUT OF THE USE OR INABILITY TO USE THE PROGRAM (INCLUDING BUT NOT LIMITED\nTO LOSS OF DATA OR DATA BEING RENDERED INACCURATE OR LOSSES SUSTAINED BY\nYOU OR THIRD PARTIES OR A FAILURE OF THE PROGRAM TO OPERATE WITH ANY OTHER\nPROGRAMS), EVEN IF SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE\nPOSSIBILITY OF SUCH DAMAGES.\n\n                     END OF TERMS AND CONDITIONS\n\n            How to Apply These Terms to Your New Programs\n\n  If you develop a new program, and you want it to be of the greatest\npossible use to the public, the best way to achieve this is to make it\nfree software which everyone can redistribute and change under these terms.\n\n  To do so, attach the following notices to the program.  It is safest\nto attach them to the start of each source file to most effectively\nconvey the exclusion of warranty; and each file should have at least\nthe \"copyright\" line and a pointer to where the full notice is found.\n\n    <one line to give the program's name and a brief idea of what it does.>\n    Copyright (C) <year>  <name of author>\n\n    This program is free software; you can redistribute it and/or modify\n    it under the terms of the GNU General Public License as published by\n    the Free Software Foundation; either version 2 of the License, or\n    (at your option) any later version.\n\n    This program is distributed in the hope that it will be useful,\n    but WITHOUT ANY WARRANTY; without even the implied warranty of\n    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n    GNU General Public License for more details.\n\n    You should have received a copy of the GNU General Public License along\n    with this program; if not, write to the Free Software Foundation, Inc.,\n    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.\n\nAlso add information on how to contact you by electronic and paper mail.\n\nIf the program is interactive, make it output a short notice like this\nwhen it starts in an interactive mode:\n\n    Gnomovision version 69, Copyright (C) year name of author\n    Gnomovision comes with ABSOLUTELY NO WARRANTY; for details type `show w'.\n    This is free software, and you are welcome to redistribute it\n    under certain conditions; type `show c' for details.\n\nThe hypothetical commands `show w' and `show c' should show the appropriate\nparts of the General Public License.  Of course, the commands you use may\nbe called something other than `show w' and `show c'; they could even be\nmouse-clicks or menu items--whatever suits your program.\n\nYou should also get your employer (if you work as a programmer) or your\nschool, if any, to sign a \"copyright disclaimer\" for the program, if\nnecessary.  Here is a sample; alter the names:\n\n  Yoyodyne, Inc., hereby disclaims all copyright interest in the program\n  `Gnomovision' (which makes passes at compilers) written by James Hacker.\n\n  <signature of Ty Coon>, 1 April 1989\n  Ty Coon, President of Vice\n\nThis General Public License does not permit incorporating your program into\nproprietary programs.  If your program is a subroutine library, you may\nconsider it more useful to permit linking proprietary applications with the\nlibrary.  If this is what you want to do, use the GNU Lesser General\nPublic License instead of this License.",
 "MIT License\n\nCopyright (c) 2022-2025 The RustCrypto Project Developers\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
 "Copyright (c) 2016-2026 The RustCrypto Project Developers\nCopyright (c) 2016 Artyom Pavlov\nCopyright (c) 2009-2013 Mozilla Foundation\nCopyright (c) 2006-2009 Graydon Hoare\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
@@ -11599,6 +11931,8 @@
 "MIT License\n\nCopyright (c) 2019 Manish Goregaokar\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "Copyright (c) 2019-2025 RustCrypto Developers\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
 "// Copyright 2015-2016 Brian Smith.\n//\n// Permission to use, copy, modify, and/or distribute this software for any\n// purpose with or without fee is hereby granted, provided that the above\n// copyright notice and this permission notice appear in all copies.\n//\n// THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHORS DISCLAIM ALL WARRANTIES\n// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\n// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR\n// ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\n// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\n// ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\n// OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.",
+"MIT License\n\nCopyright (c) 2019 Martin Algesten\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
+"Copyright 2022 Martin Algesten\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
 "© 2016 Bertram Truong\n© 2021 Kornel Lesiński\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
 "Copyright Mozilla Foundation\n\nLicensed under the Apache License (Version 2.0), or the MIT license,\n(the \"Licenses\") at your option. You may not use this file except in\ncompliance with one of the Licenses. You may obtain copies of the\nLicenses at:\n\n   https://www.apache.org/licenses/LICENSE-2.0\n   https://opensource.org/licenses/MIT\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the Licenses is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the Licenses for the specific language governing permissions and\nlimitations under the Licenses.\n\n--\n\nTest code is dedicated to the Public Domain when so designated (see\nthe individual files for PD/CC0-dedicated sections).\n\n--\n\nThe implementation for Utf8CharIndices was adapted from the\nCharIndices implementation of the Rust standard library at revision\nab32548539ec38a939c1b58599249f3b54130026\n(https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/library/core/src/str/iter.rs).\n\nExcerpt from https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/COPYRIGHT ,\nwhich refers to\nhttps://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/LICENSE-APACHE\nand\nhttps://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/LICENSE-MIT\n:\n\nFor full authorship information, see the version control history or\nhttps://thanks.rust-lang.org\n\nExcept as otherwise noted (below and/or in individual files), Rust is\nlicensed under the Apache License, Version 2.0 <LICENSE-APACHE> or\n<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license\n<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.",
 "Copyright Mozilla Foundation\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
@@ -11611,6 +11945,7 @@
 "MIT License\n\nCopyright (c) 2023 dAxpeDDa\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
 "Apache License\n                        Version 2.0, January 2004\n                     http://www.apache.org/licenses/\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n1. Definitions.\n\n   \"License\" shall mean the terms and conditions for use, reproduction,\n   and distribution as defined by Sections 1 through 9 of this document.\n\n   \"Licensor\" shall mean the copyright owner or entity authorized by\n   the copyright owner that is granting the License.\n\n   \"Legal Entity\" shall mean the union of the acting entity and all\n   other entities that control, are controlled by, or are under common\n   control with that entity. For the purposes of this definition,\n   \"control\" means (i) the power, direct or indirect, to cause the\n   direction or management of such entity, whether by contract or\n   otherwise, or (ii) ownership of fifty percent (50%) or more of the\n   outstanding shares, or (iii) beneficial ownership of such entity.\n\n   \"You\" (or \"Your\") shall mean an individual or Legal Entity\n   exercising permissions granted by this License.\n\n   \"Source\" form shall mean the preferred form for making modifications,\n   including but not limited to software source code, documentation\n   source, and configuration files.\n\n   \"Object\" form shall mean any form resulting from mechanical\n   transformation or translation of a Source form, including but\n   not limited to compiled object code, generated documentation,\n   and conversions to other media types.\n\n   \"Work\" shall mean the work of authorship, whether in Source or\n   Object form, made available under the License, as indicated by a\n   copyright notice that is included in or attached to the work\n   (an example is provided in the Appendix below).\n\n   \"Derivative Works\" shall mean any work, whether in Source or Object\n   form, that is based on (or derived from) the Work and for which the\n   editorial revisions, annotations, elaborations, or other modifications\n   represent, as a whole, an original work of authorship. For the purposes\n   of this License, Derivative Works shall not include works that remain\n   separable from, or merely link (or bind by name) to the interfaces of,\n   the Work and Derivative Works thereof.\n\n   \"Contribution\" shall mean any work of authorship, including\n   the original version of the Work and any modifications or additions\n   to that Work or Derivative Works thereof, that is intentionally\n   submitted to Licensor for inclusion in the Work by the copyright owner\n   or by an individual or Legal Entity authorized to submit on behalf of\n   the copyright owner. For the purposes of this definition, \"submitted\"\n   means any form of electronic, verbal, or written communication sent\n   to the Licensor or its representatives, including but not limited to\n   communication on electronic mailing lists, source code control systems,\n   and issue tracking systems that are managed by, or on behalf of, the\n   Licensor for the purpose of discussing and improving the Work, but\n   excluding communication that is conspicuously marked or otherwise\n   designated in writing by the copyright owner as \"Not a Contribution.\"\n\n   \"Contributor\" shall mean Licensor and any individual or Legal Entity\n   on behalf of whom a Contribution has been received by Licensor and\n   subsequently incorporated within the Work.\n\n2. Grant of Copyright License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   copyright license to reproduce, prepare Derivative Works of,\n   publicly display, publicly perform, sublicense, and distribute the\n   Work and such Derivative Works in Source or Object form.\n\n3. Grant of Patent License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   (except as stated in this section) patent license to make, have made,\n   use, offer to sell, sell, import, and otherwise transfer the Work,\n   where such license applies only to those patent claims licensable\n   by such Contributor that are necessarily infringed by their\n   Contribution(s) alone or by combination of their Contribution(s)\n   with the Work to which such Contribution(s) was submitted. If You\n   institute patent litigation against any entity (including a\n   cross-claim or counterclaim in a lawsuit) alleging that the Work\n   or a Contribution incorporated within the Work constitutes direct\n   or contributory patent infringement, then any patent licenses\n   granted to You under this License for that Work shall terminate\n   as of the date such litigation is filed.\n\n4. Redistribution. You may reproduce and distribute copies of the\n   Work or Derivative Works thereof in any medium, with or without\n   modifications, and in Source or Object form, provided that You\n   meet the following conditions:\n\n   (a) You must give any other recipients of the Work or\n       Derivative Works a copy of this License; and\n\n   (b) You must cause any modified files to carry prominent notices\n       stating that You changed the files; and\n\n   (c) You must retain, in the Source form of any Derivative Works\n       that You distribute, all copyright, patent, trademark, and\n       attribution notices from the Source form of the Work,\n       excluding those notices that do not pertain to any part of\n       the Derivative Works; and\n\n   (d) If the Work includes a \"NOTICE\" text file as part of its\n       distribution, then any Derivative Works that You distribute must\n       include a readable copy of the attribution notices contained\n       within such NOTICE file, excluding those notices that do not\n       pertain to any part of the Derivative Works, in at least one\n       of the following places: within a NOTICE text file distributed\n       as part of the Derivative Works; within the Source form or\n       documentation, if provided along with the Derivative Works; or,\n       within a display generated by the Derivative Works, if and\n       wherever such third-party notices normally appear. The contents\n       of the NOTICE file are for informational purposes only and\n       do not modify the License. You may add Your own attribution\n       notices within Derivative Works that You distribute, alongside\n       or as an addendum to the NOTICE text from the Work, provided\n       that such additional attribution notices cannot be construed\n       as modifying the License.\n\n   You may add Your own copyright statement to Your modifications and\n   may provide additional or different license terms and conditions\n   for use, reproduction, or distribution of Your modifications, or\n   for any such Derivative Works as a whole, provided Your use,\n   reproduction, and distribution of the Work otherwise complies with\n   the conditions stated in this License.\n\n5. Submission of Contributions. Unless You explicitly state otherwise,\n   any Contribution intentionally submitted for inclusion in the Work\n   by You to the Licensor shall be under the terms and conditions of\n   this License, without any additional terms or conditions.\n   Notwithstanding the above, nothing herein shall supersede or modify\n   the terms of any separate license agreement you may have executed\n   with Licensor regarding such Contributions.\n\n6. Trademarks. This License does not grant permission to use the trade\n   names, trademarks, service marks, or product names of the Licensor,\n   except as required for reasonable and customary use in describing the\n   origin of the Work and reproducing the content of the NOTICE file.\n\n7. Disclaimer of Warranty. Unless required by applicable law or\n   agreed to in writing, Licensor provides the Work (and each\n   Contributor provides its Contributions) on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n   implied, including, without limitation, any warranties or conditions\n   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n   PARTICULAR PURPOSE. You are solely responsible for determining the\n   appropriateness of using or redistributing the Work and assume any\n   risks associated with Your exercise of permissions under this License.\n\n8. Limitation of Liability. In no event and under no legal theory,\n   whether in tort (including negligence), contract, or otherwise,\n   unless required by applicable law (such as deliberate and grossly\n   negligent acts) or agreed to in writing, shall any Contributor be\n   liable to You for damages, including any direct, indirect, special,\n   incidental, or consequential damages of any character arising as a\n   result of this License or out of the use or inability to use the\n   Work (including but not limited to damages for loss of goodwill,\n   work stoppage, computer failure or malfunction, or any and all\n   other commercial damages or losses), even if such Contributor\n   has been advised of the possibility of such damages.\n\n9. Accepting Warranty or Additional Liability. While redistributing\n   the Work or Derivative Works thereof, You may choose to offer,\n   and charge a fee for, acceptance of support, warranty, indemnity,\n   or other liability obligations and/or rights consistent with this\n   License. However, in accepting such obligations, You may act only\n   on Your own behalf and on Your sole responsibility, not on behalf\n   of any other Contributor, and only if You agree to indemnify,\n   defend, and hold each Contributor harmless for any liability\n   incurred by, or claims asserted against, such Contributor by reason\n   of your accepting any such warranty or additional liability.\n\nEND OF TERMS AND CONDITIONS\n\nCopyright (c) 2015-2022 Amod Malviya\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\n\n\thttp://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.",
 "The MIT License (MIT)\n\nCopyright (c) 2015-2022 Amod Malviya\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.",
+"# Community Data License Agreement - Permissive - Version 2.0\n\nThis is the Community Data License Agreement - Permissive, Version\n2.0 (the \"agreement\"). Data Provider(s) and Data Recipient(s) agree\nas follows:\n\n## 1. Provision of the Data\n\n1.1. A Data Recipient may use, modify, and share the Data made\navailable by Data Provider(s) under this agreement if that Data\nRecipient follows the terms of this agreement.\n\n1.2. This agreement does not impose any restriction on a Data\nRecipient's use, modification, or sharing of any portions of the\nData that are in the public domain or that may be used, modified,\nor shared under any other legal exception or limitation.\n\n## 2. Conditions for Sharing Data\n\n2.1. A Data Recipient may share Data, with or without modifications, so\nlong as the Data Recipient makes available the text of this agreement\nwith the shared Data.\n\n## 3. No Restrictions on Results\n\n3.1. This agreement does not impose any restriction or obligations\nwith respect to the use, modification, or sharing of Results.\n\n## 4. No Warranty; Limitation of Liability\n\n4.1. All Data Recipients receive the Data subject to the following\nterms:\n\nTHE DATA IS PROVIDED ON AN \"AS IS\" BASIS, WITHOUT REPRESENTATIONS,\nWARRANTIES OR CONDITIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED\nINCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR CONDITIONS OF TITLE,\nNON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.\n\nNO DATA PROVIDER SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT,\nINCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING\nWITHOUT LIMITATION LOST PROFITS), HOWEVER CAUSED AND ON ANY THEORY OF\nLIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING\nNEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE DATA OR RESULTS,\nEVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.\n\n## 5. Definitions\n\n5.1. \"Data\" means the material received by a Data Recipient under\nthis agreement.\n\n5.2. \"Data Provider\" means any person who is the source of Data\nprovided under this agreement and in reliance on a Data Recipient's\nagreement to its terms.\n\n5.3. \"Data Recipient\" means any person who receives Data directly\nor indirectly from a Data Provider and agrees to the terms of this\nagreement.\n\n5.4. \"Results\" means any outcome obtained by computational analysis\nof Data, including for example machine learning models and models'\ninsights.",
 "The MIT License (MIT)\n\nCopyright (c) HeroicKatora 2020\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
 "Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n   1. Definitions.\n\n      \"License\" shall mean the terms and conditions for use, reproduction,\n      and distribution as defined by Sections 1 through 9 of this document.\n\n      \"Licensor\" shall mean the copyright owner or entity authorized by\n      the copyright owner that is granting the License.\n\n      \"Legal Entity\" shall mean the union of the acting entity and all\n      other entities that control, are controlled by, or are under common\n      control with that entity. For the purposes of this definition,\n      \"control\" means (i) the power, direct or indirect, to cause the\n      direction or management of such entity, whether by contract or\n      otherwise, or (ii) ownership of fifty percent (50%) or more of the\n      outstanding shares, or (iii) beneficial ownership of such entity.\n\n      \"You\" (or \"Your\") shall mean an individual or Legal Entity\n      exercising permissions granted by this License.\n\n      \"Source\" form shall mean the preferred form for making modifications,\n      including but not limited to software source code, documentation\n      source, and configuration files.\n\n      \"Object\" form shall mean any form resulting from mechanical\n      transformation or translation of a Source form, including but\n      not limited to compiled object code, generated documentation,\n      and conversions to other media types.\n\n      \"Work\" shall mean the work of authorship, whether in Source or\n      Object form, made available under the License, as indicated by a\n      copyright notice that is included in or attached to the work\n      (an example is provided in the Appendix below).\n\n      \"Derivative Works\" shall mean any work, whether in Source or Object\n      form, that is based on (or derived from) the Work and for which the\n      editorial revisions, annotations, elaborations, or other modifications\n      represent, as a whole, an original work of authorship. For the purposes\n      of this License, Derivative Works shall not include works that remain\n      separable from, or merely link (or bind by name) to the interfaces of,\n      the Work and Derivative Works thereof.\n\n      \"Contribution\" shall mean any work of authorship, including\n      the original version of the Work and any modifications or additions\n      to that Work or Derivative Works thereof, that is intentionally\n      submitted to Licensor for inclusion in the Work by the copyright owner\n      or by an individual or Legal Entity authorized to submit on behalf of\n      the copyright owner. For the purposes of this definition, \"submitted\"\n      means any form of electronic, verbal, or written communication sent\n      to the Licensor or its representatives, including but not limited to\n      communication on electronic mailing lists, source code control systems,\n      and issue tracking systems that are managed by, or on behalf of, the\n      Licensor for the purpose of discussing and improving the Work, but\n      excluding communication that is conspicuously marked or otherwise\n      designated in writing by the copyright owner as \"Not a Contribution.\"\n\n      \"Contributor\" shall mean Licensor and any individual or Legal Entity\n      on behalf of whom a Contribution has been received by Licensor and\n      subsequently incorporated within the Work.\n\n   2. Grant of Copyright License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      copyright license to reproduce, prepare Derivative Works of,\n      publicly display, publicly perform, sublicense, and distribute the\n      Work and such Derivative Works in Source or Object form.\n\n   3. Grant of Patent License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      (except as stated in this section) patent license to make, have made,\n      use, offer to sell, sell, import, and otherwise transfer the Work,\n      where such license applies only to those patent claims licensable\n      by such Contributor that are necessarily infringed by their\n      Contribution(s) alone or by combination of their Contribution(s)\n      with the Work to which such Contribution(s) was submitted. If You\n      institute patent litigation against any entity (including a\n      cross-claim or counterclaim in a lawsuit) alleging that the Work\n      or a Contribution incorporated within the Work constitutes direct\n      or contributory patent infringement, then any patent licenses\n      granted to You under this License for that Work shall terminate\n      as of the date such litigation is filed.\n\n   4. Redistribution. You may reproduce and distribute copies of the\n      Work or Derivative Works thereof in any medium, with or without\n      modifications, and in Source or Object form, provided that You\n      meet the following conditions:\n\n      (a) You must give any other recipients of the Work or\n          Derivative Works a copy of this License; and\n\n      (b) You must cause any modified files to carry prominent notices\n          stating that You changed the files; and\n\n      (c) You must retain, in the Source form of any Derivative Works\n          that You distribute, all copyright, patent, trademark, and\n          attribution notices from the Source form of the Work,\n          excluding those notices that do not pertain to any part of\n          the Derivative Works; and\n\n      (d) If the Work includes a \"NOTICE\" text file as part of its\n          distribution, then any Derivative Works that You distribute must\n          include a readable copy of the attribution notices contained\n          within such NOTICE file, excluding those notices that do not\n          pertain to any part of the Derivative Works, in at least one\n          of the following places: within a NOTICE text file distributed\n          as part of the Derivative Works; within the Source form or\n          documentation, if provided along with the Derivative Works; or,\n          within a display generated by the Derivative Works, if and\n          wherever such third-party notices normally appear. The contents\n          of the NOTICE file are for informational purposes only and\n          do not modify the License. You may add Your own attribution\n          notices within Derivative Works that You distribute, alongside\n          or as an addendum to the NOTICE text from the Work, provided\n          that such additional attribution notices cannot be construed\n          as modifying the License.\n\n      You may add Your own copyright statement to Your modifications and\n      may provide additional or different license terms and conditions\n      for use, reproduction, or distribution of Your modifications, or\n      for any such Derivative Works as a whole, provided Your use,\n      reproduction, and distribution of the Work otherwise complies with\n      the conditions stated in this License.\n\n   5. Submission of Contributions. Unless You explicitly state otherwise,\n      any Contribution intentionally submitted for inclusion in the Work\n      by You to the Licensor shall be under the terms and conditions of\n      this License, without any additional terms or conditions.\n      Notwithstanding the above, nothing herein shall supersede or modify\n      the terms of any separate license agreement you may have executed\n      with Licensor regarding such Contributions.\n\n   6. Trademarks. This License does not grant permission to use the trade\n      names, trademarks, service marks, or product names of the Licensor,\n      except as required for reasonable and customary use in describing the\n      origin of the Work and reproducing the content of the NOTICE file.\n\n   7. Disclaimer of Warranty. Unless required by applicable law or\n      agreed to in writing, Licensor provides the Work (and each\n      Contributor provides its Contributions) on an \"AS IS\" BASIS,\n      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n      implied, including, without limitation, any warranties or conditions\n      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n      PARTICULAR PURPOSE. You are solely responsible for determining the\n      appropriateness of using or redistributing the Work and assume any\n      risks associated with Your exercise of permissions under this License.\n\n   8. Limitation of Liability. In no event and under no legal theory,\n      whether in tort (including negligence), contract, or otherwise,\n      unless required by applicable law (such as deliberate and grossly\n      negligent acts) or agreed to in writing, shall any Contributor be\n      liable to You for damages, including any direct, indirect, special,\n      incidental, or consequential damages of any character arising as a\n      result of this License or out of the use or inability to use the\n      Work (including but not limited to damages for loss of goodwill,\n      work stoppage, computer failure or malfunction, or any and all\n      other commercial damages or losses), even if such Contributor\n      has been advised of the possibility of such damages.\n\n   9. Accepting Warranty or Additional Liability. While redistributing\n      the Work or Derivative Works thereof, You may choose to offer,\n      and charge a fee for, acceptance of support, warranty, indemnity,\n      or other liability obligations and/or rights consistent with this\n      License. However, in accepting such obligations, You may act only\n      on Your own behalf and on Your sole responsibility, not on behalf\n      of any other Contributor, and only if You agree to indemnify,\n      defend, and hold each Contributor harmless for any liability\n      incurred by, or claims asserted against, such Contributor by reason\n      of your accepting any such warranty or additional liability.\n\n   END OF TERMS AND CONDITIONS\n\n   APPENDIX: How to apply the Apache License to your work.\n\n      To apply the Apache License to your work, attach the following\n      boilerplate notice, with the fields enclosed by brackets \"[]\"\n      replaced with your own identifying information. (Don't include\n      the brackets!)  The text should be enclosed in the appropriate\n      comment syntax for the file format. We also recommend that a\n      file or class name and description of purpose be included on the\n      same \"printed page\" as the copyright notice for easier\n      identification within third-party archives.\n\n   Copyright (c) Microsoft Corporation.\n\n   Licensed under the Apache License, Version 2.0 (the \"License\");\n   you may not use this file except in compliance with the License.\n   You may obtain a copy of the License at\n\n       http://www.apache.org/licenses/LICENSE-2.0\n\n   Unless required by applicable law or agreed to in writing, software\n   distributed under the License is distributed on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n   See the License for the specific language governing permissions and\n   limitations under the License.",
 "MIT License\n\n    Copyright (c) Microsoft Corporation.\n\n    Permission is hereby granted, free of charge, to any person obtaining a copy\n    of this software and associated documentation files (the \"Software\"), to deal\n    in the Software without restriction, including without limitation the rights\n    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n    copies of the Software, and to permit persons to whom the Software is\n    furnished to do so, subject to the following conditions:\n\n    The above copyright notice and this permission notice shall be included in all\n    copies or substantial portions of the Software.\n\n    THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n    SOFTWARE",
