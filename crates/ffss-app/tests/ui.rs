@@ -4734,6 +4734,56 @@ fn the_menu_of_the_headings_hides_a_column_and_shows_it_again() {
 }
 
 #[test]
+fn the_columns_of_a_pane_become_those_of_new_panes() {
+    use ffss_app::panes::Pane;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let heading = middle_of(&h, "Order by Size");
+    let menu = |h: &mut Harness<'static, FfssApp>, at: egui::Pos2| {
+        h.hover_at(at);
+        h.run_steps(2);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.run_steps(3);
+    };
+    menu(&mut h, heading);
+    h.get_by_label("Size").click();
+    h.run_steps(3);
+    // The menu closed with the change; it is opened on the date now.
+    let heading = middle_of(&h, "Order by Changed");
+    menu(&mut h, heading);
+    h.get_by_label("Use these columns for new panes").click();
+    h.run_steps(3);
+    let new = h.state().state.new_columns;
+    assert!(new.columns.no_size && !new.columns.no_changed);
+    // A pane opened now starts without the size.
+    h.state_mut().run(Action::GoInNewPane(at.join("letters")));
+    wait_for(&mut h, "to-anna.txt");
+    let tile = h.state().state.active_files.expect("a Files pane in use");
+    let columns = match h.state_mut().desk.pane_mut(tile) {
+        Some(Pane::Files(pane)) => pane.columns,
+        _ => panic!("a Files pane"),
+    };
+    assert!(columns.no_size);
+    assert!(!shown(&h, "Order by Size"));
+    // Through the command too, from a pane that shows them all again.
+    if let Some(Pane::Files(pane)) = h.state_mut().desk.pane_mut(tile) {
+        pane.columns = Default::default();
+    }
+    h.state_mut().run(Action::ColumnsForNewPanes);
+    h.run_steps(3);
+    assert!(!h.state().state.new_columns.columns.no_size);
+}
+
+#[test]
 fn the_edge_of_a_heading_is_dragged_to_make_its_column_wider() {
     let dir = sample();
     let mut h = harness(dir.path());

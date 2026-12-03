@@ -42,6 +42,8 @@ pub enum Cmd {
     ToggleHidden,
     /// Show the tags and stars of files in the list, or not.
     ToggleTags,
+    /// New Files panes start with the columns of this one.
+    ColumnsForNewPanes,
     ShowMessages,
     /// Note what is selected, to paste a copy of it.
     Copy,
@@ -236,6 +238,7 @@ impl Command for Cmd {
             Cmd::Reload,
             Cmd::ToggleHidden,
             Cmd::ToggleTags,
+            Cmd::ColumnsForNewPanes,
             Cmd::Copy,
             Cmd::Cut,
             Cmd::Paste,
@@ -351,6 +354,7 @@ impl Command for Cmd {
             Cmd::Reload => "reload".into(),
             Cmd::ToggleHidden => "show_hidden".into(),
             Cmd::ToggleTags => "show_tags".into(),
+            Cmd::ColumnsForNewPanes => "columns_for_new_panes".into(),
             Cmd::ShowMessages => "show_messages".into(),
             Cmd::Copy => "copy".into(),
             Cmd::Cut => "cut".into(),
@@ -461,6 +465,7 @@ impl Command for Cmd {
             Cmd::Reload => "Read the folder again".into(),
             Cmd::ToggleHidden => "Show hidden files".into(),
             Cmd::ToggleTags => "Show tags and stars".into(),
+            Cmd::ColumnsForNewPanes => "Use the columns of this pane for new Files panes".into(),
             Cmd::ShowMessages => "Show what the status line said".into(),
             Cmd::Copy => "Copy the selected files".into(),
             Cmd::Cut => "Cut the selected files, to move them".into(),
@@ -797,6 +802,7 @@ impl Cmd {
             Cmd::Reload => Action::Reload,
             Cmd::ToggleHidden => Action::ToggleHidden,
             Cmd::ToggleTags => Action::ToggleTags,
+            Cmd::ColumnsForNewPanes => Action::ColumnsForNewPanes,
             Cmd::ShowMessages => Action::ShowMessages,
             Cmd::Copy => Action::Copy,
             Cmd::Cut => Action::Cut,
