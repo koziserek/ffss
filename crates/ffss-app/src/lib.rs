@@ -2082,16 +2082,20 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Select(Select::All), "Select all");
                 menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
                 menu_item(ui, s, Cmd::Select(Select::Invert), "Invert the selection");
-                menu_item(
-                    ui,
-                    s,
-                    Cmd::Select(Select::SameEnding),
-                    "Select the same ending",
-                );
-                menu_item(ui, s, Cmd::KeepSelection, "Keep the selection");
-                menu_item(ui, s, Cmd::Select(Select::Kept), "Select what was kept");
-                menu_item(ui, s, Cmd::SelectPattern, "Select by pattern…");
-                menu_item(ui, s, Cmd::DeselectPattern, "Deselect by pattern…");
+                // The rarer ways, in a menu of their own: the Edit menu has
+                // to fit a window that is not tall.
+                ui.menu_button("More ways to select", |ui| {
+                    menu_item(ui, s, Cmd::SelectPattern, "Select by pattern…");
+                    menu_item(ui, s, Cmd::DeselectPattern, "Deselect by pattern…");
+                    menu_item(
+                        ui,
+                        s,
+                        Cmd::Select(Select::SameEnding),
+                        "Select the same ending",
+                    );
+                    menu_item(ui, s, Cmd::KeepSelection, "Keep the selection");
+                    menu_item(ui, s, Cmd::Select(Select::Kept), "Select what was kept");
+                });
                 ui.separator();
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
                 ui.separator();

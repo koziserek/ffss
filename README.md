@@ -362,12 +362,13 @@ the case of letters does not count: `*.jpg` is every name that ends in
 between several patterns to match any of them, as in `*.jpg;*.png`. The
 filter of a list takes the same patterns.
 
-Edit > Select the same ending adds every file whose name ends as the one
-under the cursor does (`.jpg` and `.JPG` alike), or every folder when the
-cursor is on one. Edit > Keep the selection notes the paths of what is
-selected, and Edit > Select what was kept selects those of them that are
-in the folder shown, later or in another pane: also after ffss was
-closed. None of the three has keys to start with; give them some in
+Three more are in Edit > More ways to select, with Select by pattern.
+Select the same ending adds every file whose name ends as the one under
+the cursor does (`.jpg` and `.JPG` alike), or every folder when the
+cursor is on one. Keep the selection notes the paths of what is
+selected, and Select what was kept selects those of them that are in
+the folder shown, later or in another pane: also after ffss was closed.
+None of the three has keys to start with; give them some in
 Edit > Keyboard shortcuts.
 
 Two fingers moved sideways on a touchpad turn the page in a Files pane.
