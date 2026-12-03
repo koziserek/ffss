@@ -101,7 +101,7 @@ fn socket_path() -> Option<PathBuf> {
 }
 
 /// The folders as they go over the socket: each, then a zero byte.
-#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
 fn encode(folders: &[PathBuf]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for folder in folders {
