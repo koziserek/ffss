@@ -5274,3 +5274,40 @@ fn a_command_of_your_own_runs_with_the_file_under_the_cursor() {
     let all = ffss_app::commands::Cmd::all();
     assert!(all.iter().any(|c| c.label() == "Keep a copy"));
 }
+
+#[test]
+fn many_files_are_renamed_by_a_regex_or_one_name_to_a_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("IMG_0001.jpg"), "a").unwrap();
+    std::fs::write(at.join("IMG_0002.jpg"), "b").unwrap();
+    let mut h = harness(at);
+    wait_for(&mut h, "IMG_0001.jpg");
+    h.state_mut()
+        .run(Action::Select(ffss_app::state::Select::All));
+    h.run_steps(3);
+    h.key_press(Key::F2);
+    wait_for(&mut h, "New names for these 2 items.");
+    h.get_by_label("Regex").click();
+    h.get_by_label("Find").click();
+    h.run_steps(2);
+    h.get_by_label("Find").type_text(r"IMG_0*(\d+)");
+    h.get_by_label("Replace with").click();
+    h.run_steps(2);
+    h.get_by_label("Replace with").type_text("rome $1");
+    h.run_steps(2);
+    assert!(shown(&h, "IMG_0002.jpg becomes rome 2.jpg"));
+    // Written by hand, one to a line.
+    h.get_by_label("One name to a line").click();
+    h.run_steps(2);
+    h.get_by_label("New names").click();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_label("New names")
+        .type_text("first.jpg\nsecond.jpg");
+    h.run_steps(2);
+    assert!(shown(&h, "IMG_0002.jpg becomes second.jpg"));
+    h.get_by_label("Rename 2").click();
+    wait_until(&mut h, "the renames", || {
+        at.join("first.jpg").exists() && at.join("second.jpg").exists()
+    });
+}

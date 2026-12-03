@@ -131,7 +131,8 @@ and limits on size, date and kind), `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
 for), `compare.rs` (two folders held against each other, and the copies
 that make them the same), `diff.rs` (two files held against each other
-line by line; the only module that names `similar`), `usercmd.rs` (the
+line by line; the only module that names `similar`), `rename.rs` (new names
+for many files by a rule, or one to a line), `usercmd.rs` (the
 user's own commands: a line for the shell with marks for the files, and
 running it).
 

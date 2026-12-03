@@ -57,11 +57,14 @@ pub enum Dialog {
         name: String,
         fresh: bool,
     },
-    /// New names for these, by replacing a text in each.
+    /// New names for these, by a rule (`ffss_core::rename`), or written
+    /// one to a line in `lines`.
     RenameMany {
         paths: Vec<PathBuf>,
-        find: String,
-        with: String,
+        /// When each was changed, as far as the list knew, for `{date}`.
+        dates: Vec<Option<std::time::SystemTime>>,
+        rule: ffss_core::rename::Rule,
+        lines: Option<String>,
         fresh: bool,
     },
     /// Which program to open `path` with?
@@ -326,11 +329,12 @@ impl Dialog {
         }
     }
 
-    pub fn rename_many(paths: Vec<PathBuf>) -> Dialog {
+    pub fn rename_many(paths: Vec<PathBuf>, dates: Vec<Option<std::time::SystemTime>>) -> Dialog {
         Dialog::RenameMany {
             paths,
-            find: String::new(),
-            with: String::new(),
+            dates,
+            rule: Default::default(),
+            lines: None,
             fresh: true,
         }
     }
@@ -461,10 +465,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 }
                 Dialog::RenameMany {
                     paths,
-                    find,
-                    with,
+                    dates,
+                    rule,
+                    lines,
                     fresh,
-                } => rename_many(ui, paths, find, with, fresh),
+                } => rename_many(ui, paths, dates, rule, lines, fresh),
                 Dialog::OpenWith {
                     path,
                     program,
@@ -813,44 +818,129 @@ fn text_box(ui: &mut Ui, text: &mut String, fresh: &mut bool, label: &str) -> eg
     r
 }
 
+/// How many new names the question about renaming many lists, at most.
+const RENAMES_LISTED: usize = 500;
+
 fn rename_many(
     ui: &mut Ui,
     paths: &[PathBuf],
-    find: &mut String,
-    with: &mut String,
+    dates: &[Option<std::time::SystemTime>],
+    rule: &mut ffss_core::rename::Rule,
+    lines: &mut Option<String>,
     fresh: &mut bool,
 ) -> Answer {
+    use ffss_core::rename::{self, Case};
     ui.label(format!("New names for these {} items.", paths.len()));
     ui.add_space(4.0);
+    let mut by_lines = lines.is_some();
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut by_lines, false, "By a rule");
+        ui.selectable_value(&mut by_lines, true, "One name to a line")
+            .on_hover_text("Write the new names by hand, one to a line, as in a text editor");
+    });
+    match (by_lines, lines.is_some()) {
+        (true, false) => *lines = Some(rename::as_lines(paths)),
+        (false, true) => *lines = None,
+        _ => {}
+    }
     let mut entered = false;
-    egui::Grid::new("rename-many")
-        .num_columns(2)
-        .show(ui, |ui| {
-            ui.label("Find:");
-            let r = text_box(ui, find, fresh, "Find");
-            entered |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ui.end_row();
-            ui.label("Replace with:");
-            let r = text_box(ui, with, &mut false, "Replace with");
-            entered |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ui.end_row();
-        });
-    ui.weak(
-        "With Find empty, the whole name but its ending is replaced. {n} in the new \
-         name is the number of the file: 1, 2, 3 and on.",
-    );
-    let names = ops::new_names(paths, find, with);
+    let names = match lines {
+        Some(text) => {
+            let height =
+                (paths.len().min(16) as f32) * ui.text_style_height(&egui::TextStyle::Monospace);
+            let r = ui.add(
+                egui::TextEdit::multiline(text)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(f32::INFINITY)
+                    .min_size(egui::vec2(0.0, height)),
+            );
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, "New names")
+            });
+            if std::mem::take(fresh) {
+                r.request_focus();
+            }
+            rename::from_lines(paths, text)
+        }
+        None => {
+            egui::Grid::new("rename-many")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label("Find:");
+                    let r = text_box(ui, &mut rule.find, fresh, "Find");
+                    entered |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.end_row();
+                    ui.label("Replace with:");
+                    let r = text_box(ui, &mut rule.with, &mut false, "Replace with");
+                    entered |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.end_row();
+                    ui.label("");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut rule.regex, "Regex").on_hover_text(
+                            "Find is a regular expression: $1, $2 and on in the new text are its groups",
+                        );
+                        ui.checkbox(&mut rule.any_case, "Any case")
+                            .on_hover_text("Large and small letters are the same to Find");
+                        ui.checkbox(&mut rule.ending_too, "Ending too")
+                            .on_hover_text("What is found is replaced in the ending of the name too");
+                    });
+                    ui.end_row();
+                    ui.label("Letters:");
+                    egui::ComboBox::from_id_salt("rename-case")
+                        .selected_text(rule.case.label())
+                        .show_ui(ui, |ui| {
+                            for case in Case::ALL {
+                                ui.selectable_value(&mut rule.case, case, case.label());
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("{n}:");
+                    ui.horizontal(|ui| {
+                        ui.label("starts at");
+                        ui.add(egui::DragValue::new(&mut rule.start));
+                        ui.label("steps by");
+                        ui.add(egui::DragValue::new(&mut rule.step));
+                        ui.label("digits");
+                        ui.add(egui::DragValue::new(&mut rule.digits).range(0..=12))
+                            .on_hover_text("0: as many as the last number has");
+                    });
+                    ui.end_row();
+                });
+            ui.weak(
+                "With Find empty, the whole name but its ending is replaced. In the new name {n} \
+                 is a number that counts the files, {name} the old name without its ending, \
+                 {ext} the ending, {parent} the folder, {date} and {time} when it was changed.",
+            );
+            rename::names(paths, dates, rule)
+        }
+    };
+    let names = match names {
+        Ok(names) => names,
+        Err(why) => {
+            ui.colored_label(ui.visuals().error_fg_color, why);
+            Vec::new()
+        }
+    };
     let changed = names
         .iter()
         .filter(|(path, name)| folder_name(path) != *name)
         .count();
     ui.add_space(4.0);
-    for (path, name) in names.iter().take(LISTED) {
-        ui.label(format!("{} becomes {name}", folder_name(path)));
-    }
-    if names.len() > LISTED {
-        ui.weak(format!("and {} more", names.len() - LISTED));
-    }
+    egui::ScrollArea::vertical()
+        .max_height(220.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (path, name) in names.iter().take(RENAMES_LISTED) {
+                let old = folder_name(path);
+                match old == *name {
+                    true => ui.weak(format!("{old} stays")),
+                    false => ui.label(format!("{old} becomes {name}")),
+                };
+            }
+            if names.len() > RENAMES_LISTED {
+                ui.weak(format!("and {} more", names.len() - RENAMES_LISTED));
+            }
+        });
     let wrong = match changed {
         0 => None,
         _ => ops::check_names(&names).err(),

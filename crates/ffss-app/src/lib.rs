@@ -1598,7 +1598,25 @@ impl FfssApp {
                     .info("In an archive, rename one at a time: select only one"),
                 _ if self.state.targets.len() > 1 => {
                     let paths = self.state.targets.clone();
-                    self.state.dialog = Some(Dialog::rename_many(paths));
+                    // When each was changed, as the list read it.
+                    let listing = match self.state.active_dir.clone() {
+                        Some(dir) => match self.state.folder(&dir) {
+                            state::Folder::Ready(listing) => Some(listing),
+                            _ => None,
+                        },
+                        None => None,
+                    };
+                    let by_name: std::collections::HashMap<_, _> = (listing.iter())
+                        .flat_map(|l| l.entries.iter())
+                        .map(|e| (e.file_name.as_os_str(), e.modified))
+                        .collect();
+                    let dates = (paths.iter())
+                        .map(|p| {
+                            p.file_name()
+                                .and_then(|n| by_name.get(n).copied().flatten())
+                        })
+                        .collect();
+                    self.state.dialog = Some(Dialog::rename_many(paths, dates));
                 }
                 Some((path, _)) => self.state.dialog = Some(Dialog::rename(path)),
                 None => self.state.info("The cursor is on nothing to rename"),

@@ -649,9 +649,20 @@ be pasted in any other, also in another workspace or window.
   change and the bar says how many changes are undone and done again
   on the way to it; "Go there", or a double click, takes the files
   there. The bar also says how much room the kept files take.
-- With many files selected, F2 renames them at once: a text in each name
-  is replaced, or the whole name but its ending, and `{n}` numbers them.
-  Names may change places.
+- With many files selected, F2 renames them at once, by a rule or by
+  hand. **By a rule**: a text in each name is replaced (in the name
+  without its ending, unless **Ending too** is ticked), or the whole
+  name but its ending when Find is empty. **Regex** makes Find a
+  regular expression, whose groups are `$1`, `$2` and on in the new
+  text, and **Any case** makes large and small letters the same to it.
+  **Letters** makes the new names all small, ALL LARGE or Each Word
+  Large. In the new text `{n}` is a number that counts the files, from
+  where and by how much you say, with as many digits as you say;
+  `{name}` is the old name without its ending, `{ext}` the ending,
+  `{parent}` the folder, and `{date}` and `{time}` when the file was
+  changed. **One name to a line** lists the names as text to change by
+  hand, as in an editor. Every new name is listed before anything is
+  renamed, names may change places, and Ctrl+Z gives the old ones back.
 - Open with (File menu, or the menu of a row) opens a file with a
   program you name; the last ones are offered again. Tick "Always
   open … with it" there to open every file of that kind so from then
