@@ -2828,13 +2828,28 @@ impl AppState {
         self.start_as(job, true);
     }
 
+    /// As [`AppState::start`], but the task is paused from the start
+    /// and does nothing until it is resumed. A test needs this: a copy
+    /// paused just after it started may be over before the pause, on a
+    /// machine that was busy with something else in between.
+    #[doc(hidden)]
+    pub fn start_paused(&mut self, job: Job) {
+        let progress = Progress::default();
+        progress.pause.store(true, Relaxed);
+        self.list_task(job, false, progress);
+    }
+
     fn start_as(&mut self, job: Job, admin: bool) {
+        self.list_task(job, admin, Progress::default());
+    }
+
+    fn list_task(&mut self, job: Job, admin: bool, progress: Progress) {
         let id = self.next_task;
         self.next_task += 1;
         let mut task = Task {
             id,
             job,
-            progress: Arc::new(Progress::default()),
+            progress: Arc::new(progress),
             outcome: None,
             admin,
             again: None,
