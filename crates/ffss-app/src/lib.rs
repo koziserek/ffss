@@ -282,6 +282,9 @@ struct Saved {
     /// The bars the user left out one by one, under View.
     #[serde(default)]
     hidden: ffss_ui::shell::Hidden,
+    /// The columns a new Files pane starts with.
+    #[serde(default)]
+    new_columns: panes::NewColumns,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -447,6 +450,7 @@ impl FfssApp {
             state.go_when_alone = s.go_when_alone;
             state.names.all = s.search_all;
             state.swipe_history = s.swipe_history;
+            state.new_columns = s.new_columns;
             state.queue = s.queue;
             state.verify = s.verify;
             state.keep_terminal_text = s.keep_terminal_text;
@@ -1268,6 +1272,14 @@ impl FfssApp {
                 },
                 "",
             ),
+            Action::ColumnsForNewPanes => {
+                let tile = self.files_pane();
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    self.state.new_columns = panes::NewColumns::of(files);
+                    let said = "New Files panes start with the columns of this one";
+                    self.state.info(said);
+                }
+            }
             Action::Open(path) => self.state.open(path),
             Action::Enter(path) => self.state.open_or_run(path, true),
             Action::RunPicked => match self.state.picked.clone() {
@@ -1902,6 +1914,9 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
                 menu_item(ui, s, Cmd::ToggleTags, "Show tags and stars");
                 menu_item(ui, s, Cmd::Filter, "Filter the names…");
+                ui.menu_button("Columns of new Files panes", |ui| {
+                    new_columns_menu(ui, s);
+                });
                 ui.separator();
                 ui.menu_button("Add pane", |ui| {
                     let offered: Vec<PaneKind> = s.shell.modules.offered().collect();
@@ -2679,6 +2694,7 @@ impl eframe::App for FfssApp {
             name_colors: self.state.kinds.colors().to_vec(),
             focus: self.state.shell.only_panes,
             hidden: self.state.shell.hidden,
+            new_columns: self.state.new_columns,
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;
@@ -2843,6 +2859,52 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
         }
     });
     state.pending.extend(actions);
+}
+
+/// View > Columns of new Files panes: which columns a Files pane starts
+/// with, and how wide. The panes there now keep theirs.
+fn new_columns_menu(ui: &mut egui::Ui, s: &mut AppState) {
+    let new = &mut s.new_columns;
+    ui.label(egui::RichText::new("Files panes opened from now on show:").weak());
+    ui.add_enabled(false, egui::Checkbox::new(&mut true, "Name"));
+    let mut size = !new.columns.no_size;
+    if ui.checkbox(&mut size, "Size").changed() {
+        new.columns.no_size = !size;
+    }
+    let mut changed = !new.columns.no_changed;
+    if ui.checkbox(&mut changed, "Changed").changed() {
+        new.columns.no_changed = !changed;
+    }
+    ui.checkbox(&mut new.tags, "Tags and stars");
+    ui.separator();
+    let columns = &mut new.columns;
+    let widths_set = columns.size_width.is_some()
+        || columns.changed_width.is_some()
+        || columns.tags_width.is_some();
+    if ui
+        .add_enabled(widths_set, egui::Button::new("Usual widths"))
+        .on_hover_text("The widths were taken from a pane; new panes make each column as wide as its longest text")
+        .clicked()
+    {
+        columns.size_width = None;
+        columns.changed_width = None;
+        columns.tags_width = None;
+        ui.close();
+    }
+    let usual = *new == panes::NewColumns::default();
+    if ui
+        .add_enabled(!usual, egui::Button::new("All columns as at first"))
+        .clicked()
+    {
+        *new = panes::NewColumns::default();
+        ui.close();
+    }
+    menu_item(
+        ui,
+        s,
+        Cmd::ColumnsForNewPanes,
+        "Take the columns of this pane",
+    );
 }
 
 /// A menu entry that runs `cmd` and shows its shortcut.

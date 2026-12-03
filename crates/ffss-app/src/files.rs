@@ -75,7 +75,7 @@ use ffss_ui::swipe::{self, Slide, Ways, Went};
 use ffss_ui::{fonts, long_list, widgets};
 
 use crate::commands::Cmd;
-use crate::panes::{Columns, FilesPane, counted, entry_icon, when};
+use crate::panes::{Columns, FilesPane, NewColumns, counted, entry_icon, when};
 use crate::state::{Action, AppState, Dragged, Folder, Select, drop_on};
 use crate::tags;
 use crate::vim::{self, Ask};
@@ -235,6 +235,10 @@ fn ordered(
 }
 
 pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut AppState) {
+    // A pane just made shows the columns the user chose for new ones.
+    if std::mem::take(&mut pane.fresh.0) {
+        state.new_columns.give(pane);
+    }
     // The pane that was clicked last is the one Places, Parent, Preview
     // and the commands under Go work with. The first one drawn is, until
     // one is clicked.
@@ -731,6 +735,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let (size_usual, date_usual) = size_and_date_width(ui);
     let mut columns = pane.columns;
     let mut tags_on = pane.tags;
+    let for_new = state.new_columns;
+    let mut make_usual = false;
     let with_size = !columns.no_size;
     let with_date = !columns.no_changed;
     let size_width = columns.size_width.unwrap_or(size_usual);
@@ -781,7 +787,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     table
         .header(row, |mut header| {
             let mut menu = |r: &egui::Response| {
-                r.context_menu(|ui| columns_menu(ui, &mut columns, &mut tags_on));
+                r.context_menu(|ui| {
+                    make_usual |= columns_menu(ui, &mut columns, &mut tags_on, &for_new);
+                });
             };
             let (_, r) = header.col(|ui| {
                 let r = heading(ui, &mut sort, SortBy::Name, "Name");
@@ -1063,6 +1071,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         pane.tags = tags_on;
     }
     pane.columns = columns;
+    if make_usual {
+        state.new_columns = NewColumns::of(pane);
+        state.info("New Files panes start with the columns of this one");
+    }
     if let Some(path) = names_of {
         state.other_names(&path, ui.ctx().cumulative_frame_nr());
     }
@@ -1701,8 +1713,10 @@ const COLUMN_AT_LEAST: f32 = 32.0;
 const COLUMN_AT_MOST: f32 = 600.0;
 
 /// What the right-click menu on the headings of a Files pane holds:
-/// which columns are shown, and the widths back as they were at first.
-fn columns_menu(ui: &mut Ui, columns: &mut Columns, tags: &mut bool) {
+/// which columns are shown, the widths back as they were at first, and
+/// the columns of new Files panes (`for_new`) taken or given. True when
+/// the user asked that new panes start with the columns of this one.
+fn columns_menu(ui: &mut Ui, columns: &mut Columns, tags: &mut bool, for_new: &NewColumns) -> bool {
     ui.add_enabled(false, egui::Checkbox::new(&mut true, "Name"));
     let mut size = !columns.no_size;
     if ui.checkbox(&mut size, "Size").changed() {
@@ -1728,15 +1742,41 @@ fn columns_menu(ui: &mut Ui, columns: &mut Columns, tags: &mut bool) {
     }
     if ui
         .add_enabled(
-            !columns.is_usual(),
+            !columns.is_usual() || *tags != crate::tags::usual(),
             egui::Button::new("Show all columns as at first"),
         )
         .clicked()
     {
         *columns = Columns::default();
-        *tags = tags::usual();
+        *tags = crate::tags::usual();
         ui.close();
     }
+    ui.separator();
+    let now = NewColumns {
+        columns: *columns,
+        tags: *tags,
+    };
+    let differ = now != *for_new;
+    if ui
+        .add_enabled(differ, egui::Button::new("Columns as in new panes"))
+        .on_hover_text("The columns and widths that a Files pane starts with")
+        .clicked()
+    {
+        *columns = for_new.columns;
+        *tags = for_new.tags;
+        ui.close();
+    }
+    let asked = ui
+        .add_enabled(differ, egui::Button::new("Use these columns for new panes"))
+        .on_hover_text(
+            "Files panes opened from now on start with these columns and widths. \
+             View > Columns of new Files panes changes them too",
+        )
+        .clicked();
+    if asked {
+        ui.close();
+    }
+    asked
 }
 
 /// A column's heading: a click orders the list by it, a second one turns

@@ -56,7 +56,7 @@ use ffss_ui::shell::{Ask, Shell};
 use ffss_ui::ui_zoom::Step;
 
 use crate::dialogs::Dialog;
-use crate::panes::{Link, PaneKind};
+use crate::panes::{Link, NewColumns, PaneKind};
 use crate::picture::{Turn, Views, Zoom};
 
 /// Something a pane, a menu, a shortcut or the command search asks for.
@@ -114,6 +114,8 @@ pub enum Action {
     ToggleHidden,
     /// Show the tags and stars of files in the Files pane, or not.
     ToggleTags,
+    /// New Files panes are to start with the columns of the Files pane.
+    ColumnsForNewPanes,
     /// Open a file with the program the system has for it. One in an
     /// archive is unpacked for that first.
     Open(PathBuf),
@@ -1342,6 +1344,8 @@ pub struct AppState {
     /// up and down the folders, and with Ctrl held (⌘ on a Mac) back and
     /// forward. On, it is the other way round.
     pub swipe_history: bool,
+    /// The columns a Files pane starts with, as the user chose them.
+    pub new_columns: NewColumns,
     pub pending: Vec<Action>,
     /// What the status line says, and whether it is an error.
     pub status: Option<(String, bool)>,
@@ -1654,6 +1658,7 @@ impl Default for AppState {
             keep_terminal_text: true,
             go_when_alone: false,
             swipe_history: false,
+            new_columns: NewColumns::default(),
             pending: Vec::new(),
             status: None,
             messages: Messages::default(),

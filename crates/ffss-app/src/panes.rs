@@ -540,6 +540,22 @@ pub struct FilesPane {
     /// the pane is drawn next.
     #[serde(skip)]
     pub ask_filter: bool,
+    /// The pane was just made and was never drawn: when it is drawn
+    /// first it takes the columns the user chose for new Files panes
+    /// ([`NewColumns`]). A pane read from a saved layout keeps its own.
+    #[serde(skip)]
+    pub fresh: Fresh,
+}
+
+/// Whether a Files pane was just made, as [`FilesPane::fresh`] says. Two
+/// panes are the same whether or not either was drawn yet.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Fresh(pub bool);
+
+impl PartialEq for Fresh {
+    fn eq(&self, _: &Fresh) -> bool {
+        true
+    }
 }
 
 /// The columns of a Files pane beside the names, as the user set them:
@@ -566,6 +582,43 @@ impl Columns {
     }
 }
 
+/// The columns a Files pane starts with when it is made: which are
+/// shown and how wide. The user chooses them under View > Columns of new
+/// Files panes, or takes them from a pane with the menu of its headings.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NewColumns {
+    #[serde(flatten)]
+    pub columns: Columns,
+    /// Whether the tags and stars have a column.
+    #[serde(default = "tags::usual")]
+    pub tags: bool,
+}
+
+impl Default for NewColumns {
+    fn default() -> Self {
+        NewColumns {
+            columns: Columns::default(),
+            tags: tags::usual(),
+        }
+    }
+}
+
+impl NewColumns {
+    /// The columns `pane` shows now.
+    pub fn of(pane: &FilesPane) -> Self {
+        NewColumns {
+            columns: pane.columns,
+            tags: pane.tags,
+        }
+    }
+
+    /// Gives `pane` these columns.
+    pub fn give(&self, pane: &mut FilesPane) {
+        pane.columns = self.columns;
+        pane.tags = self.tags;
+    }
+}
+
 fn tags_as_usual(shown: &bool) -> bool {
     *shown == tags::usual()
 }
@@ -589,6 +642,7 @@ impl FilesPane {
             matching: None,
             keys: Box::default(),
             ask_filter: false,
+            fresh: Fresh(true),
         }
     }
 
