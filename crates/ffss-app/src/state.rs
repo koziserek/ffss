@@ -56,7 +56,7 @@ use ffss_ui::shell::{Ask, Shell};
 use ffss_ui::ui_zoom::Step;
 
 use crate::dialogs::Dialog;
-use crate::panes::{Link, PaneKind};
+use crate::panes::{Link, NewColumns, PaneKind};
 use crate::picture::{Turn, Views, Zoom};
 
 /// Something a pane, a menu, a shortcut or the command search asks for.
@@ -120,6 +120,8 @@ pub enum Action {
     /// What a Files pane does that never said: folders first, or among
     /// the files.
     ToggleFoldersFirstUsual,
+    /// New Files panes are to start with the columns of the Files pane.
+    ColumnsForNewPanes,
     /// Open a file with the program the system has for it. One in an
     /// archive is unpacked for that first.
     Open(PathBuf),
@@ -1351,6 +1353,8 @@ pub struct AppState {
     /// up and down the folders, and with Ctrl held (⌘ on a Mac) back and
     /// forward. On, it is the other way round.
     pub swipe_history: bool,
+    /// The columns a Files pane starts with, as the user chose them.
+    pub new_columns: NewColumns,
     pub pending: Vec<Action>,
     /// What the status line says, and whether it is an error.
     pub status: Option<(String, bool)>,
@@ -1664,6 +1668,7 @@ impl Default for AppState {
             go_when_alone: false,
             folders_first: true,
             swipe_history: false,
+            new_columns: NewColumns::default(),
             pending: Vec::new(),
             status: None,
             messages: Messages::default(),
@@ -2108,6 +2113,7 @@ impl AppState {
                             names: clashes,
                             sides,
                             choosing: false,
+                            into: false,
                         })
                     }
                 },
@@ -2838,13 +2844,28 @@ impl AppState {
         self.start_as(job, true);
     }
 
+    /// As [`AppState::start`], but the task is paused from the start
+    /// and does nothing until it is resumed. A test needs this: a copy
+    /// paused just after it started may be over before the pause, on a
+    /// machine that was busy with something else in between.
+    #[doc(hidden)]
+    pub fn start_paused(&mut self, job: Job) {
+        let progress = Progress::default();
+        progress.pause.store(true, Relaxed);
+        self.list_task(job, false, progress);
+    }
+
     fn start_as(&mut self, job: Job, admin: bool) {
+        self.list_task(job, admin, Progress::default());
+    }
+
+    fn list_task(&mut self, job: Job, admin: bool, progress: Progress) {
         let id = self.next_task;
         self.next_task += 1;
         let mut task = Task {
             id,
             job,
-            progress: Arc::new(Progress::default()),
+            progress: Arc::new(progress),
             outcome: None,
             admin,
             again: None,
@@ -3506,6 +3527,11 @@ pub struct Side {
     /// The bytes of a file. None for a folder.
     pub size: Option<u64>,
     pub modified: Option<std::time::SystemTime>,
+    /// How many names a file on a disk of this machine has (hard
+    /// links): 1 for most, and 0 when that is not known.
+    pub names: u32,
+    /// Whether it is a folder.
+    pub folder: bool,
 }
 
 /// The two that have one name: the one that would arrive, and the one
@@ -3528,6 +3554,9 @@ fn sides_of(from: &[PathBuf], to: &Path, names: &[String]) -> Vec<Sides> {
         Ok(info) => Side {
             size: info.size,
             modified: info.modified,
+            names: std::fs::symlink_metadata(path)
+                .map_or(0, |meta| ffss_core::hardlinks::count(path, &meta)),
+            folder: info.kind == "Folder",
         },
         Err(_) => Side::default(),
     };

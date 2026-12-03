@@ -56,32 +56,37 @@ fn to_uri(path: &std::path::Path) -> String {
     uri
 }
 
+/// The path of a `file://` URI of this machine, with its `%XX` read:
+/// `file:///home/a%20b` is `/home/a b`. A host may stand before the
+/// path (`file://localhost/home`). None for any other URI, and for one
+/// that is not well written.
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+pub fn path_of_file_uri(uri: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let rest = uri.strip_prefix("file://")?;
+    let rest = &rest[rest.find('/')?..];
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut left = rest.bytes();
+    while let Some(b) = left.next() {
+        if b == b'%' {
+            let hex = [left.next()?, left.next()?];
+            let hex = std::str::from_utf8(&hex).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+        } else {
+            bytes.push(b);
+        }
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
 /// The paths in a `text/uri-list`: one URI to a line, `#` starts a
 /// comment, and only files of this machine count.
 #[cfg(all(unix, any(test, not(target_os = "macos"))))]
 fn from_uri_list(text: &str) -> Vec<PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    let path = |line: &str| {
-        let rest = line.strip_prefix("file://")?;
-        // A host may stand before the path: `file://localhost/home`.
-        let rest = &rest[rest.find('/')?..];
-        let mut bytes = Vec::with_capacity(rest.len());
-        let mut left = rest.bytes();
-        while let Some(b) = left.next() {
-            if b == b'%' {
-                let hex = [left.next()?, left.next()?];
-                let hex = std::str::from_utf8(&hex).ok()?;
-                bytes.push(u8::from_str_radix(hex, 16).ok()?);
-            } else {
-                bytes.push(b);
-            }
-        }
-        Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
-    };
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(path)
+        .filter_map(path_of_file_uri)
         .collect()
 }
 

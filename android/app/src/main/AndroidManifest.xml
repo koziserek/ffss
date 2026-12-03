@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Folders on servers (SFTP). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A file manager works on files by their paths, wherever they lie. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <application
+        android:icon="@mipmap/ic_launcher"
+        android:label="ffss"
+        android:theme="@style/Theme.Ffss">
+        <!-- configChanges: the app is not started again when the tablet is
+             turned, a keyboard or a mouse is plugged in, or the window is
+             given another size. The Rust side draws to whatever size it
+             has. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|touchscreen|layoutDirection|locale"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <!-- The library GameActivity starts: crates/ffss-android. -->
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="ffss_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

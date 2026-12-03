@@ -4,9 +4,11 @@ This page is for anyone who changes ffss's code, a person or an AI agent.
 It says what a change has to pass, where things are, and which rules a
 change has to keep.
 
-ffss is a file manager for Linux, macOS and Windows. It is not built for
-a browser or for Android, so nothing in it has to work without a file
-system or without threads.
+ffss is a file manager for Linux, macOS and Windows. It also builds for
+an Android tablet with a mouse, a keyboard or a pen, as the desktop's
+interface (`crates/ffss-android`, `android/`). It is not built for a
+browser, so nothing in it has to work without a file system or without
+threads.
 
 ## Before you push
 
@@ -18,7 +20,10 @@ system or without threads.
 The same gate runs on Linux, macOS and Windows for each pull request
 (`.github/workflows/check.yml`); code behind `cfg(windows)` or
 `cfg(target_os = "macos")` is only tested there.
-`./check.sh` is the gate.
+`./check.sh` is the gate. The pull request check also builds the Android
+package (the `android` job); code behind `cfg(target_os = "android")` is
+only checked there, or with `cargo clippy --target aarch64-linux-android`
+where the Android NDK's clang is at hand for the C in the program.
 `./coverage.sh` says how much of the code the tests run, and fails under
 the floor written in it; the pull request check runs it on Linux. A change
 that adds tests raises the floor, and none lowers it.
@@ -36,6 +41,7 @@ its licence file beside it.
 | `ffss-ui` | The interface without files: panes, workspaces, windows, commands and shortcuts, the search, themes, fonts, zoom | no other crate here |
 | `ffss-term` | A terminal without a window: a shell in a folder, the screen its programs draw, and what a key is sent to them as | no other crate here |
 | `ffss-app` | `ffss`: the file manager, made of the three | core, ui, term |
+| `ffss-android` | `ffss-app` as the library an Android package starts; empty for every other system | app, core, ui |
 
 Three rules are behind the split:
 
@@ -157,7 +163,11 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `report.rs` (Help > Report
 issue or idea…: an issue for GitHub, written with the user and sent by
-them), `folders.rs`, `wl_dnd.rs`
+them), `folders.rs`, `bars.rs` (the edges of the screen that Android
+keeps for its own bars, and the strip under its top bar that the status
+line goes in), `pen.rs` (a pen's hover and side buttons, and a mouse's
+buttons and wheel, on Android, which the window library leaves out),
+`wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
 library leaves out), `swipe.rs` (two fingers moved sideways on a
 touchpad, with Ctrl held or not, as a way back and forward), `grip.rs` (the handle a row of a
@@ -175,6 +185,9 @@ letters: code in colours, a Markdown page and the way gone by its
 links, an XML tree),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
+`restore.rs` (the state kept between runs read part by part, so that a
+part that cannot be read does not take the others with it, and a copy
+kept of a file that could not be read in full),
 `setup.rs` (the whole setup written to one file and taken from one: the
 format of the file, reading it part by part, and the window for both),
 `files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
@@ -251,7 +264,11 @@ key, of pasted text and of the mouse).
   and can be stopped. Nothing replaces a file without a question first,
   and a file is only ever replaced by a rename of a whole copy over it
   (`part_name` and `put_in_place` in `ops.rs`), never by writing into
-  it. A new job that can be undone sets `Outcome::undo`, and the job it
+  it. The one exception is a file with other names (hard links) that the
+  user asked to have written into (`How::into`, `copy::write_into`): it
+  stays the same file, so that its other names get the new content. The
+  whole copy is made beside it first and stays until the file reached
+  the disk, and the job cannot be undone. A new job that can be undone sets `Outcome::undo`, and the job it
 names there sets it too, to what does the change again: Redo runs that.
 Each task that changed something becomes a step of `AppState::history`.
 The History pane (`history.rs` of the app) draws `History::rows` and
@@ -337,6 +354,11 @@ only `main.rs` does: a test says its own folder. A job looks
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.
+  eframe keeps it as RON, and serde reads a pane through a value of no
+  type first (`tag = "kind"`, `flatten`), where a newtype such as a
+  `TileId` written as `(7)` cannot be read: keep one in a pane as its
+  bare number (`tile_number` in `panes.rs`), and test that a pane holding
+  it reads back from `ron`.
   What the user chose also goes into the setup that Edit > Export setup
   writes (`setup.rs` of the app): add it to the section it fits, as a
   field that may be missing, so that a file from before still reads.
@@ -362,6 +384,10 @@ The README says how to make a release. What a change may have to touch:
   wrote.
 - macOS's `Info.plist` and Windows's `ffss.rc` are in
   `crates/ffss-app/assets`.
+- `android/build.sh` makes the Android package, and `android/key.sh` the
+  key that signs it; `android/` also holds the Java activity, which passes
+  on the pen, the edges of the screen and the three-finger tap for the
+  keyboard on the screen.
 
 ## Words
 

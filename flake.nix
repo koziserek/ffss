@@ -126,6 +126,32 @@
             # The oldest macOS ffss runs on; Info.plist says the same.
             MACOSX_DEPLOYMENT_TARGET = "11.0";
           };
+          # For android/build.sh: Rust with the standard library for
+          # Android (arm64), the Android SDK and NDK from Google, which
+          # nixpkgs hands out only once their licence is accepted (that is
+          # said here, for these packages and no others), and Gradle with a
+          # JDK for the package around the program. The NDK's clang
+          # compiles the C in the program.
+          android = let
+            rust = (rust-overlay.lib.mkRustBin { } pkgs).stable.latest.minimal.override {
+              targets = [ "aarch64-linux-android" ];
+            };
+            ndk = "27.2.12479018";
+            sdk = ((import nixpkgs {
+              system = pkgs.stdenv.hostPlatform.system;
+              config = { allowUnfree = true; android_sdk.accept_license = true; };
+            }).androidenv.composeAndroidPackages {
+              platformVersions = [ "35" ];
+              buildToolsVersions = [ "35.0.0" ];
+              includeNDK = true;
+              ndkVersions = [ ndk ];
+            }).androidsdk;
+          in pkgs.mkShell {
+            packages = [ rust ] ++ (with pkgs; [ gradle_8 jdk17 ]);
+            ANDROID_HOME = "${sdk}/libexec/android-sdk";
+            ANDROID_NDK_HOME = "${sdk}/libexec/android-sdk/ndk/${ndk}";
+            JAVA_HOME = "${pkgs.jdk17}";
+          };
           # For the Windows part of release-nix.sh: nixpkgs' Rust that also
           # has the standard library for 64-bit Windows, and the MinGW C
           # compiler and linker, all from the binary cache. Nothing of

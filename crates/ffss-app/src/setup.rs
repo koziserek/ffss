@@ -8,8 +8,8 @@
 //!
 //! - `layout`: the workspaces, the windows beside the main one and the
 //!   drawers, each with its panes and what they show;
-//! - `view`: the bars that are left out, and the kinds of pane that are
-//!   offered and their order;
+//! - `view`: the bars that are left out, the kinds of pane that are
+//!   offered and their order, and the columns new Files panes start with;
 //! - `bookmarks`: the folders that are bookmarks;
 //! - `shortcuts`: the keys of the commands that do not have their usual
 //!   ones, and the presets of keys the user kept (`presets`);
@@ -54,7 +54,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::FfssApp;
-use crate::panes::{Pane, PaneKind};
+use crate::panes::{NewColumns, Pane, PaneKind};
 use crate::state::Wake;
 
 /// The number of the format that this version writes.
@@ -128,7 +128,10 @@ impl Part {
     fn holds(self) -> &'static str {
         match self {
             Part::Layout => "every pane, where it lies and what it shows",
-            Part::View => "the bars that show, the kinds of pane that are offered",
+            Part::View => {
+                "the bars that show, the kinds of pane that are offered, the columns of new \
+                 Files panes"
+            }
             Part::Bookmarks => "the folders that are bookmarks",
             Part::Shortcuts => "the keys you gave to commands",
             Part::Look => "the theme in use and your own themes",
@@ -144,6 +147,7 @@ impl Part {
 struct View {
     bars: Option<Hidden>,
     modules: Option<Modules<PaneKind>>,
+    new_columns: Option<NewColumns>,
 }
 
 /// The `look` section.
@@ -285,6 +289,9 @@ impl Read {
                 }
                 if view.modules.is_some() {
                     said.push("which kinds of pane are offered");
+                }
+                if view.new_columns.is_some() {
+                    said.push("the columns of new Files panes");
                 }
                 match said.is_empty() {
                     true => return Err("It is empty".into()),
@@ -430,6 +437,7 @@ impl FfssApp {
         let view = View {
             bars: Some(state.shell.hidden),
             modules: Some(state.shell.modules.clone()),
+            new_columns: Some(state.new_columns),
         };
         let look = Look {
             themes: Some(self.themes.clone()),
@@ -528,6 +536,9 @@ impl FfssApp {
                 }
                 if let Some(modules) = view.modules {
                     self.state.shell.modules = modules;
+                }
+                if let Some(columns) = view.new_columns {
+                    self.state.new_columns = columns;
                 }
             }
             Part::Bookmarks => self.state.bookmarks = file.section(part)?,
@@ -1090,6 +1101,9 @@ mod tests {
         app.desk.workspaces[0].name = "Mine".into();
         app.desk.workspaces.truncate(2);
         app.state.shell.hidden.set(Bar::Status, true);
+        app.state.new_columns.tags = false;
+        app.state.new_columns.columns.no_changed = true;
+        app.state.new_columns.columns.size_width = Some(90.0);
         app.state.bookmarks = vec!["/srv/photos".into(), "/srv/music".into()];
         let keys = vec![KeyboardShortcut::new(Modifiers::ALT, Key::F9)];
         app.state.keymap.set(Cmd::Themes, keys);
@@ -1129,6 +1143,7 @@ mod tests {
         assert_eq!(to.desk.workspaces[0].name, "Mine");
         assert!(to.state.shell.hidden.is(Bar::Status));
         assert!(!to.state.folders_first);
+        assert_eq!(to.state.new_columns, from.state.new_columns);
         assert_eq!(to.themes.current(), from.themes.current());
         assert!(to.state.vim && to.state.verify);
         assert_eq!(to.state.kinds.openers(), from.state.kinds.openers());

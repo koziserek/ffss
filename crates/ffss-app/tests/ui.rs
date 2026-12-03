@@ -560,6 +560,40 @@ fn a_name_that_is_there_is_replaced_only_by_a_newer_file() {
 }
 
 #[test]
+fn a_file_there_with_other_names_is_said_and_written_into_when_ticked() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old").unwrap();
+    std::fs::hard_link(at.join("letters/notes.txt"), at.join("letters/same.txt")).unwrap();
+    let mut h = harness(&at);
+    paste_onto_a_name_that_is_there(&mut h);
+    wait_for(&mut h, "The file there has other names (hard links).");
+    h.get_by_label("Write into files that have other names")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Replace").click();
+    wait_until(&mut h, "the move", || !at.join("notes.txt").exists());
+    // Both names are the file that was moved there.
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    assert_eq!(text(at.join("letters/same.txt")), "buy milk\n");
+}
+
+#[test]
+fn a_file_there_with_other_names_is_replaced_under_its_name_only() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old").unwrap();
+    std::fs::hard_link(at.join("letters/notes.txt"), at.join("letters/same.txt")).unwrap();
+    let mut h = harness(&at);
+    paste_onto_a_name_that_is_there(&mut h);
+    wait_for(&mut h, "The file there has other names (hard links).");
+    h.get_by_label("Replace").click();
+    wait_until(&mut h, "the move", || !at.join("notes.txt").exists());
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    assert_eq!(text(at.join("letters/same.txt")), "old");
+}
+
+#[test]
 fn each_name_that_is_there_is_asked_about_by_itself() {
     let dir = sample();
     let at = dir.path().to_owned();
@@ -618,7 +652,7 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
     use ffss_core::ops::{Clash, Job};
     let dir = sample();
     let at = dir.path().to_owned();
-    // Many files, so that the copy is not over before it is paused.
+    // Many files, the last of which shows whether the copy went on.
     std::fs::create_dir(at.join("many")).unwrap();
     let many: Vec<PathBuf> = (0..200)
         .map(|n| {
@@ -634,14 +668,14 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
     h.get_by_label("One at a time").click();
     h.run_steps(2);
     assert!(h.state().state.queue);
+    // Paused before it starts: paused just after, it could be over
+    // first on a busy machine, and nothing would wait for it.
     let state = &mut h.state_mut().state;
-    state.start(Job::Copy {
+    state.start_paused(Job::Copy {
         from: many,
         to: at.join("photos"),
         how: Clash::Skip.into(),
     });
-    let first = state.tasks[0].id;
-    state.pause_task(first);
     state.start(Job::Copy {
         from: vec![at.join("notes.txt")],
         to: at.join("letters"),
@@ -668,13 +702,11 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
         to: at.join("photos"),
         how: Clash::Skip.into(),
     };
-    state.start(Job::Copy {
+    state.start_paused(Job::Copy {
         from: (0..200).map(|n| at.join(format!("many/{n}.txt"))).collect(),
         to: at.join("letters"),
         how: Clash::Skip.into(),
     });
-    let first = state.tasks[0].id;
-    state.pause_task(first);
     state.start(copy("notes.txt"));
     wait_for(&mut h, "Start now");
     h.get_by_label("Start now").click();
@@ -4780,6 +4812,56 @@ fn let_go(h: &mut Harness<'static, FfssApp>, at: egui::Pos2) {
 /// Where the heading of a column starts.
 fn left_of(h: &Harness<'static, FfssApp>, label: &str) -> f32 {
     h.get_by_label(label).rect().left()
+}
+
+#[test]
+fn the_columns_of_a_pane_become_those_of_new_panes() {
+    use ffss_app::panes::Pane;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let heading = middle_of(&h, "Order by Size");
+    let menu = |h: &mut Harness<'static, FfssApp>, at: egui::Pos2| {
+        h.hover_at(at);
+        h.run_steps(2);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        h.run_steps(3);
+    };
+    menu(&mut h, heading);
+    h.get_by_label("Size").click();
+    h.run_steps(3);
+    // The menu closed with the change; it is opened on the date now.
+    let heading = middle_of(&h, "Order by Changed");
+    menu(&mut h, heading);
+    h.get_by_label("Use these columns for new panes").click();
+    h.run_steps(3);
+    let new = h.state().state.new_columns;
+    assert!(new.columns.no_size && !new.columns.no_changed);
+    // A pane opened now starts without the size.
+    h.state_mut().run(Action::GoInNewPane(at.join("letters")));
+    wait_for(&mut h, "to-anna.txt");
+    let tile = h.state().state.active_files.expect("a Files pane in use");
+    let columns = match h.state_mut().desk.pane_mut(tile) {
+        Some(Pane::Files(pane)) => pane.columns,
+        _ => panic!("a Files pane"),
+    };
+    assert!(columns.no_size);
+    assert!(!shown(&h, "Order by Size"));
+    // Through the command too, from a pane that shows them all again.
+    if let Some(Pane::Files(pane)) = h.state_mut().desk.pane_mut(tile) {
+        pane.columns = Default::default();
+    }
+    h.state_mut().run(Action::ColumnsForNewPanes);
+    h.run_steps(3);
+    assert!(!h.state().state.new_columns.columns.no_size);
 }
 
 #[test]

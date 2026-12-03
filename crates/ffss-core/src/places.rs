@@ -33,20 +33,35 @@ pub fn start() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }))
 }
 
+/// The usual folders in home, as the system names them.
+#[cfg(not(target_os = "android"))]
+const OWN_FOLDERS: [&str; 6] = [
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Pictures",
+    "Music",
+    "Videos",
+];
+
+/// The usual folders of an Android device's storage, which is home there.
+#[cfg(target_os = "android")]
+const OWN_FOLDERS: [&str; 6] = [
+    "Documents",
+    "Download",
+    "DCIM",
+    "Pictures",
+    "Music",
+    "Movies",
+];
+
 /// The user's own folders that exist: home, and the usual ones in it.
 pub fn own() -> Vec<Place> {
     let Some(home) = home() else {
         return Vec::new();
     };
     let mut places = vec![place("Home", &home)];
-    for name in [
-        "Desktop",
-        "Documents",
-        "Downloads",
-        "Pictures",
-        "Music",
-        "Videos",
-    ] {
+    for name in OWN_FOLDERS {
         let path = home.join(name);
         if path.is_dir() {
             places.push(place(name, path));
@@ -99,8 +114,29 @@ pub fn devices() -> Vec<Place> {
             found.sort_by(|a, b| crate::list::by_name(&a.name, &b.name));
             places.extend(found);
         }
+        // The storage of the device itself is home (see `home`); a card
+        // or a stick is a folder of its own under /storage.
+        #[cfg(target_os = "android")]
+        places.extend(android_volumes(std::path::Path::new("/storage")));
         places
     }
+}
+
+/// The cards and sticks that Android shows under `storage`: each folder
+/// there but `emulated`, which is the device's own storage, and `self`,
+/// which is a link into it.
+#[cfg(any(target_os = "android", test))]
+fn android_volumes(storage: &Path) -> Vec<Place> {
+    let Ok(found) = std::fs::read_dir(storage) else {
+        return Vec::new();
+    };
+    let mut volumes: Vec<Place> = (found.flatten())
+        .filter(|v| !matches!(v.file_name().to_str(), Some("emulated" | "self")))
+        .filter(|v| v.path().is_dir())
+        .map(|v| place(&v.file_name().to_string_lossy(), v.path()))
+        .collect();
+    volumes.sort_by(|a, b| crate::list::by_name(&a.name, &b.name));
+    volumes
 }
 
 /// The roots of the disks of this machine, for reading every name on
@@ -454,6 +490,20 @@ pub fn crumbs(path: &Path) -> Vec<Place> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_android_cards_are_places_and_the_own_storage_is_not() {
+        let storage = tempfile::tempdir().unwrap();
+        for name in ["emulated", "self", "1A2B-3C4D", "0000-0001"] {
+            std::fs::create_dir(storage.path().join(name)).unwrap();
+        }
+        std::fs::write(storage.path().join("a file"), "").unwrap();
+        let found: Vec<String> = (android_volumes(storage.path()).into_iter())
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(found, ["0000-0001", "1A2B-3C4D"]);
+        assert!(android_volumes(&storage.path().join("not there")).is_empty());
+    }
 
     #[test]
     fn mounts_of_disks_and_shares_are_places_and_the_systems_own_are_not() {

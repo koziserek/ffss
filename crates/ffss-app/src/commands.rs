@@ -46,6 +46,8 @@ pub enum Cmd {
     ToggleFoldersFirst,
     /// The same for every Files pane that never said for itself.
     FoldersFirstUsual,
+    /// New Files panes start with the columns of this one.
+    ColumnsForNewPanes,
     ShowMessages,
     /// Note what is selected, to paste a copy of it.
     Copy,
@@ -242,6 +244,7 @@ impl Command for Cmd {
             Cmd::ToggleTags,
             Cmd::ToggleFoldersFirst,
             Cmd::FoldersFirstUsual,
+            Cmd::ColumnsForNewPanes,
             Cmd::Copy,
             Cmd::Cut,
             Cmd::Paste,
@@ -359,6 +362,7 @@ impl Command for Cmd {
             Cmd::ToggleTags => "show_tags".into(),
             Cmd::ToggleFoldersFirst => "folders_first".into(),
             Cmd::FoldersFirstUsual => "folders_first.usual".into(),
+            Cmd::ColumnsForNewPanes => "columns_for_new_panes".into(),
             Cmd::ShowMessages => "show_messages".into(),
             Cmd::Copy => "copy".into(),
             Cmd::Cut => "cut".into(),
@@ -476,6 +480,7 @@ impl Command for Cmd {
                 "Folders first in all panes that do not say for themselves, or among the files"
                     .into()
             }
+            Cmd::ColumnsForNewPanes => "Use the columns of this pane for new Files panes".into(),
             Cmd::ShowMessages => "Show what the status line said".into(),
             Cmd::Copy => "Copy the selected files".into(),
             Cmd::Cut => "Cut the selected files, to move them".into(),
@@ -814,6 +819,7 @@ impl Cmd {
             Cmd::ToggleTags => Action::ToggleTags,
             Cmd::ToggleFoldersFirst => Action::ToggleFoldersFirst,
             Cmd::FoldersFirstUsual => Action::ToggleFoldersFirstUsual,
+            Cmd::ColumnsForNewPanes => Action::ColumnsForNewPanes,
             Cmd::ShowMessages => Action::ShowMessages,
             Cmd::Copy => Action::Copy,
             Cmd::Cut => Action::Cut,

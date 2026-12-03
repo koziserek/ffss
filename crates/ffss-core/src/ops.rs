@@ -69,6 +69,13 @@ pub struct How {
     /// Whether each copy is read again from the disk and held against
     /// the file it was made from, before it gets its name.
     pub verify: bool,
+    /// Whether a file there that has other names (hard links) is
+    /// written into when it is replaced, so that its other names have
+    /// the new bytes too. Else the new file takes this name only, and
+    /// the other names stay names of the old file. Written into, the
+    /// old bytes are not kept: the job cannot be undone.
+    #[serde(default)]
+    pub into: bool,
 }
 
 impl From<Clash> for How {
@@ -697,7 +704,7 @@ fn to_trash(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) -> Vec<Pa
             return paths;
         }
         progress.set_now(&some[0]);
-        if trash::delete_all(some).is_ok() {
+        if trash_all(some).is_ok() {
             out.done += some.len();
             progress.items.fetch_add(some.len() as u64, Relaxed);
             continue;
@@ -714,11 +721,28 @@ fn to_trash(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) -> Vec<Pa
             .items
             .fetch_add((some.len() - left.len()) as u64, Relaxed);
         each(&left, progress, out, "move to the trash", |path| {
-            trash::delete(path).map_err(|e| e.to_string())
+            trash_all(&[path])
         });
     }
     paths
 }
+
+/// Moves `paths` to the system's trash.
+#[cfg(not(target_os = "android"))]
+fn trash_all<P: AsRef<Path>>(paths: &[P]) -> Result<(), String> {
+    trash::delete_all(paths).map_err(|e| e.to_string())
+}
+
+/// Android has no trash that an app can put files in: nothing is moved,
+/// and the app offers to delete for good instead.
+#[cfg(target_os = "android")]
+fn trash_all<P: AsRef<Path>>(_paths: &[P]) -> Result<(), String> {
+    Err("Android has no trash: delete them for good instead".into())
+}
+
+/// Whether this system has a trash that files can be moved to. Not
+/// Android.
+pub const CAN_TRASH: bool = cfg!(not(target_os = "android"));
 
 /// Takes away a file, a link, or a folder with all that is in it. A link
 /// to a folder is taken away as the link it is.
@@ -905,6 +929,7 @@ fn restore_each(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Out
                     let ask = copy::Ask {
                         flush_each: !copy::FLUSHES_DISK,
                         only_newer: false,
+                        into: false,
                     };
                     match copy::Copier::new(progress, false).tree(now, back, ask) {
                         Ok(true) => take_away(now, back, &[]),
@@ -932,11 +957,18 @@ fn restore_each(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Out
 }
 
 /// Whether this system's trash can give back what was put in it. The
-/// trash of macOS cannot be asked from outside the Finder.
-const UNTRASH: bool = cfg!(any(windows, all(unix, not(target_os = "macos"))));
+/// trash of macOS cannot be asked from outside the Finder, and Android
+/// has none.
+const UNTRASH: bool = cfg!(any(
+    windows,
+    all(unix, not(any(target_os = "macos", target_os = "android")))
+));
 
 /// Takes `paths` out of the trash, each the one put there last.
-#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+#[cfg(any(
+    windows,
+    all(unix, not(any(target_os = "macos", target_os = "android")))
+))]
 fn untrash(paths: &[PathBuf], out: &mut Outcome) {
     let items = match trash::os_limited::list() {
         Ok(items) => items,
@@ -976,10 +1008,15 @@ fn untrash(paths: &[PathBuf], out: &mut Outcome) {
     }
 }
 
-#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+#[cfg(target_os = "macos")]
 fn untrash(_paths: &[PathBuf], out: &mut Outcome) {
     out.errors
         .push("The trash of this system can only be emptied from the Finder".into());
+}
+
+#[cfg(target_os = "android")]
+fn untrash(_paths: &[PathBuf], out: &mut Outcome) {
+    out.errors.push("Android has no trash".into());
 }
 
 /// Gives `path` the permissions `mode`, and says what they were.
@@ -1340,6 +1377,8 @@ fn transfer_one(
     let mut only_newer = false;
     // Whether a file there is replaced by this one.
     let mut replaces = false;
+    // Whether it is written into the file there, which has other names.
+    let mut into = false;
     if let Ok(there) = fs::symlink_metadata(&dest) {
         // A copy into its own folder is a second one by another name.
         match if here { Clash::KeepBoth } else { how.of(&name) } {
@@ -1356,6 +1395,7 @@ fn transfer_one(
                         return Ok(Moved::Skipped);
                     }
                     replaces = true;
+                    into = how.into && meta.is_file() && copy::has_other_names(&dest);
                 }
                 (true, false) => {
                     return Err(format!(
@@ -1370,12 +1410,16 @@ fn transfer_one(
             },
         }
     }
-    if moving {
+    // What is written into a file is copied, also on one disk: a rename
+    // would put another file under the name.
+    if moving && !into {
         let renamed = match merge {
             // Each name is moved into the folder that is there. What
             // that replaces is not kept, and the folders it takes away
             // here are not noted: it cannot be undone.
-            true => move_into(source, &dest, only_newer, progress).inspect(|_| keeper.lose()),
+            true => {
+                move_into(source, &dest, only_newer, how.into, progress).inspect(|_| keeper.lose())
+            }
             false => {
                 let kept = if replaces { keeper.keep(&dest) } else { None };
                 match fs::rename(source, &dest) {
@@ -1410,6 +1454,7 @@ fn transfer_one(
     let ask = copy::Ask {
         flush_each: moving && !copy::FLUSHES_DISK,
         only_newer,
+        into: how.into,
     };
     let whole = copier.tree(source, &dest, ask).map_err(|e| e.to_string());
     // What was left because the file there is not older stays here,
@@ -1471,12 +1516,15 @@ fn remove_but(dir: &Path, keep: &std::collections::HashSet<&Path>) -> io::Result
 /// same disk, one name at a time, so that nothing is copied: a name that
 /// is not in `dest` is renamed into it, a folder that is there too is
 /// filled the same way, and a file there is replaced: with `only_newer`,
-/// only when it is older, and else the file here stays here. `source` is
-/// taken away when it is empty. False when it was asked to stop.
+/// only when it is older, and else the file here stays here. With
+/// `into`, a file there that has other names is written into and stays
+/// the file it is. `source` is taken away when it is empty. False when
+/// it was asked to stop.
 fn move_into(
     source: &Path,
     dest: &Path,
     only_newer: bool,
+    into: bool,
     progress: &Progress,
 ) -> io::Result<bool> {
     let mut stays = false;
@@ -1491,7 +1539,7 @@ fn move_into(
         let is_dir = entry.file_type()?.is_dir();
         match fs::symlink_metadata(&to) {
             Ok(there) if there.is_dir() && is_dir => {
-                if !move_into(&from, &to, only_newer, progress)? {
+                if !move_into(&from, &to, only_newer, into, progress)? {
                     return Ok(false);
                 }
                 // It is still here when something in it stayed.
@@ -1510,6 +1558,11 @@ fn move_into(
             {
                 progress.left.fetch_add(1, Relaxed);
                 stays = true;
+            }
+            // Its bytes go into the file there, and it is taken away.
+            Ok(_) if into && entry.file_type()?.is_file() && copy::has_other_names(&to) => {
+                copy::write_into_from(&from, &to)?;
+                fs::remove_file(&from)?
             }
             // Not there, or a file there that a rename replaces.
             _ => fs::rename(&from, &to)?,
@@ -1776,6 +1829,7 @@ mod tests {
                 ("b.txt".into(), Clash::KeepBoth),
             ],
             verify: false,
+            into: false,
         };
         assert_eq!(how.of("a.txt"), Clash::Replace);
         assert_eq!(how.of("c.txt"), Clash::Skip);
@@ -1845,6 +1899,7 @@ mod tests {
                 clash: Clash::Replace,
                 each: Vec::new(),
                 verify: true,
+                into: false,
             },
         };
         let out = run(&job, &progress);
@@ -2050,6 +2105,169 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["a.txt", "docs"]);
+    }
+
+    /// As [`Clash::Replace`], writing into files that have other names.
+    fn into_names() -> How {
+        How {
+            into: true,
+            ..Clash::Replace.into()
+        }
+    }
+
+    #[test]
+    fn a_replaced_file_with_another_name_leaves_that_name_the_old_file() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "the old one").unwrap();
+        fs::hard_link(at.join("to/a.txt"), at.join("other.txt")).unwrap();
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt")],
+            to: at.join("to"),
+            how: Clash::Replace.into(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("other.txt")), "the old one");
+        assert!(out.undo.is_some());
+    }
+
+    #[test]
+    fn a_file_with_another_name_is_written_into_when_asked() {
+        let dir = sample();
+        let at = dir.path();
+        // Longer than what arrives: nothing of it may stay at the end.
+        fs::write(at.join("to/a.txt"), "the old one, which is longer").unwrap();
+        fs::hard_link(at.join("to/a.txt"), at.join("other.txt")).unwrap();
+        // One name only: replaced as ever, and no other file changes.
+        fs::write(at.join("to/b.txt"), "old beta").unwrap();
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt"), at.join("b.txt")],
+            to: at.join("to"),
+            how: into_names(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(out.done, 2);
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("other.txt")), "alpha");
+        assert_eq!(text(at.join("to/b.txt")), "beta");
+        assert_eq!(text(at.join("a.txt")), "alpha");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let file = |name: &str| fs::metadata(at.join(name)).unwrap();
+            assert_eq!(file("to/a.txt").ino(), file("other.txt").ino());
+            assert_eq!(file("other.txt").nlink(), 2);
+        }
+        // Nothing is left beside them.
+        assert_eq!(fs::read_dir(at.join("to")).unwrap().count(), 2);
+        // The old bytes are in no kept file.
+        assert_eq!(out.undo, None);
+    }
+
+    #[test]
+    fn a_move_writes_into_a_file_with_another_name_when_asked() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "old alpha").unwrap();
+        fs::hard_link(at.join("to/a.txt"), at.join("other.txt")).unwrap();
+        // And in a folder that is there, which is filled name by name.
+        fs::create_dir(at.join("to/docs")).unwrap();
+        fs::write(at.join("to/docs/letter.txt"), "old letter").unwrap();
+        fs::hard_link(at.join("to/docs/letter.txt"), at.join("letter.txt")).unwrap();
+        let out = done(Job::Move {
+            from: vec![at.join("a.txt"), at.join("docs")],
+            to: at.join("to"),
+            how: into_names(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert!(!at.join("a.txt").exists());
+        assert!(!at.join("docs").exists());
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("other.txt")), "alpha");
+        assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
+        assert_eq!(text(at.join("letter.txt")), "Dear Anna");
+        assert_eq!(text(at.join("to/docs/tax/2026.csv")), "1,2,3");
+        assert_eq!(fs::read_dir(at.join("to")).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(at.join("to/docs")).unwrap().count(), 2);
+        assert_eq!(out.undo, None);
+    }
+
+    #[test]
+    fn a_file_written_into_itself_under_another_name_stays_whole() {
+        let dir = sample();
+        let at = dir.path();
+        fs::hard_link(at.join("a.txt"), at.join("to/a.txt")).unwrap();
+        fs::create_dir(at.join("to/docs")).unwrap();
+        fs::hard_link(at.join("docs/letter.txt"), at.join("to/docs/letter.txt")).unwrap();
+        fs::hard_link(at.join("docs/letter.txt"), at.join("third.txt")).unwrap();
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt")],
+            to: at.join("to"),
+            how: into_names(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("a.txt")), "alpha");
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        let out = done(Job::Move {
+            from: vec![at.join("docs")],
+            to: at.join("to"),
+            how: into_names(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert!(!at.join("docs").exists());
+        assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
+        assert_eq!(text(at.join("third.txt")), "Dear Anna");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_is_replaced_is_never_written_through() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("aim.txt"), "the aim").unwrap();
+        fs::hard_link(at.join("aim.txt"), at.join("other.txt")).unwrap();
+        std::os::unix::fs::symlink(at.join("aim.txt"), at.join("to/a.txt")).unwrap();
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt")],
+            to: at.join("to"),
+            how: into_names(),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert!(
+            !fs::symlink_metadata(at.join("to/a.txt"))
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("aim.txt")), "the aim");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_written_into_stays_as_it_was() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "the old one").unwrap();
+        fs::hard_link(at.join("to/a.txt"), at.join("other.txt")).unwrap();
+        fs::set_permissions(at.join("to/a.txt"), fs::Permissions::from_mode(0o444)).unwrap();
+        // Who may do anything is not refused.
+        if fs::OpenOptions::new()
+            .write(true)
+            .open(at.join("to/a.txt"))
+            .is_ok()
+        {
+            return;
+        }
+        let out = done(Job::Copy {
+            from: vec![at.join("a.txt")],
+            to: at.join("to"),
+            how: into_names(),
+        });
+        assert_eq!(out.errors.len(), 1, "{out:?}");
+        assert_eq!(text(at.join("other.txt")), "the old one");
+        assert_eq!(fs::read_dir(at.join("to")).unwrap().count(), 1);
     }
 
     /// `/proc/self/mem` is a file that cannot be read from its start, so

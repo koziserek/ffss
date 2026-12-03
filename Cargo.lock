@@ -256,6 +256,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
+ "simd_cesu8",
  "thiserror 2.0.21",
 ]
 
@@ -1844,6 +1845,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ffss-android"
+version = "0.23.0"
+dependencies = [
+ "eframe",
+ "ffss-app",
+ "ffss-core",
+ "ffss-ui",
+ "jni",
+ "winit",
+]
+
+[[package]]
 name = "ffss-app"
 version = "0.23.0"
 dependencies = [
@@ -1859,6 +1872,7 @@ dependencies = [
  "ffss-term",
  "ffss-ui",
  "notify",
+ "ron",
  "rustix 1.1.6",
  "serde",
  "serde_json",
