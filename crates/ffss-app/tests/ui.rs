@@ -610,7 +610,7 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
     use ffss_core::ops::{Clash, Job};
     let dir = sample();
     let at = dir.path().to_owned();
-    // Many files, so that the copy is not over before it is paused.
+    // Many files, the last of which shows whether the copy went on.
     std::fs::create_dir(at.join("many")).unwrap();
     let many: Vec<PathBuf> = (0..200)
         .map(|n| {
@@ -626,14 +626,14 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
     h.get_by_label("One at a time").click();
     h.run_steps(2);
     assert!(h.state().state.queue);
+    // Paused before it starts: paused just after, it could be over
+    // first on a busy machine, and nothing would wait for it.
     let state = &mut h.state_mut().state;
-    state.start(Job::Copy {
+    state.start_paused(Job::Copy {
         from: many,
         to: at.join("photos"),
         how: Clash::Skip.into(),
     });
-    let first = state.tasks[0].id;
-    state.pause_task(first);
     state.start(Job::Copy {
         from: vec![at.join("notes.txt")],
         to: at.join("letters"),
@@ -660,13 +660,11 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
         to: at.join("photos"),
         how: Clash::Skip.into(),
     };
-    state.start(Job::Copy {
+    state.start_paused(Job::Copy {
         from: (0..200).map(|n| at.join(format!("many/{n}.txt"))).collect(),
         to: at.join("letters"),
         how: Clash::Skip.into(),
     });
-    let first = state.tasks[0].id;
-    state.pause_task(first);
     state.start(copy("notes.txt"));
     wait_for(&mut h, "Start now");
     h.get_by_label("Start now").click();
