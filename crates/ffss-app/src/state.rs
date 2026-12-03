@@ -287,6 +287,9 @@ pub enum Action {
     ShowTasks,
     /// Bring the Search pane on screen, with the keys in its text box.
     ShowSearch,
+    /// Bring the Search pane on screen, kept to what is under the folder
+    /// of the Files pane last used.
+    SearchHere,
     /// Whether a search looks through all disks or the home folder,
     /// unless its pane says otherwise: the other of the two.
     ToggleSearchAll,
@@ -1531,6 +1534,9 @@ pub struct AppState {
     pub tags: crate::tags::Read,
     /// Set to put the keys into the text box of the Search pane.
     pub search_asked: bool,
+    /// The searches the user saved and used lately, and the folders a
+    /// search passes over: see `search.rs`.
+    pub searches: crate::search::Searches,
     /// The shells of the Terminal panes.
     pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
@@ -1758,6 +1764,7 @@ impl Default for AppState {
             names: Names::default(),
             tags: Default::default(),
             search_asked: false,
+            searches: Default::default(),
             terminals: Default::default(),
             wake: Wake::default(),
             rx,

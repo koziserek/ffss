@@ -498,7 +498,7 @@ pub fn name_key(name: &str) -> Vec<u8> {
 /// longer number is the larger, and at the end the name as it is, which
 /// tells apart two names that differ only in case or in the zeros
 /// before a number.
-fn push_name_key(name: &str, key: &mut Vec<u8>) {
+pub(crate) fn push_name_key(name: &str, key: &mut Vec<u8>) {
     let bytes = name.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
