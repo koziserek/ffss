@@ -1297,6 +1297,9 @@ Each release on GitHub has:
 - `ffss-<version>-macos-arm64.tar.xz`: `ffss.app`, for Apple silicon
   (see Making a release for what macOS asks the first time).
 
+The package for the Microsoft Store is made by the MSIX workflow for each
+tag; `packaging/msix/STORE.md` says how it gets into the Store.
+
 The Flatpak also comes from a signed repository of ffss's own (not
 Flathub), and then updates with your other Flatpaks, with `flatpak
 update` or in your software centre:
