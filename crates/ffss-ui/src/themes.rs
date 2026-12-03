@@ -92,7 +92,13 @@ impl ThemesWindow {
                             egui::ScrollArea::vertical()
                                 .id_salt("theme picture")
                                 .auto_shrink(false)
-                                .show(ui, |ui| picture_of(ui, themes.current()));
+                                .show(ui, |ui| {
+                                    picture_of(ui, themes.current());
+                                    if let Some(more) = APP_PICTURE.get() {
+                                        ui.add_space(8.0);
+                                        more(ui, themes.current());
+                                    }
+                                });
                         });
                     }
                 });
@@ -445,6 +451,17 @@ fn theme_row(ui: &mut Ui, t: &ThemeSpec, chosen: bool) -> bool {
         color,
     );
     r.clicked()
+}
+
+static APP_PICTURE: std::sync::OnceLock<fn(&mut Ui, &ThemeSpec)> = std::sync::OnceLock::new();
+
+/// Gives the Themes window a picture of what only this app draws, in the
+/// colours of its own slots ([`theme::AppSlot`]): `draw` is handed the
+/// room under the picture of what every app has, as wide as that, and
+/// the theme to draw in. An app with slots of its own gives one, so that
+/// every slot is seen somewhere. The first call counts.
+pub fn set_app_picture(draw: fn(&mut Ui, &ThemeSpec)) {
+    let _ = APP_PICTURE.set(draw);
 }
 
 /// A small picture of the app in `t`'s colours: every slot is in it
