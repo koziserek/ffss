@@ -221,6 +221,18 @@ mod tests {
         assert!(expand("echo %f", &c).is_err());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn marks_become_paths_in_double_quotes_for_cmd() {
+        let mut c = context();
+        assert_eq!(
+            expand("echo %n %f", &c).unwrap(),
+            r#"echo "rome 1.jpg" "/home/anna/photos/rome 1.jpg""#
+        );
+        c.cursor = None;
+        assert!(expand("echo %f", &c).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn runs_in_the_folder_and_says_how_it_ended() {
