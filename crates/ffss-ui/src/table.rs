@@ -828,7 +828,7 @@ impl<'a> Table<'a> {
                     row: source(at.0),
                     column: shown[at.1],
                 };
-                if let Some(at) = pointer.and_then(&place_at) {
+                if let Some(at) = pointer.and_then(place_at) {
                     if r.clicked() {
                         out.clicked = Some(place_to_cell(at));
                     }
