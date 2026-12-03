@@ -1838,9 +1838,19 @@ fn drag_headings(
             (ui.painter()).vline(x, r.rect.y_range(), stroke);
         }
     } else if moves {
-        columns
-            .order
-            .put(*col, shown.get(before).map(|(col, _)| *col));
+        // After the last column that is shown, it goes before the one
+        // that comes next among those that are not, if there is one.
+        let order: Vec<Col> = columns.order.iter().filter(|c| c != col).collect();
+        let after_last = || {
+            let (last, _) = shown.iter().rfind(|(c, _)| c != col)?;
+            let at = order.iter().position(|c| c == last)?;
+            order.get(at + 1).copied()
+        };
+        let before = match shown.get(before) {
+            Some((before, _)) => Some(*before),
+            None => after_last(),
+        };
+        columns.order.put(*col, before);
     }
 }
 

@@ -4821,7 +4821,9 @@ fn an_edge_dragged_further_than_its_column_goes_comes_back_with_the_pointer() {
     let name = h.get_by_label("Order by Name").rect();
     let left = left_of(&h, "Order by Size");
     assert!(left - name.left() >= 80.0, "the names have {left} at most");
-    assert!(shown(&h, "Tags"), "the tags lost their column");
+    // Where the system has tags, they are shown at first.
+    let tags = files_pane_of(&h).tags;
+    assert_eq!(shown(&h, "Tags"), tags, "the tags lost their column");
     // And back to 50 left of where it was: the edge is there again.
     move_held(&mut h, egui::pos2(20.0, edge.y), edge.x - 20.0 - 50.0);
     let moved = left_of(&h, "Order by Size") - size.left();
@@ -4850,6 +4852,12 @@ fn a_heading_is_dragged_to_put_its_column_at_another_place() {
     let dir = sample();
     let mut h = harness(dir.path());
     wait_for(&mut h, "budget.csv");
+    // Without the tags, which not every system has a column for: a
+    // column that is not shown keeps its place among the others.
+    if files_pane_of(&h).tags {
+        h.state_mut().run(Action::ToggleTags);
+        h.run_steps(3);
+    }
     let order = |h: &Harness<'static, FfssApp>| columns_of(h).order.iter().collect::<Vec<_>>();
     assert_eq!(order(&h), [Col::Name, Col::Size, Col::Changed, Col::Tags]);
     // The size is dragged over the date, to the right half of it.
@@ -4871,7 +4879,7 @@ fn a_heading_is_dragged_to_put_its_column_at_another_place() {
     let from = middle_of(&h, "Order by Name");
     press_and_move(&mut h, from, 1270.0 - from.x);
     let_go(&mut h, egui::pos2(1270.0, from.y));
-    assert_eq!(order(&h), [Col::Changed, Col::Size, Col::Tags, Col::Name]);
+    assert_eq!(order(&h), [Col::Changed, Col::Size, Col::Name, Col::Tags]);
     let changed = h.get_by_label("Order by Changed").rect();
     assert!(changed.left() < left_of(&h, "Order by Name"));
     // Left of the names, the edge on the right of a column is dragged.
