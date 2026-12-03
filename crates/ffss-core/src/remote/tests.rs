@@ -740,3 +740,45 @@ fn what_cannot_be_deleted_on_a_server_is_named() {
     assert_eq!(out.done, 0, "{out:?}");
     assert!(!out.errors.is_empty(), "{out:?}");
 }
+
+#[test]
+fn a_file_on_a_server_is_read_and_written_as_its_bytes_come() {
+    use std::io::{Read as _, Write as _};
+    let f = fixture("streamed");
+    let mut said = String::new();
+    let mut file = open(&f.far.join("docs/b.txt")).unwrap().unwrap();
+    file.read_to_string(&mut said).unwrap();
+    assert_eq!(said, "beta");
+    // A path on the disk names no server.
+    assert!(open(&f.disk.join("local.txt")).is_none());
+    assert!(create(&f.disk.join("new.txt")).is_none());
+    let gone = open(&f.far.join("nowhere.txt")).unwrap().err().unwrap();
+    assert!(gone.contains("nowhere.txt"), "{gone}");
+
+    // A new file, in folders that are made on the way. Until it is ended
+    // it is not there, and neither is anything where a file was.
+    let to = f.far.join("out/2026/new.txt");
+    let mut writing = create(&to).unwrap().unwrap();
+    writing.write_all(b"written ").unwrap();
+    writing.write_all(b"in pieces").unwrap();
+    assert!(!f.served.join("out/2026/new.txt").exists());
+    writing.done().unwrap();
+    assert_eq!(text(f.served.join("out/2026/new.txt")), "written in pieces");
+    assert_eq!(fs::read_dir(f.served.join("out/2026")).unwrap().count(), 1);
+
+    // One that is given up leaves the file that was there, and nothing
+    // beside it.
+    let mut writing = create(&f.far.join("a.txt")).unwrap().unwrap();
+    writing.write_all(b"half").unwrap();
+    drop(writing);
+    assert_eq!(text(f.served.join("a.txt")), "alpha");
+    let mut writing = create(&f.far.join("a.txt")).unwrap().unwrap();
+    writing.write_all(b"new alpha").unwrap();
+    writing.done().unwrap();
+    assert_eq!(text(f.served.join("a.txt")), "new alpha");
+    let left: Vec<_> = (fs::read_dir(&f.served).unwrap())
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("ffss-part"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}

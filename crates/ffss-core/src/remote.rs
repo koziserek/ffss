@@ -19,6 +19,9 @@
 //! first time, a password, or the passphrase of a key. The connection is
 //! kept and used by every folder and job after that, and made again by
 //! itself when it was lost.
+//!
+//! Another program that is built on this crate reads and writes a file
+//! of a server as its bytes come: [`open`] and [`create`].
 
 mod jobs;
 mod sftp;
@@ -531,6 +534,125 @@ pub fn head(path: &Path, most: usize) -> Option<Result<Vec<u8>, String>> {
         (file.take(most as u64).read_to_end(&mut head)).map_err(|e| failed(said(&e)))?;
         Ok(head)
     }))
+}
+
+/// The file at `path` of a server, to be read from its start to its end,
+/// when `path` names a server: for a program that takes the bytes as they
+/// come, without a copy on the disk.
+pub fn open(path: &Path) -> Option<Result<Box<dyn Read + Send>, String>> {
+    let reached = reach(path)?;
+    let failed = |e: String| format!("Could not read {}: {e}", path.display());
+    Some(
+        reached
+            .map_err(failed)
+            .and_then(|(backend, inner)| backend.open(&inner).map_err(|e| failed(said(&e)))),
+    )
+}
+
+/// A file on a server that is being written by whoever has its bytes:
+/// see [`create`]. The bytes go to a hidden name beside the file, which
+/// takes the file's place only when [`Writing::done`] is called. One that
+/// is dropped before that leaves the file as it was, and nothing beside
+/// it.
+pub struct Writing {
+    backend: Arc<dyn Backend>,
+    sink: Option<Box<dyn Sink>>,
+    part: String,
+    to: String,
+    path: PathBuf,
+}
+
+impl Writing {
+    fn failed(&self, e: &io::Error) -> String {
+        format!("Could not write {}: {}", self.path.display(), said(e))
+    }
+
+    /// Ends the file and gives it its name, in the place of a file that
+    /// has it.
+    pub fn done(mut self) -> Result<(), String> {
+        let whole = match self.sink.take() {
+            Some(sink) => sink.done(),
+            None => Ok(()),
+        };
+        let placed = whole.and_then(|()| self.backend.replace(&self.part, &self.to));
+        placed.map_err(|e| {
+            let _ = self.backend.remove_file(&self.part);
+            self.failed(&e)
+        })
+    }
+}
+
+impl Write for Writing {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match &mut self.sink {
+            Some(sink) => sink.write(bytes),
+            None => Err(io::Error::other("the file was ended")),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.sink {
+            Some(sink) => sink.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        // Given up: what was written so far is not kept.
+        if self.sink.take().is_some() {
+            let _ = self.backend.remove_file(&self.part);
+        }
+    }
+}
+
+/// Starts a new file at `path` of a server, when `path` names a server:
+/// for a program that has the bytes itself, where a copy has a file to
+/// read them from. The folders on the way that are missing are made.
+pub fn create(path: &Path) -> Option<Result<Writing, String>> {
+    let reached = reach(path)?;
+    let failed = |e: String| format!("Could not write {}: {e}", path.display());
+    Some(reached.map_err(failed).and_then(|(backend, to)| {
+        let (folder, name) = match to.rsplit_once('/') {
+            Some((folder, name)) if !name.is_empty() => (folder, name),
+            _ => return Err(failed("it names no file".into())),
+        };
+        make_folders(&*backend, folder).map_err(|e| failed(said(&e)))?;
+        // A hidden name beside that is free, as a copy takes one.
+        let base = format!(".{name}.ffss-part");
+        let beside = |name: &str| format!("{folder}/{name}");
+        let mut part = beside(&base);
+        let mut n = 2;
+        while backend.meta(&part).is_ok() {
+            part = beside(&format!("{base}-{n}"));
+            n += 1;
+        }
+        let sink = backend.create(&part).map_err(|e| failed(said(&e)))?;
+        Ok(Writing {
+            backend,
+            sink: Some(sink),
+            part,
+            to,
+            path: path.to_owned(),
+        })
+    }))
+}
+
+/// Makes the folder `folder` of a server and the folders above it, where
+/// they are missing.
+fn make_folders(backend: &dyn Backend, folder: &str) -> io::Result<()> {
+    if folder.is_empty() || backend.target(folder).is_ok() {
+        return Ok(());
+    }
+    if let Some((above, _)) = folder.rsplit_once('/') {
+        make_folders(backend, above)?;
+    }
+    match backend.make_folder(folder) {
+        // Another program may have made it in between.
+        Err(_) if backend.target(folder).is_ok() => Ok(()),
+        made => made,
+    }
 }
 
 /// Copies the file at `path` of a server into a folder for temporary
