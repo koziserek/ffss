@@ -134,6 +134,13 @@ def fonts():
             "repository": "https://github.com/be5invis/Iosevka",
         }, [("OFL-Iosevka.txt", read(os.path.join(folder, "OFL-Iosevka.txt")))]),
         ({
+            "name": "Symbols Nerd Font Mono",
+            "version": "3.4.0",
+            "license": "OFL-1.1 AND MIT",
+            "authors": ["Ryan L McIntyre", "the Nerd Fonts contributors"],
+            "repository": "https://github.com/ryanoasis/nerd-fonts",
+        }, [("LICENSE-NerdFonts.txt", read(os.path.join(folder, "LICENSE-NerdFonts.txt")))]),
+        ({
             "name": "Terminus TTF",
             "version": "4.49.3",
             "license": "OFL-1.1",

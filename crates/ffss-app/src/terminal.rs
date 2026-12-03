@@ -442,7 +442,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
         }
     }
     let ui = &mut head.body();
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let font = ffss_ui::fonts::terminal_font(ui.ctx(), ui.style());
     let cell = cell_size(ui, &font);
     let rect = ui.available_rect_before_wrap();
     let pixels = ui.pixels_per_point();
@@ -899,6 +899,50 @@ fn mouse(ui: &Ui, r: &egui::Response, grid: &Grid, live: &mut Live, state: &mut 
     }
 }
 
+/// A separator of Powerline (U+E0B0 to U+E0BF, from the Private Use
+/// Area, which prompts and status lines write between their parts) as a
+/// shape that fills the cell `at` from edge to edge: a font's glyph for
+/// it is drawn as tall as the font, not as the cell, and leaves a seam.
+/// None for any other character.
+fn powerline(c: char, at: Rect, color: Color32) -> Option<egui::Shape> {
+    let (l, r, t, b, y) = (at.left(), at.right(), at.top(), at.bottom(), at.center().y);
+    let fill = |points: Vec<Pos2>| egui::Shape::convex_polygon(points, color, Stroke::NONE);
+    let line = |points: Vec<Pos2>| egui::Shape::line(points, Stroke::new(1.0, color));
+    // Half of an ellipse, its flat side on the edge at `x`, bulging
+    // towards the other edge (`dir` 1.0 to the right, -1.0 to the left).
+    let half = |x: f32, dir: f32| -> Vec<Pos2> {
+        const STEPS: usize = 16;
+        (0..=STEPS)
+            .map(|i| {
+                let a = std::f32::consts::PI * (i as f32 / STEPS as f32 - 0.5);
+                pos2(
+                    x + dir * at.width() * a.cos(),
+                    y + at.height() / 2.0 * a.sin(),
+                )
+            })
+            .collect()
+    };
+    Some(match c {
+        '\u{E0B0}' => fill(vec![pos2(l, t), pos2(r, y), pos2(l, b)]),
+        '\u{E0B1}' => line(vec![pos2(l, t), pos2(r, y), pos2(l, b)]),
+        '\u{E0B2}' => fill(vec![pos2(r, t), pos2(r, b), pos2(l, y)]),
+        '\u{E0B3}' => line(vec![pos2(r, t), pos2(l, y), pos2(r, b)]),
+        '\u{E0B4}' => fill(half(l, 1.0)),
+        '\u{E0B5}' => line(half(l, 1.0)),
+        '\u{E0B6}' => fill(half(r, -1.0)),
+        '\u{E0B7}' => line(half(r, -1.0)),
+        '\u{E0B8}' => fill(vec![pos2(l, t), pos2(r, b), pos2(l, b)]),
+        '\u{E0B9}' => line(vec![pos2(l, t), pos2(r, b)]),
+        '\u{E0BA}' => fill(vec![pos2(r, t), pos2(r, b), pos2(l, b)]),
+        '\u{E0BB}' => line(vec![pos2(r, t), pos2(l, b)]),
+        '\u{E0BC}' => fill(vec![pos2(l, t), pos2(r, t), pos2(l, b)]),
+        '\u{E0BD}' => line(vec![pos2(l, b), pos2(r, t)]),
+        '\u{E0BE}' => fill(vec![pos2(l, t), pos2(r, t), pos2(r, b)]),
+        '\u{E0BF}' => line(vec![pos2(l, t), pos2(r, b)]),
+        _ => return None,
+    })
+}
+
 /// What the grid is painted with.
 struct Paint {
     font: FontId,
@@ -984,17 +1028,55 @@ impl Paint {
 
     /// Draws `text` from the left edge of a cell.
     fn run(&self, p: &egui::Painter, at: Pos2, text: &str, style: Style) {
+        self.run_in(p, at, text, style, self.font.clone());
+    }
+
+    /// Draws one character that is not plain ASCII, with the marks that
+    /// go with it, from the left edge of the cell `one`. The separators of
+    /// Powerline are drawn by hand, so that they meet the cells beside
+    /// them as other terminals draw them. Any other sign that is wider
+    /// than `room` (its cell, or two for a wide one or one with a blank
+    /// after it), such as an emoji or an icon of a Nerd Font, which are a
+    /// whole em wide, is made smaller to fit, in the middle of the row.
+    fn alone(&self, p: &egui::Painter, one: Rect, room: Rect, text: &str, style: Style) {
+        let mut chars = text.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && let Some(shape) = powerline(c, one, style.color)
+        {
+            p.add(shape);
+            return;
+        }
+        let width = |font: FontId| p.layout_no_wrap(text.to_owned(), font, style.color).size();
+        let size = width(self.font.clone());
+        if size.x <= room.width() + 0.5 || size.x <= 0.0 {
+            self.run(p, one.min, text, style);
+            return;
+        }
+        let font = FontId::new(
+            self.font.size * room.width() / size.x,
+            self.font.family.clone(),
+        );
+        let fits = width(font.clone());
+        let at = pos2(
+            room.left() + (room.width() - fits.x) / 2.0,
+            one.center().y - fits.y / 2.0,
+        );
+        self.run_in(p, at, text, style, font);
+    }
+
+    /// Draws `text` in `font` from `at`, its top left corner.
+    fn run_in(&self, p: &egui::Painter, at: Pos2, text: &str, style: Style, font: FontId) {
         let text = text.trim_end_matches(' ');
         if text.is_empty() {
             return;
         }
         if !(style.italic || style.underline || style.strike) {
-            p.text(at, Align2::LEFT_TOP, text, self.font.clone(), style.color);
+            p.text(at, Align2::LEFT_TOP, text, font, style.color);
             return;
         }
         let line = Stroke::new(1.0, style.color);
         let format = egui::TextFormat {
-            font_id: self.font.clone(),
+            font_id: font,
             color: style.color,
             italics: style.italic,
             underline: if style.underline { line } else { Stroke::NONE },
@@ -1065,7 +1147,12 @@ impl Paint {
                 if !cell.ch.is_ascii() || cell.wide || !marked.is_empty() {
                     flush(&mut run, run_at, &mut run_style);
                     let alone = format!("{}{marked}", cell.ch);
-                    self.run(&p, grid.rect(col, row, 1).min, &alone, style);
+                    // An icon may take the blank after it, as other
+                    // terminals let it.
+                    let next_blank = cells.get(col + 1).is_some_and(|c| c.ch == ' ');
+                    let span = if cell.wide || next_blank { 2 } else { 1 };
+                    let room = grid.rect(col, row, 1).union(grid.rect(col, row, span));
+                    self.alone(&p, grid.rect(col, row, 1), room, &alone, style);
                     continue;
                 }
                 if run_style != Some(style) {
@@ -1093,7 +1180,8 @@ impl Paint {
                         color: self.ground,
                         ..self.style(cell)
                     };
-                    self.run(&p, at.min, &cell.ch.to_string(), style);
+                    let one = grid.rect(cursor.col, cursor.row, 1);
+                    self.alone(&p, one, at, &cell.ch.to_string(), style);
                 }
                 (CursorShape::Underline, true) => {
                     let line = Rect::from_min_max(pos2(at.left(), at.bottom() - thin), at.max);
@@ -1140,6 +1228,29 @@ mod tests {
         assert_eq!(grid.at(pos2(5000.0, 5000.0)), (79, 23, true));
         assert_eq!(grid.rect(2, 1, 2).min, pos2(116.0, 66.0));
         assert_eq!(grid.rect(2, 1, 2).size(), vec2(16.0, 16.0));
+    }
+
+    #[test]
+    fn powerline_separators_fill_their_cell() {
+        let at = Rect::from_min_size(pos2(10.0, 20.0), vec2(8.0, 16.0));
+        for c in '\u{E0B0}'..='\u{E0BF}' {
+            let shape = powerline(c, at, Color32::WHITE).expect("drawn by hand");
+            let bounds = shape.visual_bounding_rect();
+            assert!(
+                at.expand(1.0).contains_rect(bounds),
+                "{c:?} stays in its cell"
+            );
+            assert!(
+                bounds.height() >= at.height() - 0.5,
+                "{c:?} is as tall as the cell"
+            );
+        }
+        // The rounded ends are as wide as the cell too.
+        let round = powerline('\u{E0B4}', at, Color32::WHITE).unwrap();
+        assert!(round.visual_bounding_rect().width() >= at.width() - 0.5);
+        for c in ['a', '\u{E0A0}', '\u{E0C0}', '\u{F07B}'] {
+            assert!(powerline(c, at, Color32::WHITE).is_none(), "{c:?}");
+        }
     }
 
     #[test]

@@ -8,6 +8,12 @@ publish = false
 [dependencies]
 eframe = { version = "0.37.0", features = ["persistence"] }
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
+# Colour glyphs (emoji) from the fonts of the system, for the Terminal
+# pane: egui itself has only one-colour ones.
+epaint = { version = "0.37.0", features = ["color_fonts"] }
+# Finds the system's colour emoji font for the Terminal pane (`fonts.rs`):
+# the one eframe already uses to find a font for a missing sign.
+fontique = { version = "0.11.1", default-features = false, features = ["system", "fontconfig-dlopen"] }
 egui_extras = "0.37.0"
 egui_tiles = "0.18.0"
 serde = { version = "1.0.229", features = ["derive"] }
