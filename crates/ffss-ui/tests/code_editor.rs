@@ -330,6 +330,7 @@ fn a_text_that_is_only_read_is_searched_and_not_changed() {
     text_box(&h).focus();
     h.run_steps(2);
     let replace = ffss_ui::code_editor::Keys::default().replace[0];
+    // The key that replaces does nothing here.
     press_with(&mut h, replace.modifiers, replace.logical_key);
     assert!(h.query_by_role_and_label(Role::TextInput, "Find").is_none());
     find(&mut h, "line 150");

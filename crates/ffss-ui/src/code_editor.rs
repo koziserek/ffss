@@ -705,7 +705,10 @@ impl<'a> CodeEditor<'a> {
             let pressed = |keys: &[KeyboardShortcut]| {
                 ui.input_mut(|i| keys.iter().any(|k| i.consume_shortcut(k)))
             };
-            let replace = editable && pressed(&keys.replace);
+            // The key that replaces is looked at first: on a Mac it is the
+            // key that finds with one more key held. In a text that is
+            // only read it does nothing.
+            let replace = pressed(&keys.replace) && editable;
             if pressed(&keys.find) || replace {
                 // What is selected is what is looked for.
                 let picked = selected.clone().and_then(|r| text.as_str().get(r));
