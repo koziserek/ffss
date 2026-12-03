@@ -239,6 +239,7 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Letters | Jump to the first name that starts with them |
 | Ctrl+L | Go to a folder by typing its path |
 | Ctrl+E | Go to a folder shown lately |
+| Ctrl+J | Jump to a folder you go to often, by a few letters of its path |
 | Ctrl+D | Add this folder to the bookmarks, or take it out |
 | Ctrl+G | Go to a bookmark by its number or name, or to the folder of another Files pane |
 | Space | Select what is under the cursor, and go to the next |
@@ -926,6 +927,16 @@ installed for any kind. What is not there yet:
 
 - Links inside an archive are listed and left where they are.
 - 7z archives packed with zstd, which only a variant of 7-Zip writes.
+
+## Jumping to a folder
+
+ffss notes how often each folder is shown and when it was last.
+Go > Jump to a folder (Ctrl+J) lists them, the one gone to most often and
+most lately first: a folder shown many times today comes before one
+shown more often a month ago. Type a few letters of its path, `prj ffss`
+say, and Enter goes there. What is no longer gone to falls down the list
+and is forgotten in time. The list stays on this machine, and is not
+part of an exported setup.
 
 ## Bookmarks
 

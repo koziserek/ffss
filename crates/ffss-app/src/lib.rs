@@ -297,6 +297,9 @@ struct Saved {
     /// The paths of a selection that was kept, to select again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     kept_selection: Vec<PathBuf>,
+    /// How often and how lately each folder was shown.
+    #[serde(default)]
+    visits: ffss_core::frecency::Visits,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -350,6 +353,8 @@ pub struct FfssApp {
     pub new_pane: Palette,
     /// The list of the folders shown lately.
     pub recent: Palette,
+    /// The list of folders to jump to, the most often and lately first.
+    pub jump: Palette,
     /// The list of the bookmarks and of the other Files panes, to go to
     /// one by its number.
     pub bookmark_list: Numbered,
@@ -411,6 +416,7 @@ impl FfssApp {
             pane_search: Palette::default(),
             new_pane: Palette::default(),
             recent: Palette::default(),
+            jump: Palette::default(),
             bookmark_list: Numbered::default(),
             link: Palette::default(),
             shortcuts_window: ShortcutsWindow::default(),
@@ -479,6 +485,7 @@ impl FfssApp {
             usercmds::set_names(&s.user_commands);
             state.user_commands = s.user_commands;
             state.kept_selection = s.kept_selection;
+            state.visits = s.visits;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
                 // The window comes back full screen by itself, and was
@@ -1050,6 +1057,7 @@ impl FfssApp {
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.link.open = false;
                 self.bookmark_list.open = false;
                 self.palette.toggle();
@@ -1058,6 +1066,7 @@ impl FfssApp {
                 self.palette.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.link.open = false;
                 self.bookmark_list.open = false;
                 self.pane_search.toggle();
@@ -1066,6 +1075,7 @@ impl FfssApp {
                 self.palette.open = false;
                 self.pane_search.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.link.open = false;
                 self.bookmark_list.open = false;
                 self.new_pane.toggle();
@@ -1076,13 +1086,24 @@ impl FfssApp {
                 self.new_pane.open = false;
                 self.link.open = false;
                 self.bookmark_list.open = false;
+                self.jump.open = false;
                 self.recent.toggle();
+            }
+            Action::OpenJump => {
+                self.palette.open = false;
+                self.pane_search.open = false;
+                self.new_pane.open = false;
+                self.link.open = false;
+                self.bookmark_list.open = false;
+                self.recent.open = false;
+                self.jump.toggle();
             }
             Action::OpenBookmarks => {
                 self.palette.open = false;
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.link.open = false;
                 self.bookmark_list.toggle();
             }
@@ -1101,6 +1122,7 @@ impl FfssApp {
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.bookmark_list.open = false;
                 self.link.toggle();
             }
@@ -2116,6 +2138,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::GoTo, "Go to a folder…");
                 menu_item(ui, s, Cmd::Connect, "Connect to a server…");
                 menu_item(ui, s, Cmd::Recent, "Recent folders…");
+                menu_item(ui, s, Cmd::Jump, "Jump to a folder…");
                 menu_item(ui, s, Cmd::Bookmarks, "Bookmarks and other panes…");
                 let marked = (s.active_dir.as_ref()).is_some_and(|d| s.bookmarks.contains(d));
                 let label = match marked {
@@ -2411,6 +2434,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             || self.pane_search.open
             || self.new_pane.open
             || self.recent.open
+            || self.jump.open
             || self.bookmark_list.open
             || self.link.open
             || self.shortcuts_window.open
@@ -2665,6 +2689,7 @@ impl eframe::App for FfssApp {
             || self.pane_search.open
             || self.new_pane.open
             || self.recent.open
+            || self.jump.open
             || self.bookmark_list.open
             || self.link.open
             || self.shortcuts_window.open
@@ -2806,6 +2831,36 @@ impl eframe::App for FfssApp {
                 self.state.request(a);
             }
         }
+        if self.jump.open {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let here = self.state.active_dir.clone();
+            // The best first: typing keeps that order among as good matches.
+            let entries: Vec<Entry<Action>> = (self.state.visits.ranked(now).into_iter())
+                .filter(|(dir, _)| Some(dir) != here.as_ref())
+                .map(|(dir, _)| {
+                    let name = panes::folder_name(&dir);
+                    Entry::new(
+                        dir.display().to_string(),
+                        name,
+                        Action::Go {
+                            tile: None,
+                            to: dir,
+                        },
+                    )
+                })
+                .collect();
+            let words = Words {
+                name: "Jump to a folder",
+                hint: "A few letters of its path…",
+                none: "No folder you went to matches",
+            };
+            if let Some(a) = self.jump.show_entries(&ctx, &words, entries) {
+                self.state.request(a);
+            }
+        }
         if self.bookmark_list.open {
             let (fold, lines) = self.bookmark_lines();
             let words = numbered::Words {
@@ -2920,6 +2975,7 @@ impl eframe::App for FfssApp {
             new_columns: self.state.new_columns,
             user_commands: self.state.user_commands.clone(),
             kept_selection: self.state.kept_selection.clone(),
+            visits: self.state.visits.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;

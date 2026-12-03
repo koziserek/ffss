@@ -366,6 +366,9 @@ pub enum Action {
     OpenUserCommands,
     /// Keep the paths of what is selected, to select them again later.
     KeepSelection,
+    /// Open the list of the folders gone to, the most often and lately
+    /// first, to jump to one by a few letters of its path.
+    OpenJump,
     /// Make the checksums of what is selected.
     MakeChecksums,
     /// Check the files that the list of checksums under the cursor
@@ -1565,6 +1568,9 @@ pub struct AppState {
     pub user_commands: Vec<ffss_core::usercmd::UserCommand>,
     /// The paths of a selection that was kept, to select again.
     pub kept_selection: Vec<PathBuf>,
+    /// How often and how lately each folder was shown, for the jump to
+    /// a folder.
+    pub visits: ffss_core::frecency::Visits,
     /// The shells of the Terminal panes.
     pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
@@ -1794,6 +1800,7 @@ impl Default for AppState {
             search_asked: false,
             user_commands: Vec::new(),
             kept_selection: Vec::new(),
+            visits: Default::default(),
             terminals: Default::default(),
             wake: Wake::default(),
             rx,
@@ -2585,6 +2592,11 @@ impl AppState {
             return;
         }
         let dir = dir.clone();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.visits.visit(&dir, now);
         self.recent.retain(|d| *d != dir);
         self.recent.insert(0, dir);
         self.recent.truncate(RECENT_KEPT);

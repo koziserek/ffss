@@ -5369,3 +5369,26 @@ fn the_same_ending_is_selected_and_a_selection_is_kept_for_later() {
     wait_for(&mut h, "3 of the 3 kept selected");
     assert_eq!(h.state().state.targets, jpgs);
 }
+
+#[test]
+fn a_folder_gone_to_before_is_jumped_to_by_a_few_letters() {
+    let dir = sample();
+    let at = dir.path();
+    let mut h = harness(at);
+    wait_for(&mut h, "budget.csv");
+    for to in ["letters", "photos"] {
+        h.state_mut().run(Action::Go {
+            tile: None,
+            to: at.join(to),
+        });
+        h.run_steps(3);
+    }
+    h.key_press_modifiers(CTRL, Key::J);
+    h.run_steps(2);
+    wait_for(&mut h, "Jump to a folder");
+    type_keys(&mut h, "lett");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(active_dir(&h), at.join("letters"));
+}

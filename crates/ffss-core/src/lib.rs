@@ -34,6 +34,7 @@ mod copy;
 pub mod desktop;
 pub mod diff;
 pub mod disks;
+pub mod frecency;
 pub mod hardlinks;
 pub mod history;
 pub mod host;
