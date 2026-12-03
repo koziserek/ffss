@@ -15,7 +15,9 @@
 //! main window ([`drawers`]), the search box ([`palette`]), a list to pick
 //! from by number ([`numbered`]), the shortcuts
 //! window ([`shortcuts`]), themes and their window ([`theme`],
-//! [`themes`]), fonts and zoom ([`fonts`], [`ui_zoom`]), and what keeps
+//! [`themes`]), fonts and zoom ([`fonts`], [`ui_zoom`]), an editor of
+//! code that the app gives the colours and the suggestions of
+//! ([`code_editor`]), a table of rows of text ([`table`]), and what keeps
 //! an app honest when it stops or is slow ([`crash`], [`diagnostics`]), and
 //! a report of a problem or an idea for its issues on GitHub ([`report`]).
 //! On Android it also gets the edges the system keeps for itself
@@ -52,6 +54,7 @@ pub mod report;
 pub mod shell;
 pub mod shortcuts;
 pub mod swipe;
+pub mod table;
 #[cfg(test)]
 mod testpane;
 pub mod theme;

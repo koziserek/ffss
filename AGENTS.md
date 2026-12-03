@@ -176,8 +176,14 @@ buttons and wheel, on Android, which the window library leaves out),
 (paths dragged to and from other programs on Wayland, which the window
 library leaves out), `swipe.rs` (two fingers moved sideways on a
 touchpad, with Ctrl held or not, as a way back and forward), `grip.rs` (the handle a row of a
-list is moved by), `testpane.rs` (a kind of pane for this crate's own
-tests).
+list is moved by), `code_editor.rs` (a box that code is written in: the
+app says what each part of the text is and what can follow at the
+cursor, the editor colours it, lists the suggestions, underlines what is
+wrong and finds and replaces), `table.rs` (a table of rows and columns
+of text that draws only the cells in sight: cells picked and copied,
+rows ordered by a heading, columns made wider, moved and hidden, with
+what the user set up in a `TableState` the app keeps), `testpane.rs` (a
+kind of pane for this crate's own tests).
 
 In `ffss-app/src`: `lib.rs` (the window, its menus and bars),
 `commands.rs` (every command), `clipboard.rs` (lists of files on the
@@ -370,6 +376,11 @@ only `main.rs` does: a test says its own folder. A job looks
   writes (`setup.rs` of the app): add it to the section it fits, as a
   field that may be missing, so that a file from before still reads.
   What belongs to one machine or one run stays out of that file.
+- **Code is edited in `code_editor::CodeEditor` and rows of text are
+  shown in `table::Table`**, both of `ffss-ui`, not in a text box or a
+  table made for one pane. Neither knows a language or where the rows
+  come from: what reads a language stays in the app or in `ffss-core`
+  and gives the editor its `Span`s.
 - **UI tests** are in `crates/ffss-app/tests/ui.rs`, driven through
   AccessKit with `egui_kittest`; no display is needed. They find widgets
   by their label, so a label is part of the test. A new pane or dialog
