@@ -2398,31 +2398,22 @@ fn what_a_search_found_is_a_table_ordered_by_a_click_on_a_heading() {
         let label = format!("Order what was found by {heading}");
         assert!(shown(&h, &label), "no heading for {heading}");
     }
-    // The rows of the Search pane: the Files pane lists notes.txt too.
-    let row = |h: &Harness<'static, FfssApp>, name: &str| {
-        let heading = h.get_by_label("Order what was found by Name").rect().left();
-        (h.query_all_by_label_contains(name))
-            .map(|node| node.rect())
-            .filter(|rect| (rect.left() - heading).abs() < 30.0)
-            .map(|rect| rect.center().y)
-            .next()
-            .unwrap_or_else(|| panic!("{name} is not in the table"))
-    };
-    // The largest first: the letter has 11 bytes, the notes 9.
+    // The largest first: the letter has 11 bytes, the notes 9. The
+    // rows of the Search pane are meant: the Files pane lists notes.txt
+    // too.
     h.get_by_label("Order what was found by Size").click();
-    h.run_steps(3);
-    assert!(row(&h, "to-anna.txt") < row(&h, "notes.txt"));
+    wait_for_rows(&mut h, &["to-anna.txt", "notes.txt"]);
     // A second click turns the order round.
     h.get_by_label("Order what was found by Size").click();
-    h.run_steps(3);
-    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    wait_for_rows(&mut h, &["notes.txt", "to-anna.txt"]);
     h.get_by_label("Order what was found by Name").click();
-    h.run_steps(3);
-    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    wait_for_rows(&mut h, &["notes.txt", "to-anna.txt"]);
+    // By folder, the last first: the letter is in the folder below the
+    // one of the notes.
     h.get_by_label("Order what was found by Folder").click();
-    h.run_steps(3);
-    // The notes are in the folder above the one of the letter.
-    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    wait_for_rows(&mut h, &["notes.txt", "to-anna.txt"]);
+    h.get_by_label("Order what was found by Folder").click();
+    wait_for_rows(&mut h, &["to-anna.txt", "notes.txt"]);
 }
 
 /// Takes what is typed out of the text box that has the keys.
@@ -2511,6 +2502,15 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
     // Without the tick the text is not looked for any more, and the
     // names are searched as before.
     h.get_by_label("Inside files").click();
+    // What was found by reading stays listed until the names are
+    // looked through.
+    for _ in 0..300 {
+        h.run_steps(3);
+        if !shown(&h, "found in") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     wait_for(&mut h, "1 found");
     assert!(!shown(&h, "found in") && !shown(&h, "2: how is ANNA?"));
     h.get_by_label_contains("to-ben.txt").click();
@@ -2523,14 +2523,42 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
 
 /// Where the row of `name` is in the table of the Search pane, from
 /// the top: the Files pane lists names too.
-fn search_row(h: &Harness<'static, FfssApp>, name: &str) -> f32 {
-    let heading = h.get_by_label("Order what was found by Name").rect().left();
+fn search_row(h: &Harness<'static, FfssApp>, name: &str) -> Option<f32> {
+    let heading = h.query_by_label("Order what was found by Name")?;
+    let heading = heading.rect().left();
     (h.query_all_by_label_contains(name))
         .map(|node| node.rect())
         .filter(|rect| (rect.left() - heading).abs() < 30.0)
         .map(|rect| rect.center().y)
         .next()
-        .unwrap_or_else(|| panic!("{name} is not in the table"))
+}
+
+/// Draws until the table of the Search pane has the rows of `names`,
+/// one under the other in this order. A search runs beside the window:
+/// what it found is there a little after it was asked for, and what
+/// was found before stays listed until then.
+fn wait_for_rows(h: &mut Harness<'static, FfssApp>, names: &[&str]) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        let rows: Option<Vec<f32>> = names.iter().map(|name| search_row(h, name)).collect();
+        if rows.is_some_and(|rows| rows.is_sorted_by(|a, b| a < b)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the rows {names:?} were never listed in this order");
+}
+
+/// Draws until the table of the Search pane has no row of `name`.
+fn wait_for_no_row(h: &mut Harness<'static, FfssApp>, name: &str) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        if search_row(h, name).is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the row {name:?} stayed listed");
 }
 
 #[test]
@@ -2552,46 +2580,32 @@ fn the_best_fit_is_first_and_marks_on_letters_do_not_matter() {
     // and the one that has it inside.
     // With its icon before it, a name is not a part of another.
     let (notes, key) = ("\u{1f4c4} notes.txt", "\u{1f4c4} keynotes.txt");
-    let rows = [notes, "tes de Paris.txt", "old notes.txt", key];
-    for pair in rows.windows(2) {
-        assert!(
-            search_row(&h, pair[0]) < search_row(&h, pair[1]),
-            "{} is not before {}",
-            pair[0],
-            pair[1]
-        );
-    }
+    wait_for_rows(&mut h, &[notes, "tes de Paris.txt", "old notes.txt", key]);
     // A heading orders it, and a third click is the best fit again.
     h.get_by_label("Order what was found by Name").click();
-    for _ in 0..20 {
-        h.run_steps(3);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(search_row(&h, key) < search_row(&h, notes));
-    for _ in 0..2 {
-        h.get_by_label("Order what was found by Name").click();
-        h.run_steps(3);
-    }
-    for _ in 0..20 {
-        h.run_steps(3);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(search_row(&h, notes) < search_row(&h, key));
+    wait_for_rows(&mut h, &[key, notes]);
+    h.get_by_label("Order what was found by Name").click();
+    wait_for_rows(&mut h, &[notes, key]);
+    h.get_by_label("Order what was found by Name").click();
+    wait_for_rows(&mut h, &[notes, "old notes.txt", key]);
     // A word in a folder above, with one in the name.
     h.state_mut().state.search_asked = true;
     h.run_steps(2);
     clear_text(&mut h, 5);
     type_keys(&mut h, "photos key");
+    wait_for_rows(&mut h, &[key]);
     wait_for(&mut h, "1 found");
-    assert!(shown(&h, "keynotes.txt"));
     // Turned round, and either of two.
     clear_text(&mut h, 10);
     type_keys(&mut h, "notes -old -key");
+    wait_for_no_row(&mut h, key);
+    wait_for_rows(&mut h, &[notes, "tes de Paris.txt"]);
     wait_for(&mut h, "2 found");
     clear_text(&mut h, 15);
     type_keys(&mut h, "budget|anna");
+    wait_for_rows(&mut h, &["budget.csv"]);
+    wait_for_rows(&mut h, &["to-anna.txt"]);
     wait_for(&mut h, "2 found");
-    assert!(shown(&h, "budget.csv") && shown(&h, "to-anna.txt"));
 }
 
 #[test]
@@ -2609,7 +2623,7 @@ fn names_that_are_close_are_listed_when_nothing_is_found() {
         &mut h,
         "Nothing has this in its name. 1 name is close to it:",
     );
-    assert!(search_row(&h, "budget.csv") > 0.0);
+    wait_for_rows(&mut h, &["budget.csv"]);
     // In quotes it is taken as it is written.
     clear_text(&mut h, 6);
     type_keys(&mut h, "\"budegt\"");
@@ -2630,8 +2644,9 @@ fn a_search_is_kept_to_a_folder_and_passes_over_others() {
     h.state_mut().run(Action::SearchHere);
     wait_for(&mut h, "In letters");
     type_keys(&mut h, "txt");
+    wait_for_rows(&mut h, &["to-anna.txt"]);
+    wait_for_no_row(&mut h, "notes.txt");
     wait_for(&mut h, "1 found");
-    assert!(search_row(&h, "to-anna.txt") > 0.0);
     // A click on the folder looks everywhere again.
     h.get_by_label_contains("In letters").click();
     wait_for(&mut h, "3 found");
