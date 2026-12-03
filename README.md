@@ -929,6 +929,18 @@ installed for any kind. What is not there yet:
 - Links inside an archive are listed and left where they are.
 - 7z archives packed with zstd, which only a variant of 7-Zip writes.
 
+## The flat view
+
+View > Flat view (Ctrl+B) lists the files of the folder shown and of
+every folder below it, in one list of the Files pane, each by its path
+from there: `2026/rome/a.jpg`. Folders are not listed, their files are.
+Order the list by size to find the largest files of a tree, select them
+by a pattern, and copy, move, rename or delete them where they are as
+in any folder. Hidden folders are passed over unless hidden files show,
+and a link to a folder is not followed. Up to 100,000 files are listed.
+The list is read again after F5 and after each task; Ctrl+B again, the
+chip **Flat view ✖**, or going to another folder lists the folder alone.
+
 ## Jumping to a folder
 
 ffss notes how often each folder is shown and when it was last.
@@ -1039,6 +1051,15 @@ that, each without reading the disk for the answer:
   what is listed: with ten thousand found and the first 2000 listed,
   the largest listed are the largest there are. **List more** lists as
   many again.
+
+  **Show all in a Files pane** lists what was found in a Files pane,
+  each file by its path from the folder that holds them all
+  (`letters/to-anna.txt`). There everything a Files pane does works on
+  them at once: copy or move them to the other pane, rename many,
+  delete, make checksums, run your own commands. Ctrl and a click
+  select some of what was found, and Shift and a click a range, to show
+  only those. The chip **Found files ✖** above the list, or going to
+  another folder, lists the folder alone again.
 
   When fewer than ten names are found, names that are close to a word
   are listed after them, in a fainter colour: one with a letter wrong,

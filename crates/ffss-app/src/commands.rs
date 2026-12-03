@@ -236,6 +236,8 @@ pub enum Cmd {
     KeepSelection,
     /// Jump to a folder gone to often and lately, by a few letters.
     Jump,
+    /// List the files of every folder below the one shown, or not.
+    FlatView,
     /// Make the checksums of the selected files.
     Checksums,
     /// Check the files that the list of checksums under the cursor
@@ -257,6 +259,7 @@ impl Command for Cmd {
             Cmd::Connect,
             Cmd::Recent,
             Cmd::Jump,
+            Cmd::FlatView,
             Cmd::Bookmarks,
             Cmd::GoWhenAlone,
             Cmd::Bookmark,
@@ -434,6 +437,7 @@ impl Command for Cmd {
             Cmd::Select(Select::Kept) => "select.kept".into(),
             Cmd::KeepSelection => "select.keep".into(),
             Cmd::Jump => "go.jump".into(),
+            Cmd::FlatView => "view.flat".into(),
             Cmd::SelectPattern => "select.pattern".into(),
             Cmd::DeselectPattern => "select.pattern.out".into(),
             Cmd::Filter => "filter".into(),
@@ -573,6 +577,7 @@ impl Command for Cmd {
             Cmd::Select(Select::Kept) => "Select again what was kept".into(),
             Cmd::KeepSelection => "Keep the selection, to select it again later".into(),
             Cmd::Jump => "Jump to a folder you go to often, by a few letters…".into(),
+            Cmd::FlatView => "Flat view: the files of every folder below this one".into(),
             Cmd::SelectPattern => "Select by pattern, as in *.jpg…".into(),
             Cmd::DeselectPattern => "Deselect by pattern, as in *.jpg…".into(),
             Cmd::Filter => "Filter: list only the names that match a text or a pattern".into(),
@@ -697,6 +702,7 @@ impl Command for Cmd {
             Cmd::Recent => vec![ks(cmd, Key::E)],
             // As `z` and `j` jump in the shells that rank folders so.
             Cmd::Jump => vec![ks(cmd, Key::J)],
+            Cmd::FlatView => vec![ks(cmd, Key::B)],
             Cmd::Bookmark => vec![ks(cmd, Key::D)],
             Cmd::Bookmarks => vec![ks(cmd, Key::G)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
@@ -817,6 +823,7 @@ impl Command for Cmd {
             Cmd::Bookmarks => "Bookmarks",
             Cmd::Recent => "Recent",
             Cmd::Jump => "Jump",
+            Cmd::FlatView => "Flat",
             Cmd::ShowTasks => "Tasks",
             Cmd::ShowHistory => "History",
             Cmd::Shortcuts => "Shortcuts",
@@ -988,6 +995,7 @@ impl Cmd {
             Cmd::Checksums => Action::MakeChecksums,
             Cmd::KeepSelection => Action::KeepSelection,
             Cmd::Jump => Action::OpenJump,
+            Cmd::FlatView => Action::ToggleFlat,
             Cmd::CheckChecksums => Action::CheckChecksums,
         }
     }

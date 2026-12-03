@@ -296,6 +296,10 @@ pub struct FilesPane {
     /// ([`NewColumns`]). A pane read from a saved layout keeps its own.
     #[serde(skip)]
     pub fresh: Fresh,
+    /// The files of many folders that it lists in place of its folder's:
+    /// see `flat.rs`.
+    #[serde(skip)]
+    pub flat: Option<crate::flat::FlatView>,
 }
 
 /// Whether a Files pane was just made, as [`FilesPane::fresh`] says. Two
@@ -479,6 +483,7 @@ impl FilesPane {
             keys: Box::default(),
             ask_filter: false,
             fresh: Fresh(true),
+            flat: None,
         }
     }
 
@@ -567,6 +572,7 @@ impl FilesPane {
     /// What every way into a folder does: the filter was for the folder
     /// that was left.
     fn arrive(&mut self, cursor: Option<String>) {
+        self.flat = None;
         self.filter.clear();
         self.reveal = cursor.is_some();
         self.cursor = cursor;

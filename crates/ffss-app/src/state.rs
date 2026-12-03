@@ -377,6 +377,12 @@ pub enum Action {
     /// Check the files that the list of checksums under the cursor
     /// names.
     CheckChecksums,
+    /// List the files of the folder of the Files pane and of every
+    /// folder below it, or its folder alone again.
+    ToggleFlat,
+    /// List these files and folders in a Files pane, in the folder that
+    /// holds them all.
+    ShowFound(Vec<PathBuf>),
 }
 
 /// The files that are being dragged with the mouse.
@@ -1574,6 +1580,9 @@ pub struct AppState {
     /// How often and how lately each folder was shown, for the jump to
     /// a folder.
     pub visits: ffss_core::frecency::Visits,
+    /// Goes up at each F5 and each task that ends: a Files pane that
+    /// lists many folders at once reads them again then (`flat.rs`).
+    pub flat_round: u64,
     /// The searches the user saved and used lately, and the folders a
     /// search passes over: see `search.rs`.
     pub searches: crate::search::Searches,
@@ -1807,6 +1816,7 @@ impl Default for AppState {
             user_commands: Vec::new(),
             kept_selection: Vec::new(),
             visits: Default::default(),
+            flat_round: 0,
             searches: Default::default(),
             terminals: Default::default(),
             wake: Wake::default(),
@@ -3423,6 +3433,7 @@ impl AppState {
         // room of the disks. A table of names that is kept in step with
         // the disk knows already.
         self.read_names_not_followed();
+        self.flat_round += 1;
         if let Some((at, _)) = &mut self.trashed {
             *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
         }
@@ -3538,6 +3549,7 @@ impl AppState {
     /// Reads the folders on screen, the places and the preview again.
     pub fn reload(&mut self) {
         self.folders.reload(&self.wake);
+        self.flat_round += 1;
         self.read_names_again();
         // Looked for again, and the old list shown until then.
         if let Some((at, ..)) = &mut self.places {

@@ -5650,3 +5650,78 @@ fn tab_given_to_the_next_files_pane_goes_there_and_moves_no_focus() {
     assert_eq!(h.state().state.active_files, second);
     assert_eq!(focused(&h), before);
 }
+
+#[test]
+fn the_flat_view_lists_the_files_of_every_folder_below() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::create_dir_all(at.join("letters/old")).unwrap();
+    std::fs::write(at.join("letters/old/to-ben.txt"), "Dear Ben,\n").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press_modifiers(CTRL, Key::B);
+    wait_for(&mut h, "letters/old/to-ben.txt");
+    assert!(shown(&h, "letters/to-anna.txt"));
+    assert!(shown(&h, "Flat view ✖"));
+    // A file in it is acted on where it is.
+    h.state_mut()
+        .run(Action::Select(ffss_app::state::Select::All));
+    h.run_steps(3);
+    let mut targets = h.state().state.targets.clone();
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            at.join("budget.csv"),
+            at.join("letters/old/to-ben.txt"),
+            at.join("letters/to-anna.txt"),
+            at.join("notes.txt"),
+        ]
+    );
+    // A file that a task makes is listed when the task ends.
+    std::fs::write(at.join("photos/new.jpg"), "x").unwrap();
+    h.state_mut().run(Action::Reload);
+    wait_for(&mut h, "photos/new.jpg");
+    h.get_by_label("Flat view ✖").click();
+    h.run_steps(3);
+    wait_for(&mut h, "letters");
+    assert!(!shown(&h, "letters/to-anna.txt"));
+}
+
+#[test]
+fn what_a_search_found_is_selected_and_shown_in_a_files_pane() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "*.txt");
+    wait_for(&mut h, "2 found");
+    assert!(shown(&h, "Show all in a Files pane"));
+    // Ctrl and a click select, and go nowhere; Shift and a click select
+    // a range.
+    h.get_by_label_contains("notes.txt")
+        .click_modifiers(egui::Modifiers::COMMAND);
+    wait_for(&mut h, "Show 1 in a Files pane");
+    h.get_by_label_contains("to-anna.txt")
+        .click_modifiers(egui::Modifiers::SHIFT);
+    wait_for(&mut h, "Show 2 in a Files pane");
+    h.get_by_label("Show 2 in a Files pane").click();
+    // Listed from the folder that holds them both.
+    wait_for(&mut h, "letters/to-anna.txt");
+    assert!(shown(&h, "Found files ✖"));
+    assert!(shown(&h, "notes.txt"));
+    assert!(!shown(&h, "budget.csv"));
+    assert_eq!(active_dir(&h), at);
+    h.state_mut()
+        .run(Action::Select(ffss_app::state::Select::All));
+    h.run_steps(3);
+    let mut targets = h.state().state.targets.clone();
+    targets.sort();
+    assert_eq!(
+        targets,
+        [at.join("letters/to-anna.txt"), at.join("notes.txt")]
+    );
+}

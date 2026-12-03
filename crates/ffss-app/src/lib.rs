@@ -28,6 +28,7 @@ pub mod commands;
 pub mod compare;
 pub mod dialogs;
 pub mod files;
+pub mod flat;
 pub mod history;
 pub mod instance;
 pub mod kinds;
@@ -1451,6 +1452,49 @@ impl FfssApp {
                 let is = |p: &Pane| matches!(p, Pane::Tasks).then_some(0);
                 (self.desk).show_pane(&mut self.state.shell, is, || Pane::Tasks);
             }
+            Action::ToggleFlat => {
+                let tile = self.files_pane();
+                let (round, wake) = (self.state.flat_round, self.state.wake.clone());
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    files.flat = match files.flat.take() {
+                        Some(_) => None,
+                        None => Some(flat::FlatView::start(
+                            flat::Source::Tree,
+                            files.dir.clone(),
+                            files.hidden,
+                            round,
+                            None,
+                            &wake,
+                        )),
+                    };
+                    files.selected.clear();
+                    files.cursor = None;
+                }
+            }
+            Action::ShowFound(paths) => {
+                if paths.is_empty() {
+                    return;
+                }
+                let dir = ffss_core::flat::common_dir(&paths);
+                let tile = self.files_pane();
+                let _ = (self.desk).go_to(&mut self.state.shell, None, Some(tile));
+                let tile = self.files_pane();
+                let (round, wake) = (self.state.flat_round, self.state.wake.clone());
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    files.go(dir.clone());
+                    files.flat = Some(flat::FlatView::start(
+                        flat::Source::Found(std::sync::Arc::new(paths)),
+                        dir,
+                        files.hidden,
+                        round,
+                        None,
+                        &wake,
+                    ));
+                    files.selected.clear();
+                    files.cursor = None;
+                }
+                self.state.shell.focused_pane = Some(tile);
+            }
             Action::ShowInFiles(path) => {
                 let tile = self.files_pane();
                 // It may have been closed since: then a new one shows.
@@ -2170,6 +2214,12 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             });
             ui.menu_button("View", |ui| {
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
+                menu_item(
+                    ui,
+                    s,
+                    Cmd::FlatView,
+                    "Flat view: the files of every folder below",
+                );
                 menu_item(ui, s, Cmd::ToggleTags, "Show tags and stars");
                 menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
                 menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");

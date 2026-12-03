@@ -137,7 +137,9 @@ inside the files a search found, read from the disk when it is asked
 for), `compare.rs` (two folders held against each other, and the copies
 that make them the same), `diff.rs` (two files held against each other
 line by line; the only module that names `similar`), `frecency.rs` (the folders gone to, ranked by how
-often and how lately), `checksum.rs` (checksums of files, made and
+often and how lately), `flat.rs` (the files of many folders as one
+listing, each named by its path from the folder that holds them: of a
+folder and all below it, or what a search found), `checksum.rs` (checksums of files, made and
 checked against a list), `rename.rs` (new names
 for many files by a rule, or one to a line), `usercmd.rs` (the
 user's own commands: a line for the shell with marks for the files, and
@@ -214,7 +216,9 @@ part that cannot be read does not take the others with it, and a copy
 kept of a file that could not be read in full),
 `setup.rs` (the whole setup written to one file and taken from one: the
 format of the file, reading it part by part, and the window for both),
-`files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
+`files.rs` (the Files pane), `flat.rs` (a Files pane that lists the
+files of many folders in place of its folder's: the flat view, and what
+a search sent to it), `tags.rs` (the tags of the files a Files
 pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
 list of components behind it), `kinds.rs` (the programs and the colours the user has for kinds of
 file, and the File types window that changes them), `vim.rs` (what the vim keys of the Files

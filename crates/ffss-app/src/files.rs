@@ -238,6 +238,14 @@ fn ordered(
     order
 }
 
+/// What the pane lists: its folder, or the files of many folders.
+fn shown_folder(pane: &FilesPane, state: &mut AppState) -> Folder {
+    match &pane.flat {
+        Some(flat) => flat.folder(),
+        None => state.folder(&pane.dir),
+    }
+}
+
 pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut AppState) {
     // A pane just made shows the columns the user chose for new ones.
     if std::mem::take(&mut pane.fresh.0) {
@@ -277,7 +285,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // Two fingers slide the list aside, and the folder they lead to in:
     // up and down the folders, or with Ctrl held back and forward, or
     // the other way round for the user who swapped them.
-    let below = match state.folder(&pane.dir) {
+    // A list of many folders is left with its folder, and read again
+    // after F5 and each task.
+    if let Some(flat) = &pane.flat {
+        if flat.dir != pane.dir {
+            pane.flat = None;
+        } else if let Some(new) = flat.renewed(pane.hidden, state.flat_round, &state.wake) {
+            pane.flat = Some(new);
+        }
+    }
+    let below = match shown_folder(pane, state) {
         Folder::Ready(listing) => pane.below(&listing),
         _ => None,
     };
@@ -340,7 +357,29 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     slid.set_clip_rect(clip);
     let ui = &mut slid;
 
-    let listing = match state.folder(&pane.dir) {
+    if let Some(flat) = &pane.flat {
+        let mut leave = false;
+        ui.horizontal(|ui| {
+            let hover = match flat.source {
+                crate::flat::Source::Tree => {
+                    "The files of this folder and of every folder below it. A click lists this folder alone again"
+                }
+                crate::flat::Source::Found(_) => {
+                    "What the search found, from the folders it is in. A click lists this folder alone"
+                }
+            };
+            leave = ui.button(flat.label()).on_hover_text(hover).clicked();
+            if let Some(note) = flat.note() {
+                ui.weak(note);
+            }
+        });
+        if leave {
+            pane.flat = None;
+            pane.selected.clear();
+            pane.cursor = None;
+        }
+    }
+    let listing = match shown_folder(pane, state) {
         Folder::Reading => {
             ui.horizontal(|ui| {
                 ui.spinner();
