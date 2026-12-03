@@ -2,8 +2,9 @@
 Type=Application
 Name=ffss
 Comment=File manager with rearrangeable panes
-Exec=ffss-app %f
+Exec=ffss-app %U
 Icon=ffss
 Terminal=false
 Categories=System;FileManager;
+MimeType=inode/directory;
 StartupWMClass=ffss

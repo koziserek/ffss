@@ -27,6 +27,7 @@ pub mod commands;
 pub mod dialogs;
 pub mod files;
 pub mod history;
+pub mod instance;
 pub mod kinds;
 pub mod licences;
 pub mod panes;
@@ -311,6 +312,9 @@ pub struct FfssApp {
     pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
     wayland: Option<ffss_ui::wl_dnd::Dnd>,
+    /// The folders that later starts of ffss handed to this one (see
+    /// [`instance`]).
+    handed: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
     /// The mouse button that began a drag is to be let go for egui: the
     /// compositor carries the drag now and will not say when it ends.
     let_go: bool,
@@ -361,6 +365,7 @@ impl FfssApp {
             setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
+            handed: None,
             let_go: false,
             gone: false,
             zoom_steps: Vec::new(),
@@ -2073,14 +2078,21 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
     }
 }
 
-/// Starts the app. With `folder`, its Files pane shows that folder.
-pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::Result {
+/// Starts the app. With `folders`, its Files pane shows the first, and
+/// each other one is shown in a new Files pane. With `listener`, later
+/// starts of ffss hand their folders to this one (see [`instance`]).
+pub fn run(
+    options: eframe::NativeOptions,
+    folders: Vec<PathBuf>,
+    listener: Option<instance::Listener>,
+) -> eframe::Result {
     // A panic leaves a note, and the next start says so: with no
     // terminal the window would only be gone.
     crash::install();
     // A PDF file that its library cannot cope with is shown as bytes.
     crash::expect_panics_when(ffss_core::preview::pdf::drawing);
     windows::keep_windows_apart();
+    let socket = listener.as_ref().map(|l| l.path().to_owned());
     let run = eframe::run_native(
         "ffss",
         options,
@@ -2092,29 +2104,24 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
             if let Some(home) = places::home() {
                 app.state.keep_names(&home);
             }
-            if let Some(folder) = folder {
-                // As the system writes it, so that going up works from a
-                // path like `.`.
-                // A path into an archive is not one the system knows.
-                // Nor is one on a server, which is taken as it is given.
-                let inside = || {
-                    (ffss_core::remote::typed(&folder.to_string_lossy()))
-                        .or_else(|| {
-                            (std::path::absolute(&folder).ok())
-                                .filter(|path| ffss_core::archive::is_inside(path))
-                        })
-                        .ok_or(())
-                };
-                match std::fs::canonicalize(&folder).or_else(|e| inside().map_err(|()| e)) {
-                    Ok(to) => app.run(Action::Go { tile: None, to }),
-                    Err(e) => app
-                        .state
-                        .error(format!("Could not open {}: {e}", folder.display())),
-                }
+            for (n, folder) in folders.into_iter().enumerate() {
+                app.show_folder(folder, n > 0);
+            }
+            if let Some(listener) = listener {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx = cc.egui_ctx.clone();
+                listener.serve(move |folders| {
+                    let _ = tx.send(folders);
+                    ctx.request_repaint();
+                });
+                app.handed = Some(rx);
             }
             Ok(Box::new(app))
         }),
     );
+    if let Some(socket) = socket {
+        let _ = std::fs::remove_file(socket);
+    }
     // What was unpacked out of archives to work with is not kept.
     ffss_core::archive::clean_up();
     match &run {
@@ -2125,6 +2132,44 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
 }
 
 impl FfssApp {
+    /// Shows `folder`, as a start of ffss was given it: in the Files pane
+    /// last used, or with `new_pane` in a new one.
+    fn show_folder(&mut self, folder: PathBuf, new_pane: bool) {
+        // As the system writes it, so that going up works from a path
+        // like `.`. A path into an archive is not one the system knows.
+        // Nor is one on a server, which is taken as it is given.
+        let inside = || {
+            (ffss_core::remote::typed(&folder.to_string_lossy()))
+                .or_else(|| {
+                    (std::path::absolute(&folder).ok())
+                        .filter(|path| ffss_core::archive::is_inside(path))
+                })
+                .ok_or(())
+        };
+        match std::fs::canonicalize(&folder).or_else(|e| inside().map_err(|()| e)) {
+            Ok(to) if new_pane => self.run(Action::GoInNewPane(to)),
+            Ok(to) => self.run(Action::Go { tile: None, to }),
+            Err(e) => (self.state).error(format!("Could not open {}: {e}", folder.display())),
+        }
+    }
+
+    /// Shows the folders that later starts of ffss handed over, each in a
+    /// new Files pane, and brings the window forward for each start.
+    fn take_handed(&mut self, ctx: &egui::Context) {
+        let Some(handed) = &self.handed else { return };
+        let starts: Vec<Vec<PathBuf>> = handed.try_iter().collect();
+        for folders in starts {
+            for folder in folders {
+                self.show_folder(folder, true);
+            }
+            ctx.send_viewport_cmd_to(
+                egui::ViewportId::ROOT,
+                egui::ViewportCommand::Minimized(false),
+            );
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
+    }
+
     /// Runs the commands whose mouse buttons were pressed, before egui
     /// sees them, or records one for the shortcuts window. A command run
     /// from the mouse acts on the Files pane under it, as if it had been
@@ -2250,6 +2295,7 @@ impl eframe::App for FfssApp {
         self.state.diagnostics.begin_frame();
         let polled = self.state.diagnostics.start();
         self.state.poll();
+        self.take_handed(&ctx);
         self.state.end_other_names(ctx.cumulative_frame_nr());
         self.state.end_offers(ctx.cumulative_frame_nr());
         (self.state.diagnostics).stop(polled, || "what arrived from the background".into());
