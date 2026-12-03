@@ -5225,3 +5225,31 @@ fn copying_to_the_other_pane_without_one_says_so() {
     h.run_steps(2);
     assert!(shown(&h, "There is no other Files pane here"));
 }
+
+#[test]
+fn tab_given_to_the_next_files_pane_goes_there_and_moves_no_focus() {
+    use ffss_app::commands::Cmd;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let tab = egui::KeyboardShortcut::new(egui::Modifiers::NONE, Key::Tab);
+    (h.state_mut().state.keymap).assign(Cmd::NextFilesPane, None, tab);
+    let first = h.state().state.active_files;
+    h.state_mut().run(Action::GoInNewPane(at.join("letters")));
+    wait_for(&mut h, "to-anna.txt");
+    let second = h.state().state.active_files;
+    assert_ne!(first, second);
+    // egui moves its focus from widget to widget with Tab, before any
+    // shortcut is looked at: the user's Tab is taken from it.
+    let focused = |h: &Harness<'static, FfssApp>| h.ctx.memory(|m| m.focused());
+    let before = focused(&h);
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    assert_eq!(h.state().state.active_files, first);
+    assert_eq!(focused(&h), before);
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    assert_eq!(h.state().state.active_files, second);
+    assert_eq!(focused(&h), before);
+}
