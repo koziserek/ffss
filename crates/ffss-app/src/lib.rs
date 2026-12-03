@@ -240,6 +240,9 @@ struct Saved {
     /// it leaves.
     #[serde(default)]
     go_when_alone: bool,
+    /// Whether Files panes list folders before the files.
+    #[serde(default = "yes")]
+    folders_first: bool,
     /// Whether a search for a name starts in all disks, not in the home
     /// folder only.
     #[serde(default)]
@@ -448,6 +451,7 @@ impl FfssApp {
             state.recent = s.recent;
             state.vim = s.vim;
             state.go_when_alone = s.go_when_alone;
+            state.folders_first = s.folders_first;
             state.names.all = s.search_all;
             state.swipe_history = s.swipe_history;
             state.new_columns = s.new_columns;
@@ -1272,6 +1276,26 @@ impl FfssApp {
                 },
                 "",
             ),
+            Action::ToggleFoldersFirst => {
+                let usual = self.state.folders_first;
+                let tile = self.files_pane();
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    let first = !files.folders_first.unwrap_or(usual);
+                    // A pane that does as is usual goes by it again.
+                    files.folders_first = Some(first).filter(|first| *first != usual);
+                    self.state.info(match first {
+                        true => "This pane lists folders before the files",
+                        false => "This pane lists folders among the files",
+                    });
+                }
+            }
+            Action::ToggleFoldersFirstUsual => {
+                self.state.folders_first = !self.state.folders_first;
+                self.state.info(match self.state.folders_first {
+                    true => "Files panes list folders before the files",
+                    false => "Files panes list folders among the files",
+                });
+            }
             Action::ColumnsForNewPanes => {
                 let tile = self.files_pane();
                 if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
@@ -1913,6 +1937,8 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             ui.menu_button("View", |ui| {
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
                 menu_item(ui, s, Cmd::ToggleTags, "Show tags and stars");
+                menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
+                menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");
                 menu_item(ui, s, Cmd::Filter, "Filter the names…");
                 ui.menu_button("Columns of new Files panes", |ui| {
                     new_columns_menu(ui, s);
@@ -2681,6 +2707,7 @@ impl eframe::App for FfssApp {
             recent: self.state.recent.clone(),
             vim: self.state.vim,
             go_when_alone: self.state.go_when_alone,
+            folders_first: self.state.folders_first,
             search_all: self.state.names.all,
             swipe_history: self.state.swipe_history,
             queue: self.state.queue,

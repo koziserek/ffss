@@ -38,9 +38,17 @@ fn keep_files_here() {
 }
 
 fn harness(dir: &Path) -> Harness<'static, FfssApp> {
+    // The time of a frame as the test library has it.
+    harness_stepping(dir, 0.25)
+}
+
+/// As [`harness`], with frames that are `step` seconds apart: two
+/// clicks are a double click only when little time is between them.
+fn harness_stepping(dir: &Path, step: f32) -> Harness<'static, FfssApp> {
     keep_files_here();
     let dir = dir.to_owned();
     let mut h = Harness::builder()
+        .with_step_dt(step)
         .with_size([1280.0, 800.0])
         .build_eframe(move |cc| {
             cc.egui_ctx.set_visuals(ffss_ui::theme::dark());
@@ -4709,17 +4717,22 @@ fn a_file_that_is_no_setup_is_not_taken_from() {
     assert!(!shown(&h, "Take what is ticked"));
 }
 
-/// The columns of the first Files pane, as the user set them.
-fn columns_of(h: &Harness<'static, FfssApp>) -> ffss_app::panes::Columns {
+/// The first Files pane, as the user set it.
+fn files_pane_of(h: &Harness<'static, FfssApp>) -> ffss_app::panes::FilesPane {
     use ffss_app::panes::Pane;
     let app = h.state();
     (app.desk.trees())
         .flat_map(|tree| tree.tiles.tiles())
         .find_map(|tile| match tile {
-            egui_tiles::Tile::Pane(Pane::Files(pane)) => Some(pane.columns),
+            egui_tiles::Tile::Pane(Pane::Files(pane)) => Some(pane.clone()),
             _ => None,
         })
         .expect("a Files pane")
+}
+
+/// The columns of the first Files pane, as the user set them.
+fn columns_of(h: &Harness<'static, FfssApp>) -> ffss_app::panes::Columns {
+    files_pane_of(h).columns
 }
 
 #[test]
@@ -4763,6 +4776,42 @@ fn the_menu_of_the_headings_hides_a_column_and_shows_it_again() {
     h.run_steps(3);
     assert!(!columns_of(&h).no_size);
     assert!(shown(&h, "Order by Size"));
+}
+
+/// Presses the mouse at `from` and moves it by `by` sideways, in
+/// steps of a few pixels as a hand does. It is still held after.
+fn press_and_move(h: &mut Harness<'static, FfssApp>, from: egui::Pos2, by: f32) {
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(2);
+    move_held(h, from, by);
+}
+
+/// Moves the held mouse from `from` by `by` sideways.
+fn move_held(h: &mut Harness<'static, FfssApp>, from: egui::Pos2, by: f32) {
+    let steps = (by.abs() / 7.0).ceil().max(1.0) as usize;
+    for step in 1..=steps {
+        h.hover_at(from + egui::vec2(by * step as f32 / steps as f32, 0.0));
+        h.run_steps(1);
+    }
+    // And held still, as a hand is before it lets go.
+    h.run_steps(3);
+}
+
+fn let_go(h: &mut Harness<'static, FfssApp>, at: egui::Pos2) {
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(3);
+}
+
+/// Where the heading of a column starts.
+fn left_of(h: &Harness<'static, FfssApp>, label: &str) -> f32 {
+    h.get_by_label(label).rect().left()
 }
 
 #[test]
@@ -4816,7 +4865,7 @@ fn the_columns_of_a_pane_become_those_of_new_panes() {
 }
 
 #[test]
-fn the_edge_of_a_heading_is_dragged_to_make_its_column_wider() {
+fn the_edge_of_a_heading_stays_under_the_pointer_while_it_is_dragged() {
     let dir = sample();
     let mut h = harness(dir.path());
     wait_for(&mut h, "budget.csv");
@@ -4825,10 +4874,160 @@ fn the_edge_of_a_heading_is_dragged_to_make_its_column_wider() {
     // The edge between the size and the date, a little left of the date.
     let edge = egui::pos2(changed.left() - 4.0, changed.center().y);
     assert!(edge.x > size.right());
-    drag(&mut h, edge, edge - egui::vec2(60.0, 0.0), Modifiers::NONE);
-    let wider = columns_of(&h).changed_width.expect("a width the user set");
-    let usual = changed.width();
-    assert!(wider > usual + 30.0, "{wider} is not wider than {usual}");
+    press_and_move(&mut h, edge, -60.0);
+    let at = |h: &Harness<'static, FfssApp>| left_of(h, "Order by Changed") - changed.left();
+    assert!((at(&h) + 60.0).abs() <= 1.0, "the edge moved {}", at(&h));
+    let wide = columns_of(&h).changed_width.expect("a width the user set");
+    // Held still, it stays as it is.
+    h.run_steps(5);
+    assert_eq!(columns_of(&h).changed_width, Some(wide));
+    // Back to the right it is narrower again, and narrower than at first.
+    move_held(&mut h, edge - egui::vec2(60.0, 0.0), 90.0);
+    assert!((at(&h) - 30.0).abs() <= 1.0, "the edge moved {}", at(&h));
+    let_go(&mut h, edge + egui::vec2(30.0, 0.0));
+    let narrow = columns_of(&h).changed_width.unwrap();
+    assert!((wide - narrow - 90.0).abs() <= 1.0, "{wide} and {narrow}");
+    // The column of the size was not made wider or narrower by it.
+    assert_eq!(columns_of(&h).size_width, None);
+}
+
+#[test]
+fn an_edge_dragged_further_than_its_column_goes_comes_back_with_the_pointer() {
+    let dir = sample();
+    let mut h = harness_stepping(dir.path(), 1.0 / 60.0);
+    wait_for(&mut h, "budget.csv");
+    let size = h.get_by_label("Order by Size").rect();
+    let edge = egui::pos2(size.left() - 4.0, size.center().y);
+    // Far over the names: they keep some room, and the tags their column.
+    press_and_move(&mut h, edge, -(edge.x - 20.0));
+    let name = h.get_by_label("Order by Name").rect();
+    let left = left_of(&h, "Order by Size");
+    assert!(left - name.left() >= 80.0, "the names have {left} at most");
+    // Where the system has tags, they are shown at first.
+    let tags = files_pane_of(&h).tags;
+    assert_eq!(shown(&h, "Tags"), tags, "the tags lost their column");
+    // And back to 50 left of where it was: the edge is there again.
+    move_held(&mut h, egui::pos2(20.0, edge.y), edge.x - 20.0 - 50.0);
+    let moved = left_of(&h, "Order by Size") - size.left();
+    assert!((moved + 50.0).abs() <= 1.0, "the edge moved {moved}");
+    let_go(&mut h, edge - egui::vec2(50.0, 0.0));
+    // A double click makes the column as wide as at first.
+    let edge = edge - egui::vec2(50.0, 0.0);
+    h.hover_at(edge);
+    h.run_steps(2);
+    for pressed in [true, false, true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: edge,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    assert_eq!(columns_of(&h).size_width, None);
+    assert_eq!(left_of(&h, "Order by Size"), size.left());
+}
+
+#[test]
+fn a_heading_is_dragged_to_put_its_column_at_another_place() {
+    use ffss_app::panes::Col;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    // Without the tags, which not every system has a column for: a
+    // column that is not shown keeps its place among the others.
+    if files_pane_of(&h).tags {
+        h.state_mut().run(Action::ToggleTags);
+        h.run_steps(3);
+    }
+    let order = |h: &Harness<'static, FfssApp>| columns_of(h).order.iter().collect::<Vec<_>>();
+    assert_eq!(order(&h), [Col::Name, Col::Size, Col::Changed, Col::Tags]);
+    // The size is dragged over the date, to the right half of it.
+    let from = middle_of(&h, "Order by Size");
+    let over = h.get_by_label("Order by Changed").rect();
+    press_and_move(&mut h, from, over.right() + 60.0 - from.x);
+    let_go(&mut h, egui::pos2(over.right() + 60.0, from.y));
+    assert_eq!(order(&h), [Col::Name, Col::Changed, Col::Size, Col::Tags]);
+    assert!(left_of(&h, "Order by Changed") < left_of(&h, "Order by Size"));
+    // The list was not ordered by size on the way: that takes a click.
+    assert_eq!(files_pane_of(&h).sort, ffss_core::Sort::default());
+    // A heading let go where it was stays, and so does one let go
+    // over its own column.
+    let from = middle_of(&h, "Order by Size");
+    press_and_move(&mut h, from, 12.0);
+    let_go(&mut h, from + egui::vec2(12.0, 0.0));
+    assert_eq!(order(&h), [Col::Name, Col::Changed, Col::Size, Col::Tags]);
+    // The names go to the far right, and are still what takes the room.
+    let from = middle_of(&h, "Order by Name");
+    press_and_move(&mut h, from, 1270.0 - from.x);
+    let_go(&mut h, egui::pos2(1270.0, from.y));
+    assert_eq!(order(&h), [Col::Changed, Col::Size, Col::Name, Col::Tags]);
+    let changed = h.get_by_label("Order by Changed").rect();
+    assert!(changed.left() < left_of(&h, "Order by Name"));
+    // Left of the names, the edge on the right of a column is dragged.
+    let size = left_of(&h, "Order by Size");
+    let edge = egui::pos2(size - 4.0, changed.center().y);
+    press_and_move(&mut h, edge, 40.0);
+    let_go(&mut h, edge + egui::vec2(40.0, 0.0));
+    assert!((left_of(&h, "Order by Size") - size - 40.0).abs() <= 1.0);
+    assert_eq!(left_of(&h, "Order by Changed"), changed.left());
+    assert!(columns_of(&h).changed_width.is_some());
+    assert_eq!(columns_of(&h).size_width, None);
+    // The menu of the headings puts all as it was at first.
+    let heading = middle_of(&h, "Order by Size");
+    h.hover_at(heading);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: heading,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    h.get_by_label("Show all columns as at first").click();
+    h.run_steps(3);
+    assert!(columns_of(&h).is_usual());
+}
+
+/// How far down a name is listed.
+fn row_of(h: &Harness<'static, FfssApp>, name: &str) -> f32 {
+    middle_of(h, name).y
+}
+
+#[test]
+fn folders_are_listed_first_or_among_the_files() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let first = |h: &Harness<'static, FfssApp>| row_of(h, "📁 photos") < row_of(h, "budget.csv");
+    assert!(first(&h));
+    // This pane has them among the files.
+    h.state_mut().run(Action::ToggleFoldersFirst);
+    h.run_steps(3);
+    assert!(!first(&h));
+    assert!(row_of(&h, "📁 letters") < row_of(&h, "notes.txt"));
+    assert!(shown(&h, "This pane lists folders among the files"));
+    // What is usual changes, and the pane keeps what it was told.
+    h.state_mut().run(Action::ToggleFoldersFirstUsual);
+    h.run_steps(3);
+    assert!(!h.state().state.folders_first);
+    assert!(!first(&h));
+    // Told to list them first, it does while the others do not.
+    h.state_mut().run(Action::ToggleFoldersFirst);
+    h.run_steps(3);
+    assert!(first(&h));
+    // And a pane that does as is usual goes by what is usual.
+    h.state_mut().run(Action::ToggleFoldersFirstUsual);
+    h.run_steps(3);
+    h.state_mut().run(Action::ToggleFoldersFirst);
+    h.run_steps(3);
+    assert!(!first(&h));
+    h.state_mut().run(Action::ToggleFoldersFirst);
+    h.state_mut().run(Action::ToggleFoldersFirstUsual);
+    h.run_steps(3);
+    assert!(!first(&h));
 }
 
 #[test]

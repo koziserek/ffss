@@ -166,6 +166,7 @@ struct Look {
 struct Settings {
     vim_keys: Option<bool>,
     go_when_alone: Option<bool>,
+    folders_first: Option<bool>,
     search_all_disks: Option<bool>,
     swipe_history: Option<bool>,
     queue_copies: Option<bool>,
@@ -179,6 +180,7 @@ impl Settings {
         let switches = [
             self.vim_keys,
             self.go_when_alone,
+            self.folders_first,
             self.search_all_disks,
             self.swipe_history,
             self.queue_copies,
@@ -445,6 +447,7 @@ impl FfssApp {
         let settings = Settings {
             vim_keys: Some(state.vim),
             go_when_alone: Some(state.go_when_alone),
+            folders_first: Some(state.folders_first),
             search_all_disks: Some(state.names.all),
             swipe_history: Some(state.swipe_history),
             queue_copies: Some(state.queue),
@@ -585,6 +588,7 @@ impl FfssApp {
                 let set = |to: &mut bool, from: Option<bool>| *to = from.unwrap_or(*to);
                 set(&mut state.vim, settings.vim_keys);
                 set(&mut state.go_when_alone, settings.go_when_alone);
+                set(&mut state.folders_first, settings.folders_first);
                 set(&mut state.names.all, settings.search_all_disks);
                 set(&mut state.swipe_history, settings.swipe_history);
                 set(&mut state.queue, settings.queue_copies);
@@ -1110,6 +1114,7 @@ mod tests {
         app.font = FontChoice::Plex;
         app.state.vim = true;
         app.state.verify = true;
+        app.state.folders_first = false;
         app.state.kept_limits = Limits {
             gigabytes: Some(2),
             percent: None,
@@ -1137,6 +1142,7 @@ mod tests {
         assert_eq!(to.setup(&ctx).text, written.text);
         assert_eq!(to.desk.workspaces[0].name, "Mine");
         assert!(to.state.shell.hidden.is(Bar::Status));
+        assert!(!to.state.folders_first);
         assert_eq!(to.state.new_columns, from.state.new_columns);
         assert_eq!(to.themes.current(), from.themes.current());
         assert!(to.state.vim && to.state.verify);

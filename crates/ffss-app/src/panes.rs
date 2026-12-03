@@ -494,6 +494,11 @@ pub struct FilesPane {
     pub filter: String,
     #[serde(default)]
     pub sort: Sort,
+    /// Whether folders are listed before the files, where the user said
+    /// so for this pane. A pane that never said goes by what is usual
+    /// (`AppState::folders_first`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders_first: Option<bool>,
     /// Whether hidden files are listed too.
     #[serde(default)]
     pub hidden: bool,
@@ -559,11 +564,15 @@ impl PartialEq for Fresh {
 }
 
 /// The columns of a Files pane beside the names, as the user set them:
-/// the right-click menu on the headings hides and shows them, and the
-/// edge of a heading is dragged to make one wider or narrower. A width
-/// the user never set is as wide as the column's longest text.
+/// the right-click menu on the headings hides and shows them, the
+/// edge of a heading is dragged to make one wider or narrower, and a
+/// heading is dragged to another place. A width the user never set is
+/// as wide as the column's longest text.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Columns {
+    /// The columns from left to right, the names among them.
+    #[serde(default, skip_serializing_if = "ColumnOrder::is_usual")]
+    pub order: ColumnOrder,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_size: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -579,6 +588,86 @@ pub struct Columns {
 impl Columns {
     pub fn is_usual(&self) -> bool {
         *self == Columns::default()
+    }
+}
+
+/// A column of a Files pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Col {
+    Name,
+    Size,
+    Changed,
+    Tags,
+}
+
+impl Col {
+    const ALL: [Col; 4] = [Col::Name, Col::Size, Col::Changed, Col::Tags];
+
+    /// What the column is called in a saved state.
+    fn word(self) -> &'static str {
+        match self {
+            Col::Name => "name",
+            Col::Size => "size",
+            Col::Changed => "changed",
+            Col::Tags => "tags",
+        }
+    }
+}
+
+/// The columns of a Files pane from left to right, each of them once,
+/// whether it is shown or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<String>", into = "Vec<String>")]
+pub struct ColumnOrder([Col; 4]);
+
+impl Default for ColumnOrder {
+    fn default() -> Self {
+        ColumnOrder(Col::ALL)
+    }
+}
+
+impl ColumnOrder {
+    pub fn is_usual(&self) -> bool {
+        *self == ColumnOrder::default()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Col> + '_ {
+        self.0.iter().copied()
+    }
+
+    /// Moves `col` to just before `before`, or to the end.
+    pub fn put(&mut self, col: Col, before: Option<Col>) {
+        if before == Some(col) {
+            return;
+        }
+        let mut rest: Vec<Col> = self.iter().filter(|c| *c != col).collect();
+        let at = before.and_then(|b| rest.iter().position(|c| *c == b));
+        rest.insert(at.unwrap_or(rest.len()), col);
+        self.0.copy_from_slice(&rest);
+    }
+}
+
+/// Reads an order that a later or an earlier version wrote: a column it
+/// names twice counts once, one this version does not have is passed
+/// over, and one it leaves out comes after the others.
+impl From<Vec<String>> for ColumnOrder {
+    fn from(words: Vec<String>) -> Self {
+        let named = (words.iter()).filter_map(|w| Col::ALL.into_iter().find(|c| c.word() == w));
+        let mut order: Vec<Col> = Vec::with_capacity(Col::ALL.len());
+        for col in named.chain(Col::ALL) {
+            if !order.contains(&col) {
+                order.push(col);
+            }
+        }
+        let mut all = Col::ALL;
+        all.copy_from_slice(&order);
+        ColumnOrder(all)
+    }
+}
+
+impl From<ColumnOrder> for Vec<String> {
+    fn from(order: ColumnOrder) -> Self {
+        order.iter().map(|c| c.word().to_owned()).collect()
     }
 }
 
@@ -629,6 +718,7 @@ impl FilesPane {
             dir,
             filter: String::new(),
             sort: Sort::default(),
+            folders_first: None,
             hidden: false,
             tags: tags::usual(),
             columns: Columns::default(),
@@ -643,6 +733,15 @@ impl FilesPane {
             keys: Box::default(),
             ask_filter: false,
             fresh: Fresh(true),
+        }
+    }
+
+    /// The order the pane lists its folder in. `folders_first` is what
+    /// is usual, for a pane that never said.
+    pub fn order(&self, folders_first: bool) -> Sort {
+        Sort {
+            mixed: !self.folders_first.unwrap_or(folders_first),
+            ..self.sort
         }
     }
 
@@ -921,17 +1020,27 @@ pub fn counted(entries: &[&Entry]) -> String {
     }
 }
 
+/// The order of a list that has only names: folders first where that
+/// is usual in the Files panes.
+fn by_name(folders_first: bool) -> Sort {
+    Sort {
+        mixed: !folders_first,
+        ..Sort::default()
+    }
+}
+
 /// The names of a folder, one to a line, for the panes that only show a
-/// folder: Parent and Preview. `lit` is the name drawn as picked. Returns
-/// the entry that was clicked.
+/// folder: Parent and Preview. `lit` is the name drawn as picked, and
+/// `order` has whether folders come first. Returns the entry that was
+/// clicked.
 fn name_list<'a>(
     ui: &mut Ui,
     salt: &str,
     listing: &'a Listing,
-    hidden: bool,
+    (order, hidden): (Sort, bool),
     lit: Option<&str>,
 ) -> Option<&'a Entry> {
-    let listed = list::sorted(&listing.entries, Sort::default(), hidden, "");
+    let listed = list::sorted(&listing.entries, order, hidden, "");
     if listed.is_empty() {
         ui.weak("Nothing here");
         return None;
@@ -1083,9 +1192,10 @@ fn parent(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
     let here = dir.file_name().map(|n| n.to_string_lossy().into_owned());
     let hidden = shows.hidden;
     let tile = shows.tile;
+    let order = by_name(state.folders_first);
     let mut go = None;
     with_folder(ui, state, &parent, |ui, listing| {
-        if let Some(entry) = name_list(ui, "parent", listing, hidden, here.as_deref())
+        if let Some(entry) = name_list(ui, "parent", listing, (order, hidden), here.as_deref())
             && entry.is_folder()
         {
             go = Some(entry.path_in(&parent));
@@ -1320,12 +1430,13 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
     let Some((file, shown)) = file else {
         if lists {
             let hidden = shows.hidden;
+            let order = by_name(state.folders_first);
             let mut go = None;
             with_folder(ui, state, &path, |ui, listing| {
-                let listed = list::sorted(&listing.entries, Sort::default(), hidden, "");
+                let listed = list::sorted(&listing.entries, order, hidden, "");
                 ui.weak(counted(&listed));
                 ui.separator();
-                if let Some(inside) = name_list(ui, "preview", listing, hidden, None)
+                if let Some(inside) = name_list(ui, "preview", listing, (order, hidden), None)
                     && crate::files::opens_as_folder(inside, &path)
                 {
                     go = Some(inside.path_in(&path));
@@ -2724,6 +2835,32 @@ mod tests {
         assert_eq!(Pane::files("/home/anna".into()).default_title(), "anna");
         assert_eq!(Pane::files("/".into()).default_title(), "/");
         assert_eq!(Pane::new(PaneKind::Preview).default_title(), "Preview");
+    }
+
+    #[test]
+    fn the_order_of_the_columns_is_saved_where_the_user_changed_it() {
+        // A pane saved before columns could be moved reads as it did.
+        let json = r#"{"dir":"/home/anna","columns":{"no_size":true}}"#;
+        let mut pane: FilesPane = serde_json::from_str(json).unwrap();
+        assert!(pane.columns.order.is_usual() && pane.columns.no_size);
+        assert_eq!(pane.folders_first, None);
+        assert!(!serde_json::to_string(&pane).unwrap().contains("order"));
+        pane.columns.order.put(Col::Name, None);
+        pane.columns.order.put(Col::Tags, Some(Col::Size));
+        let order = [Col::Tags, Col::Size, Col::Changed, Col::Name];
+        assert_eq!(pane.columns.order.iter().collect::<Vec<_>>(), order);
+        pane.folders_first = Some(false);
+        let json = serde_json::to_string(&pane).unwrap();
+        assert!(
+            json.contains(r#""order":["tags","size","changed","name"]"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<FilesPane>(&json).unwrap(), pane);
+        // An order with a column twice, one of another version and
+        // some left out still has each column once.
+        let odd: ColumnOrder = serde_json::from_str(r#"["size","owner","size"]"#).unwrap();
+        let order = [Col::Size, Col::Name, Col::Changed, Col::Tags];
+        assert_eq!(odd.iter().collect::<Vec<_>>(), order);
     }
 
     #[test]

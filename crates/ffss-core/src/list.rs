@@ -367,10 +367,14 @@ pub struct Sort {
     pub by: SortBy,
     #[serde(default)]
     pub descending: bool,
+    /// Folders are among the files, each where the order puts it, and
+    /// not all before them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mixed: bool,
 }
 
-/// The entries to list, in order: folders first, then the rest, each in
-/// the order `sort` asks for. Hidden entries only when `hidden` is set,
+/// The entries to list, in order: folders first and then the rest
+/// (unless `sort` has them mixed), each in the order `sort` asks for. Hidden entries only when `hidden` is set,
 /// and only names that match `filter`: that contain it, whatever the
 /// case, or have its shape when it holds `*` or `?` (see [`Pattern`]).
 pub fn sorted<'a>(entries: &'a [Entry], sort: Sort, hidden: bool, filter: &str) -> Vec<&'a Entry> {
@@ -441,8 +445,13 @@ pub fn order_with_sizes(
     let mut places: Vec<usize> = (0..listed.len()).collect();
     places.sort_unstable_by(|x, y| {
         let (a, b) = (&entries[listed[*x]], &entries[listed[*y]]);
-        // Folders stay on top whichever way the rest is turned.
-        b.is_folder().cmp(&a.is_folder()).then_with(|| {
+        // Folders stay on top whichever way the rest is turned, unless
+        // they are to be among the files.
+        let folders = match sort.mixed {
+            true => Ordering::Equal,
+            false => b.is_folder().cmp(&a.is_folder()),
+        };
+        folders.then_with(|| {
             let order = match sort.by {
                 SortBy::Name => key(*x).cmp(key(*y)),
                 SortBy::Size => sizes[*x].cmp(&sizes[*y]),
@@ -689,6 +698,7 @@ mod tests {
         let down = Sort {
             by: SortBy::Name,
             descending: true,
+            ..Sort::default()
         };
         assert_eq!(
             names(&sorted(&entries, down, false, "")),
@@ -697,10 +707,37 @@ mod tests {
         let by_size = Sort {
             by: SortBy::Size,
             descending: true,
+            ..Sort::default()
         };
         assert_eq!(
             names(&sorted(&entries, by_size, false, ""))[2..],
             ["File2.txt", "file1.txt", "file10.txt"]
+        );
+    }
+
+    #[test]
+    fn folders_are_among_the_files_when_the_order_has_them_mixed() {
+        let entries = [
+            entry("file10.txt", Kind::File, 1),
+            entry("zeta", Kind::Folder, 0),
+            entry("alpha", Kind::Folder, 0),
+            entry("file1.txt", Kind::File, 2),
+        ];
+        let mixed = Sort {
+            mixed: true,
+            ..Sort::default()
+        };
+        assert_eq!(
+            names(&sorted(&entries, mixed, false, "")),
+            ["alpha", "file1.txt", "file10.txt", "zeta"]
+        );
+        let down = Sort {
+            descending: true,
+            ..mixed
+        };
+        assert_eq!(
+            names(&sorted(&entries, down, false, "")),
+            ["zeta", "file10.txt", "file1.txt", "alpha"]
         );
     }
 
@@ -728,6 +765,7 @@ mod tests {
         let largest = Sort {
             by: SortBy::Size,
             descending: true,
+            ..Sort::default()
         };
         let listed = order_with_sizes(&entries, largest, false, "", &folders);
         let listed: Vec<&str> = listed.iter().map(|i| entries[*i].name.as_str()).collect();
@@ -787,6 +825,7 @@ mod tests {
         let by_type = Sort {
             by: SortBy::Type,
             descending: false,
+            ..Sort::default()
         };
         assert_eq!(
             names(&sorted(&entries, by_type, true, "")),
