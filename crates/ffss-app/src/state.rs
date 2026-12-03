@@ -364,6 +364,8 @@ pub enum Action {
     RunUser(usize),
     /// Open the window that lists the user's own commands.
     OpenUserCommands,
+    /// Keep the paths of what is selected, to select them again later.
+    KeepSelection,
     /// Make the checksums of what is selected.
     MakeChecksums,
     /// Check the files that the list of checksums under the cursor
@@ -445,6 +447,12 @@ pub enum Select {
     None,
     /// What was selected is not any more, and the rest is.
     Invert,
+    /// Also every file whose name ends as the one under the cursor
+    /// does: `.jpg`. On a folder, also every folder.
+    SameEnding,
+    /// What was kept with [`Action::KeepSelection`] and is in this
+    /// folder, as the selection.
+    Kept,
 }
 
 /// The files noted with Copy or Cut, for Paste.
@@ -1555,6 +1563,8 @@ pub struct AppState {
     pub search_asked: bool,
     /// The user's own commands: see `ffss_core::usercmd`.
     pub user_commands: Vec<ffss_core::usercmd::UserCommand>,
+    /// The paths of a selection that was kept, to select again.
+    pub kept_selection: Vec<PathBuf>,
     /// The shells of the Terminal panes.
     pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
@@ -1783,6 +1793,7 @@ impl Default for AppState {
             tags: Default::default(),
             search_asked: false,
             user_commands: Vec::new(),
+            kept_selection: Vec::new(),
             terminals: Default::default(),
             wake: Wake::default(),
             rx,

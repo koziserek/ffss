@@ -294,6 +294,9 @@ struct Saved {
     /// The user's own commands.
     #[serde(default)]
     user_commands: Vec<ffss_core::usercmd::UserCommand>,
+    /// The paths of a selection that was kept, to select again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kept_selection: Vec<PathBuf>,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -475,6 +478,7 @@ impl FfssApp {
             state.kinds.set(s.openers, s.name_colors);
             usercmds::set_names(&s.user_commands);
             state.user_commands = s.user_commands;
+            state.kept_selection = s.kept_selection;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
                 // The window comes back full screen by itself, and was
@@ -1240,6 +1244,18 @@ impl FfssApp {
             Action::OpenKinds => self.kinds_window.toggle(),
             Action::OpenUserCommands => self.user_commands_window.toggle(),
             Action::RunUser(at) => self.run_user(at),
+            Action::KeepSelection => {
+                let paths = self.state.targets.clone();
+                match paths.len() {
+                    0 => self.state.info("Nothing is selected to keep"),
+                    n => {
+                        self.state.kept_selection = paths;
+                        self.state.info(format!(
+                            "Kept {n} selected: Edit > Select what was kept selects them again"
+                        ));
+                    }
+                }
+            }
             Action::MakeChecksums => {
                 let files: Vec<PathBuf> = (self.state.targets.iter())
                     .filter(|p| !ffss_core::remote::is_inside(p) && p.is_file())
@@ -2044,6 +2060,14 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Select(Select::All), "Select all");
                 menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
                 menu_item(ui, s, Cmd::Select(Select::Invert), "Invert the selection");
+                menu_item(
+                    ui,
+                    s,
+                    Cmd::Select(Select::SameEnding),
+                    "Select the same ending",
+                );
+                menu_item(ui, s, Cmd::KeepSelection, "Keep the selection");
+                menu_item(ui, s, Cmd::Select(Select::Kept), "Select what was kept");
                 menu_item(ui, s, Cmd::SelectPattern, "Select by pattern…");
                 menu_item(ui, s, Cmd::DeselectPattern, "Deselect by pattern…");
                 ui.separator();
@@ -2895,6 +2919,7 @@ impl eframe::App for FfssApp {
             hidden: self.state.shell.hidden,
             new_columns: self.state.new_columns,
             user_commands: self.state.user_commands.clone(),
+            kept_selection: self.state.kept_selection.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;

@@ -5343,3 +5343,29 @@ fn checksums_are_made_saved_and_checked() {
     h.state_mut().run(Action::CheckChecksums);
     wait_for(&mut h, "1 as listed, 0 not");
 }
+
+#[test]
+fn the_same_ending_is_selected_and_a_selection_is_kept_for_later() {
+    use ffss_app::state::Select;
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    for name in ["a.jpg", "b.JPG", "c.png", "d.jpg"] {
+        std::fs::write(at.join(name), "x").unwrap();
+    }
+    let mut h = harness(at);
+    wait_for(&mut h, "a.jpg");
+    h.key_press(Key::Home);
+    h.run_steps(3);
+    h.state_mut().run(Action::Select(Select::SameEnding));
+    h.run_steps(3);
+    wait_for(&mut h, "3 .jpg files selected");
+    let jpgs = [at.join("a.jpg"), at.join("b.JPG"), at.join("d.jpg")];
+    assert_eq!(h.state().state.targets, jpgs);
+    h.state_mut().run(Action::KeepSelection);
+    h.state_mut().run(Action::Select(Select::None));
+    h.run_steps(3);
+    h.state_mut().run(Action::Select(Select::Kept));
+    h.run_steps(3);
+    wait_for(&mut h, "3 of the 3 kept selected");
+    assert_eq!(h.state().state.targets, jpgs);
+}

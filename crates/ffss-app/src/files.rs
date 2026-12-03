@@ -389,6 +389,41 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 .map(|e| e.name.clone())
                 .collect()
         }
+        Some(Select::SameEnding) => {
+            let under = (pane.cursor.as_ref()).and_then(|c| entries.iter().find(|e| e.name == *c));
+            match under {
+                None => state.info("The cursor is on nothing to take the ending of"),
+                Some(under) => {
+                    let (folder, ending) = (under.is_folder(), under.extension());
+                    let same: Vec<String> = (entries.iter())
+                        .filter(|e| e.is_folder() == folder && e.extension() == ending)
+                        .map(|e| e.name.clone())
+                        .collect();
+                    let said = match (folder, &ending) {
+                        (true, _) => format!("{} folders selected", same.len()),
+                        (false, Some(ending)) => format!("{} .{ending} files selected", same.len()),
+                        (false, None) => format!("{} files without an ending selected", same.len()),
+                    };
+                    pane.selected.extend(same);
+                    state.info(said);
+                }
+            }
+        }
+        Some(Select::Kept) => {
+            let kept: std::collections::HashSet<&std::path::Path> =
+                state.kept_selection.iter().map(|p| p.as_path()).collect();
+            let here: std::collections::BTreeSet<String> = (entries.iter())
+                .filter(|e| kept.contains(e.path_in(&pane.dir).as_path()))
+                .map(|e| e.name.clone())
+                .collect();
+            let said = match (here.len(), kept.len()) {
+                (0, 0) => "No selection was kept: keep one first".to_owned(),
+                (0, n) => format!("None of the {n} kept is in this folder"),
+                (here, n) => format!("{here} of the {n} kept selected"),
+            };
+            pane.selected = here;
+            state.info(said);
+        }
         None => {}
     }
     if let Some((text, add)) = pane.matching.take() {

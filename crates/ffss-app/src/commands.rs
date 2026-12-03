@@ -230,6 +230,8 @@ pub enum Cmd {
     User(u8),
     /// The window that lists the user's own commands.
     UserCommands,
+    /// Keep the paths of what is selected, to select them again.
+    KeepSelection,
     /// Make the checksums of the selected files.
     Checksums,
     /// Check the files that the list of checksums under the cursor
@@ -298,6 +300,9 @@ impl Command for Cmd {
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
+            Cmd::Select(Select::SameEnding),
+            Cmd::KeepSelection,
+            Cmd::Select(Select::Kept),
             Cmd::SelectPattern,
             Cmd::DeselectPattern,
             Cmd::Filter,
@@ -419,6 +424,9 @@ impl Command for Cmd {
             Cmd::Select(Select::All) => "select.all".into(),
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
+            Cmd::Select(Select::SameEnding) => "select.same_ending".into(),
+            Cmd::Select(Select::Kept) => "select.kept".into(),
+            Cmd::KeepSelection => "select.keep".into(),
             Cmd::SelectPattern => "select.pattern".into(),
             Cmd::DeselectPattern => "select.pattern.out".into(),
             Cmd::Filter => "filter".into(),
@@ -551,6 +559,11 @@ impl Command for Cmd {
             Cmd::Select(Select::All) => "Select all".into(),
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
+            Cmd::Select(Select::SameEnding) => {
+                "Select the files whose name ends as the one under the cursor".into()
+            }
+            Cmd::Select(Select::Kept) => "Select again what was kept".into(),
+            Cmd::KeepSelection => "Keep the selection, to select it again later".into(),
             Cmd::SelectPattern => "Select by pattern, as in *.jpg…".into(),
             Cmd::DeselectPattern => "Deselect by pattern, as in *.jpg…".into(),
             Cmd::Filter => "Filter: list only the names that match a text or a pattern".into(),
@@ -959,6 +972,7 @@ impl Cmd {
             Cmd::User(at) => Action::RunUser(usize::from(at)),
             Cmd::UserCommands => Action::OpenUserCommands,
             Cmd::Checksums => Action::MakeChecksums,
+            Cmd::KeepSelection => Action::KeepSelection,
             Cmd::CheckChecksums => Action::CheckChecksums,
         }
     }
