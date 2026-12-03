@@ -519,6 +519,14 @@ be pasted in any other, also in another workspace or window.
 - **Choose for each…** lists the names that are there, with how large
   and how old both files are, and takes an answer for each: skip,
   replace, replace if newer, or keep both.
+- **A file there that has other names** (hard links) is said in the
+  question. Replaced, it is a new file under that one name, and the
+  other names keep the old file. Tick **Write into files that have
+  other names** to have the file there stay the file it is and get the
+  new content, so that each of its names has it. The copy is still made
+  whole beside it first, but the old content is not kept, so that
+  cannot be undone. A link that is there is replaced as the link it is:
+  what it leads to is left alone.
 - **A task can be paused** and resumed in the Tasks pane, and
   *Edit > Pause or resume the tasks* does it for all that run. A paused
   copy waits after the piece it is copying, so nothing is left half
@@ -1101,9 +1109,39 @@ update` or in your software centre:
 
 ```sh
 flatpak install --user https://koziserek.github.io/ffss/ffss.flatpakref
+flatpak run io.github.koziserek.ffss
+```
+
+Or add the repository first, under a name of your own, and install
+from it:
+
+```sh
+flatpak remote-add --user --if-not-exists ffss https://koziserek.github.io/ffss/ffss.flatpakrepo
+flatpak install --user ffss io.github.koziserek.ffss
 ```
 
 On NixOS, use the flake instead (see Build and run).
+
+### Folders that other programs open
+
+On Linux, one ffss runs for you. Starting it again while it runs, from
+the menu or as `ffss-app some/folder`, shows that folder in a new Files
+pane of the window that is there and brings it forward. Started with no
+folder, it only brings the window forward. `ffss-app --new-instance`
+opens a window of its own all the same.
+
+ffss's menu entry says it opens folders, so the desktop offers it for
+them. To have the folders that other programs open with the desktop
+(`xdg-open ~/Music`) shown in ffss, make it the program for folders:
+
+```sh
+xdg-mime default ffss.desktop inode/directory                     # tar.xz
+xdg-mime default io.github.koziserek.ffss.desktop inode/directory  # Flatpak
+```
+
+or choose it under Default Applications in your desktop's settings,
+where it lists a file manager. `xdg-mime query default inode/directory`
+says which one it is now.
 
 ## Build and run
 
@@ -1129,6 +1167,32 @@ nix develop                          # a shell where cargo run and ./check.sh wo
 
 Add `--extra-experimental-features 'nix-command flakes'` to `nix` where
 flakes are not turned on.
+
+### On an Android tablet
+
+ffss also runs on an Android tablet (Android 11 or newer), as the same
+interface as on a desktop: it is made for a tablet with a mouse, a
+keyboard or a pen, not for fingers or a phone.
+
+```sh
+android/build.sh                     # dist/android/ffss-<version>.apk
+nix develop .#android --command android/build.sh   # the same, with Nix
+```
+
+The script says what it needs (the Android SDK and NDK, Gradle). Each
+pull request's check also builds the APK and keeps it with the run.
+Install it with `adb install` or by opening the file on the tablet; ffss
+asks for access to all files on its first start, and home is the
+tablet's storage. What is different there:
+
+- The status line sits in the strip under Android's own bar, where
+  nothing can be clicked, and stays one size whatever the zoom.
+- A pen's hover works, its first side button is the right button, its
+  second the middle one, and its third opens the search over commands.
+- The keyboard on the screen shows and hides with a tap of three
+  fingers; ffss never brings it up by itself.
+- Android has no trash: Delete asks, then deletes for good. Files that
+  are copied stay inside ffss, and panes have no windows of their own.
 
 ## Making a release
 

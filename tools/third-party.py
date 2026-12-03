@@ -27,8 +27,9 @@ TARGETS = [
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-gnu",
     "aarch64-apple-darwin",
+    "aarch64-linux-android",
 ]
-PROGRAMS = ["ffss-app"]
+PROGRAMS = ["ffss-app", "ffss-android"]
 # Files of a crate that hold licence terms or the notices they ask to keep.
 TEXT_FILE = re.compile(r"^(licen[cs]e|copying|copyright|notice|unlicense|patents)", re.I)
 

@@ -15,6 +15,15 @@ fn main() -> eframe::Result {
     if let Some(code) = ffss_core::host::serve(&args) {
         std::process::exit(code);
     }
+    // `ffss-app some/folder` starts in that folder: in the ffss that runs
+    // already, when there is one, which then shows it (see
+    // `ffss_app::instance`).
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let folders = ffss_app::instance::folders(&args, &cwd);
+    let listener = match ffss_app::instance::start(&args, &folders) {
+        ffss_app::instance::Start::Handed => return Ok(()),
+        ffss_app::instance::Start::Own(listener) => listener,
+    };
     // From here on, a file that a copy or a move replaces is kept, so
     // that the change can be undone. What an earlier run kept is taken
     // away, unless the user has the history kept for the next run.
@@ -30,12 +39,8 @@ fn main() -> eframe::Result {
             .with_icon(ffss_app::app_icon())
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0]),
-        // Where eframe keeps the settings: under the name, not the window's
-        // id, so that they stay where they are in a Flatpak too.
-        persistence_path: eframe::storage_dir(ffss_ui::app::name()).map(|dir| dir.join("app.ron")),
+        persistence_path: ffss_app::storage_file(),
         ..Default::default()
     };
-    // `ffss-app some/folder` starts in that folder.
-    let folder = std::env::args_os().nth(1).map(std::path::PathBuf::from);
-    ffss_app::run(options, folder)
+    ffss_app::run(options, folders, listener)
 }

@@ -3,7 +3,8 @@
 //!
 //! Windows and the desktops of Linux let any program read their trash.
 //! macOS does not: its trash is the Finder's, and all that can be asked
-//! from outside is that the Finder empties it ([`READABLE`]).
+//! from outside is that the Finder empties it ([`READABLE`]). Android
+//! has no trash that an app can use at all.
 //!
 //! The tests do not put anything into the trash, which would be the
 //! trash of whoever runs them. `tests/trash_live.rs` does, when it is
@@ -17,7 +18,10 @@ use serde::{Deserialize, Serialize};
 use crate::ops::Outcome;
 
 /// Whether this system lets its trash be read.
-pub const READABLE: bool = cfg!(any(windows, all(unix, not(target_os = "macos"))));
+pub const READABLE: bool = cfg!(any(
+    windows,
+    all(unix, not(any(target_os = "macos", target_os = "android")))
+));
 
 /// One thing in the trash.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -53,7 +57,10 @@ pub(crate) fn items(found: &[Item]) -> String {
     }
 }
 
-#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+#[cfg(any(
+    windows,
+    all(unix, not(any(target_os = "macos", target_os = "android")))
+))]
 mod read {
     use super::*;
     use std::collections::HashSet;
@@ -153,7 +160,7 @@ mod read {
     }
 }
 
-#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+#[cfg(target_os = "macos")]
 mod read {
     use super::*;
 
@@ -186,6 +193,29 @@ mod read {
                 .errors
                 .push(format!("Could not ask the Finder to empty the trash: {e}")),
         }
+    }
+}
+
+#[cfg(target_os = "android")]
+mod read {
+    use super::*;
+
+    const NONE: &str = "Android has no trash";
+
+    pub fn list() -> Result<Vec<Item>, String> {
+        Err(NONE.into())
+    }
+
+    pub(crate) fn put_back(_found: &[Item], out: &mut Outcome) {
+        out.errors.push(NONE.into());
+    }
+
+    pub(crate) fn purge(_found: &[Item], out: &mut Outcome) {
+        out.errors.push(NONE.into());
+    }
+
+    pub(crate) fn empty(out: &mut Outcome) {
+        out.errors.push(NONE.into());
     }
 }
 

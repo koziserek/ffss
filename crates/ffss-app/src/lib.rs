@@ -27,10 +27,12 @@ pub mod commands;
 pub mod dialogs;
 pub mod files;
 pub mod history;
+pub mod instance;
 pub mod kinds;
 pub mod licences;
 pub mod panes;
 pub mod picture;
+pub mod restore;
 pub mod rich;
 pub mod setup;
 pub mod space;
@@ -205,6 +207,9 @@ fn two_panes_layout(n: usize, dir: &std::path::Path) -> Workspace<Pane> {
 /// What is kept between runs.
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    /// Missing only where it could not be read (see `restore`): the
+    /// layout a new install starts with then takes its place.
+    #[serde(default = "Desk::unread")]
     desk: Desk<Pane>,
     #[serde(default)]
     keymap: Keymap,
@@ -277,9 +282,47 @@ struct Saved {
     /// The bars the user left out one by one, under View.
     #[serde(default)]
     hidden: ffss_ui::shell::Hidden,
+    /// The columns a new Files pane starts with.
+    #[serde(default)]
+    new_columns: panes::NewColumns,
 }
 
 const STORAGE_KEY: &str = "ffss";
+
+/// The file eframe keeps the state in between runs: under the app's
+/// name, not the window's id, so that it stays where it is in a Flatpak
+/// too, in `~/.var/app/<id>/data/ffss` there.
+pub fn storage_file() -> Option<PathBuf> {
+    eframe::storage_dir(ffss_ui::app::name()).map(|dir| dir.join("app.ron"))
+}
+
+/// What the status line says when the state of the last run could not
+/// be read in full, and a copy of its file was kept, at `file`'s side.
+fn unread_text(read: Option<&restore::Read<Saved>>, file: Option<&std::path::Path>) -> String {
+    let what = match read {
+        Some(r) if r.value.is_some() => {
+            let parts: Vec<String> = r.left_out.iter().map(|p| part_name(p)).collect();
+            format!("Could not read {} from the last run", parts.join(", "))
+        }
+        _ => "Could not read the layout, shortcuts and settings of the last run".to_owned(),
+    };
+    match file.and_then(restore::keep_copy) {
+        Some(copy) => format!("{what}. A copy of them is kept in {}.", copy.display()),
+        None => format!("{what}."),
+    }
+}
+
+/// A part of the saved state as the user knows it.
+fn part_name(part: &str) -> String {
+    match part {
+        "desk" => "the workspaces and panes".into(),
+        "keymap" => "the keyboard shortcuts".into(),
+        "presets" => "the presets of keys".into(),
+        "themes" | "theme" => "the theme".into(),
+        "modules" => "the kinds of pane offered".into(),
+        other => format!("the setting {}", other.replace('_', " ")),
+    }
+}
 
 /// How what is said when focus mode starts begins.
 const FOCUS_HINT: &str = "Focus mode: ";
@@ -311,6 +354,9 @@ pub struct FfssApp {
     pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
     wayland: Option<ffss_ui::wl_dnd::Dnd>,
+    /// The folders that later starts of ffss handed to this one (see
+    /// [`instance`]).
+    handed: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
     /// The mouse button that began a drag is to be let go for egui: the
     /// compositor carries the drag now and will not say when it ends.
     let_go: bool,
@@ -361,6 +407,7 @@ impl FfssApp {
             setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
+            handed: None,
             let_go: false,
             gone: false,
             zoom_steps: Vec::new(),
@@ -380,9 +427,18 @@ impl FfssApp {
 
     /// Restores the last session from eframe's storage, if there is one.
     pub fn from_creation_context(cc: &eframe::CreationContext<'_>) -> Self {
-        let saved: Option<Saved> = cc.storage.and_then(|s| eframe::get_value(s, STORAGE_KEY));
-        let restored = saved.and_then(|s| {
-            let desk = s.desk.restored()?;
+        let text = cc.storage.and_then(|s| s.get_string(STORAGE_KEY));
+        let read = text.as_deref().map(restore::read::<Saved>);
+        // What could not be read is kept in a copy of the file, before
+        // the next save writes over it.
+        let unread = read
+            .as_ref()
+            .is_some_and(|r| r.value.is_none() || !r.left_out.is_empty());
+        let said = unread.then(|| unread_text(read.as_ref(), storage_file().as_deref()));
+        let saved = read.and_then(|r| r.value);
+        let restored = saved.map(|s| {
+            let desk = (s.desk.restored())
+                .unwrap_or_else(|| Desk::new(default_workspaces(&places::start())));
             let mut state = AppState::default();
             state.keymap = s.keymap;
             state.presets = s.presets;
@@ -394,6 +450,7 @@ impl FfssApp {
             state.go_when_alone = s.go_when_alone;
             state.names.all = s.search_all;
             state.swipe_history = s.swipe_history;
+            state.new_columns = s.new_columns;
             state.queue = s.queue;
             state.verify = s.verify;
             state.keep_terminal_text = s.keep_terminal_text;
@@ -410,7 +467,7 @@ impl FfssApp {
                 app.state.shell.only_panes = true;
                 app.say_focus_mode();
             }
-            Some(app)
+            app
         });
         let mut app = restored.unwrap_or_else(|| Self::new(&places::start()));
         app.apply_look(&cc.egui_ctx);
@@ -432,6 +489,9 @@ impl FfssApp {
         app.state.clipboard = clipboard::Clipboard::new();
         if diagnostics::Diagnostics::asked_for() {
             app.state.diagnostics.set(true);
+        }
+        if let Some(said) = said {
+            app.state.error(said);
         }
         // What the last run left, when it did not close as asked.
         if let Some(last) = crash::last() {
@@ -1212,6 +1272,14 @@ impl FfssApp {
                 },
                 "",
             ),
+            Action::ColumnsForNewPanes => {
+                let tile = self.files_pane();
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    self.state.new_columns = panes::NewColumns::of(files);
+                    let said = "New Files panes start with the columns of this one";
+                    self.state.info(said);
+                }
+            }
             Action::Open(path) => self.state.open(path),
             Action::Enter(path) => self.state.open_or_run(path, true),
             Action::RunPicked => match self.state.picked.clone() {
@@ -1392,8 +1460,11 @@ impl FfssApp {
                 paths if self.state.active_archive.is_some() => {
                     self.state.dialog = Some(Dialog::Delete(paths))
                 }
-                // And so has a server.
-                paths if paths.iter().any(|p| ffss_core::remote::is_inside(p)) => {
+                // And so has a server, and Android.
+                paths
+                    if !ffss_core::ops::CAN_TRASH
+                        || paths.iter().any(|p| ffss_core::remote::is_inside(p)) =>
+                {
                     self.state.dialog = Some(Dialog::Delete(paths))
                 }
                 paths => self.state.start(Job::Trash(paths)),
@@ -1843,6 +1914,9 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
                 menu_item(ui, s, Cmd::ToggleTags, "Show tags and stars");
                 menu_item(ui, s, Cmd::Filter, "Filter the names…");
+                ui.menu_button("Columns of new Files panes", |ui| {
+                    new_columns_menu(ui, s);
+                });
                 ui.separator();
                 ui.menu_button("Add pane", |ui| {
                     let offered: Vec<PaneKind> = s.shell.modules.offered().collect();
@@ -2049,6 +2123,70 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
         });
     }
 
+    /// The status line in the strip under Android's own bar
+    /// (`ffss_ui::bars`): text only, since nothing can be clicked there,
+    /// clear of the system's clock and icons at each end, and one size on
+    /// the screen whatever the zoom and the font are. What the status bar
+    /// offers to click is in the menu and the search over commands.
+    fn status_strip(&mut self, ui: &mut egui::Ui) {
+        let text = ffss_ui::bars::text_size(ui.available_height());
+        let side = ffss_ui::bars::side(ui.ctx());
+        ui.horizontal_centered(|ui| {
+            ui.style_mut().override_font_id = Some(egui::FontId::proportional(text));
+            ui.spacing_mut().interact_size.y = text;
+            ui.add_space(side);
+            let gap = ui.spacing().item_spacing.x;
+            // What follows the message: the earlier ones, the tasks and
+            // the room on the disk, all as plain text.
+            let said = self.state.messages.len();
+            let earlier = said - usize::from(self.state.status.is_some()).min(said);
+            let mut after = Vec::new();
+            if earlier > 0 {
+                let n = ffss_core::size::thousands(earlier as u64);
+                after.push(format!("{n} earlier"));
+            }
+            let running = self.state.running();
+            if running > 0 {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200));
+                let part: f32 = (self.state.tasks.iter())
+                    .filter(|t| t.outcome.is_none())
+                    .map(|t| t.progress.part())
+                    .sum::<f32>()
+                    / running as f32;
+                after.push(match running {
+                    1 => format!("⏳ 1 task, {:.0} %", part * 100.0),
+                    n => format!("⏳ {n} tasks, {:.0} %", part * 100.0),
+                });
+            }
+            if let Some(room) = self.state.room() {
+                after.push(format!("{} free", ffss_core::size::human(room.free)));
+            }
+            let after = after.join(" · ");
+            let weak = ui.visuals().weak_text_color();
+            let font = egui::FontId::proportional(text);
+            let after_width = match after.is_empty() {
+                true => 0.0,
+                false => {
+                    let galley = (ui.painter()).layout_no_wrap(after.clone(), font, weak);
+                    galley.size().x + gap
+                }
+            };
+            let room = ui.available_width() - side - after_width - gap;
+            match &self.state.status {
+                Some((m, true)) => widgets::fading_label(ui, m, ui.visuals().error_fg_color, room),
+                Some((m, false)) => widgets::fading_label(ui, m, ui.visuals().text_color(), room),
+                None => widgets::fading_label(ui, "Ready", weak, room),
+            };
+            if !after.is_empty() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(side);
+                    ui.weak(after);
+                });
+            }
+        });
+    }
+
     /// Brings the main window to the front when a search or dialog opens
     /// in it, since the keys that opened it may have been pressed in
     /// another window.
@@ -2073,14 +2211,21 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
     }
 }
 
-/// Starts the app. With `folder`, its Files pane shows that folder.
-pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::Result {
+/// Starts the app. With `folders`, its Files pane shows the first, and
+/// each other one is shown in a new Files pane. With `listener`, later
+/// starts of ffss hand their folders to this one (see [`instance`]).
+pub fn run(
+    options: eframe::NativeOptions,
+    folders: Vec<PathBuf>,
+    listener: Option<instance::Listener>,
+) -> eframe::Result {
     // A panic leaves a note, and the next start says so: with no
     // terminal the window would only be gone.
     crash::install();
     // A PDF file that its library cannot cope with is shown as bytes.
     crash::expect_panics_when(ffss_core::preview::pdf::drawing);
     windows::keep_windows_apart();
+    let socket = listener.as_ref().map(|l| l.path().to_owned());
     let run = eframe::run_native(
         "ffss",
         options,
@@ -2092,29 +2237,24 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
             if let Some(home) = places::home() {
                 app.state.keep_names(&home);
             }
-            if let Some(folder) = folder {
-                // As the system writes it, so that going up works from a
-                // path like `.`.
-                // A path into an archive is not one the system knows.
-                // Nor is one on a server, which is taken as it is given.
-                let inside = || {
-                    (ffss_core::remote::typed(&folder.to_string_lossy()))
-                        .or_else(|| {
-                            (std::path::absolute(&folder).ok())
-                                .filter(|path| ffss_core::archive::is_inside(path))
-                        })
-                        .ok_or(())
-                };
-                match std::fs::canonicalize(&folder).or_else(|e| inside().map_err(|()| e)) {
-                    Ok(to) => app.run(Action::Go { tile: None, to }),
-                    Err(e) => app
-                        .state
-                        .error(format!("Could not open {}: {e}", folder.display())),
-                }
+            for (n, folder) in folders.into_iter().enumerate() {
+                app.show_folder(folder, n > 0);
+            }
+            if let Some(listener) = listener {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx = cc.egui_ctx.clone();
+                listener.serve(move |folders| {
+                    let _ = tx.send(folders);
+                    ctx.request_repaint();
+                });
+                app.handed = Some(rx);
             }
             Ok(Box::new(app))
         }),
     );
+    if let Some(socket) = socket {
+        let _ = std::fs::remove_file(socket);
+    }
     // What was unpacked out of archives to work with is not kept.
     ffss_core::archive::clean_up();
     match &run {
@@ -2125,6 +2265,44 @@ pub fn run(options: eframe::NativeOptions, folder: Option<PathBuf>) -> eframe::R
 }
 
 impl FfssApp {
+    /// Shows `folder`, as a start of ffss was given it: in the Files pane
+    /// last used, or with `new_pane` in a new one.
+    fn show_folder(&mut self, folder: PathBuf, new_pane: bool) {
+        // As the system writes it, so that going up works from a path
+        // like `.`. A path into an archive is not one the system knows.
+        // Nor is one on a server, which is taken as it is given.
+        let inside = || {
+            (ffss_core::remote::typed(&folder.to_string_lossy()))
+                .or_else(|| {
+                    (std::path::absolute(&folder).ok())
+                        .filter(|path| ffss_core::archive::is_inside(path))
+                })
+                .ok_or(())
+        };
+        match std::fs::canonicalize(&folder).or_else(|e| inside().map_err(|()| e)) {
+            Ok(to) if new_pane => self.run(Action::GoInNewPane(to)),
+            Ok(to) => self.run(Action::Go { tile: None, to }),
+            Err(e) => (self.state).error(format!("Could not open {}: {e}", folder.display())),
+        }
+    }
+
+    /// Shows the folders that later starts of ffss handed over, each in a
+    /// new Files pane, and brings the window forward for each start.
+    fn take_handed(&mut self, ctx: &egui::Context) {
+        let Some(handed) = &self.handed else { return };
+        let starts: Vec<Vec<PathBuf>> = handed.try_iter().collect();
+        for folders in starts {
+            for folder in folders {
+                self.show_folder(folder, true);
+            }
+            ctx.send_viewport_cmd_to(
+                egui::ViewportId::ROOT,
+                egui::ViewportCommand::Minimized(false),
+            );
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
+    }
+
     /// Runs the commands whose mouse buttons were pressed, before egui
     /// sees them, or records one for the shortcuts window. A command run
     /// from the mouse acts on the Files pane under it, as if it had been
@@ -2239,6 +2417,13 @@ impl FfssApp {
 impl eframe::App for FfssApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crash::limit_textures(raw_input);
+        // What a pen or a mouse did on Android comes in beside what the
+        // window passes on, before the mouse's shortcuts look at it.
+        #[cfg(target_os = "android")]
+        {
+            ffss_ui::pen::take_into(ctx, raw_input);
+            ffss_ui::bars::keep_out(ctx, raw_input);
+        }
         self.mouse_shortcuts(raw_input);
         if raw_input.viewport_id == egui::ViewportId::ROOT {
             self.wayland_input(ctx, raw_input);
@@ -2250,6 +2435,7 @@ impl eframe::App for FfssApp {
         self.state.diagnostics.begin_frame();
         let polled = self.state.diagnostics.start();
         self.state.poll();
+        self.take_handed(&ctx);
         self.state.end_other_names(ctx.cumulative_frame_nr());
         self.state.end_offers(ctx.cumulative_frame_nr());
         (self.state.diagnostics).stop(polled, || "what arrived from the background".into());
@@ -2281,8 +2467,32 @@ impl eframe::App for FfssApp {
             && !egui::Popup::is_any_open(&ctx)
             && !(ctx.memory(|m| m.focused())).is_some_and(|id| self.state.terminals.has(id));
         shortcuts(&mut self.state, &ctx);
+        // The pen's third side button: the search over every command.
+        if ffss_ui::pen::take_top_press() {
+            self.state.request(Action::OpenSearch);
+        }
         ui_zoom::frame(&ctx);
 
+        // Under Android's own bar the status line takes the strip that
+        // nothing can be clicked in, and the menu comes below it. The
+        // strip stays in focus mode too, empty, so that the panes do not
+        // go under the system's bar.
+        let strip = ffss_ui::bars::top_strip(&ctx);
+        if let Some(height) = strip {
+            // No margin of the app's own: it grows with the zoom, and
+            // the strip does not.
+            let frame = egui::Frame::side_top_panel(ui.style()).inner_margin(0);
+            let status = !focus && self.state.shell.shows(Bar::Status);
+            egui::Panel::top("android-strip")
+                .exact_size(height)
+                .frame(frame)
+                .show_separator_line(false)
+                .show(ui, |ui| {
+                    if status {
+                        self.status_strip(ui);
+                    }
+                });
+        }
         // Focus mode leaves the bars out: only the panes are drawn.
         if !focus {
             let bars = self.state.diagnostics.start();
@@ -2295,7 +2505,7 @@ impl eframe::App for FfssApp {
                     }
                 });
             }
-            if self.state.shell.shows(Bar::Status) {
+            if self.state.shell.shows(Bar::Status) && strip.is_none() {
                 egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
             }
             (self.state.diagnostics).stop(bars, || "menu and status bar".into());
@@ -2436,6 +2646,14 @@ impl eframe::App for FfssApp {
             None => {}
         }
         self.raise_for_dialog(&ctx);
+        // egui asks for the keyboard on the screen whenever a text box
+        // has the keys, and takes it away when none has, which on a
+        // tablet with a keyboard of its own is in the way, and comes and
+        // goes several times a second. So it is never asked for on
+        // Android: a tap with three fingers shows and hides it (the Java
+        // activity in android/).
+        #[cfg(target_os = "android")]
+        ctx.output_mut(|o| o.ime = None);
         (self.state.diagnostics).stop(after, || "searches, windows and what was asked for".into());
         if self.state.diagnostics.is_on() {
             let held = self.state.held();
@@ -2476,6 +2694,7 @@ impl eframe::App for FfssApp {
             name_colors: self.state.kinds.colors().to_vec(),
             focus: self.state.shell.only_panes,
             hidden: self.state.shell.hidden,
+            new_columns: self.state.new_columns,
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;
@@ -2642,9 +2861,118 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
     state.pending.extend(actions);
 }
 
+/// View > Columns of new Files panes: which columns a Files pane starts
+/// with, and how wide. The panes there now keep theirs.
+fn new_columns_menu(ui: &mut egui::Ui, s: &mut AppState) {
+    let new = &mut s.new_columns;
+    ui.label(egui::RichText::new("Files panes opened from now on show:").weak());
+    ui.add_enabled(false, egui::Checkbox::new(&mut true, "Name"));
+    let mut size = !new.columns.no_size;
+    if ui.checkbox(&mut size, "Size").changed() {
+        new.columns.no_size = !size;
+    }
+    let mut changed = !new.columns.no_changed;
+    if ui.checkbox(&mut changed, "Changed").changed() {
+        new.columns.no_changed = !changed;
+    }
+    ui.checkbox(&mut new.tags, "Tags and stars");
+    ui.separator();
+    let columns = &mut new.columns;
+    let widths_set = columns.size_width.is_some()
+        || columns.changed_width.is_some()
+        || columns.tags_width.is_some();
+    if ui
+        .add_enabled(widths_set, egui::Button::new("Usual widths"))
+        .on_hover_text("The widths were taken from a pane; new panes make each column as wide as its longest text")
+        .clicked()
+    {
+        columns.size_width = None;
+        columns.changed_width = None;
+        columns.tags_width = None;
+        ui.close();
+    }
+    let usual = *new == panes::NewColumns::default();
+    if ui
+        .add_enabled(!usual, egui::Button::new("All columns as at first"))
+        .clicked()
+    {
+        *new = panes::NewColumns::default();
+        ui.close();
+    }
+    menu_item(
+        ui,
+        s,
+        Cmd::ColumnsForNewPanes,
+        "Take the columns of this pane",
+    );
+}
+
 /// A menu entry that runs `cmd` and shows its shortcut.
 fn menu_item<'a>(ui: &mut egui::Ui, s: &mut AppState, cmd: Cmd, label: impl egui::IntoAtoms<'a>) {
     if widgets::menu_item(ui, label, s.keymap.text(cmd)) {
         s.request(cmd.action());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::Cmd;
+    use crate::panes::Link;
+    use egui::{Key, KeyboardShortcut, Modifiers};
+
+    /// eframe's storage, in memory.
+    #[derive(Default)]
+    struct Memory(std::collections::HashMap<String, String>);
+
+    impl eframe::Storage for Memory {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.into(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// The state of an app whose user changed a shortcut and locked a
+    /// Parent pane to a Files pane, as eframe keeps it.
+    fn saved_text() -> String {
+        let mut app = FfssApp::new(std::path::Path::new("/tmp/restore-test"));
+        let keys = vec![KeyboardShortcut::new(Modifiers::ALT, Key::F9)];
+        app.state.keymap.set(Cmd::Themes, keys);
+        let lock = Some(app.desk.insert_pane(Pane::files("/tmp".into()), None));
+        app.desk.insert_pane(Pane::Parent(Link { lock }), None);
+        let mut storage = Memory::default();
+        eframe::App::save(&mut app, &mut storage);
+        storage.0.remove(STORAGE_KEY).unwrap()
+    }
+
+    #[test]
+    fn the_state_with_a_locked_pane_is_read_whole_at_the_next_start() {
+        let read = restore::read::<Saved>(&saved_text());
+        assert!(read.left_out.is_empty(), "{:?}", read.left_out);
+        assert_eq!(read.value.unwrap().keymap.changed(), 1);
+    }
+
+    #[test]
+    fn the_shortcuts_stay_when_the_panes_cannot_be_read() {
+        // A kind of pane that this version does not know, as a later
+        // version may write.
+        let text = saved_text().replacen(r#"kind:"Parent""#, r#"kind:"Later""#, 1);
+        assert!(ron::from_str::<Saved>(&text).is_err());
+        let read = restore::read::<Saved>(&text);
+        assert_eq!(read.left_out, ["desk"]);
+        let saved = read.value.unwrap();
+        assert_eq!(saved.keymap.changed(), 1);
+        assert!(saved.desk.restored().is_none());
+        let said = unread_text(Some(&restore::read::<Saved>(&text)), None);
+        assert_eq!(
+            said,
+            "Could not read the workspaces and panes from the last run."
+        );
     }
 }
