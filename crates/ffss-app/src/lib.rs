@@ -22,10 +22,13 @@
 // may start to: the calls into the system are in `ffss-core` and `ffss-ui`.
 #![forbid(unsafe_code)]
 
+pub mod checksums;
 pub mod clipboard;
 pub mod commands;
+pub mod compare;
 pub mod dialogs;
 pub mod files;
+pub mod flat;
 pub mod history;
 pub mod instance;
 pub mod kinds;
@@ -40,6 +43,7 @@ pub mod space;
 pub mod state;
 pub mod tags;
 pub mod terminal;
+pub mod usercmds;
 pub mod vim;
 
 use std::path::PathBuf;
@@ -293,6 +297,15 @@ struct Saved {
     /// The columns a new Files pane starts with.
     #[serde(default)]
     new_columns: panes::NewColumns,
+    /// The user's own commands.
+    #[serde(default)]
+    user_commands: Vec<ffss_core::usercmd::UserCommand>,
+    /// The paths of a selection that was kept, to select again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kept_selection: Vec<PathBuf>,
+    /// How often and how lately each folder was shown.
+    #[serde(default)]
+    visits: ffss_core::frecency::Visits,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -346,6 +359,8 @@ pub struct FfssApp {
     pub new_pane: Palette,
     /// The list of the folders shown lately.
     pub recent: Palette,
+    /// The list of folders to jump to, the most often and lately first.
+    pub jump: Palette,
     /// The list of the bookmarks and of the other Files panes, to go to
     /// one by its number.
     pub bookmark_list: Numbered,
@@ -358,6 +373,8 @@ pub struct FfssApp {
     pub themes_window: ThemesWindow,
     pub licences_window: LicencesWindow,
     pub kinds_window: kinds::KindsWindow,
+    pub user_commands_window: usercmds::UserCommandsWindow,
+    pub checksums_window: checksums::ChecksumsWindow,
     pub setup_window: setup::SetupWindow,
     pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
@@ -405,6 +422,7 @@ impl FfssApp {
             pane_search: Palette::default(),
             new_pane: Palette::default(),
             recent: Palette::default(),
+            jump: Palette::default(),
             bookmark_list: Numbered::default(),
             link: Palette::default(),
             shortcuts_window: ShortcutsWindow::default(),
@@ -412,6 +430,8 @@ impl FfssApp {
             themes_window: ThemesWindow::default(),
             licences_window: LicencesWindow::default(),
             kinds_window: Default::default(),
+            user_commands_window: Default::default(),
+            checksums_window: Default::default(),
             setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
@@ -469,6 +489,10 @@ impl FfssApp {
             state.history_days = s.history_days;
             state.programs = s.programs;
             state.kinds.set(s.openers, s.name_colors);
+            usercmds::set_names(&s.user_commands);
+            state.user_commands = s.user_commands;
+            state.kept_selection = s.kept_selection;
+            state.visits = s.visits;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
                 // The window comes back full screen by itself, and was
@@ -557,10 +581,10 @@ impl FfssApp {
         self.state.active_files = Some(to);
     }
 
-    /// The folder of the other Files pane, as a file manager with two
-    /// panes has it: the Files pane after the one commands act on, among
-    /// those of its workspace or window in the order they lie on screen.
-    fn other_files_dir(&mut self) -> Option<PathBuf> {
+    /// The other Files pane, as a file manager with two panes has it:
+    /// the Files pane after the one commands act on, among those of its
+    /// workspace or window in the order they lie on screen.
+    fn other_files_pane(&mut self) -> Option<egui_tiles::TileId> {
         let from = self.files_pane();
         let tree = self.desk.tree_mut(windows::window_of(from))?;
         let files: Vec<_> = (layout::panes_in_order(tree).into_iter())
@@ -575,10 +599,61 @@ impl FfssApp {
         if files.len() < 2 {
             return None;
         }
-        let to = files[(at + 1) % files.len()];
-        match tree.tiles.get(to) {
-            Some(egui_tiles::Tile::Pane(Pane::Files(other))) => Some(other.dir.clone()),
+        Some(files[(at + 1) % files.len()])
+    }
+
+    /// The folder of the other Files pane: see [`Self::other_files_pane`].
+    fn other_files_dir(&mut self) -> Option<PathBuf> {
+        let to = self.other_files_pane()?;
+        match self.desk.pane_mut(to) {
+            Some(Pane::Files(other)) => Some(other.dir.clone()),
             _ => None,
+        }
+    }
+
+    /// The Compare pane of `tile`, or the one on screen, or a new one.
+    fn compare_pane(&mut self, tile: Option<egui_tiles::TileId>) -> egui_tiles::TileId {
+        if let Some(tile) = tile
+            && matches!(self.desk.pane_mut(tile), Some(Pane::Compare(_)))
+        {
+            return tile;
+        }
+        let is = |p: &Pane| matches!(p, Pane::Compare(_)).then_some(0);
+        let new = || Pane::Compare(Default::default());
+        (self.desk).show_pane(&mut self.state.shell, is, new)
+    }
+
+    /// Holds `left` against `right` in the Compare pane of `tile`, or
+    /// in one brought on screen.
+    fn compare_folders(&mut self, tile: Option<egui_tiles::TileId>, left: PathBuf, right: PathBuf) {
+        let tile = self.compare_pane(tile);
+        if let Some(Pane::Compare(pane)) = self.desk.pane_mut(tile) {
+            compare::folders(pane, left, right, &self.state);
+        }
+    }
+
+    /// The two files a comparison of files holds against each other:
+    /// two that are selected, or the one under the cursor and the one
+    /// under the cursor of the other Files pane.
+    fn files_to_compare(&mut self) -> Result<(PathBuf, PathBuf), &'static str> {
+        let targets = self.state.targets.clone();
+        if let [a, b] = targets.as_slice() {
+            return Ok((a.clone(), b.clone()));
+        }
+        let here = match &self.state.picked {
+            Some((path, entry)) if !entry.is_folder() => path.clone(),
+            _ => return Err("Select two files, or put the cursor on a file in each Files pane"),
+        };
+        let other = self.other_files_pane().ok_or(
+            "Select two files to compare, or open a second Files pane with a file under its cursor",
+        )?;
+        let there = match self.desk.pane_mut(other) {
+            Some(Pane::Files(other)) => (other.cursor.clone()).map(|name| other.dir.join(name)),
+            _ => None,
+        };
+        match there {
+            Some(there) if there.is_file() => Ok((here, there)),
+            _ => Err("The cursor of the other Files pane is not on a file"),
         }
     }
 
@@ -989,6 +1064,7 @@ impl FfssApp {
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.link.open = false;
                 self.bookmark_list.open = false;
                 self.palette.toggle();
@@ -997,6 +1073,7 @@ impl FfssApp {
                 self.palette.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.link.open = false;
                 self.bookmark_list.open = false;
                 self.pane_search.toggle();
@@ -1005,6 +1082,7 @@ impl FfssApp {
                 self.palette.open = false;
                 self.pane_search.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.link.open = false;
                 self.bookmark_list.open = false;
                 self.new_pane.toggle();
@@ -1015,13 +1093,24 @@ impl FfssApp {
                 self.new_pane.open = false;
                 self.link.open = false;
                 self.bookmark_list.open = false;
+                self.jump.open = false;
                 self.recent.toggle();
+            }
+            Action::OpenJump => {
+                self.palette.open = false;
+                self.pane_search.open = false;
+                self.new_pane.open = false;
+                self.link.open = false;
+                self.bookmark_list.open = false;
+                self.recent.open = false;
+                self.jump.toggle();
             }
             Action::OpenBookmarks => {
                 self.palette.open = false;
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.link.open = false;
                 self.bookmark_list.toggle();
             }
@@ -1040,6 +1129,7 @@ impl FfssApp {
                 self.pane_search.open = false;
                 self.new_pane.open = false;
                 self.recent.open = false;
+                self.jump.open = false;
                 self.bookmark_list.open = false;
                 self.link.toggle();
             }
@@ -1181,6 +1271,40 @@ impl FfssApp {
             Action::OpenThemes => self.themes_window.toggle(),
             Action::OpenLicences => self.licences_window.toggle(),
             Action::OpenKinds => self.kinds_window.toggle(),
+            Action::OpenUserCommands => self.user_commands_window.toggle(),
+            Action::RunUser(at) => self.run_user(at),
+            Action::KeepSelection => {
+                let paths = self.state.targets.clone();
+                match paths.len() {
+                    0 => self.state.info("Nothing is selected to keep"),
+                    n => {
+                        self.state.kept_selection = paths;
+                        self.state.info(format!(
+                            "Kept {n} selected: Edit > Select what was kept selects them again"
+                        ));
+                    }
+                }
+            }
+            Action::MakeChecksums => {
+                let files: Vec<PathBuf> = (self.state.targets.iter())
+                    .filter(|p| !ffss_core::remote::is_inside(p) && p.is_file())
+                    .cloned()
+                    .collect();
+                match files.is_empty() {
+                    true => self
+                        .state
+                        .info("Select files on this machine's disk to make their checksums"),
+                    false => self.checksums_window.make(files, &self.state),
+                }
+            }
+            Action::CheckChecksums => match self.state.picked.clone() {
+                Some((path, entry)) if !entry.is_folder() => {
+                    self.checksums_window.check(path, &self.state)
+                }
+                _ => self.state.info(
+                    "Put the cursor on a list of checksums, such as SHA256SUMS or a .md5 file",
+                ),
+            },
             Action::AskExportSetup => self.ask_export_setup(),
             Action::AskImportSetup => self.ask_import_setup(),
             Action::OpenReport => self.report_window.toggle(),
@@ -1327,6 +1451,49 @@ impl FfssApp {
             Action::ShowTasks => {
                 let is = |p: &Pane| matches!(p, Pane::Tasks).then_some(0);
                 (self.desk).show_pane(&mut self.state.shell, is, || Pane::Tasks);
+            }
+            Action::ToggleFlat => {
+                let tile = self.files_pane();
+                let (round, wake) = (self.state.flat_round, self.state.wake.clone());
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    files.flat = match files.flat.take() {
+                        Some(_) => None,
+                        None => Some(flat::FlatView::start(
+                            flat::Source::Tree,
+                            files.dir.clone(),
+                            files.hidden,
+                            round,
+                            None,
+                            &wake,
+                        )),
+                    };
+                    files.selected.clear();
+                    files.cursor = None;
+                }
+            }
+            Action::ShowFound(paths) => {
+                if paths.is_empty() {
+                    return;
+                }
+                let dir = ffss_core::flat::common_dir(&paths);
+                let tile = self.files_pane();
+                let _ = (self.desk).go_to(&mut self.state.shell, None, Some(tile));
+                let tile = self.files_pane();
+                let (round, wake) = (self.state.flat_round, self.state.wake.clone());
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    files.go(dir.clone());
+                    files.flat = Some(flat::FlatView::start(
+                        flat::Source::Found(std::sync::Arc::new(paths)),
+                        dir,
+                        files.hidden,
+                        round,
+                        None,
+                        &wake,
+                    ));
+                    files.selected.clear();
+                    files.cursor = None;
+                }
+                self.state.shell.focused_pane = Some(tile);
             }
             Action::ShowInFiles(path) => {
                 let tile = self.files_pane();
@@ -1553,7 +1720,25 @@ impl FfssApp {
                     .info("In an archive, rename one at a time: select only one"),
                 _ if self.state.targets.len() > 1 => {
                     let paths = self.state.targets.clone();
-                    self.state.dialog = Some(Dialog::rename_many(paths));
+                    // When each was changed, as the list read it.
+                    let listing = match self.state.active_dir.clone() {
+                        Some(dir) => match self.state.folder(&dir) {
+                            state::Folder::Ready(listing) => Some(listing),
+                            _ => None,
+                        },
+                        None => None,
+                    };
+                    let by_name: std::collections::HashMap<_, _> = (listing.iter())
+                        .flat_map(|l| l.entries.iter())
+                        .map(|e| (e.file_name.as_os_str(), e.modified))
+                        .collect();
+                    let dates = (paths.iter())
+                        .map(|p| {
+                            p.file_name()
+                                .and_then(|n| by_name.get(n).copied().flatten())
+                        })
+                        .collect();
+                    self.state.dialog = Some(Dialog::rename_many(paths, dates));
                 }
                 Some((path, _)) => self.state.dialog = Some(Dialog::rename(path)),
                 None => self.state.info("The cursor is on nothing to rename"),
@@ -1603,6 +1788,27 @@ impl FfssApp {
                 }
                 Some((path, _)) => self.state.edit(path),
                 None => self.state.info("The cursor is on nothing to edit"),
+            },
+            Action::CompareFolders(tile) => {
+                let Some(left) = self.state.active_dir.clone() else {
+                    return self.state.info("No folder is shown to compare");
+                };
+                match self.other_files_dir() {
+                    Some(right) => self.compare_folders(tile, left, right),
+                    None => self.state.info(
+                        "There is no other Files pane here: split this one to have a second folder to compare with",
+                    ),
+                }
+            }
+            Action::CompareAgain(left, right) => self.compare_folders(None, left, right),
+            Action::CompareFiles(tile) => match self.files_to_compare() {
+                Ok((left, right)) => {
+                    let tile = self.compare_pane(tile);
+                    if let Some(Pane::Compare(pane)) = self.desk.pane_mut(tile) {
+                        compare::files(pane, left, right, &self.state);
+                    }
+                }
+                Err(why) => self.state.info(why),
             },
             Action::ToOtherPane { moving } => {
                 let from = self.state.targets.clone();
@@ -1813,6 +2019,38 @@ impl FfssApp {
         self.add_terminal(terminal::TerminalPane::running(path));
     }
 
+    /// Runs the user's own command at `at`, with its marks replaced by
+    /// what the Files pane shows.
+    fn run_user(&mut self, at: usize) {
+        let Some(command) = self.state.user_commands.get(at).cloned() else {
+            return;
+        };
+        let Some(dir) = self.state.active_dir.clone() else {
+            return self.state.info("No folder is shown to run the command in");
+        };
+        if let Some(why) = ffss_core::usercmd::refused(&dir) {
+            return self.state.info(why);
+        }
+        if command.line.trim().is_empty() {
+            return self
+                .state
+                .info("This command has no line to run: write one in Edit > Your commands");
+        }
+        let context = ffss_core::usercmd::Context {
+            dir: dir.clone(),
+            cursor: self.state.picked.as_ref().map(|(path, _)| path.clone()),
+            selected: self.state.targets.clone(),
+            other: self.other_files_dir(),
+        };
+        match ffss_core::usercmd::expand(&command.line, &context) {
+            Err(why) => self.state.info(why),
+            Ok(line) if command.terminal => {
+                self.add_terminal(terminal::TerminalPane::running_line(line, dir));
+            }
+            Ok(line) => self.state.run_line(line, &dir),
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             let s = &mut self.state;
@@ -1831,6 +2069,15 @@ impl FfssApp {
                 }
                 menu_item(ui, s, Cmd::Properties, "Properties…");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
+                menu_item(
+                    ui,
+                    s,
+                    Cmd::CompareFolders,
+                    "Compare with the other Files pane",
+                );
+                menu_item(ui, s, Cmd::CompareFiles, "Compare two files");
+                menu_item(ui, s, Cmd::Checksums, "Checksums…");
+                menu_item(ui, s, Cmd::CheckChecksums, "Check checksums…");
                 ui.separator();
                 menu_item(ui, s, Cmd::ShowTrash, "Trash");
                 menu_item(ui, s, Cmd::EmptyTrash, "Empty the trash…");
@@ -1896,8 +2143,20 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Select(Select::All), "Select all");
                 menu_item(ui, s, Cmd::Select(Select::None), "Select nothing");
                 menu_item(ui, s, Cmd::Select(Select::Invert), "Invert the selection");
-                menu_item(ui, s, Cmd::SelectPattern, "Select by pattern…");
-                menu_item(ui, s, Cmd::DeselectPattern, "Deselect by pattern…");
+                // The rarer ways, in a menu of their own: the Edit menu has
+                // to fit a window that is not tall.
+                ui.menu_button("More ways to select", |ui| {
+                    menu_item(ui, s, Cmd::SelectPattern, "Select by pattern…");
+                    menu_item(ui, s, Cmd::DeselectPattern, "Deselect by pattern…");
+                    menu_item(
+                        ui,
+                        s,
+                        Cmd::Select(Select::SameEnding),
+                        "Select the same ending",
+                    );
+                    menu_item(ui, s, Cmd::KeepSelection, "Keep the selection");
+                    menu_item(ui, s, Cmd::Select(Select::Kept), "Select what was kept");
+                });
                 ui.separator();
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
                 ui.separator();
@@ -1906,6 +2165,7 @@ impl FfssApp {
                 ui.separator();
                 menu_item(ui, s, Cmd::Shortcuts, "Keyboard shortcuts…");
                 menu_item(ui, s, Cmd::FileTypes, "File types…");
+                menu_item(ui, s, Cmd::UserCommands, "Your commands…");
                 let mut on = s.vim;
                 let r = ui.checkbox(&mut on, "Vim keys").on_hover_text(VIM_HINT);
                 if r.changed() {
@@ -1943,6 +2203,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 menu_item(ui, s, Cmd::GoTo, "Go to a folder…");
                 menu_item(ui, s, Cmd::Connect, "Connect to a server…");
                 menu_item(ui, s, Cmd::Recent, "Recent folders…");
+                menu_item(ui, s, Cmd::Jump, "Jump to a folder…");
                 menu_item(ui, s, Cmd::Bookmarks, "Bookmarks and other panes…");
                 let marked = (s.active_dir.as_ref()).is_some_and(|d| s.bookmarks.contains(d));
                 let label = match marked {
@@ -1953,6 +2214,12 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             });
             ui.menu_button("View", |ui| {
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
+                menu_item(
+                    ui,
+                    s,
+                    Cmd::FlatView,
+                    "Flat view: the files of every folder below",
+                );
                 menu_item(ui, s, Cmd::ToggleTags, "Show tags and stars");
                 menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
                 menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");
@@ -2239,12 +2506,15 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             || self.pane_search.open
             || self.new_pane.open
             || self.recent.open
+            || self.jump.open
             || self.bookmark_list.open
             || self.link.open
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
             || self.kinds_window.open
+            || self.user_commands_window.open
+            || self.checksums_window.open
             || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
@@ -2491,12 +2761,15 @@ impl eframe::App for FfssApp {
             || self.pane_search.open
             || self.new_pane.open
             || self.recent.open
+            || self.jump.open
             || self.bookmark_list.open
             || self.link.open
             || self.shortcuts_window.open
             || self.themes_window.open
             || self.licences_window.open
             || self.kinds_window.open
+            || self.user_commands_window.open
+            || self.checksums_window.open
             || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
@@ -2630,6 +2903,36 @@ impl eframe::App for FfssApp {
                 self.state.request(a);
             }
         }
+        if self.jump.open {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let here = self.state.active_dir.clone();
+            // The best first: typing keeps that order among as good matches.
+            let entries: Vec<Entry<Action>> = (self.state.visits.ranked(now).into_iter())
+                .filter(|(dir, _)| Some(dir) != here.as_ref())
+                .map(|(dir, _)| {
+                    let name = panes::folder_name(&dir);
+                    Entry::new(
+                        dir.display().to_string(),
+                        name,
+                        Action::Go {
+                            tile: None,
+                            to: dir,
+                        },
+                    )
+                })
+                .collect();
+            let words = Words {
+                name: "Jump to a folder",
+                hint: "A few letters of its path…",
+                none: "No folder you went to matches",
+            };
+            if let Some(a) = self.jump.show_entries(&ctx, &words, entries) {
+                self.state.request(a);
+            }
+        }
         if self.bookmark_list.open {
             let (fold, lines) = self.bookmark_lines();
             let words = numbered::Words {
@@ -2655,6 +2958,8 @@ impl eframe::App for FfssApp {
         }
         self.licences_window.show(&ctx);
         self.kinds_window.show(&ctx, &mut self.state);
+        self.user_commands_window.show(&ctx, &mut self.state);
+        self.checksums_window.show(&ctx, &mut self.state);
         if let Some(asked) = self.setup_window.show(&ctx, &self.state.wake) {
             self.setup_asked(&ctx, asked);
         }
@@ -2741,6 +3046,9 @@ impl eframe::App for FfssApp {
             focus: self.state.shell.only_panes,
             hidden: self.state.shell.hidden,
             new_columns: self.state.new_columns,
+            user_commands: self.state.user_commands.clone(),
+            kept_selection: self.state.kept_selection.clone(),
+            visits: self.state.visits.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;

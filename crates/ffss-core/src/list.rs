@@ -298,7 +298,7 @@ pub fn patch<'a>(
 }
 
 /// The entry `name` of the folder `dir` as it is now, if it is there.
-fn entry_named(dir: &Path, name: &std::ffi::OsStr) -> Option<Entry> {
+pub(crate) fn entry_named(dir: &Path, name: &std::ffi::OsStr) -> Option<Entry> {
     let path = dir.join(name);
     let own = std::fs::symlink_metadata(&path).ok()?;
     let link = own.is_symlink();

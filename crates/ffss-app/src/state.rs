@@ -353,6 +353,36 @@ pub enum Action {
     /// Show a Markdown or XML file as its text in the Preview pane last
     /// clicked, or in every one on screen, or as a page or a tree again.
     ToggleAsText,
+    /// Hold the folder of the Files pane against the folder of the
+    /// other Files pane, in the Compare pane of `tile` or in one brought
+    /// on screen.
+    CompareFolders(Option<TileId>),
+    /// Hold two selected files against each other, line by line: or the
+    /// file under the cursor against the one under the cursor of the
+    /// other Files pane.
+    CompareFiles(Option<TileId>),
+    /// Hold these two folders against each other again.
+    CompareAgain(PathBuf, PathBuf),
+    /// Run the user's own command at this place in their list.
+    RunUser(usize),
+    /// Open the window that lists the user's own commands.
+    OpenUserCommands,
+    /// Keep the paths of what is selected, to select them again later.
+    KeepSelection,
+    /// Open the list of the folders gone to, the most often and lately
+    /// first, to jump to one by a few letters of its path.
+    OpenJump,
+    /// Make the checksums of what is selected.
+    MakeChecksums,
+    /// Check the files that the list of checksums under the cursor
+    /// names.
+    CheckChecksums,
+    /// List the files of the folder of the Files pane and of every
+    /// folder below it, or its folder alone again.
+    ToggleFlat,
+    /// List these files and folders in a Files pane, in the folder that
+    /// holds them all.
+    ShowFound(Vec<PathBuf>),
 }
 
 /// The files that are being dragged with the mouse.
@@ -429,6 +459,12 @@ pub enum Select {
     None,
     /// What was selected is not any more, and the rest is.
     Invert,
+    /// Also every file whose name ends as the one under the cursor
+    /// does: `.jpg`. On a folder, also every folder.
+    SameEnding,
+    /// What was kept with [`Action::KeepSelection`] and is in this
+    /// folder, as the selection.
+    Kept,
 }
 
 /// The files noted with Copy or Cut, for Paste.
@@ -571,6 +607,9 @@ enum Arrived {
     Watched(PathBuf, Option<std::time::SystemTime>),
     /// Why a folder could not be watched.
     Unwatched(String),
+    /// What a thread has to say on the status line, and whether it is
+    /// an error.
+    Said(String, bool),
     /// The user's own folders and the disks, as they were looked for.
     Places(Vec<Place>, Vec<Place>),
     /// What is known about each disk among the places.
@@ -1534,6 +1573,16 @@ pub struct AppState {
     pub tags: crate::tags::Read,
     /// Set to put the keys into the text box of the Search pane.
     pub search_asked: bool,
+    /// The user's own commands: see `ffss_core::usercmd`.
+    pub user_commands: Vec<ffss_core::usercmd::UserCommand>,
+    /// The paths of a selection that was kept, to select again.
+    pub kept_selection: Vec<PathBuf>,
+    /// How often and how lately each folder was shown, for the jump to
+    /// a folder.
+    pub visits: ffss_core::frecency::Visits,
+    /// Goes up at each F5 and each task that ends: a Files pane that
+    /// lists many folders at once reads them again then (`flat.rs`).
+    pub flat_round: u64,
     /// The searches the user saved and used lately, and the folders a
     /// search passes over: see `search.rs`.
     pub searches: crate::search::Searches,
@@ -1764,6 +1813,10 @@ impl Default for AppState {
             names: Names::default(),
             tags: Default::default(),
             search_asked: false,
+            user_commands: Vec::new(),
+            kept_selection: Vec::new(),
+            visits: Default::default(),
+            flat_round: 0,
             searches: Default::default(),
             terminals: Default::default(),
             wake: Wake::default(),
@@ -1773,6 +1826,19 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Runs `line` in the background in the folder `dir`, and says on
+    /// the status line when it did not end well.
+    pub fn run_line(&mut self, line: String, dir: &Path) {
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        self.info(format!("Running {line}"));
+        ffss_core::usercmd::start(&line, dir, move |went| {
+            if let Err(why) = went {
+                let _ = tx.send(Arrived::Said(why, true));
+                wake.call();
+            }
+        });
+    }
+
     pub fn request(&mut self, action: Action) {
         self.pending.push(action);
     }
@@ -2059,6 +2125,8 @@ impl AppState {
                         self.folders.note(&dir, None, &self.wake);
                     }
                 }
+                Arrived::Said(text, false) => self.info(text),
+                Arrived::Said(text, true) => self.error(text),
                 Arrived::Unwatched(why) => {
                     if self.folders.unwatched.is_none() {
                         self.folders.unwatched = Some(why);
@@ -2541,6 +2609,11 @@ impl AppState {
             return;
         }
         let dir = dir.clone();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.visits.visit(&dir, now);
         self.recent.retain(|d| *d != dir);
         self.recent.insert(0, dir);
         self.recent.truncate(RECENT_KEPT);
@@ -3360,6 +3433,7 @@ impl AppState {
         // room of the disks. A table of names that is kept in step with
         // the disk knows already.
         self.read_names_not_followed();
+        self.flat_round += 1;
         if let Some((at, _)) = &mut self.trashed {
             *at = Instant::now().checked_sub(PLACES_FOR).unwrap_or(*at);
         }
@@ -3475,6 +3549,7 @@ impl AppState {
     /// Reads the folders on screen, the places and the preview again.
     pub fn reload(&mut self) {
         self.folders.reload(&self.wake);
+        self.flat_round += 1;
         self.read_names_again();
         // Looked for again, and the old list shown until then.
         if let Some((at, ..)) = &mut self.places {

@@ -18,6 +18,8 @@ bzip2 = "0.6.1"
 cab = "0.6.0"
 chrono = "0.4"
 cpio = "0.4.2"
+# Checksums of files (see checksum.rs), as Rust: no assembly.
+crc32fast = "1.5.5"
 delharc = "0.8.0"
 flate2 = "1.1.11"
 # HEIC pictures, with a decoder of its own for HEVC.
@@ -28,6 +30,7 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "dds
 jxl-oxide = { version = "0.12.6", features = ["image"] }
 lz4_flex = "0.14.2"
 lzma-rust2 = "0.26.0"
+md5 = "0.8.1"
 memchr = "2.8.3"
 # What the system tells of files that change (see index/follow.rs).
 notify = "9.0.0"
@@ -40,6 +43,8 @@ rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8",
 # Regular expressions, for the search of names and of what is in files.
 regex = "1"
 roxmltree = "0.21.2"
+# Which lines two texts have in common, for the Compare pane (see diff.rs).
+similar = "3.2.1"
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "4"
 ruzstd = "0.9.1"
@@ -47,6 +52,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 # A job as text, for the program that does it as the administrator (see
 # admin.rs).
 serde_json = "1.0.154"
+sha1 = "0.11.0"
+sha2 = "0.11.2"
 # `aes256` opens archives locked with a password, `compress` writes them.
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "bzip2", "compress", "ppmd", "deflate", "lz4", "util"] }
 # Holds a text against the grammar of its language, to colour code in a
@@ -54,6 +61,9 @@ sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes2
 # in Rust: the other choice, `regex-onig`, builds a C library.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 tar = { version = "0.4.46", default-features = false }
+# WebDAV servers (see remote/webdav.rs), with TLS in Rust (rustls, on
+# `ring`, as the SSH library already uses it).
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync"] }
 # The grammars of some two hundred languages for `syntect`, as the
 # program `bat` collects them.
@@ -66,6 +76,11 @@ zip = { version = "9", default-features = false, features = ["aes-crypto", "defl
 # Android has no trash for an app to use (see trashed.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]
 trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop", "jiff"] }
+# Certificates are checked as the system checks them, so that a server
+# whose certificate the user added to the system is taken. Android needs
+# more for that than a library can do on its own: there the certificates
+# of the Mozilla list are taken.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }
 
 # What the system has to copy a file fast, and to make a disk take what
 # was written to it (see copy.rs).

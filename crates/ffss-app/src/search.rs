@@ -100,6 +100,16 @@ pub struct SearchPane {
     /// The order what was found is shown in.
     #[serde(skip)]
     ordered: Option<SearchOrdered>,
+    /// What was found that is selected, with Ctrl or Shift and a click,
+    /// to be shown in a Files pane together.
+    #[serde(skip)]
+    picked: std::collections::BTreeSet<PathBuf>,
+    /// The row a range selected with Shift starts at.
+    #[serde(skip)]
+    anchor: Option<usize>,
+    /// The search the selection is of.
+    #[serde(skip)]
+    picked_in: Option<SearchAsked>,
 }
 
 /// Something shared that is the same only as itself: what a pane holds
@@ -1250,12 +1260,52 @@ pub(crate) fn search_pane(
         Some(ordered) => ordered.rows.clone(),
         None => return,
     };
+    // What was found, or what of it is selected, goes to a Files pane,
+    // where all that a Files pane does can be done to it.
+    // Another search starts with nothing selected.
+    if pane.picked_in.as_ref() != Some(&found.asked) {
+        pane.picked.clear();
+        pane.anchor = None;
+        pane.picked_in = Some(found.asked.clone());
+    }
+    ui.horizontal(|ui| {
+        let (label, hover) = match pane.picked.len() {
+            0 => (
+                "Show all in a Files pane".to_owned(),
+                "Lists what is listed here in a Files pane, from the folders it is in, \
+                 to copy, move, rename or delete it all at once. \
+                 Ctrl and a click select some of them, Shift and a click a range",
+            ),
+            n => (
+                format!("Show {n} in a Files pane"),
+                "Lists what is selected in a Files pane, from the folders it is in, \
+                 to copy, move, rename or delete it all at once",
+            ),
+        };
+        if ui.button(label).on_hover_text(hover).clicked() {
+            let paths: Vec<PathBuf> = match pane.picked.is_empty() {
+                true => order
+                    .iter()
+                    .map(|&i| found.hits[i as usize].path.clone())
+                    .collect(),
+                false => pane.picked.iter().cloned().collect(),
+            };
+            state.searches.note(Kept::of(pane));
+            state.request(Action::ShowFound(paths));
+        }
+        if !pane.picked.is_empty() && ui.button("Select nothing").clicked() {
+            pane.picked.clear();
+            pane.anchor = None;
+        }
+    });
     // The line that has the text is a column only while a text is
     // looked for inside files.
     let lines = found.reading.as_ref();
     let mut sort = pane.sort;
     let mut go = None;
     let mut open = None;
+    // A row clicked with Ctrl or Shift held, and which of them.
+    let mut picked_row = None;
     let row = files::row_height(ui);
     let (size_width, date_width) = files::size_and_date_width(ui);
     let list_font = fonts::list_font(ui.style());
@@ -1309,7 +1359,9 @@ pub(crate) fn search_pane(
         })
         .body(|body| {
             body.rows(row, order.len(), |mut row| {
-                let hit = &found.hits[order[row.index()] as usize];
+                let at = row.index();
+                let hit = &found.hits[order[at] as usize];
+                row.set_selected(pane.picked.contains(&hit.path));
                 let weak = |text: String| {
                     let text = RichText::new(text).weak().font(list_font.clone());
                     egui::Label::new(text).selectable(false).truncate()
@@ -1334,6 +1386,7 @@ pub(crate) fn search_pane(
                     };
                     if r.clicked() {
                         go = Some(hit.path.clone());
+                        picked_row = Some(at);
                     }
                 });
                 if let Some(run) = lines {
@@ -1373,6 +1426,7 @@ pub(crate) fn search_pane(
                 let r = row.response();
                 if r.clicked() {
                     go = Some(hit.path.clone());
+                    picked_row = Some(at);
                 }
                 r.context_menu(|ui| {
                     if ui.button("Show in its folder").clicked() {
@@ -1392,6 +1446,29 @@ pub(crate) fn search_pane(
             });
         });
     pane.sort = sort;
+    // With Ctrl or Shift held a click selects, and goes nowhere.
+    let held = ui.input(|i| i.modifiers);
+    if let Some(at) = picked_row
+        && (held.command || held.shift)
+    {
+        go = None;
+        let path_at = |i: usize| found.hits[order[i] as usize].path.clone();
+        match (held.shift, pane.anchor) {
+            (true, Some(from)) => {
+                let (low, high) = (from.min(at), from.max(at));
+                for i in low..=high.min(order.len() - 1) {
+                    pane.picked.insert(path_at(i));
+                }
+            }
+            _ => {
+                let path = path_at(at);
+                if !pane.picked.remove(&path) {
+                    pane.picked.insert(path);
+                }
+                pane.anchor = Some(at);
+            }
+        }
+    }
     // A search that led somewhere, or that Enter was pressed on, is one
     // of those used lately.
     if entered || go.is_some() || open.is_some() {

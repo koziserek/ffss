@@ -135,7 +135,9 @@ impl Part {
             Part::Bookmarks => "the folders that are bookmarks",
             Part::Shortcuts => "the keys you gave to commands",
             Part::Look => "the theme in use and your own themes",
-            Part::Settings => "vim keys, the search, swipes, copies, the room of kept files",
+            Part::Settings => {
+                "vim keys, the search, swipes, copies, the room of kept files, your commands"
+            }
             Part::FileTypes => "the program that opens a kind of file, the colour of its name",
         }
     }
@@ -179,6 +181,7 @@ struct Settings {
     verify_copies: Option<bool>,
     kept_files: Option<Limits>,
     keep_terminal_text: Option<bool>,
+    user_commands: Option<Vec<ffss_core::usercmd::UserCommand>>,
 }
 
 impl Settings {
@@ -195,6 +198,7 @@ impl Settings {
         ];
         switches.iter().flatten().count()
             + usize::from(self.kept_files.is_some())
+            + usize::from(self.user_commands.is_some())
             + usize::from(self.search_passes_over.is_some())
             + usize::from(self.saved_searches.is_some())
     }
@@ -465,6 +469,7 @@ impl FfssApp {
             verify_copies: Some(state.verify),
             kept_files: Some(state.kept_limits),
             keep_terminal_text: Some(state.keep_terminal_text),
+            user_commands: Some(state.user_commands.clone()),
         };
         let types = FileTypes {
             programs: Some(state.kinds.openers().to_vec()),
@@ -611,6 +616,10 @@ impl FfssApp {
                 set(&mut state.queue, settings.queue_copies);
                 set(&mut state.verify, settings.verify_copies);
                 set(&mut state.keep_terminal_text, settings.keep_terminal_text);
+                if let Some(commands) = settings.user_commands {
+                    crate::usercmds::set_names(&commands);
+                    state.user_commands = commands;
+                }
                 if let Some(limits) = settings.kept_files
                     && limits != state.kept_limits
                 {

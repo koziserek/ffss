@@ -37,7 +37,7 @@ its licence file beside it.
 
 | Crate | What it is | Depends on |
 | --- | --- | --- |
-| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file, archives as folders, folders on servers (SFTP) | no other crate here |
+| `ffss-core` | Files without a window: listing and ordering a folder, places, previews, opening a file, archives as folders, folders on servers (SFTP, WebDAV) | no other crate here |
 | `ffss-ui` | The interface without files: panes, workspaces, windows, commands and shortcuts, the search, themes, fonts, zoom | no other crate here |
 | `ffss-term` | A terminal without a window: a shell in a folder, the screen its programs draw, and what a key is sent to them as | no other crate here |
 | `ffss-app` | `ffss`: the file manager, made of the three | core, ui, term |
@@ -134,7 +134,16 @@ order of what was found and where in a name what was typed is, in
 `index/close.rs` the names that are close to a word that is in none),
 `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
-for).
+for), `compare.rs` (two folders held against each other, and the copies
+that make them the same), `diff.rs` (two files held against each other
+line by line; the only module that names `similar`), `frecency.rs` (the folders gone to, ranked by how
+often and how lately), `flat.rs` (the files of many folders as one
+listing, each named by its path from the folder that holds them: of a
+folder and all below it, or what a search found), `checksum.rs` (checksums of files, made and
+checked against a list), `rename.rs` (new names
+for many files by a rule, or one to a line), `usercmd.rs` (the
+user's own commands: a line for the shell with marks for the files, and
+running it).
 
 Also there, `archive.rs` and `archive/`: archives as folders. A path
 may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
@@ -154,8 +163,9 @@ server (`sftp://anna@nas.local/srv/a.jpg`, a path whose first part is
 `sftp:`), and `list.rs`, `preview.rs`, `info.rs` and `ops.rs` ask
 `remote` about it before they ask the disk. `remote.rs` has what a
 server must be able to do (`Backend`), the connections that are held,
-and what signing in can ask for (`Need`, `Ask`, `Answers`). `sftp.rs` is
-the one kind of server so far, `ssh_config.rs` reads `~/.ssh/config`,
+and what signing in can ask for (`Need`, `Ask`, `Answers`). `sftp.rs` and
+`webdav.rs` are the kinds of server (`webdav/server.rs` is a WebDAV
+server for its tests), `ssh_config.rs` reads `~/.ssh/config`,
 `jobs.rs` carries out the jobs that a server is part of, and
 `test_server.rs` serves a folder of this machine as `test://name/…` so
 that tests need no server. `tests/sftp_live.rs` tries a real one, named
@@ -195,6 +205,10 @@ moved, and how panes anchored to one another share that),
 `rich.rs` (what a Preview pane draws of a text that is more than its
 letters: code in colours, a Markdown page and the way gone by its
 links, an XML tree),
+`checksums.rs` (the Checksums window),
+`usercmds.rs` (the window of the user's own commands, and their names
+for the command search), `compare.rs` (the Compare pane: two folders made the same, two files
+line by line),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
 `restore.rs` (the state kept between runs read part by part, so that a
@@ -202,7 +216,9 @@ part that cannot be read does not take the others with it, and a copy
 kept of a file that could not be read in full),
 `setup.rs` (the whole setup written to one file and taken from one: the
 format of the file, reading it part by part, and the window for both),
-`files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
+`files.rs` (the Files pane), `flat.rs` (a Files pane that lists the
+files of many folders in place of its folder's: the flat view, and what
+a search sent to it), `tags.rs` (the tags of the files a Files
 pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
 list of components behind it), `kinds.rs` (the programs and the colours the user has for kinds of
 file, and the File types window that changes them), `vim.rs` (what the vim keys of the Files
