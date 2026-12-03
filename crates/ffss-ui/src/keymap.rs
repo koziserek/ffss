@@ -483,6 +483,21 @@ pub fn text_box_uses(k: &KeyboardShortcut) -> bool {
     ) || (clipboard && matches!(k.logical_key, A | C | V | X | Z))
 }
 
+/// Whether egui moves its focus from widget to widget with these keys:
+/// Tab and Shift+Tab to the next and the one before, the arrows alone to
+/// the one that way. egui decides that from the keys as they arrive,
+/// before a shortcut is looked at, so a shortcut on them that fires has
+/// to take the move back (`egui::Memory::move_focus` with no direction).
+pub fn moves_focus(k: &KeyboardShortcut) -> bool {
+    use Key::*;
+    let m = k.modifiers;
+    match k.logical_key {
+        Tab => !m.any() || m.shift_only(),
+        ArrowLeft | ArrowRight | ArrowUp | ArrowDown => !m.any(),
+        _ => false,
+    }
+}
+
 /// Whether `key` is Ctrl, Shift, Alt or Super pressed on its own. egui
 /// sends these as keys too, but a shortcut holds them as its modifiers and
 /// is never one of them alone.
@@ -846,6 +861,16 @@ mod tests {
         assert!(!works_while_typing(&ks(Modifiers::NONE, Key::Delete)));
         assert!(!works_while_typing(&ks(Modifiers::SHIFT, Key::A)));
         assert!(!is_function_key(Key::Escape));
+    }
+
+    #[test]
+    fn the_keys_egui_moves_focus_with_are_known() {
+        assert!(moves_focus(&ks(Modifiers::NONE, Key::Tab)));
+        assert!(moves_focus(&ks(Modifiers::SHIFT, Key::Tab)));
+        assert!(moves_focus(&ks(Modifiers::NONE, Key::ArrowDown)));
+        assert!(!moves_focus(&ks(Modifiers::COMMAND, Key::Tab)));
+        assert!(!moves_focus(&ks(Modifiers::SHIFT, Key::ArrowDown)));
+        assert!(!moves_focus(&ks(Modifiers::NONE, Key::Enter)));
     }
 
     #[test]
