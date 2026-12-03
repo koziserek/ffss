@@ -163,6 +163,8 @@ pub enum Dialog {
         each: Vec<Clash>,
         /// Whether each name is asked about by itself.
         choosing: bool,
+        /// Whether a file there that has other names is written into.
+        into: bool,
     },
 }
 
@@ -550,6 +552,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     sides,
                     each,
                     choosing,
+                    into,
                 } => {
                     let about = Clashing {
                         from,
@@ -558,10 +561,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         there: names,
                         sides,
                         verify: state.verify,
+                        into: *into,
                     };
                     match *choosing {
-                        true => clash_each(ui, &about, each, choosing),
-                        false => clash(ui, &about, choosing),
+                        true => clash_each(ui, &about, each, choosing, into),
+                        false => clash(ui, &about, choosing, into),
                     }
                 }
             };
@@ -1578,6 +1582,9 @@ struct Clashing<'a> {
     sides: &'a [Sides],
     /// Whether copies are read again, as the user has set.
     verify: bool,
+    /// Whether a file there that has other names is written into, as
+    /// the user ticked.
+    into: bool,
 }
 
 impl Clashing<'_> {
@@ -1585,6 +1592,7 @@ impl Clashing<'_> {
     fn job(&self, how: How) -> Action {
         let how = How {
             verify: self.verify,
+            into: self.into,
             ..how
         };
         Action::Start(transfer_job(
@@ -1607,13 +1615,49 @@ fn sides_text(sides: &Sides) -> String {
     };
     let (here, there) = (sides.here.modified, sides.there.modified);
     let newer = |is: bool| if is { " (newer)" } else { "" };
+    let names = match sides.there.names {
+        0 | 1 => String::new(),
+        n => format!(", {n} names"),
+    };
     format!(
-        "Here: {}{} · there: {}{}",
+        "Here: {}{} · there: {}{}{names}",
         side(sides.here),
         newer(here.zip(there).is_some_and(|(here, there)| here > there)),
         side(sides.there),
         newer(here.zip(there).is_some_and(|(here, there)| there > here)),
     )
+}
+
+/// Says which of the files there have other names (hard links), and
+/// asks whether such a file is written into, so that its other names
+/// get the new content too. It also asks when a folder is put into a
+/// folder: what the files in that one are is not looked at before.
+/// Nothing is drawn when neither is so.
+fn other_names(ui: &mut Ui, sides: &[Sides], into: &mut bool) {
+    let linked = (sides.iter())
+        .filter(|sides| sides.there.names > 1 && !sides.here.folder)
+        .count();
+    let folders = (sides.iter()).any(|sides| sides.here.folder && sides.there.folder);
+    if linked == 0 && !folders {
+        return;
+    }
+    ui.add_space(4.0);
+    if linked > 0 {
+        ui.label(match (linked, sides.len()) {
+            (1, 1) => "The file there has other names (hard links).".to_owned(),
+            (1, _) => "One of the files there has other names (hard links).".to_owned(),
+            (n, _) => format!("{n} of the files there have other names (hard links)."),
+        });
+        ui.weak(
+            "Replaced, it is a new file under this name, and the other names keep the old one.",
+        );
+    }
+    ui.checkbox(into, "Write into files that have other names")
+        .on_hover_text(
+            "A file there that has other names stays the same file and gets the new \
+             content, so each of its names has it. That cannot be undone. Not ticked, the \
+             new file takes this name only, and the other names keep the old file",
+        );
 }
 
 /// How many rows of names are shown at once when each is asked about.
@@ -1625,6 +1669,7 @@ fn clash_each(
     about: &Clashing<'_>,
     each: &mut [Clash],
     choosing: &mut bool,
+    into: &mut bool,
 ) -> Answer {
     let there = about.there;
     ui.label(match there.len() {
@@ -1693,6 +1738,7 @@ fn clash_each(
                 ui.add(egui::Label::new(known).truncate());
             }
         });
+    other_names(ui, about.sides, into);
     ui.add_space(4.0);
     let mut answer = Answer::Open;
     ui.horizontal(|ui| {
@@ -1723,7 +1769,7 @@ fn clash_each(
 }
 
 /// The question about names that are there, one answer for all.
-fn clash(ui: &mut Ui, about: &Clashing<'_>, choosing: &mut bool) -> Answer {
+fn clash(ui: &mut Ui, about: &Clashing<'_>, choosing: &mut bool, into: &mut bool) -> Answer {
     let (from, to, moving, there) = (about.from, about.to, about.moving, about.there);
     ui.label(match there.len() {
         1 => format!("This name is already in {}:", folder_name(to)),
@@ -1739,6 +1785,7 @@ fn clash(ui: &mut Ui, about: &Clashing<'_>, choosing: &mut bool) -> Answer {
             n => format!("The other {n} are {verb} whatever you choose."),
         });
     }
+    other_names(ui, about.sides, into);
     let mut answer = Answer::Open;
     let job = |clash: Clash| about.job(clash.into());
     ui.horizontal_wrapped(|ui| {

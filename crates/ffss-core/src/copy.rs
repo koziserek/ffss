@@ -43,6 +43,15 @@
 //! it is made to reach the disk, read from there and held against the
 //! file. A copy that differs is taken away and said.
 //!
+//! A rename puts a new file under the name. Where the file there has
+//! other names (hard links), those stay names of the old file. A copy
+//! can be told to write into such a file instead ([`Ask::into`],
+//! [`write_into`]): the whole copy is made beside it as ever, and its
+//! bytes are then written into the file, which stays the file it is.
+//! That is not done at once as a rename is, and the old bytes are not
+//! kept. A link there is replaced as the link it is, never written
+//! through.
+//!
 //! A copy can be told to keep each file it replaces ([`Copier::keeping`]):
 //! the file gets a second name among the kept files before the copy
 //! takes its name over, so there is still no moment without it.
@@ -112,6 +121,9 @@ pub(crate) struct Ask {
     pub flush_each: bool,
     /// Whether a file only takes the place of one that is older.
     pub only_newer: bool,
+    /// Whether a file that has other names is written into, so that
+    /// its other names have the new bytes too: see [`write_into`].
+    pub into: bool,
 }
 
 impl<'a> Copier<'a> {
@@ -506,6 +518,11 @@ impl Copier<'_> {
         if stays {
             return Ok(true);
         }
+        // A file there that is written into stays the file it is, so it
+        // cannot become a name of the copy.
+        if ask.into && there && has_other_names(dest) {
+            return self.file(source, dest, meta, fresh, ask);
+        }
         match beside(dest, |part| fs::hard_link(first, part)) {
             Ok((part, ())) => {
                 self.put_in_place(&part, dest, there, fresh)?;
@@ -558,6 +575,14 @@ impl Copier<'_> {
                     return Err(e);
                 }
             }
+        }
+        if ask.into && replaces && has_other_names(dest) {
+            write_into(&whole.part, dest)?;
+            // The bytes that were in it are in no kept file.
+            if let Some(keeper) = self.keeper {
+                keeper.lose();
+            }
+            return Ok(true);
         }
         self.put_in_place(&whole.part, dest, replaces, fresh)?;
         Ok(true)
@@ -1218,6 +1243,91 @@ fn beside<T>(
     }
 }
 
+/// Whether what is at `dest` is a file with more names than this one
+/// (hard links). A link to such a file is not one.
+pub(crate) fn has_other_names(dest: &Path) -> bool {
+    fs::symlink_metadata(dest)
+        .is_ok_and(|there| there.is_file() && crate::hardlinks::count(dest, &there) > 1)
+}
+
+/// Writes the bytes of the file `whole` into the file `dest` and takes
+/// `whole` away: for a file with other names, which stays the same file
+/// that way, so that each of its names has the new bytes. A rename over
+/// `dest` would leave the other names with the old file.
+///
+/// `dest` gets the age of `whole`, who may use it and what else is
+/// noted on it. It keeps its owner.
+///
+/// There is a moment when `dest` is neither the old file nor the new
+/// one. `whole` stays until `dest` reached the disk, so the new bytes
+/// are never lost: when the writing fails, the error says where they
+/// are. The old bytes are gone once it starts.
+pub(crate) fn write_into(whole: &Path, dest: &Path) -> io::Result<()> {
+    let opened = fs::File::open(whole).and_then(|read| {
+        let write = fs::OpenOptions::new().write(true).open(dest)?;
+        Ok((read, write))
+    });
+    let (mut read, mut write) = match opened {
+        Ok(both) => both,
+        Err(e) => {
+            // Nothing was written yet: the file there is as it was.
+            let _ = fs::remove_file(whole);
+            return Err(e);
+        }
+    };
+    let written = (|| {
+        let meta = read.metadata()?;
+        // From the start, and cut to its new length at the end: what
+        // was written stays in the place it has on the disk.
+        let len = io::copy(&mut read, &mut write)?;
+        write.set_len(len)?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        attributes::copy(whole, dest);
+        if let Ok(modified) = meta.modified() {
+            let _ = write.set_modified(modified);
+        }
+        let _ = write.set_permissions(meta.permissions());
+        write.sync_all()
+    })();
+    match written {
+        Ok(()) => {
+            let _ = fs::remove_file(whole);
+            Ok(())
+        }
+        Err(e) => Err(io::Error::new(
+            e.kind(),
+            format!(
+                "{e}. {} may be written in part only. All of the new file is beside it \
+                 as {}",
+                name_of(dest),
+                name_of(whole)
+            ),
+        )),
+    }
+}
+
+/// Writes the bytes of the file `source` into the file `dest`, as
+/// [`write_into`] does, and leaves `source` as it is: a copy of it is
+/// made beside `dest` first, since `source` may be another name of
+/// `dest` itself.
+pub(crate) fn write_into_from(source: &Path, dest: &Path) -> io::Result<()> {
+    let part = crate::ops::part_name(dest);
+    let copied = fs::copy(source, &part).and_then(|_| {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        attributes::copy(source, &part);
+        let modified = fs::metadata(source)?.modified()?;
+        fs::File::options()
+            .write(true)
+            .open(&part)?
+            .set_modified(modified)
+    });
+    if let Err(e) = copied {
+        let _ = fs::remove_file(&part);
+        return Err(e);
+    }
+    write_into(&part, dest)
+}
+
 /// What bytes are read into and written from, where the kernel does not
 /// copy them itself.
 struct Buffer(#[cfg_attr(target_os = "linux", allow(dead_code))] Vec<u8>);
@@ -1379,6 +1489,7 @@ mod tests {
     const ASK: Ask = Ask {
         flush_each: false,
         only_newer: false,
+        into: false,
     };
 
     /// A copy that is not read again.

@@ -552,6 +552,40 @@ fn a_name_that_is_there_is_replaced_only_by_a_newer_file() {
 }
 
 #[test]
+fn a_file_there_with_other_names_is_said_and_written_into_when_ticked() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old").unwrap();
+    std::fs::hard_link(at.join("letters/notes.txt"), at.join("letters/same.txt")).unwrap();
+    let mut h = harness(&at);
+    paste_onto_a_name_that_is_there(&mut h);
+    wait_for(&mut h, "The file there has other names (hard links).");
+    h.get_by_label("Write into files that have other names")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Replace").click();
+    wait_until(&mut h, "the move", || !at.join("notes.txt").exists());
+    // Both names are the file that was moved there.
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    assert_eq!(text(at.join("letters/same.txt")), "buy milk\n");
+}
+
+#[test]
+fn a_file_there_with_other_names_is_replaced_under_its_name_only() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old").unwrap();
+    std::fs::hard_link(at.join("letters/notes.txt"), at.join("letters/same.txt")).unwrap();
+    let mut h = harness(&at);
+    paste_onto_a_name_that_is_there(&mut h);
+    wait_for(&mut h, "The file there has other names (hard links).");
+    h.get_by_label("Replace").click();
+    wait_until(&mut h, "the move", || !at.join("notes.txt").exists());
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    assert_eq!(text(at.join("letters/same.txt")), "old");
+}
+
+#[test]
 fn each_name_that_is_there_is_asked_about_by_itself() {
     let dir = sample();
     let at = dir.path().to_owned();

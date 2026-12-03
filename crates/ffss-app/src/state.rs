@@ -2098,6 +2098,7 @@ impl AppState {
                             names: clashes,
                             sides,
                             choosing: false,
+                            into: false,
                         })
                     }
                 },
@@ -3496,6 +3497,11 @@ pub struct Side {
     /// The bytes of a file. None for a folder.
     pub size: Option<u64>,
     pub modified: Option<std::time::SystemTime>,
+    /// How many names a file on a disk of this machine has (hard
+    /// links): 1 for most, and 0 when that is not known.
+    pub names: u32,
+    /// Whether it is a folder.
+    pub folder: bool,
 }
 
 /// The two that have one name: the one that would arrive, and the one
@@ -3518,6 +3524,9 @@ fn sides_of(from: &[PathBuf], to: &Path, names: &[String]) -> Vec<Sides> {
         Ok(info) => Side {
             size: info.size,
             modified: info.modified,
+            names: std::fs::symlink_metadata(path)
+                .map_or(0, |meta| ffss_core::hardlinks::count(path, &meta)),
+            folder: info.kind == "Folder",
         },
         Err(_) => Side::default(),
     };
