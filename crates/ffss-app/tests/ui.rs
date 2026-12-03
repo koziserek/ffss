@@ -5191,3 +5191,52 @@ fn copying_to_the_other_pane_without_one_says_so() {
     h.run_steps(2);
     assert!(shown(&h, "There is no other Files pane here"));
 }
+
+#[test]
+fn the_compare_pane_makes_two_folders_the_same() {
+    let dir = sample();
+    let at = dir.path();
+    std::fs::create_dir(at.join("a")).unwrap();
+    std::fs::create_dir(at.join("b")).unwrap();
+    std::fs::write(at.join("a/only-left.txt"), "left\n").unwrap();
+    std::fs::write(at.join("b/only-right.txt"), "right\n").unwrap();
+    let mut h = harness(at);
+    wait_for(&mut h, "budget.csv");
+    let (first, second) = two_files_panes(&mut h);
+    for (tile, to) in [(second, "b"), (first, "a")] {
+        h.state_mut().run(Action::Go {
+            tile: Some(tile),
+            to: at.join(to),
+        });
+        h.run_steps(3);
+    }
+    use_pane(&mut h, first);
+    wait_for(&mut h, "only-left.txt");
+    h.state_mut().run(Action::CompareFolders(None));
+    wait_for(&mut h, "2 names differ");
+    h.get_by_label("Make them the same: 1 to the right, 1 to the left")
+        .click();
+    wait_until(&mut h, "the copies", || {
+        at.join("b/only-left.txt").exists() && at.join("a/only-right.txt").exists()
+    });
+    assert_eq!(text(at.join("b/only-left.txt")), "left\n");
+    h.get_by_label("Compare again").click();
+    wait_for(&mut h, "The two folders are the same");
+}
+
+#[test]
+fn the_compare_pane_shows_two_selected_files_line_by_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("one.txt"), "same\nleft\n").unwrap();
+    std::fs::write(at.join("two.txt"), "same\nright\n").unwrap();
+    let mut h = harness(at);
+    wait_for(&mut h, "one.txt");
+    h.state_mut()
+        .run(Action::Select(ffss_app::state::Select::All));
+    h.run_steps(3);
+    h.state_mut().run(Action::CompareFiles(None));
+    wait_for(&mut h, "1 lines only on the left, 1 only on the right");
+    assert!(shown(&h, "- left"));
+    assert!(shown(&h, "+ right"));
+}

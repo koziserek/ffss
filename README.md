@@ -120,6 +120,7 @@ way to its edge of the window to close it.
 | Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 | Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
+| Compare | The folders of two Files panes held against each other, to make them the same; or two files, line by line. |
 
 With several Files panes open, the Parent, Preview, Places and Space
 panes go by the one that was used last. The 🔗 button in the header of each locks
@@ -718,6 +719,39 @@ so there is nothing to wait for, and the picture changes as files do.
   in grey, as so many small things.
 - Outside your home folder the sizes are known once Read all disks was
   clicked. What is in an archive or on another machine is not drawn.
+
+## Comparing folders and files
+
+File > Compare with the other Files pane holds the folder of the Files
+pane in use against the folder of the other one (the one F5 copies to),
+and lists in the Compare pane each name that differs:
+
+- only on one side, newer on one side (changed more than two seconds
+  later), or as old on both sides but of another size;
+- with **Content** ticked, files of the same age and size are read and
+  compared byte for byte too;
+- with **Subfolders** ticked, what is in the folders inside is compared
+  all the way down. A folder that is on one side only is one row, and is
+  copied whole;
+- **Hidden** compares the names that start with a dot, and **Same too**
+  lists the files that are the same as well.
+
+Each row has an arrow that says which way it is copied: what is missing
+or older on one side gets the other side's, and what differs otherwise
+waits. A click on the arrow turns it the other way, or to nothing. **Make
+them the same** starts the copies as tasks: a file that is there is
+replaced, and kept for Undo as with any copy. **Compare again** reads
+both folders once more. Folders in an archive or on a server are not
+compared.
+
+File > Compare two files shows two files line by line: two that are
+selected, or the one under the cursor and the one under the cursor of
+the other Files pane. A double click on a row of a folder comparison
+does the same for the two files of that name. Lines only in the left one
+are marked `-`, lines only in the right one `+`, and the lines that are
+the same are kept only around a change. Two files that are not both text
+are compared byte by byte, and the first place they differ is said.
+Files up to 8 MB are compared.
 
 ## The trash
 

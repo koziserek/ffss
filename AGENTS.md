@@ -129,7 +129,9 @@ which a picture of its room is drawn from), and in `index/query.rs` what a searc
 can ask of a name beyond a part of it: patterns, a regular expression,
 and limits on size, date and kind), `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
-for).
+for), `compare.rs` (two folders held against each other, and the copies
+that make them the same), `diff.rs` (two files held against each other
+line by line; the only module that names `similar`).
 
 Also there, `archive.rs` and `archive/`: archives as folders. A path
 may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
@@ -188,6 +190,8 @@ moved, and how panes anchored to one another share that),
 `rich.rs` (what a Preview pane draws of a text that is more than its
 letters: code in colours, a Markdown page and the way gone by its
 links, an XML tree),
+`compare.rs` (the Compare pane: two folders made the same, two files
+line by line),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
 `restore.rs` (the state kept between runs read part by part, so that a

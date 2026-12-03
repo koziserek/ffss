@@ -40,6 +40,8 @@ rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8",
 # Regular expressions, for the search of names and of what is in files.
 regex = "1"
 roxmltree = "0.21.2"
+# Which lines two texts have in common, for the Compare pane (see diff.rs).
+similar = "3.2.1"
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "4"
 ruzstd = "0.9.1"

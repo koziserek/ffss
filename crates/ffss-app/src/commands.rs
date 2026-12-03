@@ -221,6 +221,11 @@ pub enum Cmd {
     /// Show a Markdown or XML file as its text in the Preview pane last
     /// clicked, or as the page or the tree it is again.
     ToggleAsText,
+    /// Hold the folders of the two Files panes against each other, to
+    /// make them the same.
+    CompareFolders,
+    /// Hold two files against each other, line by line.
+    CompareFiles,
 }
 
 impl Command for Cmd {
@@ -277,6 +282,8 @@ impl Command for Cmd {
             Cmd::EmptyTrash,
             Cmd::ShowSpace,
             Cmd::Eject,
+            Cmd::CompareFolders,
+            Cmd::CompareFiles,
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
@@ -456,6 +463,8 @@ impl Command for Cmd {
             Cmd::PictureTurn(Turn::Previous) => "picture.previous_page".into(),
             Cmd::ToggleAnchor => "pane.anchor.toggle".into(),
             Cmd::ToggleAsText => "preview.as_text.toggle".into(),
+            Cmd::CompareFolders => "compare.folders".into(),
+            Cmd::CompareFiles => "compare.files".into(),
         }
     }
 
@@ -601,6 +610,12 @@ impl Command for Cmd {
             }
             Cmd::ToggleAsText => {
                 "Preview: show a Markdown or XML file as its text, or as a page or a tree".into()
+            }
+            Cmd::CompareFolders => {
+                "Compare the folders of the two Files panes, to make them the same".into()
+            }
+            Cmd::CompareFiles => {
+                "Compare two files line by line: two selected, or under the two cursors".into()
             }
         }
     }
@@ -758,6 +773,8 @@ impl Command for Cmd {
             Cmd::Shortcuts => "Shortcuts",
             Cmd::FocusMode => "Focus",
             Cmd::Themes => "Themes",
+            Cmd::CompareFolders => "Compare",
+            Cmd::CompareFiles => "Diff",
             _ => return self.label(),
         };
         short.into()
@@ -914,6 +931,8 @@ impl Cmd {
             Cmd::PictureTurn(turn) => Action::PictureTurn(turn),
             Cmd::ToggleAnchor => Action::ToggleAnchor,
             Cmd::ToggleAsText => Action::ToggleAsText,
+            Cmd::CompareFolders => Action::CompareFolders(None),
+            Cmd::CompareFiles => Action::CompareFiles(None),
         }
     }
 }

@@ -27,9 +27,11 @@
 pub mod admin;
 pub mod archive;
 pub mod by_kind;
+pub mod compare;
 pub mod contents;
 mod copy;
 pub mod desktop;
+pub mod diff;
 pub mod disks;
 pub mod hardlinks;
 pub mod history;

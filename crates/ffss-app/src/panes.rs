@@ -62,6 +62,7 @@ pub enum PaneKind {
     Search,
     Trash,
     Space,
+    Compare,
 }
 
 impl pane::Kind for PaneKind {
@@ -78,6 +79,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Search,
             PaneKind::Trash,
             PaneKind::Space,
+            PaneKind::Compare,
         ]
     }
 
@@ -94,6 +96,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Search => "Search",
             PaneKind::Trash => "Trash",
             PaneKind::Space => "Space",
+            PaneKind::Compare => "Compare",
         }
     }
 
@@ -110,6 +113,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Search => "🔍",
             PaneKind::Trash => "🗑",
             PaneKind::Space => "◔",
+            PaneKind::Compare => "↔",
         }
     }
 }
@@ -860,6 +864,9 @@ pub enum Pane {
     Trash(TrashPane),
     /// What takes the room in the folder of that Files pane.
     Space(SpacePane),
+    /// Two folders held against each other and made the same, or two
+    /// files line by line.
+    Compare(crate::compare::ComparePane),
 }
 
 impl Pane {
@@ -904,6 +911,7 @@ impl pane::Pane for Pane {
             PaneKind::Search => Pane::Search(SearchPane::default()),
             PaneKind::Trash => Pane::Trash(TrashPane::default()),
             PaneKind::Space => Pane::Space(SpacePane::default()),
+            PaneKind::Compare => Pane::Compare(Default::default()),
         }
     }
 
@@ -920,6 +928,7 @@ impl pane::Pane for Pane {
             Pane::Search(_) => PaneKind::Search,
             Pane::Trash(_) => PaneKind::Trash,
             Pane::Space(_) => PaneKind::Space,
+            Pane::Compare(_) => PaneKind::Compare,
         }
     }
 
@@ -970,6 +979,7 @@ impl Host<Pane> for AppState {
             Pane::Search(search) => search_pane(head, tile, search, self),
             Pane::Trash(trash) => trash_pane(head, trash, self),
             Pane::Space(space) => crate::space::ui(head, tile, space, self),
+            Pane::Compare(compare) => crate::compare::ui(head, tile, compare, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;

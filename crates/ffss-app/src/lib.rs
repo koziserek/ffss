@@ -24,6 +24,7 @@
 
 pub mod clipboard;
 pub mod commands;
+pub mod compare;
 pub mod dialogs;
 pub mod files;
 pub mod history;
@@ -551,10 +552,10 @@ impl FfssApp {
         self.state.active_files = Some(to);
     }
 
-    /// The folder of the other Files pane, as a file manager with two
-    /// panes has it: the Files pane after the one commands act on, among
-    /// those of its workspace or window in the order they lie on screen.
-    fn other_files_dir(&mut self) -> Option<PathBuf> {
+    /// The other Files pane, as a file manager with two panes has it:
+    /// the Files pane after the one commands act on, among those of its
+    /// workspace or window in the order they lie on screen.
+    fn other_files_pane(&mut self) -> Option<egui_tiles::TileId> {
         let from = self.files_pane();
         let tree = self.desk.tree_mut(windows::window_of(from))?;
         let files: Vec<_> = (layout::panes_in_order(tree).into_iter())
@@ -569,10 +570,61 @@ impl FfssApp {
         if files.len() < 2 {
             return None;
         }
-        let to = files[(at + 1) % files.len()];
-        match tree.tiles.get(to) {
-            Some(egui_tiles::Tile::Pane(Pane::Files(other))) => Some(other.dir.clone()),
+        Some(files[(at + 1) % files.len()])
+    }
+
+    /// The folder of the other Files pane: see [`Self::other_files_pane`].
+    fn other_files_dir(&mut self) -> Option<PathBuf> {
+        let to = self.other_files_pane()?;
+        match self.desk.pane_mut(to) {
+            Some(Pane::Files(other)) => Some(other.dir.clone()),
             _ => None,
+        }
+    }
+
+    /// The Compare pane of `tile`, or the one on screen, or a new one.
+    fn compare_pane(&mut self, tile: Option<egui_tiles::TileId>) -> egui_tiles::TileId {
+        if let Some(tile) = tile
+            && matches!(self.desk.pane_mut(tile), Some(Pane::Compare(_)))
+        {
+            return tile;
+        }
+        let is = |p: &Pane| matches!(p, Pane::Compare(_)).then_some(0);
+        let new = || Pane::Compare(Default::default());
+        (self.desk).show_pane(&mut self.state.shell, is, new)
+    }
+
+    /// Holds `left` against `right` in the Compare pane of `tile`, or
+    /// in one brought on screen.
+    fn compare_folders(&mut self, tile: Option<egui_tiles::TileId>, left: PathBuf, right: PathBuf) {
+        let tile = self.compare_pane(tile);
+        if let Some(Pane::Compare(pane)) = self.desk.pane_mut(tile) {
+            compare::folders(pane, left, right, &self.state);
+        }
+    }
+
+    /// The two files a comparison of files holds against each other:
+    /// two that are selected, or the one under the cursor and the one
+    /// under the cursor of the other Files pane.
+    fn files_to_compare(&mut self) -> Result<(PathBuf, PathBuf), &'static str> {
+        let targets = self.state.targets.clone();
+        if let [a, b] = targets.as_slice() {
+            return Ok((a.clone(), b.clone()));
+        }
+        let here = match &self.state.picked {
+            Some((path, entry)) if !entry.is_folder() => path.clone(),
+            _ => return Err("Select two files, or put the cursor on a file in each Files pane"),
+        };
+        let other = self.other_files_pane().ok_or(
+            "Select two files to compare, or open a second Files pane with a file under its cursor",
+        )?;
+        let there = match self.desk.pane_mut(other) {
+            Some(Pane::Files(other)) => (other.cursor.clone()).map(|name| other.dir.join(name)),
+            _ => None,
+        };
+        match there {
+            Some(there) if there.is_file() => Ok((here, there)),
+            _ => Err("The cursor of the other Files pane is not on a file"),
         }
     }
 
@@ -1587,6 +1639,27 @@ impl FfssApp {
                 Some((path, _)) => self.state.edit(path),
                 None => self.state.info("The cursor is on nothing to edit"),
             },
+            Action::CompareFolders(tile) => {
+                let Some(left) = self.state.active_dir.clone() else {
+                    return self.state.info("No folder is shown to compare");
+                };
+                match self.other_files_dir() {
+                    Some(right) => self.compare_folders(tile, left, right),
+                    None => self.state.info(
+                        "There is no other Files pane here: split this one to have a second folder to compare with",
+                    ),
+                }
+            }
+            Action::CompareAgain(left, right) => self.compare_folders(None, left, right),
+            Action::CompareFiles(tile) => match self.files_to_compare() {
+                Ok((left, right)) => {
+                    let tile = self.compare_pane(tile);
+                    if let Some(Pane::Compare(pane)) = self.desk.pane_mut(tile) {
+                        compare::files(pane, left, right, &self.state);
+                    }
+                }
+                Err(why) => self.state.info(why),
+            },
             Action::ToOtherPane { moving } => {
                 let from = self.state.targets.clone();
                 if from.is_empty() {
@@ -1814,6 +1887,13 @@ impl FfssApp {
                 }
                 menu_item(ui, s, Cmd::Properties, "Properties…");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
+                menu_item(
+                    ui,
+                    s,
+                    Cmd::CompareFolders,
+                    "Compare with the other Files pane",
+                );
+                menu_item(ui, s, Cmd::CompareFiles, "Compare two files");
                 ui.separator();
                 menu_item(ui, s, Cmd::ShowTrash, "Trash");
                 menu_item(ui, s, Cmd::EmptyTrash, "Empty the trash…");

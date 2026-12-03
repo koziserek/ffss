@@ -350,6 +350,16 @@ pub enum Action {
     /// Show a Markdown or XML file as its text in the Preview pane last
     /// clicked, or in every one on screen, or as a page or a tree again.
     ToggleAsText,
+    /// Hold the folder of the Files pane against the folder of the
+    /// other Files pane, in the Compare pane of `tile` or in one brought
+    /// on screen.
+    CompareFolders(Option<TileId>),
+    /// Hold two selected files against each other, line by line: or the
+    /// file under the cursor against the one under the cursor of the
+    /// other Files pane.
+    CompareFiles(Option<TileId>),
+    /// Hold these two folders against each other again.
+    CompareAgain(PathBuf, PathBuf),
 }
 
 /// The files that are being dragged with the mouse.
