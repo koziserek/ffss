@@ -333,8 +333,9 @@ pub fn serve(args: &[OsString]) -> Option<i32> {
 
 /// Gives up the controlling terminal of the session that this process
 /// leads, so that a session started on the system can take it. The
-/// terminal stays this process's input and output.
-#[cfg(unix)]
+/// terminal stays this process's input and output. Android has no
+/// Flatpak, so nothing there starts ffss to do this.
+#[cfg(all(unix, not(target_os = "android")))]
 #[allow(unsafe_code)]
 fn let_go_of_the_terminal() {
     // SAFETY: `signal` is given a signal and SIG_IGN, then the handler it
@@ -351,7 +352,7 @@ fn let_go_of_the_terminal() {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "android"))]
 fn let_go_of_the_terminal() {}
 
 /// The path the system has for the folder that the sandbox calls `dir`.

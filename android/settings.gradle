@@ -1,0 +1,18 @@
+// The Android package of ffss: one app, whose program is the Rust library
+// that android/build.sh builds (crates/ffss-android).
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "ffss"
+include ":app"

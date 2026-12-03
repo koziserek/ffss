@@ -13,7 +13,6 @@ default = ["heic"]
 heic = ["ffss-core/heic"]
 
 [dependencies]
-arboard = { version = "3.7.0", default-features = false }
 eframe = { version = "0.37.0", features = ["persistence"] }
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
 egui_extras = "0.37.0"
@@ -26,6 +25,16 @@ serde_json = "1.0.154"
 # When a file was changed, as the time here.
 chrono = "0.4"
 notify = "9.0.0"
+
+# The system's clipboard. Android has none that this can reach; there the
+# clipboard is egui's own (see clipboard.rs).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3.7.0", default-features = false }
+
+# On Android the window is a GameActivity, which is what gives a keyboard
+# to type on (crates/ffss-android starts the app there).
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37.0", features = ["android-game-activity"] }
 
 # Compiles the icon into ffss-app.exe (see build.rs); does nothing for other
 # systems.

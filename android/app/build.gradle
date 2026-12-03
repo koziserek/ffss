@@ -1,0 +1,63 @@
+plugins {
+    id "com.android.application"
+}
+
+// The version of the app is the version of the crates.
+def cargoToml = file("../../crates/ffss-app/Cargo.toml").readLines()
+def ffssVersion = cargoToml.find { it.startsWith("version = ") }.find(/"([^"]*)"/) { m, v -> v }
+def parts = ffssVersion.tokenize(".").collect { it.toInteger() }
+
+android {
+    namespace "io.github.koziserek.ffss"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.koziserek.ffss"
+        // Android 11: the first with access to all files, which ffss asks
+        // for so that it can work on files by their paths.
+        minSdk 30
+        targetSdk 35
+        versionCode parts[0] * 1000000 + parts[1] * 1000 + parts[2]
+        versionName ffssVersion
+    }
+
+    // android/build.sh --sign names the key of a release (android/key.sh
+    // makes it). Without it only the debug package can be built.
+    if (project.hasProperty("ffssKeystore")) {
+        signingConfigs {
+            release {
+                storeFile file(project.property("ffssKeystore"))
+                storePassword project.property("ffssKeyPassword")
+                keyAlias "ffss"
+                keyPassword project.property("ffssKeyPassword")
+            }
+        }
+        buildTypes {
+            release {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    sourceSets {
+        main {
+            // Where android/build.sh puts the Rust library and the icon.
+            jniLibs.srcDirs = ["build/rust/jniLibs"]
+            res.srcDirs += ["build/rust/res"]
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // The libraries below bring Kotlin's standard library in versions
+    // that hold the same classes twice; this makes them one version.
+    implementation platform("org.jetbrains.kotlin:kotlin-bom:1.8.22")
+    implementation "androidx.appcompat:appcompat:1.7.0"
+    // The activity the Rust side is written against (android-activity 0.6).
+    implementation "androidx.games:games-activity:4.4.0"
+}

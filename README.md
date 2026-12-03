@@ -1160,6 +1160,32 @@ nix develop                          # a shell where cargo run and ./check.sh wo
 Add `--extra-experimental-features 'nix-command flakes'` to `nix` where
 flakes are not turned on.
 
+### On an Android tablet
+
+ffss also runs on an Android tablet (Android 11 or newer), as the same
+interface as on a desktop: it is made for a tablet with a mouse, a
+keyboard or a pen, not for fingers or a phone.
+
+```sh
+android/build.sh                     # dist/android/ffss-<version>.apk
+nix develop .#android --command android/build.sh   # the same, with Nix
+```
+
+The script says what it needs (the Android SDK and NDK, Gradle). Each
+pull request's check also builds the APK and keeps it with the run.
+Install it with `adb install` or by opening the file on the tablet; ffss
+asks for access to all files on its first start, and home is the
+tablet's storage. What is different there:
+
+- The status line sits in the strip under Android's own bar, where
+  nothing can be clicked, and stays one size whatever the zoom.
+- A pen's hover works, its first side button is the right button, its
+  second the middle one, and its third opens the search over commands.
+- The keyboard on the screen shows and hides with a tap of three
+  fingers; ffss never brings it up by itself.
+- Android has no trash: Delete asks, then deletes for good. Files that
+  are copied stay inside ffss, and panes have no windows of their own.
+
 ## Making a release
 
 `./release-nix.sh` makes a release on your own machine with Nix. It

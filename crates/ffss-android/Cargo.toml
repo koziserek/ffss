@@ -1,0 +1,28 @@
+[package]
+name = "ffss-android"
+version = "0.23.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "ffss as the library an Android package starts"
+publish = false
+
+# An Android app is a Java activity that loads a library, not a program
+# with a main. This is that library (libffss_android.so), which android/
+# packs into the APK. For every other system the crate is empty.
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+ffss-app = { version = "0.23.0", path = "../ffss-app" }
+ffss-core.workspace = true
+ffss-ui.workspace = true
+eframe = { version = "0.37.0", default-features = false }
+# Only to name the type of what Android hands the app at its start, which
+# eframe takes and does not name itself. The windowing under eframe.
+winit = { version = "0.30", default-features = false }
+# The calls from the Java activity: what a pen or a mouse does, and the
+# edges of the screen that Android keeps.
+jni = { version = "0.22", default-features = false }
+
+[lints]
+workspace = true

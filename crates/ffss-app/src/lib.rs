@@ -1397,8 +1397,11 @@ impl FfssApp {
                 paths if self.state.active_archive.is_some() => {
                     self.state.dialog = Some(Dialog::Delete(paths))
                 }
-                // And so has a server.
-                paths if paths.iter().any(|p| ffss_core::remote::is_inside(p)) => {
+                // And so has a server, and Android.
+                paths
+                    if !ffss_core::ops::CAN_TRASH
+                        || paths.iter().any(|p| ffss_core::remote::is_inside(p)) =>
+                {
                     self.state.dialog = Some(Dialog::Delete(paths))
                 }
                 paths => self.state.start(Job::Trash(paths)),
@@ -2054,6 +2057,70 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
         });
     }
 
+    /// The status line in the strip under Android's own bar
+    /// (`ffss_ui::bars`): text only, since nothing can be clicked there,
+    /// clear of the system's clock and icons at each end, and one size on
+    /// the screen whatever the zoom and the font are. What the status bar
+    /// offers to click is in the menu and the search over commands.
+    fn status_strip(&mut self, ui: &mut egui::Ui) {
+        let text = ffss_ui::bars::text_size(ui.available_height());
+        let side = ffss_ui::bars::side(ui.ctx());
+        ui.horizontal_centered(|ui| {
+            ui.style_mut().override_font_id = Some(egui::FontId::proportional(text));
+            ui.spacing_mut().interact_size.y = text;
+            ui.add_space(side);
+            let gap = ui.spacing().item_spacing.x;
+            // What follows the message: the earlier ones, the tasks and
+            // the room on the disk, all as plain text.
+            let said = self.state.messages.len();
+            let earlier = said - usize::from(self.state.status.is_some()).min(said);
+            let mut after = Vec::new();
+            if earlier > 0 {
+                let n = ffss_core::size::thousands(earlier as u64);
+                after.push(format!("{n} earlier"));
+            }
+            let running = self.state.running();
+            if running > 0 {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200));
+                let part: f32 = (self.state.tasks.iter())
+                    .filter(|t| t.outcome.is_none())
+                    .map(|t| t.progress.part())
+                    .sum::<f32>()
+                    / running as f32;
+                after.push(match running {
+                    1 => format!("⏳ 1 task, {:.0} %", part * 100.0),
+                    n => format!("⏳ {n} tasks, {:.0} %", part * 100.0),
+                });
+            }
+            if let Some(room) = self.state.room() {
+                after.push(format!("{} free", ffss_core::size::human(room.free)));
+            }
+            let after = after.join(" · ");
+            let weak = ui.visuals().weak_text_color();
+            let font = egui::FontId::proportional(text);
+            let after_width = match after.is_empty() {
+                true => 0.0,
+                false => {
+                    let galley = (ui.painter()).layout_no_wrap(after.clone(), font, weak);
+                    galley.size().x + gap
+                }
+            };
+            let room = ui.available_width() - side - after_width - gap;
+            match &self.state.status {
+                Some((m, true)) => widgets::fading_label(ui, m, ui.visuals().error_fg_color, room),
+                Some((m, false)) => widgets::fading_label(ui, m, ui.visuals().text_color(), room),
+                None => widgets::fading_label(ui, "Ready", weak, room),
+            };
+            if !after.is_empty() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(side);
+                    ui.weak(after);
+                });
+            }
+        });
+    }
+
     /// Brings the main window to the front when a search or dialog opens
     /// in it, since the keys that opened it may have been pressed in
     /// another window.
@@ -2284,6 +2351,13 @@ impl FfssApp {
 impl eframe::App for FfssApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crash::limit_textures(raw_input);
+        // What a pen or a mouse did on Android comes in beside what the
+        // window passes on, before the mouse's shortcuts look at it.
+        #[cfg(target_os = "android")]
+        {
+            ffss_ui::pen::take_into(ctx, raw_input);
+            ffss_ui::bars::keep_out(ctx, raw_input);
+        }
         self.mouse_shortcuts(raw_input);
         if raw_input.viewport_id == egui::ViewportId::ROOT {
             self.wayland_input(ctx, raw_input);
@@ -2327,8 +2401,32 @@ impl eframe::App for FfssApp {
             && !egui::Popup::is_any_open(&ctx)
             && !(ctx.memory(|m| m.focused())).is_some_and(|id| self.state.terminals.has(id));
         shortcuts(&mut self.state, &ctx);
+        // The pen's third side button: the search over every command.
+        if ffss_ui::pen::take_top_press() {
+            self.state.request(Action::OpenSearch);
+        }
         ui_zoom::frame(&ctx);
 
+        // Under Android's own bar the status line takes the strip that
+        // nothing can be clicked in, and the menu comes below it. The
+        // strip stays in focus mode too, empty, so that the panes do not
+        // go under the system's bar.
+        let strip = ffss_ui::bars::top_strip(&ctx);
+        if let Some(height) = strip {
+            // No margin of the app's own: it grows with the zoom, and
+            // the strip does not.
+            let frame = egui::Frame::side_top_panel(ui.style()).inner_margin(0);
+            let status = !focus && self.state.shell.shows(Bar::Status);
+            egui::Panel::top("android-strip")
+                .exact_size(height)
+                .frame(frame)
+                .show_separator_line(false)
+                .show(ui, |ui| {
+                    if status {
+                        self.status_strip(ui);
+                    }
+                });
+        }
         // Focus mode leaves the bars out: only the panes are drawn.
         if !focus {
             let bars = self.state.diagnostics.start();
@@ -2341,7 +2439,7 @@ impl eframe::App for FfssApp {
                     }
                 });
             }
-            if self.state.shell.shows(Bar::Status) {
+            if self.state.shell.shows(Bar::Status) && strip.is_none() {
                 egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
             }
             (self.state.diagnostics).stop(bars, || "menu and status bar".into());
@@ -2482,6 +2580,14 @@ impl eframe::App for FfssApp {
             None => {}
         }
         self.raise_for_dialog(&ctx);
+        // egui asks for the keyboard on the screen whenever a text box
+        // has the keys, and takes it away when none has, which on a
+        // tablet with a keyboard of its own is in the way, and comes and
+        // goes several times a second. So it is never asked for on
+        // Android: a tap with three fingers shows and hides it (the Java
+        // activity in android/).
+        #[cfg(target_os = "android")]
+        ctx.output_mut(|o| o.ime = None);
         (self.state.diagnostics).stop(after, || "searches, windows and what was asked for".into());
         if self.state.diagnostics.is_on() {
             let held = self.state.held();

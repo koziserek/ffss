@@ -18,6 +18,8 @@
 //! [`themes`]), fonts and zoom ([`fonts`], [`ui_zoom`]), and what keeps
 //! an app honest when it stops or is slow ([`crash`], [`diagnostics`]), and
 //! a report of a problem or an idea for its issues on GitHub ([`report`]).
+//! On Android it also gets the edges the system keeps for itself
+//! ([`bars`]) and what a pen or a mouse does there ([`pen`]).
 //!
 //! Before anything else an app says what it is called: [`app::set`].
 
@@ -28,6 +30,7 @@
 #![deny(unsafe_code)]
 
 pub mod app;
+pub mod bars;
 pub mod crash;
 pub mod desk;
 pub mod diagnostics;
@@ -43,6 +46,7 @@ pub mod messages;
 pub mod numbered;
 pub mod palette;
 pub mod pane;
+pub mod pen;
 pub mod report;
 pub mod shell;
 pub mod shortcuts;

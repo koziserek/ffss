@@ -697,7 +697,7 @@ fn to_trash(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) -> Vec<Pa
             return paths;
         }
         progress.set_now(&some[0]);
-        if trash::delete_all(some).is_ok() {
+        if trash_all(some).is_ok() {
             out.done += some.len();
             progress.items.fetch_add(some.len() as u64, Relaxed);
             continue;
@@ -714,11 +714,28 @@ fn to_trash(paths: &[PathBuf], progress: &Progress, out: &mut Outcome) -> Vec<Pa
             .items
             .fetch_add((some.len() - left.len()) as u64, Relaxed);
         each(&left, progress, out, "move to the trash", |path| {
-            trash::delete(path).map_err(|e| e.to_string())
+            trash_all(&[path])
         });
     }
     paths
 }
+
+/// Moves `paths` to the system's trash.
+#[cfg(not(target_os = "android"))]
+fn trash_all<P: AsRef<Path>>(paths: &[P]) -> Result<(), String> {
+    trash::delete_all(paths).map_err(|e| e.to_string())
+}
+
+/// Android has no trash that an app can put files in: nothing is moved,
+/// and the app offers to delete for good instead.
+#[cfg(target_os = "android")]
+fn trash_all<P: AsRef<Path>>(_paths: &[P]) -> Result<(), String> {
+    Err("Android has no trash: delete them for good instead".into())
+}
+
+/// Whether this system has a trash that files can be moved to. Not
+/// Android.
+pub const CAN_TRASH: bool = cfg!(not(target_os = "android"));
 
 /// Takes away a file, a link, or a folder with all that is in it. A link
 /// to a folder is taken away as the link it is.
@@ -932,11 +949,18 @@ fn restore_each(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Out
 }
 
 /// Whether this system's trash can give back what was put in it. The
-/// trash of macOS cannot be asked from outside the Finder.
-const UNTRASH: bool = cfg!(any(windows, all(unix, not(target_os = "macos"))));
+/// trash of macOS cannot be asked from outside the Finder, and Android
+/// has none.
+const UNTRASH: bool = cfg!(any(
+    windows,
+    all(unix, not(any(target_os = "macos", target_os = "android")))
+));
 
 /// Takes `paths` out of the trash, each the one put there last.
-#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+#[cfg(any(
+    windows,
+    all(unix, not(any(target_os = "macos", target_os = "android")))
+))]
 fn untrash(paths: &[PathBuf], out: &mut Outcome) {
     let items = match trash::os_limited::list() {
         Ok(items) => items,
@@ -976,10 +1000,15 @@ fn untrash(paths: &[PathBuf], out: &mut Outcome) {
     }
 }
 
-#[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+#[cfg(target_os = "macos")]
 fn untrash(_paths: &[PathBuf], out: &mut Outcome) {
     out.errors
         .push("The trash of this system can only be emptied from the Finder".into());
+}
+
+#[cfg(target_os = "android")]
+fn untrash(_paths: &[PathBuf], out: &mut Outcome) {
+    out.errors.push("Android has no trash".into());
 }
 
 /// Gives `path` the permissions `mode`, and says what they were.
