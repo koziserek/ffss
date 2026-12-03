@@ -419,6 +419,35 @@ with **Run again**. The lines are kept in a file only you can read, in
 ffss's own folder; File > Keep terminal text across restarts turns that
 off.
 
+## Your own commands
+
+Edit > Your commands… keeps commands of your own: a name, and a line for
+the system's shell with marks in it that stand for the files.
+
+| Mark | Stands for |
+| --- | --- |
+| `%f` | The path of what the cursor is on |
+| `%n` | Its name |
+| `%s` | The paths of what is selected, or of what the cursor is on |
+| `%d` | The folder that is shown |
+| `%o` | The folder of the other Files pane |
+| `%%` | `%` itself |
+
+Each path is put in quotes, so a name with spaces is one word:
+`convert %f -resize 50% %d/small-%n` makes a smaller copy of a picture,
+and `rsync -a %s %o` copies what is selected to the other pane's folder.
+
+A command runs in the folder that is shown. Ticked **In a terminal**, it
+runs in a new Terminal pane, where what it writes can be read and what it
+asks answered; else it runs in the background, and the status line says
+so only when it fails. From a Flatpak it runs on the system.
+
+Each command is in the command search (F3) and under **Your commands** in
+the menu of a row, and can be given keys and mouse buttons in Edit >
+Keyboard shortcuts, as any other: put one on the function key bar. A
+command's keys go with its place in the list, which ⏶ changes. The
+commands go into the setup that Edit > Export setup writes.
+
 ## Vim keys
 
 Edit > Vim keys turns letters into keys, as in ranger, lf and yazi. They
@@ -1082,8 +1111,8 @@ machine, or to give it to someone who wants ffss as you have it.
   them;
 - the theme in use, your own themes, the font and the zoom;
 - the settings: vim keys, where a search starts, what a swipe does,
-  whether copies wait for one another and are checked, and how much room
-  the kept files may take;
+  whether copies wait for one another and are checked, how much room
+  the kept files may take, and your own commands;
 - the rows of Edit > File types: the program that opens a kind of file,
   and the colour of its name. A program is named as this machine has
   it, so leave the part unticked on a machine that has other programs.

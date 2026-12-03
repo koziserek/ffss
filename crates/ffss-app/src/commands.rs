@@ -226,6 +226,10 @@ pub enum Cmd {
     CompareFolders,
     /// Hold two files against each other, line by line.
     CompareFiles,
+    /// The user's own command at this place in their list.
+    User(u8),
+    /// The window that lists the user's own commands.
+    UserCommands,
 }
 
 impl Command for Cmd {
@@ -350,6 +354,8 @@ impl Command for Cmd {
         v.extend(Turn::ALL.into_iter().map(Cmd::PictureTurn));
         v.push(Cmd::ToggleAnchor);
         v.push(Cmd::ToggleAsText);
+        v.push(Cmd::UserCommands);
+        v.extend((0..crate::usercmds::count()).map(|at| Cmd::User(at as u8)));
         v
     }
 
@@ -465,6 +471,8 @@ impl Command for Cmd {
             Cmd::ToggleAsText => "preview.as_text.toggle".into(),
             Cmd::CompareFolders => "compare.folders".into(),
             Cmd::CompareFiles => "compare.files".into(),
+            Cmd::User(at) => format!("user.{}", usize::from(at) + 1),
+            Cmd::UserCommands => "user_commands".into(),
         }
     }
 
@@ -617,6 +625,8 @@ impl Command for Cmd {
             Cmd::CompareFiles => {
                 "Compare two files line by line: two selected, or under the two cursors".into()
             }
+            Cmd::User(at) => crate::usercmds::name(usize::from(at)),
+            Cmd::UserCommands => "Your commands: add, change or take away…".into(),
         }
     }
 
@@ -933,6 +943,8 @@ impl Cmd {
             Cmd::ToggleAsText => Action::ToggleAsText,
             Cmd::CompareFolders => Action::CompareFolders(None),
             Cmd::CompareFiles => Action::CompareFiles(None),
+            Cmd::User(at) => Action::RunUser(usize::from(at)),
+            Cmd::UserCommands => Action::OpenUserCommands,
         }
     }
 }

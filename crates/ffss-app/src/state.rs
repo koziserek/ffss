@@ -360,6 +360,10 @@ pub enum Action {
     CompareFiles(Option<TileId>),
     /// Hold these two folders against each other again.
     CompareAgain(PathBuf, PathBuf),
+    /// Run the user's own command at this place in their list.
+    RunUser(usize),
+    /// Open the window that lists the user's own commands.
+    OpenUserCommands,
 }
 
 /// The files that are being dragged with the mouse.
@@ -578,6 +582,9 @@ enum Arrived {
     Watched(PathBuf, Option<std::time::SystemTime>),
     /// Why a folder could not be watched.
     Unwatched(String),
+    /// What a thread has to say on the status line, and whether it is
+    /// an error.
+    Said(String, bool),
     /// The user's own folders and the disks, as they were looked for.
     Places(Vec<Place>, Vec<Place>),
     /// What is known about each disk among the places.
@@ -1541,6 +1548,8 @@ pub struct AppState {
     pub tags: crate::tags::Read,
     /// Set to put the keys into the text box of the Search pane.
     pub search_asked: bool,
+    /// The user's own commands: see `ffss_core::usercmd`.
+    pub user_commands: Vec<ffss_core::usercmd::UserCommand>,
     /// The shells of the Terminal panes.
     pub terminals: crate::terminal::Terminals,
     pub wake: Wake,
@@ -1768,6 +1777,7 @@ impl Default for AppState {
             names: Names::default(),
             tags: Default::default(),
             search_asked: false,
+            user_commands: Vec::new(),
             terminals: Default::default(),
             wake: Wake::default(),
             rx,
@@ -1776,6 +1786,19 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Runs `line` in the background in the folder `dir`, and says on
+    /// the status line when it did not end well.
+    pub fn run_line(&mut self, line: String, dir: &Path) {
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        self.info(format!("Running {line}"));
+        ffss_core::usercmd::start(&line, dir, move |went| {
+            if let Err(why) = went {
+                let _ = tx.send(Arrived::Said(why, true));
+                wake.call();
+            }
+        });
+    }
+
     pub fn request(&mut self, action: Action) {
         self.pending.push(action);
     }
@@ -2062,6 +2085,8 @@ impl AppState {
                         self.folders.note(&dir, None, &self.wake);
                     }
                 }
+                Arrived::Said(text, false) => self.info(text),
+                Arrived::Said(text, true) => self.error(text),
                 Arrived::Unwatched(why) => {
                     if self.folders.unwatched.is_none() {
                         self.folders.unwatched = Some(why);

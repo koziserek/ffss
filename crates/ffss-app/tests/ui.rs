@@ -5240,3 +5240,37 @@ fn the_compare_pane_shows_two_selected_files_line_by_line() {
     assert!(shown(&h, "- left"));
     assert!(shown(&h, "+ right"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_command_of_your_own_runs_with_the_file_under_the_cursor() {
+    use ffss_core::usercmd::UserCommand;
+    let dir = sample();
+    let at = dir.path();
+    let mut h = harness(at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::OpenUserCommands);
+    h.run_steps(2);
+    h.get_by_label("➕ Add a command").click();
+    h.run_steps(2);
+    let command = UserCommand {
+        name: "Keep a copy".into(),
+        line: "cp %f %d/copy-of-%n.bak".into(),
+        terminal: false,
+    };
+    h.state_mut().state.user_commands = vec![command.clone()];
+    ffss_app::usercmds::set_names(&[command]);
+    h.state_mut().run(Action::OpenUserCommands);
+    h.run_steps(2);
+    h.key_press(Key::End);
+    h.run_steps(3);
+    h.state_mut().run(Action::RunUser(0));
+    wait_until(&mut h, "the command", || {
+        at.join("copy-of-notes.txt.bak").exists()
+    });
+    assert_eq!(text(at.join("copy-of-notes.txt.bak")), "buy milk\n");
+    // It is a command of the command search too.
+    use ffss_ui::keymap::Command as _;
+    let all = ffss_app::commands::Cmd::all();
+    assert!(all.iter().any(|c| c.label() == "Keep a copy"));
+}

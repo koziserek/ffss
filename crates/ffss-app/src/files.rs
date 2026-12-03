@@ -716,6 +716,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let marked = ui.visuals().warn_fg_color;
     let keys = &state.keymap;
     let key_of = |cmd: Cmd| keys.text(cmd);
+    let own_commands = crate::usercmds::offered(state);
     let has_clip = state.clip.is_some();
     let bookmarks = &state.bookmarks;
     let mut sort = pane.sort;
@@ -1047,6 +1048,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     item(ui, "New folder…", Cmd::NewFolder);
                     item(ui, "New file…", Cmd::NewFile);
                     item(ui, "Pack into an archive…", Cmd::Pack);
+                    crate::usercmds::submenu(ui, &own_commands, &mut asked);
                     ui.separator();
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(path.display().to_string());

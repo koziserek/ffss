@@ -40,6 +40,7 @@ pub mod space;
 pub mod state;
 pub mod tags;
 pub mod terminal;
+pub mod usercmds;
 pub mod vim;
 
 use std::path::PathBuf;
@@ -289,6 +290,9 @@ struct Saved {
     /// The columns a new Files pane starts with.
     #[serde(default)]
     new_columns: panes::NewColumns,
+    /// The user's own commands.
+    #[serde(default)]
+    user_commands: Vec<ffss_core::usercmd::UserCommand>,
 }
 
 const STORAGE_KEY: &str = "ffss";
@@ -354,6 +358,7 @@ pub struct FfssApp {
     pub themes_window: ThemesWindow,
     pub licences_window: LicencesWindow,
     pub kinds_window: kinds::KindsWindow,
+    pub user_commands_window: usercmds::UserCommandsWindow,
     pub setup_window: setup::SetupWindow,
     pub report_window: ffss_ui::report::ReportWindow,
     /// Wayland's drag and drop, where the window is on Wayland.
@@ -408,6 +413,7 @@ impl FfssApp {
             themes_window: ThemesWindow::default(),
             licences_window: LicencesWindow::default(),
             kinds_window: Default::default(),
+            user_commands_window: Default::default(),
             setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
@@ -464,6 +470,8 @@ impl FfssApp {
             state.history_days = s.history_days;
             state.programs = s.programs;
             state.kinds.set(s.openers, s.name_colors);
+            usercmds::set_names(&s.user_commands);
+            state.user_commands = s.user_commands;
             let mut app = Self::with(state, desk, s.themes.restored(s.theme), s.font.sanitized());
             if s.focus {
                 // The window comes back full screen by itself, and was
@@ -1227,6 +1235,8 @@ impl FfssApp {
             Action::OpenThemes => self.themes_window.toggle(),
             Action::OpenLicences => self.licences_window.toggle(),
             Action::OpenKinds => self.kinds_window.toggle(),
+            Action::OpenUserCommands => self.user_commands_window.toggle(),
+            Action::RunUser(at) => self.run_user(at),
             Action::AskExportSetup => self.ask_export_setup(),
             Action::AskImportSetup => self.ask_import_setup(),
             Action::OpenReport => self.report_window.toggle(),
@@ -1869,6 +1879,38 @@ impl FfssApp {
         self.add_terminal(terminal::TerminalPane::running(path));
     }
 
+    /// Runs the user's own command at `at`, with its marks replaced by
+    /// what the Files pane shows.
+    fn run_user(&mut self, at: usize) {
+        let Some(command) = self.state.user_commands.get(at).cloned() else {
+            return;
+        };
+        let Some(dir) = self.state.active_dir.clone() else {
+            return self.state.info("No folder is shown to run the command in");
+        };
+        if let Some(why) = ffss_core::usercmd::refused(&dir) {
+            return self.state.info(why);
+        }
+        if command.line.trim().is_empty() {
+            return self
+                .state
+                .info("This command has no line to run: write one in Edit > Your commands");
+        }
+        let context = ffss_core::usercmd::Context {
+            dir: dir.clone(),
+            cursor: self.state.picked.as_ref().map(|(path, _)| path.clone()),
+            selected: self.state.targets.clone(),
+            other: self.other_files_dir(),
+        };
+        match ffss_core::usercmd::expand(&command.line, &context) {
+            Err(why) => self.state.info(why),
+            Ok(line) if command.terminal => {
+                self.add_terminal(terminal::TerminalPane::running_line(line, dir));
+            }
+            Ok(line) => self.state.run_line(line, &dir),
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             let s = &mut self.state;
@@ -1969,6 +2011,7 @@ impl FfssApp {
                 ui.separator();
                 menu_item(ui, s, Cmd::Shortcuts, "Keyboard shortcuts…");
                 menu_item(ui, s, Cmd::FileTypes, "File types…");
+                menu_item(ui, s, Cmd::UserCommands, "Your commands…");
                 let mut on = s.vim;
                 let r = ui.checkbox(&mut on, "Vim keys").on_hover_text(VIM_HINT);
                 if r.changed() {
@@ -2307,6 +2350,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
             || self.themes_window.open
             || self.licences_window.open
             || self.kinds_window.open
+            || self.user_commands_window.open
             || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
@@ -2559,6 +2603,7 @@ impl eframe::App for FfssApp {
             || self.themes_window.open
             || self.licences_window.open
             || self.kinds_window.open
+            || self.user_commands_window.open
             || self.setup_window.open
             || self.report_window.open
             || self.state.dialog.is_some();
@@ -2717,6 +2762,7 @@ impl eframe::App for FfssApp {
         }
         self.licences_window.show(&ctx);
         self.kinds_window.show(&ctx, &mut self.state);
+        self.user_commands_window.show(&ctx, &mut self.state);
         if let Some(asked) = self.setup_window.show(&ctx, &self.state.wake) {
             self.setup_asked(&ctx, asked);
         }
@@ -2802,6 +2848,7 @@ impl eframe::App for FfssApp {
             focus: self.state.shell.only_panes,
             hidden: self.state.shell.hidden,
             new_columns: self.state.new_columns,
+            user_commands: self.state.user_commands.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &saved);
         self.desk = saved.desk;

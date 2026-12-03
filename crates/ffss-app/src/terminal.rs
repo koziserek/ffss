@@ -50,6 +50,10 @@ pub struct TerminalPane {
     /// a program runs only when it is asked to.
     #[serde(skip)]
     pub run: Option<PathBuf>,
+    /// A line for the system's shell the pane runs in place of a shell:
+    /// one of the user's own commands. Not kept for the next run either.
+    #[serde(skip)]
+    pub line: Option<String>,
     /// The program that ran in front in the shell when ffss closed, and
     /// what it was given: the next run offers to run it again, and never
     /// runs it by itself.
@@ -79,8 +83,26 @@ impl TerminalPane {
         }
     }
 
+    /// A pane that runs `line`, one of the user's own commands, in the
+    /// folder `dir`.
+    pub fn running_line(line: String, dir: PathBuf) -> Self {
+        TerminalPane {
+            dir: Some(dir),
+            line: Some(line),
+            ..TerminalPane::default()
+        }
+    }
+
+    /// Whether the pane runs a program in place of a shell.
+    fn runs(&self) -> bool {
+        self.run.is_some() || self.line.is_some()
+    }
+
     /// The name of the program the pane runs, if it runs one.
     fn program_name(&self) -> Option<String> {
+        if let Some(line) = &self.line {
+            return Some(line.clone());
+        }
         let file = self.run.as_ref()?;
         Some(
             file.file_name()
@@ -273,7 +295,7 @@ impl Terminals {
                 }
                 pane.was = doing.program.clone();
             }
-            if live.ended.is_some() || pane.run.is_some() {
+            if live.ended.is_some() || pane.runs() {
                 pane.was = None;
             }
             if !keep_text {
@@ -420,6 +442,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
                     .clicked()
             {
                 pane.run = None;
+                pane.line = None;
                 again = true;
             }
             bar.weak(match code {
@@ -461,9 +484,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
         // The shell on the system writes the number it has there to a
         // file, to be asked about.
         let mut number = None;
-        let program = match &pane.run {
-            Some(file) => ffss_core::run::in_terminal(file).map(Some),
-            None => Ok((state.terminals.program.clone()).or_else(|| {
+        let program = match (&pane.line, &pane.run) {
+            (Some(line), _) => ffss_core::usercmd::in_terminal(line, &dir).map(Some),
+            (None, Some(file)) => ffss_core::run::in_terminal(file).map(Some),
+            (None, None) => Ok((state.terminals.program.clone()).or_else(|| {
                 number = shells::number_file();
                 ffss_core::host::shell(&dir, number.as_deref())
             })),
@@ -484,7 +508,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
         });
         let shell = match (&session, number) {
             (Ok(_), Some(number)) => Some(Shell::OnSystem(number)),
-            (Ok(session), None) if pane.run.is_none() => session.pid().map(Shell::Here),
+            (Ok(session), None) if !pane.runs() => session.pid().map(Shell::Here),
             _ => None,
         };
         Live {
@@ -502,7 +526,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
             wheel: 0.0,
             shell: shell.map(Arc::new),
             doing: None,
-            offer: pane.was.clone().filter(|_| first && pane.run.is_none()),
+            offer: pane.was.clone().filter(|_| first && !pane.runs()),
             written: None,
         }
     });

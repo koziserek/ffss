@@ -131,7 +131,9 @@ and limits on size, date and kind), `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
 for), `compare.rs` (two folders held against each other, and the copies
 that make them the same), `diff.rs` (two files held against each other
-line by line; the only module that names `similar`).
+line by line; the only module that names `similar`), `usercmd.rs` (the
+user's own commands: a line for the shell with marks for the files, and
+running it).
 
 Also there, `archive.rs` and `archive/`: archives as folders. A path
 may go on past an archive (`/home/anna/photos.zip/2026/a.jpg`), and
@@ -190,7 +192,8 @@ moved, and how panes anchored to one another share that),
 `rich.rs` (what a Preview pane draws of a text that is more than its
 letters: code in colours, a Markdown page and the way gone by its
 links, an XML tree),
-`compare.rs` (the Compare pane: two folders made the same, two files
+`usercmds.rs` (the window of the user's own commands, and their names
+for the command search), `compare.rs` (the Compare pane: two folders made the same, two files
 line by line),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),

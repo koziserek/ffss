@@ -54,5 +54,6 @@ pub mod shells;
 pub mod size;
 pub mod tags;
 pub mod trashed;
+pub mod usercmd;
 
 pub use list::{Entry, Kind, Listing, Sort, SortBy};
