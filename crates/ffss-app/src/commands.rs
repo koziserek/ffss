@@ -42,6 +42,10 @@ pub enum Cmd {
     ToggleHidden,
     /// Show the tags and stars of files in the list, or not.
     ToggleTags,
+    /// List the folders of this pane before its files, or among them.
+    ToggleFoldersFirst,
+    /// The same for every Files pane that never said for itself.
+    FoldersFirstUsual,
     ShowMessages,
     /// Note what is selected, to paste a copy of it.
     Copy,
@@ -236,6 +240,8 @@ impl Command for Cmd {
             Cmd::Reload,
             Cmd::ToggleHidden,
             Cmd::ToggleTags,
+            Cmd::ToggleFoldersFirst,
+            Cmd::FoldersFirstUsual,
             Cmd::Copy,
             Cmd::Cut,
             Cmd::Paste,
@@ -351,6 +357,8 @@ impl Command for Cmd {
             Cmd::Reload => "reload".into(),
             Cmd::ToggleHidden => "show_hidden".into(),
             Cmd::ToggleTags => "show_tags".into(),
+            Cmd::ToggleFoldersFirst => "folders_first".into(),
+            Cmd::FoldersFirstUsual => "folders_first.usual".into(),
             Cmd::ShowMessages => "show_messages".into(),
             Cmd::Copy => "copy".into(),
             Cmd::Cut => "cut".into(),
@@ -461,6 +469,13 @@ impl Command for Cmd {
             Cmd::Reload => "Read the folder again".into(),
             Cmd::ToggleHidden => "Show hidden files".into(),
             Cmd::ToggleTags => "Show tags and stars".into(),
+            Cmd::ToggleFoldersFirst => {
+                "Folders first in this pane, or among the files as the order puts them".into()
+            }
+            Cmd::FoldersFirstUsual => {
+                "Folders first in all panes that do not say for themselves, or among the files"
+                    .into()
+            }
             Cmd::ShowMessages => "Show what the status line said".into(),
             Cmd::Copy => "Copy the selected files".into(),
             Cmd::Cut => "Cut the selected files, to move them".into(),
@@ -797,6 +812,8 @@ impl Cmd {
             Cmd::Reload => Action::Reload,
             Cmd::ToggleHidden => Action::ToggleHidden,
             Cmd::ToggleTags => Action::ToggleTags,
+            Cmd::ToggleFoldersFirst => Action::ToggleFoldersFirst,
+            Cmd::FoldersFirstUsual => Action::ToggleFoldersFirstUsual,
             Cmd::ShowMessages => Action::ShowMessages,
             Cmd::Copy => Action::Copy,
             Cmd::Cut => Action::Cut,

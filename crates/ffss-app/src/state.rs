@@ -114,6 +114,12 @@ pub enum Action {
     ToggleHidden,
     /// Show the tags and stars of files in the Files pane, or not.
     ToggleTags,
+    /// List the folders of the pane that is used before its files, or
+    /// among them.
+    ToggleFoldersFirst,
+    /// What a Files pane does that never said: folders first, or among
+    /// the files.
+    ToggleFoldersFirstUsual,
     /// Open a file with the program the system has for it. One in an
     /// archive is unpacked for that first.
     Open(PathBuf),
@@ -1338,6 +1344,9 @@ pub struct AppState {
     /// Whether typing in the list of bookmarks goes at once to the one
     /// it leaves. Off until the user asks for it: Enter is waited for.
     pub go_when_alone: bool,
+    /// Whether a Files pane lists folders before the files, unless the
+    /// pane says otherwise for itself.
+    pub folders_first: bool,
     /// What two fingers moved sideways do in a Files pane. Off, they go
     /// up and down the folders, and with Ctrl held (⌘ on a Mac) back and
     /// forward. On, it is the other way round.
@@ -1653,6 +1662,7 @@ impl Default for AppState {
             verify: false,
             keep_terminal_text: true,
             go_when_alone: false,
+            folders_first: true,
             swipe_history: false,
             pending: Vec::new(),
             status: None,

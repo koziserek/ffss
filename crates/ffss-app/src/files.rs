@@ -3,9 +3,12 @@
 //! Its header goes back, forward and up, and shows the path as buttons,
 //! one for each folder on the way. A click on a column's heading orders
 //! the list by it, folders by how large they are with all that is in
-//! them where that is known. The edge on the left of a heading is
-//! dragged to make its column wider, and the right-click menu of the
-//! headings hides a column and shows it again; the pane keeps both.
+//! them where that is known. Folders are listed before the files or
+//! among them, as the pane was told or as is usual. The edge between
+//! two headings is dragged to make a column wider or narrower, a
+//! heading is dragged to put its column at another place, and the
+//! right-click menu of the headings hides a column and shows it again;
+//! the pane keeps all three.
 //! The arrow keys move the cursor, Enter goes into a
 //! folder or opens a file, and Backspace goes up.
 //! The cursor's bar is drawn only in the Files pane that is used, the
@@ -75,7 +78,7 @@ use ffss_ui::swipe::{self, Slide, Ways, Went};
 use ffss_ui::{fonts, long_list, widgets};
 
 use crate::commands::Cmd;
-use crate::panes::{Columns, FilesPane, counted, entry_icon, when};
+use crate::panes::{Col, Columns, FilesPane, counted, entry_icon, when};
 use crate::state::{Action, AppState, Dragged, Folder, Select, drop_on};
 use crate::tags;
 use crate::vim::{self, Ask};
@@ -123,6 +126,7 @@ fn listed(
     tile: TileId,
     listing: &Arc<Listing>,
     pane: &FilesPane,
+    folders_first: bool,
     sizes: &Arc<FolderSizes>,
 ) -> Arc<Vec<usize>> {
     let id = egui::Id::unique(("files-listed", tile));
@@ -130,7 +134,7 @@ fn listed(
         ui,
         id,
         listing,
-        (pane.sort, pane.hidden, pane.filter.clone()),
+        (pane.order(folders_first), pane.hidden, pane.filter.clone()),
         sizes,
     )
 }
@@ -367,7 +371,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         return;
     };
     let folder_sizes = sizes_of_folders(ui, tile, &listing, state);
-    let order = listed(ui, tile, &listing, pane, &folder_sizes);
+    let order = listed(ui, tile, &listing, pane, state.folders_first, &folder_sizes);
     let entries: Vec<&Entry> = order.iter().map(|i| &listing.entries[*i]).collect();
     let names = |range: std::ops::RangeInclusive<usize>| {
         (entries[range].iter().map(|e| e.name.clone())).collect::<std::collections::BTreeSet<_>>()
@@ -731,8 +735,6 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let (size_usual, date_usual) = size_and_date_width(ui);
     let mut columns = pane.columns;
     let mut tags_on = pane.tags;
-    let with_size = !columns.no_size;
-    let with_date = !columns.no_changed;
     let size_width = columns.size_width.unwrap_or(size_usual);
     let date_width = columns.changed_width.unwrap_or(date_usual);
     // The tags have a column where the pane shows them: wide enough
@@ -740,24 +742,34 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // pointer. A pane too narrow to keep room for the names beside it
     // leaves the column out.
     let tags_width = (columns.tags_width).unwrap_or_else(|| list_width(ui, "★★★★★ holiday"));
-    let beside = [(with_size, size_width), (with_date, date_width)];
+    let beside = [
+        (!columns.no_size, size_width),
+        (!columns.no_changed, date_width),
+    ];
     let beside: f32 = beside.iter().filter(|(on, _)| *on).map(|(_, w)| w).sum();
-    let room = ui.available_width() - beside - tags_width;
-    let with_tags = pane.tags && room >= NAME_BESIDE_TAGS;
-    // The columns beside the names, in their order, with their widths.
-    let shown: Vec<(ColumnBeside, f32)> = [
-        (with_size, ColumnBeside::Size, size_width),
-        (with_date, ColumnBeside::Changed, date_width),
-        (with_tags, ColumnBeside::Tags, tags_width),
-    ]
-    .into_iter()
-    .filter(|(on, _, _)| *on)
-    .map(|(_, col, width)| (col, width))
-    .collect();
-    // Where the name's heading and the others are, for the edges that
+    let full = ui.available_width();
+    let with_tags = pane.tags && full - beside - tags_width >= NAME_BESIDE_TAGS;
+    // The columns from left to right, with their widths: the name has
+    // what the others leave.
+    let mut shown: Vec<(Col, f32)> = (columns.order.iter())
+        .filter_map(|col| match col {
+            Col::Name => Some((col, 0.0)),
+            Col::Size => (!columns.no_size).then_some((col, size_width)),
+            Col::Changed => (!columns.no_changed).then_some((col, date_width)),
+            Col::Tags => with_tags.then_some((col, tags_width)),
+        })
+        .collect();
+    // The name keeps this much room, whatever widths were set while
+    // the pane was wider.
+    let name_floor = match with_tags {
+        true => NAME_BESIDE_TAGS,
+        false => NAME_AT_LEAST,
+    };
+    let spacing = ui.spacing().item_spacing.x;
+    let name_width = fit(&mut shown, full, spacing, name_floor);
+    // The heading of each column, for the edges and the headings that
     // are dragged.
-    let mut name_cell = egui::Rect::NOTHING;
-    let mut cells: Vec<(ColumnBeside, egui::Rect)> = Vec::new();
+    let mut cells: Vec<(Col, egui::Response)> = Vec::new();
     let (tags_of, wake) = (&state.tags, &state.wake);
     let colors = ffss_ui::theme::colors(ui.ctx());
     // The colours the user gave to kinds of file.
@@ -768,10 +780,12 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         .striped(true)
         .sense(egui::Sense::click_and_drag())
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .auto_shrink([false, false])
-        .column(Column::remainder().at_least(NAME_AT_LEAST).clip(true));
-    for (_, width) in &shown {
-        table = table.column(Column::exact(*width).clip(true));
+        .auto_shrink([false, false]);
+    for (col, width) in &shown {
+        table = table.column(match col {
+            Col::Name => Column::remainder().at_least(NAME_AT_LEAST).clip(true),
+            _ => Column::exact(*width).clip(true),
+        });
     }
     if std::mem::take(&mut pane.reveal)
         && let Some(i) = at
@@ -783,30 +797,29 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             let mut menu = |r: &egui::Response| {
                 r.context_menu(|ui| columns_menu(ui, &mut columns, &mut tags_on));
             };
-            let (_, r) = header.col(|ui| {
-                let r = heading(ui, &mut sort, SortBy::Name, "Name");
-                menu(&r);
-            });
-            name_cell = r.rect;
-            menu(&r);
             for (col, _) in &shown {
+                let mut inner = None;
                 let (_, r) = header.col(|ui| {
                     let r = match col {
-                        ColumnBeside::Size => heading(ui, &mut sort, SortBy::Size, "Size"),
-                        ColumnBeside::Changed => {
-                            heading(ui, &mut sort, SortBy::Modified, "Changed")
-                        }
-                        ColumnBeside::Tags => {
-                            ui.label(RichText::new("Tags").strong()).on_hover_text(
+                        Col::Name => heading(ui, &mut sort, SortBy::Name, "Name"),
+                        Col::Size => heading(ui, &mut sort, SortBy::Size, "Size"),
+                        Col::Changed => heading(ui, &mut sort, SortBy::Modified, "Changed"),
+                        Col::Tags => {
+                            let label = egui::Label::new(RichText::new("Tags").strong())
+                                .selectable(false)
+                                .sense(egui::Sense::click_and_drag());
+                            ui.add(label).on_hover_text(
                                 "The tags and stars that other programs gave a file. \
-                             Right-click the headings to take the column away",
+                                 Right-click the headings to take the column away, \
+                                 drag one to move its column",
                             )
                         }
                     };
                     menu(&r);
+                    inner = Some(r);
                 });
-                cells.push((*col, r.rect));
                 menu(&r);
+                cells.extend(inner.map(|r| (*col, r)));
             }
         })
         .body(|body| {
@@ -824,73 +837,90 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     true => ui.visuals().text_color(),
                     false => ui.visuals().weak_text_color(),
                 };
-                row.col(|ui| {
-                    let selected = pane.selected.contains(&entry.name);
-                    let icon = if selected { "✔" } else { entry_icon(entry) };
-                    let color = match (selected, entry.hidden) {
-                        (true, _) => marked,
-                        (false, true) => weak(ui),
-                        // A colour of the user's is chosen to show on
-                        // a pane, not on the bar.
-                        (false, false) => (tints.of(&entry.name, entry.is_folder()))
-                            .filter(|_| !on_bar)
-                            .unwrap_or(ui.visuals().text_color()),
-                    };
-                    let name = icon_and_name(ui, icon, &entry.name, color);
-                    let r = ui.add(egui::Label::new(name).selectable(false).truncate());
-                    if entry.names > 1 {
-                        r.on_hover_text(format!(
-                            "This file has {} names: it is in other places too. \
+                for (col, _) in &shown {
+                    match col {
+                        Col::Name => {
+                            row.col(|ui| {
+                                let selected = pane.selected.contains(&entry.name);
+                                let icon = if selected { "✔" } else { entry_icon(entry) };
+                                let color = match (selected, entry.hidden) {
+                                    (true, _) => marked,
+                                    (false, true) => weak(ui),
+                                    // A colour of the user's is chosen to show on
+                                    // a pane, not on the bar.
+                                    (false, false) => (tints.of(&entry.name, entry.is_folder()))
+                                        .filter(|_| !on_bar)
+                                        .unwrap_or(ui.visuals().text_color()),
+                                };
+                                let name = icon_and_name(ui, icon, &entry.name, color);
+                                let r = ui.add(egui::Label::new(name).selectable(false).truncate());
+                                if entry.names > 1 {
+                                    r.on_hover_text(format!(
+                                        "This file has {} names: it is in other places too. \
                              Right-click to go to them.",
-                            entry.names
-                        ));
-                    }
-                });
-                if with_size {
-                    row.col(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // A folder is as large as all that is under
-                            // it, where the table of names knows it.
-                            let under = match entry.size {
-                                Some(_) => None,
-                                None => list::size_of(entry, &folder_sizes),
-                            };
-                            let text = entry.size.or(under).map(size::human).unwrap_or_default();
-                            let text = RichText::new(text).color(weak(ui)).font(list_font.clone());
-                            let r = ui.add(egui::Label::new(text).selectable(false));
-                            if under.is_some() {
-                                r.on_hover_text(
+                                        entry.names
+                                    ));
+                                }
+                            });
+                        }
+                        Col::Size => {
+                            row.col(|ui| {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        // A folder is as large as all that is under
+                                        // it, where the table of names knows it.
+                                        let under = match entry.size {
+                                            Some(_) => None,
+                                            None => list::size_of(entry, &folder_sizes),
+                                        };
+                                        let text = entry
+                                            .size
+                                            .or(under)
+                                            .map(size::human)
+                                            .unwrap_or_default();
+                                        let text = RichText::new(text)
+                                            .color(weak(ui))
+                                            .font(list_font.clone());
+                                        let r = ui.add(egui::Label::new(text).selectable(false));
+                                        if under.is_some() {
+                                            r.on_hover_text(
                                     "With all that is in it, as it was when the names of your \
                                  files were last read. F5 reads them again",
                                 );
-                            }
-                        });
-                    });
-                }
-                if with_date {
-                    row.col(|ui| {
-                        let text = entry.modified.map(when).unwrap_or_default();
-                        let text = RichText::new(text).color(weak(ui)).font(list_font.clone());
-                        ui.add(egui::Label::new(text).selectable(false).truncate());
-                    });
-                }
-                if with_tags {
-                    row.col(|ui| {
-                        // Asked for here, so only for the rows that
-                        // are drawn.
-                        let given = tags_of.of(&listing, entry, wake);
-                        let Some(given) = given.filter(|given| !given.is_empty()) else {
-                            return;
-                        };
-                        ui.spacing_mut().item_spacing.x = 3.0;
-                        tags::dots(ui, &given, &colors);
-                        let text = [given.stars(), given.names()];
-                        let text = text.iter().filter(|part| !part.is_empty());
-                        let text = text.cloned().collect::<Vec<_>>().join(" ");
-                        let text = RichText::new(text).color(weak(ui)).font(list_font.clone());
-                        ui.add(egui::Label::new(text).selectable(false).truncate())
-                            .on_hover_text(tags::in_words(&given));
-                    });
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                        Col::Changed => {
+                            row.col(|ui| {
+                                let text = entry.modified.map(when).unwrap_or_default();
+                                let text =
+                                    RichText::new(text).color(weak(ui)).font(list_font.clone());
+                                ui.add(egui::Label::new(text).selectable(false).truncate());
+                            });
+                        }
+                        Col::Tags => {
+                            row.col(|ui| {
+                                // Asked for here, so only for the rows that
+                                // are drawn.
+                                let given = tags_of.of(&listing, entry, wake);
+                                let Some(given) = given.filter(|given| !given.is_empty()) else {
+                                    return;
+                                };
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                tags::dots(ui, &given, &colors);
+                                let text = [given.stars(), given.names()];
+                                let text = text.iter().filter(|part| !part.is_empty());
+                                let text = text.cloned().collect::<Vec<_>>().join(" ");
+                                let text =
+                                    RichText::new(text).color(weak(ui)).font(list_font.clone());
+                                ui.add(egui::Label::new(text).selectable(false).truncate())
+                                    .on_hover_text(tags::in_words(&given));
+                            });
+                        }
+                    }
                 }
                 let r = row.response();
                 if r.clicked() {
@@ -1021,44 +1051,15 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         });
 
     pane.sort = sort;
-    // The edge on the left of each heading beside the names is dragged
-    // to make that column wider or narrower, and the name takes or gives
-    // the room. A double click makes it as wide as it was at first.
-    let spacing = ui.spacing().item_spacing.x;
-    let grab = ui.style().interaction.resize_grab_radius_side;
-    let mut room = name_cell.width() - NAME_AT_LEAST;
-    for (col, cell) in &cells {
-        let x = cell.left() - spacing / 2.0;
-        let line = egui::Rect::from_x_y_ranges(x - grab..=x + grab, cell.y_range());
-        let id = egui::Id::unique(("files-column-edge", tile, *col as u8));
-        let r = ui
-            .interact(line, id, egui::Sense::click_and_drag())
-            .on_hover_text(
-                "Drag to make the column wider or narrower; double-click for its usual width",
-            );
-        let width = match col {
-            ColumnBeside::Size => &mut columns.size_width,
-            ColumnBeside::Changed => &mut columns.changed_width,
-            ColumnBeside::Tags => &mut columns.tags_width,
-        };
-        if r.double_clicked() {
-            *width = None;
-        } else if r.dragged() {
-            let now = cell.width();
-            let wider = (-r.drag_delta().x).min(room.max(0.0));
-            let next = (now + wider).clamp(COLUMN_AT_LEAST, COLUMN_AT_MOST);
-            room -= next - now;
-            *width = Some(next);
-        }
-        if r.hovered() || r.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
-            let stroke = match r.dragged() {
-                true => ui.visuals().widgets.active.bg_stroke,
-                false => ui.visuals().widgets.hovered.bg_stroke,
-            };
-            (ui.painter()).vline(x, cell.y_range(), stroke);
-        }
-    }
+    drag_edges(
+        ui,
+        tile,
+        &shown,
+        &cells,
+        name_width - name_floor,
+        &mut columns,
+    );
+    drag_headings(ui, &shown, &cells, &mut columns);
     if tags_on != pane.tags {
         pane.tags = tags_on;
     }
@@ -1281,7 +1282,7 @@ fn peek(
             ui,
             egui::Id::unique(("files-peek", tile)),
             &listing,
-            (pane.sort, pane.hidden, String::new()),
+            (pane.order(state.folders_first), pane.hidden, String::new()),
             &Arc::default(),
         );
         let font = fonts::list_font(ui.style());
@@ -1662,15 +1663,17 @@ pub(crate) fn column_heading(
     descending: Option<bool>,
     named: String,
 ) -> bool {
-    column_heading_response(ui, label, descending, named).clicked()
+    column_heading_response(ui, label, descending, named, false).clicked()
 }
 
-/// As [`column_heading`], with all that happened to it.
+/// As [`column_heading`], with all that happened to it. `moves` is
+/// whether the heading can be dragged to move its column.
 fn column_heading_response(
     ui: &mut Ui,
     label: &str,
     descending: Option<bool>,
     named: String,
+    moves: bool,
 ) -> egui::Response {
     let text = match descending {
         Some(false) => format!("{label} ⏶"),
@@ -1678,20 +1681,14 @@ fn column_heading_response(
         None => label.to_owned(),
     };
     let button = egui::Button::new(RichText::new(text).strong()).frame(false);
-    let r = ui
-        .add(button)
-        .on_hover_text(format!("Order by {}", label.to_lowercase()));
+    let (sense, more) = match moves {
+        true => (egui::Sense::click_and_drag(), "; drag to move the column"),
+        false => (egui::Sense::click(), ""),
+    };
+    let r = (ui.add(button.sense(sense)))
+        .on_hover_text(format!("Order by {}{more}", label.to_lowercase()));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &named));
     r
-}
-
-/// A column beside the names in a Files pane, which the user can hide
-/// and make wider or narrower.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ColumnBeside {
-    Size,
-    Changed,
-    Tags,
 }
 
 /// The name keeps at least this much room whatever the other columns take.
@@ -1699,6 +1696,153 @@ const NAME_AT_LEAST: f32 = 80.0;
 /// How narrow and how wide the user can make a column beside the names.
 const COLUMN_AT_LEAST: f32 = 32.0;
 const COLUMN_AT_MOST: f32 = 600.0;
+
+/// Makes the columns beside the names narrower where the pane is too
+/// narrow for them and for `name_floor` of the names: each by the same
+/// share, and none under what the user can make it. `full` is the width
+/// of the pane and `spacing` what lies between two columns. Says how
+/// wide the names are then.
+fn fit(shown: &mut [(Col, f32)], full: f32, spacing: f32, name_floor: f32) -> f32 {
+    let gaps = spacing * shown.len().saturating_sub(1) as f32;
+    let beside = |shown: &[(Col, f32)]| -> f32 {
+        let beside = shown.iter().filter(|(col, _)| *col != Col::Name);
+        beside.map(|(_, width)| width).sum()
+    };
+    let have = (full - gaps - name_floor).max(0.0);
+    let want = beside(shown);
+    if want > have {
+        for (col, width) in shown.iter_mut() {
+            if *col != Col::Name {
+                *width = (*width * have / want).max(COLUMN_AT_LEAST).floor();
+            }
+        }
+    }
+    full - gaps - beside(shown)
+}
+
+/// A column's width while its edge is dragged: how wide it was when
+/// the drag began, and how much the names could give it then.
+#[derive(Clone, Copy)]
+struct EdgeDrag {
+    width: f32,
+    room: f32,
+}
+
+/// The edge between two headings is dragged to make a column wider or
+/// narrower, and the name takes or gives the room: the column on the
+/// far side of the edge from the names is the one that changes, so the
+/// edge stays under the pointer. A double click makes the column as
+/// wide as it was at first. `room` is how much the names can give.
+fn drag_edges(
+    ui: &Ui,
+    tile: TileId,
+    shown: &[(Col, f32)],
+    cells: &[(Col, egui::Response)],
+    room: f32,
+    columns: &mut Columns,
+) {
+    let spacing = ui.spacing().item_spacing.x;
+    let grab = ui.style().interaction.resize_grab_radius_side;
+    let name_at = shown.iter().position(|(col, _)| *col == Col::Name);
+    let name_at = name_at.unwrap_or(0);
+    for (at, (_, heading)) in cells.iter().enumerate().skip(1) {
+        // Left of the names an edge belongs to the column before it,
+        // right of them to the column after it.
+        let (mine, wider_to) = match at <= name_at {
+            true => (at - 1, 1.0),
+            false => (at, -1.0),
+        };
+        let Some((col, drawn)) = shown.get(mine).copied() else {
+            continue;
+        };
+        // The cell of the heading starts where the column does.
+        let cell = heading.rect;
+        let x = cell.left() - spacing / 2.0;
+        let line = egui::Rect::from_x_y_ranges(x - grab..=x + grab, cell.y_range());
+        let id = egui::Id::unique(("files-column-edge", tile, col as u8));
+        let r = ui
+            .interact(line, id, egui::Sense::click_and_drag())
+            .on_hover_text(
+                "Drag to make the column wider or narrower; double-click for its usual width",
+            );
+        let width = match col {
+            Col::Size => &mut columns.size_width,
+            Col::Changed => &mut columns.changed_width,
+            Col::Tags => &mut columns.tags_width,
+            Col::Name => continue,
+        };
+        if r.drag_started() {
+            let began = EdgeDrag { width: drawn, room };
+            ui.data_mut(|d| d.insert_temp(id, began));
+        }
+        let began = ui.data(|d| d.get_temp::<EdgeDrag>(id));
+        let pointer = ui.input(|i| Some((i.pointer.press_origin()?, i.pointer.latest_pos()?)));
+        if r.double_clicked() {
+            *width = None;
+        } else if r.dragged()
+            && let Some(began) = began
+            && let Some((from, now)) = pointer
+        {
+            // From where the drag began, not from the frame before: the
+            // edge is under the pointer again when it comes back from
+            // further than the column can go.
+            let most = (began.width + began.room.max(0.0)).min(COLUMN_AT_MOST);
+            let next = began.width + wider_to * (now.x - from.x);
+            *width = Some(next.clamp(COLUMN_AT_LEAST.min(most), most).round());
+        }
+        if r.hovered() || r.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+            let stroke = match r.dragged() {
+                true => ui.visuals().widgets.active.bg_stroke,
+                false => ui.visuals().widgets.hovered.bg_stroke,
+            };
+            (ui.painter()).vline(x, cell.y_range(), stroke);
+        }
+    }
+}
+
+/// A heading is dragged sideways to put its column at another place:
+/// a line shows where it goes when it is let go.
+fn drag_headings(
+    ui: &Ui,
+    shown: &[(Col, f32)],
+    cells: &[(Col, egui::Response)],
+    columns: &mut Columns,
+) {
+    let Some((col, r)) = cells.iter().find(|(_, r)| r.dragged() || r.drag_stopped()) else {
+        return;
+    };
+    let Some(pointer) = ui.input(|i| i.pointer.latest_pos()) else {
+        return;
+    };
+    // Where each column starts: the cell of a heading starts there.
+    let starts: Vec<f32> = cells.iter().map(|(_, r)| r.rect.left()).collect();
+    let spacing = ui.spacing().item_spacing.x;
+    let end = ui.max_rect().right() + spacing;
+    let ends = starts.iter().skip(1).copied().chain([end]);
+    let middles = starts
+        .iter()
+        .zip(ends)
+        .map(|(start, end)| (start + end) / 2.0);
+    // The column goes before the first one whose middle is right of
+    // the pointer.
+    let before = middles.take_while(|middle| *middle < pointer.x).count();
+    let own = shown.iter().position(|(c, _)| c == col);
+    // Before itself and before the next one is where it is already.
+    let moves = own.is_some_and(|own| before != own && before != own + 1);
+    if r.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if moves {
+            let x = starts.get(before).copied().unwrap_or(end) - spacing / 2.0;
+            let stroke = egui::Stroke::new(2.0, ui.visuals().selection.bg_fill);
+            (ui.painter()).vline(x, r.rect.y_range(), stroke);
+        }
+    } else if moves {
+        columns
+            .order
+            .put(*col, shown.get(before).map(|(col, _)| *col));
+    }
+}
 
 /// What the right-click menu on the headings of a Files pane holds:
 /// which columns are shown, and the widths back as they were at first.
@@ -1744,9 +1888,10 @@ fn columns_menu(ui: &mut Ui, columns: &mut Columns, tags: &mut bool) {
 fn heading(ui: &mut Ui, sort: &mut Sort, by: SortBy, label: &str) -> egui::Response {
     let on = sort.by == by;
     let named = format!("Order by {label}");
-    let r = column_heading_response(ui, label, on.then_some(sort.descending), named);
+    let r = column_heading_response(ui, label, on.then_some(sort.descending), named, true);
     if r.clicked() {
         *sort = Sort {
+            mixed: sort.mixed,
             by,
             // Sizes and dates start with the largest and the newest.
             descending: match on {
