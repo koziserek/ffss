@@ -112,5 +112,5 @@ fn android_main(app: AndroidApp) {
     };
     // The start writes a note for a failure itself, which the next start
     // shows; there is no terminal to print it to.
-    let _ = ffss_app::run(options, None);
+    let _ = ffss_app::run(options, Vec::new(), None);
 }
