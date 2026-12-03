@@ -3077,7 +3077,10 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
     let shell = !state.modal && focused.is_some_and(|id| state.terminals.has(id));
     let vim = state.vim && !typing && !state.modal && state.active_files.is_some();
     let keys = state.keymap.global::<Cmd>();
+    let menu = egui::Popup::is_any_open(ctx);
     let mut actions = Vec::new();
+    // A key egui moves its focus with ran a command instead.
+    let mut stay = false;
     ctx.input_mut(|i| {
         for (cmd, key) in keys {
             // Plain keys are typing, and the keys that move a text box's
@@ -3089,10 +3092,14 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
             // cursor of the Files pane.
             let skip = skip || (vim && vim::claims(&key));
             let skip = skip || (shell && !state.keymap.passes(cmd, &key));
+            // In a search, a dialog or a menu, Tab and the arrows go from
+            // one of its widgets to the next, as egui has them.
+            let skip = skip || (keymap::moves_focus(&key) && (state.modal || menu));
             // A hidden module's shortcut does nothing, and leaves the key.
             let hidden = matches!(cmd, Cmd::AddPane(k) if !state.shell.modules.shows(k));
             if !skip && !hidden && i.consume_shortcut(&key) {
                 actions.push(cmd.action());
+                stay |= keymap::moves_focus(&key);
                 // A plain key that is a command is not typed as well: a
                 // + would be the start of a name to jump to.
                 if !keymap::works_while_typing(&key) {
@@ -3139,6 +3146,11 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
             }
         }
     });
+    // egui took the key as a move of its focus before the shortcuts saw
+    // it: the move is taken back, or Tab would go to the next button too.
+    if stay {
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
     state.pending.extend(actions);
 }
 

@@ -2235,10 +2235,14 @@ fn a_history_that_is_kept_is_there_again_the_next_time() {
     }
     h.state_mut().run(Action::Undo);
     wait_for(&mut h, "Undone: Rename a.txt to b.txt");
-    // It is written beside the kept files, as it is now.
+    // It is written beside the kept files, as it is now. Each change
+    // writes it on a thread of its own: the file of the first rename is
+    // at its step as well, and those of the second rename and of the
+    // undo may come after it. Only with all three steps is it the last
+    // one, which no history written before it can take the place of.
     let file = ffss_core::kept::home().unwrap().join("history.json");
     wait_until(&mut h, "the history in its file", || {
-        journal::load(None).is_some_and(|history| history.at() == 1)
+        journal::load(None).is_some_and(|history| history.at() == 1 && history.steps().len() == 3)
     });
     drop(h);
 
@@ -3912,11 +3916,41 @@ fn a_terminal_in_the_bottom_drawer_takes_the_keys_when_it_slides_in() {
     assert!(!open(&h));
     assert_eq!(h.state().state.terminals.len(), 1);
     // What is typed now is not the shell's: the cursor of the Files
-    // pane moves.
+    // pane moves. The Files pane has the keys once no widget holds
+    // them and nothing asks a question.
+    let files_have_keys = |h: &Harness<'static, FfssApp>| {
+        h.ctx.memory(|m| m.focused()).is_none() && !h.state().state.modal
+    };
+    for _ in 0..50 {
+        if files_have_keys(&h) {
+            break;
+        }
+        h.run_steps(1);
+    }
+    assert!(
+        files_have_keys(&h),
+        "the Files pane never got the keys: focus {:?}, a question open: {}, said: {:?}",
+        h.ctx.memory(|m| m.focused()),
+        h.state().state.modal,
+        h.state().state.status,
+    );
     h.key_press(Key::ArrowDown);
-    h.run_steps(3);
-    let picked = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
-    assert_eq!(picked, Some(dir.path().join("letters")));
+    let picked =
+        |h: &Harness<'static, FfssApp>| (h.state().state.picked.as_ref()).map(|(p, _)| p.clone());
+    for _ in 0..20 {
+        h.run_steps(1);
+        if picked(&h).is_some() {
+            break;
+        }
+    }
+    assert_eq!(
+        picked(&h),
+        Some(dir.path().join("letters")),
+        "focus {:?}, a question open: {}, said: {:?}",
+        h.ctx.memory(|m| m.focused()),
+        h.state().state.modal,
+        h.state().state.status,
+    );
     // Back, it is typed in at once.
     drawer_keys(&mut h, Key::ArrowDown);
     assert!(open(&h));
@@ -5391,4 +5425,32 @@ fn a_folder_gone_to_before_is_jumped_to_by_a_few_letters() {
     h.key_press(Key::Enter);
     wait_for(&mut h, "to-anna.txt");
     assert_eq!(active_dir(&h), at.join("letters"));
+}
+
+#[test]
+fn tab_given_to_the_next_files_pane_goes_there_and_moves_no_focus() {
+    use ffss_app::commands::Cmd;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let tab = egui::KeyboardShortcut::new(egui::Modifiers::NONE, Key::Tab);
+    (h.state_mut().state.keymap).assign(Cmd::NextFilesPane, None, tab);
+    let first = h.state().state.active_files;
+    h.state_mut().run(Action::GoInNewPane(at.join("letters")));
+    wait_for(&mut h, "to-anna.txt");
+    let second = h.state().state.active_files;
+    assert_ne!(first, second);
+    // egui moves its focus from widget to widget with Tab, before any
+    // shortcut is looked at: the user's Tab is taken from it.
+    let focused = |h: &Harness<'static, FfssApp>| h.ctx.memory(|m| m.focused());
+    let before = focused(&h);
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    assert_eq!(h.state().state.active_files, first);
+    assert_eq!(focused(&h), before);
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    assert_eq!(h.state().state.active_files, second);
+    assert_eq!(focused(&h), before);
 }
