@@ -1101,6 +1101,15 @@ update` or in your software centre:
 
 ```sh
 flatpak install --user https://koziserek.github.io/ffss/ffss.flatpakref
+flatpak run io.github.koziserek.ffss
+```
+
+Or add the repository first, under a name of your own, and install
+from it:
+
+```sh
+flatpak remote-add --user --if-not-exists ffss https://koziserek.github.io/ffss/ffss.flatpakrepo
+flatpak install --user ffss io.github.koziserek.ffss
 ```
 
 On NixOS, use the flake instead (see Build and run).
