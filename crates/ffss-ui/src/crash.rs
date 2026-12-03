@@ -7,7 +7,7 @@
 //! (`crashes`, beside the settings):
 //!
 //! - **A note.** A panic on any thread writes a file with what was said,
-//!   where, a backtrace, which the app this is and which graphics card it
+//!   where, a backtrace, which app this is and which graphics card it
 //!   draws with. It is still printed to the terminal when there is one.
 //! - **A marker.** While the app runs it holds a locked file there, and
 //!   takes it away when it closes. One that is left and no longer locked
@@ -23,7 +23,9 @@
 //! The next start says what the last run left ([`last`]), and Help >
 //! Report issue or idea… can put the note into a report.
 //!
-//! Nothing here is sent anywhere.
+//! Nothing here is sent anywhere. A page in a browser has no folder
+//! ([`crate::folders::own`] is `None` there) and shows a panic on the
+//! page itself, so there all of this does nothing.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -407,19 +409,22 @@ fn notes() -> Vec<PathBuf> {
 fn note_path() -> Option<PathBuf> {
     static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
+        // The folder first: a page in a browser has none, and no
+        // process number to ask for either.
+        let folder = folder()?;
         let name = format!(
             "{}-{}-{}.txt",
             crate::app::name(),
             chrono::Utc::now().format("%Y-%m-%dT%H-%M-%SZ"),
             std::process::id()
         );
-        Some(folder()?.join(name))
+        Some(folder.join(name))
     })
     .clone()
 }
 
 /// Adds `what` to this run's note, under a line that says when. The
-/// first time it also says which the app and which graphics card this is.
+/// first time it also says which app and which graphics card this is.
 /// It runs where a panic is, so it must not panic: what cannot be
 /// written is left out.
 fn write_note(what: &str) {

@@ -15,7 +15,15 @@ pub fn set_own(dir: PathBuf) {
     let _ = OWN.set(dir);
 }
 
-/// The folder, or `None` where the system names none.
+/// The folder, or `None` where the system names none. A page in a
+/// browser has no folders at all.
 pub fn own() -> Option<PathBuf> {
-    (OWN.get().cloned()).or_else(|| eframe::storage_dir(crate::app::name()))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        (OWN.get().cloned()).or_else(|| eframe::storage_dir(crate::app::name()))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        OWN.get().cloned()
+    }
 }

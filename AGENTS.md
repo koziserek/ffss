@@ -52,6 +52,11 @@ Three rules are behind the split:
   kinds of pane, the commands and the app's name by the app (the traits
   `pane::Kind`, `pane::Pane`, `keymap::Command` and `shell::Host`, and
   `app::set`). A text in it says "the app", never a name.
+  Other apps are built on it too, one of them as a page in a browser,
+  so it builds for `wasm32-unknown-unknown` (the pull request check
+  tries that): what a page lacks, as folders, threads and the system's
+  clock, is asked for behind `cfg(not(target_arch = "wasm32"))`, and the
+  time is taken from `web_time`.
 - **Only `ffss-term/src/engine.rs` names the terminal library**
   (`alacritty_terminal`). The app sees the crate's own `Session`,
   `Screen` and `Said`, so another library can take its place without a

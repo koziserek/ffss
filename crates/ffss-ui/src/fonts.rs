@@ -241,6 +241,9 @@ impl TerminalEmoji {
     fn new() -> Self {
         // Looking through the system's fonts takes a while: it starts
         // now, and the first Terminal pane waits for what is left of it.
+        // A page in a browser has no threads and sees no fonts of the
+        // system: it is asked nothing.
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(|| COLOR_EMOJI.get_or_init(color_emoji));
         let mut all = FontDefinitions::default().font_data;
         let monochrome = (MONOCHROME_EMOJI.iter())
@@ -256,6 +259,9 @@ static COLOR_EMOJI: std::sync::OnceLock<Option<(String, FontData)>> = std::sync:
 /// Color Emoji or Segoe UI Emoji. None if it has none (a sandbox that sees
 /// none of the system's fonts).
 fn color_emoji() -> Option<(String, FontData)> {
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
     use fontique::{Collection, CollectionOptions, GenericFamily, QueryFamily, QueryStatus};
     let mut collection = Collection::new(CollectionOptions {
         shared: false,

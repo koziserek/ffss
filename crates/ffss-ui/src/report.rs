@@ -20,7 +20,8 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+// The clock of a browser where the app is a page, the system's elsewhere.
+use web_time::{Duration, Instant};
 
 use egui::{Color32, ColorImage, Pos2, Rect, Sense, Stroke, TextureHandle, Vec2};
 
