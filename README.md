@@ -912,14 +912,39 @@ that, each without reading the disk for the answer:
 
 - **Search** (Ctrl+F, or View > Search names): type a part of a
   name, and every file and folder whose name contains it is listed as
-  you type, whatever the case. Of several words, each has to be in the
-  name. A click shows the file in its folder.
+  you type, whatever the case and whatever marks its letters have:
+  `rome` finds `Rôme.png`, and `zalia` finds `žalia.txt`. Of several
+  words, each has to be in the name, or in the name of a folder above
+  it as long as another one is in the name: `tax 2026` finds `2026.csv`
+  in the folder `tax`. What was typed is marked in each name, and a
+  click shows the file in its folder.
+
+  The best fit is first: a name that is the word, then names that start
+  with it, then names with a word that starts with it, then names that
+  have it somewhere inside. Among names that fit as well, what was
+  changed last is first. A click on a heading orders by that column
+  instead, a second click the other way, and a third is the best fit
+  again. The order is over everything that was found, not only over
+  what is listed: with ten thousand found and the first 2000 listed,
+  the largest listed are the largest there are. **List more** lists as
+  many again.
+
+  When fewer than ten names are found, names that are close to a word
+  are listed after them, in a fainter colour: one with a letter wrong,
+  missing, too many or swapped (`reprot` finds `report.pdf`; a word of
+  nine letters or more may have two such slips, one of fewer than five
+  none), and one whose words begin with the letters typed (`lta` finds
+  `Letter to Anna.txt`). A word in quotes is never taken that loosely.
+
   The text can ask for more than a part of a name:
 
   | Typed | Finds |
   | --- | --- |
   | `rome anna` | Names with both words in them, whatever the case |
-  | `"to anna"` | Names with this text, spaces and all |
+  | `"to anna"` | Names with this text, spaces and all, as it is written |
+  | `rome -draft`, `not:*.tmp`, `-type:folder` | What does not have it: a dash or `not:` turns round whatever follows |
+  | `anna\|ben`, `*.jpg\|*.png`, `size:>1gb \| type:video` | What holds for either |
+  | `path:photos/2026` | What has this text in its path, the folders and the name |
   | `*.jpg`, `rome*`, `a?.txt` | Names that fit the pattern as a whole: `*` is any run of characters, `?` is one |
   | `regex:^img_\d+` | Names in which the regular expression is found. The **Regex** box makes the whole text one |
   | `size:>10mb`, `size:<1kb`, `size:1mb..2gb`, `size:empty` | Files of that size |
@@ -930,6 +955,20 @@ that, each without reading the disk for the answer:
   All that is typed has to hold: `*.pdf size:>1mb date:2026` is this
   year's large PDF files. The three lists in the pane set a kind, a size
   and a date without typing.
+
+  **Search names under this folder** (in the View menu and the command
+  search, and in the menu of a folder that was found) keeps a search to
+  what is under one folder. The pane then names the folder, and a click
+  on that name looks everywhere again.
+
+  The **Searches** menu of the pane has **Save this search**, the
+  searches you saved and the ones you went somewhere from lately, each
+  asked again with a click. It also has the names of folders that a
+  search passes over, such as `node_modules, .git`: what is in a folder
+  of such a name is left out wherever the folder is, the pane says how
+  many were left out, and **List those too** lists them for that one
+  search. The saved searches and those names are part of an exported
+  setup.
 
   **Inside files** opens a box for a text, and lists the files that
   have it in them, with the first line that has it. It is off until you
@@ -1047,9 +1086,10 @@ machine, or to give it to someone who wants ffss as you have it.
 - the keys and mouse buttons you gave to commands, and your presets of
   them;
 - the theme in use, your own themes, the font and the zoom;
-- the settings: vim keys, where a search starts, what a swipe does,
-  whether copies wait for one another and are checked, and how much room
-  the kept files may take;
+- the settings: vim keys, where a search starts, the folders a search
+  passes over and the searches you saved, what a swipe does, whether
+  copies wait for one another and are checked, and how much room the
+  kept files may take;
 - the rows of Edit > File types: the program that opens a kind of file,
   and the colour of its name. A program is named as this machine has
   it, so leave the part unticked on a machine that has other programs.

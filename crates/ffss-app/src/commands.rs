@@ -146,6 +146,8 @@ pub enum Cmd {
     VerifyCopies,
     /// Search the names of all files for a text.
     SearchNames,
+    /// Search the names of what is under the folder of the Files pane.
+    SearchHere,
     /// Open a Terminal pane in the folder of the Files pane.
     TerminalHere,
     /// Take the keys from a Terminal pane and give them to the Files
@@ -291,6 +293,7 @@ impl Command for Cmd {
             Cmd::QueueCopies,
             Cmd::VerifyCopies,
             Cmd::SearchNames,
+            Cmd::SearchHere,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
             Cmd::NewEmptyWorkspace,
@@ -407,6 +410,7 @@ impl Command for Cmd {
             Cmd::QueueCopies => "tasks.queue".into(),
             Cmd::VerifyCopies => "tasks.verify".into(),
             Cmd::SearchNames => "search.names".into(),
+            Cmd::SearchHere => "search.here".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::LeaveTerminal => "leave_terminal".into(),
             Cmd::KeepTerminalText => "terminal.keep_text".into(),
@@ -537,6 +541,7 @@ impl Command for Cmd {
                 "Verify copies: read each copy again and compare it, on or off".into()
             }
             Cmd::SearchNames => "Search the names of all your files…".into(),
+            Cmd::SearchHere => "Search the names under this folder…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::LeaveTerminal => "Leave the terminal: the keys go back to the Files pane".into(),
             Cmd::KeepTerminalText => {
@@ -862,6 +867,7 @@ impl Cmd {
             Cmd::QueueCopies => Action::ToggleQueue,
             Cmd::VerifyCopies => Action::ToggleVerify,
             Cmd::SearchNames => Action::ShowSearch,
+            Cmd::SearchHere => Action::SearchHere,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::LeaveTerminal => Action::LeaveTerminal,
             Cmd::KeepTerminalText => Action::ToggleKeepTerminalText,
