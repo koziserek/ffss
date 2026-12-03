@@ -1,0 +1,63 @@
+# ffss's MSIX package for the Microsoft Store (packaging/msix): the
+# program built for Windows, packed with the manifest and the pictures,
+# installed on the runner to see that Windows takes it, and kept with the
+# run. It runs by hand (Actions > MSIX > Run workflow), for a tag, and for
+# a pull request that changes the package.
+#
+# The Store's identity of ffss is read from the repository's variables
+# MSIX_IDENTITY_NAME, MSIX_PUBLISHER and MSIX_PUBLISHER_DISPLAY_NAME
+# (Settings > Secrets and variables > Actions > Variables), which
+# Partner Center gives (see packaging/msix/STORE.md). Without them the
+# package is for trying only, and the Store refuses it.
+name: MSIX
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - packaging/msix/**
+      - .github/workflows/msix.yml
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    name: msix
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The C runtime is built into the program, so that the package needs
+      # no other package of Microsoft's beside it (VCLibs).
+      - name: The program
+        run: cargo build --profile dist --locked -p ffss-app
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+      - name: The package
+        shell: pwsh
+        run: packaging/msix/build.ps1 -Exe target/dist/ffss-app.exe -Out dist/msix
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+      # Windows reads the manifest when it installs the folder the package
+      # was made of, which it does unsigned in developer mode.
+      - name: Windows installs it
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key AllowDevelopmentWithoutDevLicense 1 -Type DWord
+          Add-AppxPackage -Register dist/msix/layout/AppxManifest.xml
+          $package = Get-AppxPackage | Where-Object { $_.InstallLocation -eq (Resolve-Path dist/msix/layout).Path }
+          if (-not $package) { throw 'The package was not installed.' }
+          $package | Format-List Name, Version, Publisher, SignatureKind, InstallLocation
+          Remove-AppxPackage $package.PackageFullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffss-msix
+          path: dist/msix/*.msix

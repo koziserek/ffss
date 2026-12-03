@@ -386,6 +386,10 @@ The README says how to make a release. What a change may have to touch:
 - `release-flatpak.sh` and `packaging/flatpak` make the Flatpak. A new
   permission in the manifest needs a reason in the README, since Flathub
   asks for one.
+- `packaging/msix` makes the package for the Microsoft Store
+  (`STORE.md` there). A new capability in its manifest needs a reason
+  in `STORE.md`, since the Store asks for one. After a change to the
+  icon, run `assets.sh` there too.
 - The icon is drawn by `crates/ffss-app/assets/icon/draw.py`, and
   `make.sh` there makes the files that are built in. Commit what both
   wrote.
