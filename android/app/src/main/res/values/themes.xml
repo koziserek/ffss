@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GameActivity is an AppCompat activity and needs a theme of that
+         family. The colour is the dark theme's background, shown for the
+         moment before the first frame. -->
+    <style name="Theme.Ffss" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

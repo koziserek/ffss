@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::drawers::Edge;
 use crate::pane::PaneNames;
 
-/// Whether panes can be given windows of their own: on every desktop.
-pub const CAN_DETACH: bool = true;
+/// Whether panes can be given windows of their own: on every desktop, and
+/// not on Android, where an app has one window.
+pub const CAN_DETACH: bool = cfg!(not(target_os = "android"));
 
 /// Makes every window of the app open as a window. macOS otherwise opens
 /// a new one as a tab of the main window when the user's "Prefer tabs when

@@ -55,14 +55,17 @@ sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes2
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 tar = { version = "0.4.46", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync"] }
-# With `jiff` it writes when a file went to the trash, as the desktops
-# of Linux expect of a trash, and reads it back for the Trash pane.
-trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop", "jiff"] }
 # The grammars of some two hundred languages for `syntect`, as the
 # program `bat` collects them.
 two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 # `aes-crypto` opens and writes files locked with AES.
 zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "bzip2", "deflate64", "lzma", "xz", "ppmd"] }
+
+# With `jiff` it writes when a file went to the trash, as the desktops
+# of Linux expect of a trash, and reads it back for the Trash pane.
+# Android has no trash for an app to use (see trashed.rs).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+trash = { version = "5.4.0", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop", "jiff"] }
 
 # What the system has to copy a file fast, and to make a disk take what
 # was written to it (see copy.rs).

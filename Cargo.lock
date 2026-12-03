@@ -256,6 +256,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
+ "simd_cesu8",
  "thiserror 2.0.21",
 ]
 
@@ -1841,6 +1842,18 @@ checksum = "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
 dependencies = [
  "rand_core 0.10.1",
  "subtle",
+]
+
+[[package]]
+name = "ffss-android"
+version = "0.23.0"
+dependencies = [
+ "eframe",
+ "ffss-app",
+ "ffss-core",
+ "ffss-ui",
+ "jni",
+ "winit",
 ]
 
 [[package]]

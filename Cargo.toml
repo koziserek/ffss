@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ffss-core", "crates/ffss-ui", "crates/ffss-term", "crates/ffss-app"]
+members = ["crates/ffss-core", "crates/ffss-ui", "crates/ffss-term", "crates/ffss-app", "crates/ffss-android"]
 
 # The crates of this workspace, for each other: the one place their version
 # is written as a requirement.

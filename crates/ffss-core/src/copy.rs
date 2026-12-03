@@ -86,7 +86,7 @@ pub(crate) struct Copier<'a> {
     verify: bool,
     /// Set once the system said that it cannot clone here, so that it is
     /// not asked again for every file.
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     no_clone: AtomicBool,
     /// Set once the disk copied to said that it keeps no extended
     /// attributes, so that it is not asked again for every file.

@@ -4,9 +4,11 @@ This page is for anyone who changes ffss's code, a person or an AI agent.
 It says what a change has to pass, where things are, and which rules a
 change has to keep.
 
-ffss is a file manager for Linux, macOS and Windows. It is not built for
-a browser or for Android, so nothing in it has to work without a file
-system or without threads.
+ffss is a file manager for Linux, macOS and Windows. It also builds for
+an Android tablet with a mouse, a keyboard or a pen, as the desktop's
+interface (`crates/ffss-android`, `android/`). It is not built for a
+browser, so nothing in it has to work without a file system or without
+threads.
 
 ## Before you push
 
@@ -18,7 +20,10 @@ system or without threads.
 The same gate runs on Linux, macOS and Windows for each pull request
 (`.github/workflows/check.yml`); code behind `cfg(windows)` or
 `cfg(target_os = "macos")` is only tested there.
-`./check.sh` is the gate.
+`./check.sh` is the gate. The pull request check also builds the Android
+package (the `android` job); code behind `cfg(target_os = "android")` is
+only checked there, or with `cargo clippy --target aarch64-linux-android`
+where the Android NDK's clang is at hand for the C in the program.
 `./coverage.sh` says how much of the code the tests run, and fails under
 the floor written in it; the pull request check runs it on Linux. A change
 that adds tests raises the floor, and none lowers it.
@@ -36,6 +41,7 @@ its licence file beside it.
 | `ffss-ui` | The interface without files: panes, workspaces, windows, commands and shortcuts, the search, themes, fonts, zoom | no other crate here |
 | `ffss-term` | A terminal without a window: a shell in a folder, the screen its programs draw, and what a key is sent to them as | no other crate here |
 | `ffss-app` | `ffss`: the file manager, made of the three | core, ui, term |
+| `ffss-android` | `ffss-app` as the library an Android package starts; empty for every other system | app, core, ui |
 
 Three rules are behind the split:
 
@@ -157,7 +163,11 @@ drawn in the tree), `desk.rs` (the workspaces and windows), `layout.rs`
 `themes.rs`, `fonts.rs`, `ui_zoom.rs`, `long_list.rs`, `widgets.rs`,
 `messages.rs`, `crash.rs`, `diagnostics.rs`, `report.rs` (Help > Report
 issue or idea…: an issue for GitHub, written with the user and sent by
-them), `folders.rs`, `wl_dnd.rs`
+them), `folders.rs`, `bars.rs` (the edges of the screen that Android
+keeps for its own bars, and the strip under its top bar that the status
+line goes in), `pen.rs` (a pen's hover and side buttons, and a mouse's
+buttons and wheel, on Android, which the window library leaves out),
+`wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
 library leaves out), `swipe.rs` (two fingers moved sideways on a
 touchpad, with Ctrl held or not, as a way back and forward), `grip.rs` (the handle a row of a
@@ -362,6 +372,10 @@ The README says how to make a release. What a change may have to touch:
   wrote.
 - macOS's `Info.plist` and Windows's `ffss.rc` are in
   `crates/ffss-app/assets`.
+- `android/build.sh` makes the Android package, and `android/key.sh` the
+  key that signs it; `android/` also holds the Java activity, which passes
+  on the pen, the edges of the screen and the three-finger tap for the
+  keyboard on the screen.
 
 ## Words
 
