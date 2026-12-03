@@ -226,7 +226,13 @@ mod tests {
     use super::*;
 
     /// The components that are fonts of the app's own, not crates.
-    const FONTS: [&str; 4] = ["Terminus TTF", "Iosevka", "IBM Plex Sans", "IBM Plex Mono"];
+    const FONTS: [&str; 5] = [
+        "Terminus TTF",
+        "Iosevka",
+        "IBM Plex Sans",
+        "IBM Plex Mono",
+        "Symbols Nerd Font Mono",
+    ];
 
     #[test]
     fn every_component_has_a_licence_and_its_text() {

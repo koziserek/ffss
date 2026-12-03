@@ -19,6 +19,16 @@
 //! every pixel is fully on or off. Its outlines are only used for line
 //! metrics, and for text drawn at a size with no bitmap (for example on a
 //! screen scaled by 150 %), which then looks soft.
+//!
+//! The Terminal pane has a family of its own ([`terminal_font`]): the
+//! monospace one, with the Nerd Font symbols right behind its letters,
+//! and without egui's one-colour emoji. Programs in a terminal write the
+//! icons of Nerd Fonts, which are in the Private Use Area, where egui's
+//! Ubuntu and emoji fonts have signs of their own: without the symbols
+//! font in front of them, an icon came out as some other sign. Emoji come
+//! from the system's fonts there, in colour (Noto Color Emoji, Apple
+//! Color Emoji, Segoe UI Emoji), and egui's one-colour ones only stand in
+//! when the system has none, as in a sandbox that sees no fonts.
 
 use std::sync::Arc;
 
@@ -35,6 +45,10 @@ static TERMINUS: &[u8] = include_bytes!("../assets/fonts/TerminusTTF.ttf");
 static IOSEVKA: &[u8] = include_bytes!("../assets/fonts/Iosevka-Trimmed.ttf");
 static PLEX_SANS: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf");
 static PLEX_MONO: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
+static NERD_SYMBOLS: &[u8] = include_bytes!("../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
+
+/// egui's emoji fonts, drawn in one colour.
+const MONOCHROME_EMOJI: [&str; 2] = ["NotoEmoji-Regular", "emoji-icon-font"];
 
 /// The pixel sizes Terminus has bitmaps for.
 pub const TERMINUS_SIZES: [u8; 9] = [12, 14, 16, 18, 20, 22, 24, 28, 32];
@@ -86,6 +100,13 @@ impl FontChoice {
 /// Installs `choice` as the font of every text style.
 pub fn apply(ctx: &egui::Context, choice: FontChoice) {
     let choice = choice.sanitized();
+    // Once for the context: the providers are kept through a change of
+    // the fonts, and asked after the system's (added by eframe first).
+    let id = egui::Id::unique("ui::terminal_emoji");
+    if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+        ctx.add_font_provider(Arc::new(TerminalEmoji::new()));
+    }
     ctx.data_mut(|d| d.insert_temp(choice_id(), choice));
     let defaults = egui::Style::default();
     let mut defs = FontDefinitions::default();
@@ -117,6 +138,7 @@ pub fn apply(ctx: &egui::Context, choice: FontChoice) {
                 }
                 _ => {}
             }
+            add_terminal_family(&mut defs);
             ctx.set_fonts(defs);
             ctx.set_glyph_rasterizers(Vec::new());
             ctx.all_styles_mut(|s| {
@@ -147,6 +169,7 @@ pub fn apply(ctx: &egui::Context, choice: FontChoice) {
                     .or_default()
                     .insert(0, "Terminus".into());
             }
+            add_terminal_family(&mut defs);
             ctx.set_fonts(defs);
             ctx.set_glyph_rasterizers(vec![bitmap_rasterizer()]);
             let size = f32::from(px);
@@ -169,6 +192,133 @@ pub fn apply(ctx: &egui::Context, choice: FontChoice) {
                 s.spacing.interact_size.y = s.spacing.interact_size.y.max(size + 4.0);
             });
         }
+    }
+}
+
+fn terminal_family() -> FontFamily {
+    FontFamily::Name("terminal".into())
+}
+
+/// The font of the Terminal pane, as large as the monospace text style.
+/// The monospace font itself until [`apply`] made the pane's family.
+pub fn terminal_font(ctx: &egui::Context, style: &egui::Style) -> egui::FontId {
+    let mono = TextStyle::Monospace.resolve(style);
+    match ctx.data(|d| d.get_temp::<FontChoice>(choice_id())) {
+        Some(_) => egui::FontId::new(mono.size, terminal_family()),
+        None => mono,
+    }
+}
+
+/// The family of the Terminal pane: the monospace family with the Nerd
+/// Font symbols behind the fonts of letters, before any other font that
+/// has signs of its own in the Private Use Area (Ubuntu, egui's icons),
+/// and without egui's one-colour emoji: [`TerminalEmoji`] puts the
+/// system's colour ones in their place.
+fn add_terminal_family(defs: &mut FontDefinitions) {
+    defs.font_data.insert(
+        "Symbols Nerd Font Mono".into(),
+        Arc::new(FontData::from_static(NERD_SYMBOLS)),
+    );
+    let mono = (defs.families.get(&FontFamily::Monospace).cloned()).unwrap_or_default();
+    let mut family: Vec<String> = (mono.into_iter())
+        .filter(|f| !MONOCHROME_EMOJI.contains(&f.as_str()))
+        .collect();
+    let letters = (family.iter().position(|f| f == "Hack")).map_or(family.len(), |at| at + 1);
+    family.insert(letters, "Symbols Nerd Font Mono".into());
+    defs.families.insert(terminal_family(), family);
+}
+
+/// The emoji of the Terminal pane. In front, after the fonts of the
+/// family, the system's colour emoji font: before any font the system's
+/// fallback finds for a sign, which may be a one-colour one (Unifont, or
+/// DejaVu for a few) that would then also be asked first for the emoji
+/// after it. Last, once the system has nothing, egui's one-colour emoji.
+struct TerminalEmoji {
+    monochrome: Vec<(String, Arc<FontData>)>,
+}
+
+impl TerminalEmoji {
+    fn new() -> Self {
+        // Looking through the system's fonts takes a while: it starts
+        // now, and the first Terminal pane waits for what is left of it.
+        std::thread::spawn(|| COLOR_EMOJI.get_or_init(color_emoji));
+        let mut all = FontDefinitions::default().font_data;
+        let monochrome = (MONOCHROME_EMOJI.iter())
+            .filter_map(|name| Some(((*name).to_owned(), all.remove(*name)?)))
+            .collect();
+        TerminalEmoji { monochrome }
+    }
+}
+
+static COLOR_EMOJI: std::sync::OnceLock<Option<(String, FontData)>> = std::sync::OnceLock::new();
+
+/// The system's emoji font that draws in colour: Noto Color Emoji, Apple
+/// Color Emoji or Segoe UI Emoji. None if it has none (a sandbox that sees
+/// none of the system's fonts).
+fn color_emoji() -> Option<(String, FontData)> {
+    use fontique::{Collection, CollectionOptions, GenericFamily, QueryFamily, QueryStatus};
+    let mut collection = Collection::new(CollectionOptions {
+        shared: false,
+        system_fonts: true,
+    });
+    let mut cache = fontique::SourceCache::default();
+    let mut query = collection.query(&mut cache);
+    query.set_families([QueryFamily::Generic(GenericFamily::Emoji)]);
+    let mut found = None;
+    query.matches_with(|font| {
+        if has_color(font.blob.as_ref(), font.index) {
+            found = Some(font.clone());
+            QueryStatus::Stop
+        } else {
+            QueryStatus::Continue
+        }
+    });
+    drop(query);
+    let font = found?;
+    let family = collection.family_name(font.family.0).unwrap_or("emoji");
+    let (blob, _) = font.blob.into_raw_parts();
+    Some((
+        format!("system:{family}"),
+        FontData::from_blob(blob, font.index),
+    ))
+}
+
+/// Whether the font has glyphs in colour: layers (`COLR`) or pictures
+/// (`CBDT`, `sbix`).
+fn has_color(data: &[u8], index: u32) -> bool {
+    use skrifa::raw::TableProvider as _;
+    FontRef::from_index(data, index)
+        .is_ok_and(|f| f.colr().is_ok() || f.cbdt().is_ok() || f.sbix().is_ok())
+}
+
+impl egui::FontProvider for TerminalEmoji {
+    fn fonts_for_family(&self, family: &FontFamily) -> Vec<egui::FontInsert> {
+        if *family != terminal_family() {
+            return Vec::new();
+        }
+        let Some((name, data)) = COLOR_EMOJI.get_or_init(color_emoji) else {
+            return Vec::new();
+        };
+        vec![egui::FontInsert::new(
+            name,
+            data.clone(),
+            vec![egui::InsertFontFamily {
+                family: terminal_family(),
+                priority: FontPriority::Lowest,
+            }],
+        )]
+    }
+
+    fn font_for(&self, request: &egui::FallbackRequest<'_>) -> Option<egui::FontInsert> {
+        if *request.family != terminal_family() {
+            return None;
+        }
+        let c = request.cluster.chars().next()?;
+        let (name, data) = self.monochrome.iter().find(|(_, data)| {
+            FontRef::from_index((*data.font).as_ref(), data.index)
+                .is_ok_and(|f| f.charmap().map(c).is_some())
+        })?;
+        Some(egui::FontInsert::new(name, (**data).clone(), Vec::new()))
     }
 }
 
@@ -315,6 +465,83 @@ mod tests {
         assert!(request("A", 15.0).is_none());
         assert!(request("A", 16.5).is_none());
         assert!(request("🔍", 16.0).is_none());
+    }
+
+    #[test]
+    fn the_terminal_asks_the_nerd_symbols_before_any_other_private_use_signs() {
+        let mut defs = FontDefinitions::default();
+        add_terminal_family(&mut defs);
+        let family = &defs.families[&terminal_family()];
+        let at = |name: &str| family.iter().position(|f| f == name);
+        let nerd = at("Symbols Nerd Font Mono").expect("in the family");
+        assert_eq!(at("Hack"), Some(nerd - 1), "behind the letters");
+        // Ubuntu and egui's icons have signs of their own where Nerd
+        // Fonts put icons: U+F001 is a logo in Ubuntu.
+        assert!(nerd < at("Ubuntu-Light").expect("kept"));
+        assert!(nerd < at("egui-icons").expect("kept"));
+        for name in MONOCHROME_EMOJI {
+            assert_eq!(at(name), None, "{name} comes after the system's emoji");
+        }
+        let symbols = FontRef::new(NERD_SYMBOLS).expect("a font");
+        for c in ['\u{F07B}', '\u{F001}', '\u{E0B6}', '\u{F0219}'] {
+            assert!(symbols.charmap().map(c).is_some(), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn every_font_choice_has_the_terminal_family() {
+        for choice in [
+            FontChoice::Default,
+            FontChoice::Terminus(16),
+            FontChoice::Iosevka,
+            FontChoice::Plex,
+        ] {
+            let ctx = with(choice);
+            let font = terminal_font(&ctx, &ctx.global_style());
+            assert_eq!(
+                font.size,
+                TextStyle::Monospace.resolve(&ctx.global_style()).size
+            );
+            assert!(
+                ctx.fonts_mut(|f| f.has_glyphs(&font, "a\u{F07B}\u{E0B4}")),
+                "{choice:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn before_a_font_is_chosen_the_terminal_draws_in_monospace() {
+        let ctx = egui::Context::default();
+        let style = ctx.global_style();
+        assert_eq!(
+            terminal_font(&ctx, &style),
+            TextStyle::Monospace.resolve(&style)
+        );
+    }
+
+    #[test]
+    fn egui_stands_in_for_the_emoji_the_system_lacks() {
+        let emoji = TerminalEmoji {
+            monochrome: TerminalEmoji::new().monochrome,
+        };
+        let ask = |cluster: &str, family: &FontFamily| {
+            egui::FontProvider::font_for(&emoji, &egui::FallbackRequest { cluster, family })
+                .map(|f| f.name)
+        };
+        assert_eq!(
+            ask("\u{1F4FA}", &terminal_family()).as_deref(),
+            Some("NotoEmoji-Regular")
+        );
+        // Only for the terminal: the rest of the app has them up front.
+        assert_eq!(ask("\u{1F4FA}", &FontFamily::Monospace), None);
+        assert_eq!(ask("\u{10FFFD}", &terminal_family()), None);
+    }
+
+    #[test]
+    fn colour_is_told_by_the_tables_of_a_font() {
+        assert!(!has_color(NERD_SYMBOLS, 0));
+        assert!(!has_color(TERMINUS, 0));
+        assert!(!has_color(b"not a font", 0));
     }
 
     #[test]
