@@ -857,7 +857,48 @@ pub fn tree(ui: &mut Ui, own: TileId, read: u64, tree: &Tree) {
 
 #[cfg(test)]
 mod tests {
+    use super::page as page_of;
     use super::*;
+
+    /// Draws one frame of a pane with `add` in it.
+    fn frame(ctx: &egui::Context, add: impl FnMut(&mut Ui)) {
+        let mut output = ctx.run_ui(Default::default(), add);
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_page_is_not_drawn_with_what_was_kept_of_the_one_before_it() {
+        // Issue 90: one file after another in the same pane, each let go
+        // before the next is read, so that the next may be kept where
+        // the last one was. A short page and then a longer one ended the
+        // app: the heights of two blocks were taken for those of four.
+        let own = TileId::from_u64(9);
+        let ctx = egui::Context::default();
+        let mut state = AppState::default();
+        let (short, long) = ("# a\n\nb\n", "# a\n\nb\n\nc\n\nd\n");
+        for text in [short, short, long].into_iter().cycle().take(60) {
+            let read = ffss_core::preview::next_id();
+            let page = Arc::new(markdown::page(text));
+            frame(&ctx, |ui| {
+                page_of(
+                    ui,
+                    own,
+                    read,
+                    Path::new("/a/page.md"),
+                    &page,
+                    &mut state,
+                    None,
+                );
+            });
+        }
+        // The same for a tree: its rows are those of the file shown.
+        let (short, long) = ("<a/>", "<a><b><c/><d/></b><e>text</e></a>");
+        for text in [long, long, short].into_iter().cycle().take(60) {
+            let read = ffss_core::preview::next_id();
+            let nodes = Arc::new(ffss_core::preview::xml::tree(text).unwrap());
+            frame(&ctx, |ui| tree(ui, own, read, &nodes));
+        }
+    }
 
     #[test]
     fn a_folded_element_leaves_one_row() {
