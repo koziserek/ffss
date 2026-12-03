@@ -120,6 +120,7 @@ way to its edge of the window to close it.
 | Search | The files and folders whose name contains what you type, in every folder under your home folder: also by pattern (`*.jpg`), size, date and kind, and by a text inside the files. |
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 | Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
+| Compare | The folders of two Files panes held against each other, to make them the same; or two files, line by line. |
 
 With several Files panes open, the Parent, Preview, Places and Space
 panes go by the one that was used last. The 🔗 button in the header of each locks
@@ -238,6 +239,7 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Letters | Jump to the first name that starts with them |
 | Ctrl+L | Go to a folder by typing its path |
 | Ctrl+E | Go to a folder shown lately |
+| Ctrl+J | Jump to a folder you go to often, by a few letters of its path |
 | Ctrl+D | Add this folder to the bookmarks, or take it out |
 | Ctrl+G | Go to a bookmark by its number or name, or to the folder of another Files pane |
 | Space | Select what is under the cursor, and go to the next |
@@ -360,6 +362,15 @@ the case of letters does not count: `*.jpg` is every name that ends in
 between several patterns to match any of them, as in `*.jpg;*.png`. The
 filter of a list takes the same patterns.
 
+Three more are in Edit > More ways to select, with Select by pattern.
+Select the same ending adds every file whose name ends as the one under
+the cursor does (`.jpg` and `.JPG` alike), or every folder when the
+cursor is on one. Keep the selection notes the paths of what is
+selected, and Select what was kept selects those of them that are in
+the folder shown, later or in another pane: also after ffss was closed.
+None of the three has keys to start with; give them some in
+Edit > Keyboard shortcuts.
+
 Two fingers moved sideways on a touchpad turn the page in a Files pane.
 To the right they go up to the folder this one is in, as far as the
 root. To the left they go down again: into the folder under the cursor,
@@ -417,6 +428,35 @@ showed above the new shell, dim. A program that was running, such as
 with **Run again**. The lines are kept in a file only you can read, in
 ffss's own folder; File > Keep terminal text across restarts turns that
 off.
+
+## Your own commands
+
+Edit > Your commands… keeps commands of your own: a name, and a line for
+the system's shell with marks in it that stand for the files.
+
+| Mark | Stands for |
+| --- | --- |
+| `%f` | The path of what the cursor is on |
+| `%n` | Its name |
+| `%s` | The paths of what is selected, or of what the cursor is on |
+| `%d` | The folder that is shown |
+| `%o` | The folder of the other Files pane |
+| `%%` | `%` itself |
+
+Each path is put in quotes, so a name with spaces is one word:
+`convert %f -resize 50% %d/small-%n` makes a smaller copy of a picture,
+and `rsync -a %s %o` copies what is selected to the other pane's folder.
+
+A command runs in the folder that is shown. Ticked **In a terminal**, it
+runs in a new Terminal pane, where what it writes can be read and what it
+asks answered; else it runs in the background, and the status line says
+so only when it fails. From a Flatpak it runs on the system.
+
+Each command is in the command search (F3) and under **Your commands** in
+the menu of a row, and can be given keys and mouse buttons in Edit >
+Keyboard shortcuts, as any other: put one on the function key bar. A
+command's keys go with its place in the list, which ⏶ changes. The
+commands go into the setup that Edit > Export setup writes.
 
 ## Vim keys
 
@@ -619,9 +659,20 @@ be pasted in any other, also in another workspace or window.
   change and the bar says how many changes are undone and done again
   on the way to it; "Go there", or a double click, takes the files
   there. The bar also says how much room the kept files take.
-- With many files selected, F2 renames them at once: a text in each name
-  is replaced, or the whole name but its ending, and `{n}` numbers them.
-  Names may change places.
+- With many files selected, F2 renames them at once, by a rule or by
+  hand. **By a rule**: a text in each name is replaced (in the name
+  without its ending, unless **Ending too** is ticked), or the whole
+  name but its ending when Find is empty. **Regex** makes Find a
+  regular expression, whose groups are `$1`, `$2` and on in the new
+  text, and **Any case** makes large and small letters the same to it.
+  **Letters** makes the new names all small, ALL LARGE or Each Word
+  Large. In the new text `{n}` is a number that counts the files, from
+  where and by how much you say, with as many digits as you say;
+  `{name}` is the old name without its ending, `{ext}` the ending,
+  `{parent}` the folder, and `{date}` and `{time}` when the file was
+  changed. **One name to a line** lists the names as text to change by
+  hand, as in an editor. Every new name is listed before anything is
+  renamed, names may change places, and Ctrl+Z gives the old ones back.
 - Open with (File menu, or the menu of a row) opens a file with a
   program you name; the last ones are offered again. Tick "Always
   open … with it" there to open every file of that kind so from then
@@ -718,6 +769,56 @@ so there is nothing to wait for, and the picture changes as files do.
   in grey, as so many small things.
 - Outside your home folder the sizes are known once Read all disks was
   clicked. What is in an archive or on another machine is not drawn.
+
+## Comparing folders and files
+
+File > Compare with the other Files pane holds the folder of the Files
+pane in use against the folder of the other one (the one F5 copies to),
+and lists in the Compare pane each name that differs:
+
+- only on one side, newer on one side (changed more than two seconds
+  later), or as old on both sides but of another size;
+- with **Content** ticked, files of the same age and size are read and
+  compared byte for byte too;
+- with **Subfolders** ticked, what is in the folders inside is compared
+  all the way down. A folder that is on one side only is one row, and is
+  copied whole;
+- **Hidden** compares the names that start with a dot, and **Same too**
+  lists the files that are the same as well.
+
+Each row has an arrow that says which way it is copied: what is missing
+or older on one side gets the other side's, and what differs otherwise
+waits. A click on the arrow turns it the other way, or to nothing. **Make
+them the same** starts the copies as tasks: a file that is there is
+replaced, and kept for Undo as with any copy. **Compare again** reads
+both folders once more. Folders in an archive or on a server are not
+compared.
+
+File > Compare two files shows two files line by line: two that are
+selected, or the one under the cursor and the one under the cursor of
+the other Files pane. A double click on a row of a folder comparison
+does the same for the two files of that name. Lines only in the left one
+are marked `-`, lines only in the right one `+`, and the lines that are
+the same are kept only around a change. Two files that are not both text
+are compared byte by byte, and the first place they differ is said.
+Files up to 8 MB are compared.
+
+## Checksums
+
+File > Checksums… makes the checksums of the selected files: SHA-256 to
+start with, or SHA-512, SHA-1, MD5 or CRC32, picked in the window, which
+reads the files again for it. **Copy** puts the list on the clipboard as
+`sha256sum` writes it, and **Save as** writes it beside the files: as
+`name.sha256` for one file, as `SHA256SUMS` for many. A file that is
+there already is not replaced.
+
+File > Check checksums…, or the menu of a row, takes a list of
+checksums under the cursor (`SHA256SUMS`, `MD5SUMS`, `*.sha256`,
+`*.md5`, an `.sfv` file, or a list in the form BSD writes) and reads
+each file it names, beside it, and says which have the checksum the list
+says and which do not. The kind of checksum is told by the name of the
+list, or else by the length of its checksums. Files are read beside the
+window, and a reading can be stopped.
 
 ## The trash
 
@@ -828,6 +929,28 @@ installed for any kind. What is not there yet:
 - Links inside an archive are listed and left where they are.
 - 7z archives packed with zstd, which only a variant of 7-Zip writes.
 
+## The flat view
+
+View > Flat view (Ctrl+B) lists the files of the folder shown and of
+every folder below it, in one list of the Files pane, each by its path
+from there: `2026/rome/a.jpg`. Folders are not listed, their files are.
+Order the list by size to find the largest files of a tree, select them
+by a pattern, and copy, move, rename or delete them where they are as
+in any folder. Hidden folders are passed over unless hidden files show,
+and a link to a folder is not followed. Up to 100,000 files are listed.
+The list is read again after F5 and after each task; Ctrl+B again, the
+chip **Flat view ✖**, or going to another folder lists the folder alone.
+
+## Jumping to a folder
+
+ffss notes how often each folder is shown and when it was last.
+Go > Jump to a folder (Ctrl+J) lists them, the one gone to most often and
+most lately first: a folder shown many times today comes before one
+shown more often a month ago. Type a few letters of its path, `prj ffss`
+say, and Enter goes there. What is no longer gone to falls down the list
+and is forgotten in time. The list stays on this machine, and is not
+part of an exported setup.
+
 ## Bookmarks
 
 Folders you go to often can be kept as bookmarks, listed at the top of
@@ -912,14 +1035,48 @@ that, each without reading the disk for the answer:
 
 - **Search** (Ctrl+F, or View > Search names): type a part of a
   name, and every file and folder whose name contains it is listed as
-  you type, whatever the case. Of several words, each has to be in the
-  name. A click shows the file in its folder.
+  you type, whatever the case and whatever marks its letters have:
+  `rome` finds `Rôme.png`, and `zalia` finds `žalia.txt`. Of several
+  words, each has to be in the name, or in the name of a folder above
+  it as long as another one is in the name: `tax 2026` finds `2026.csv`
+  in the folder `tax`. What was typed is marked in each name, and a
+  click shows the file in its folder.
+
+  The best fit is first: a name that is the word, then names that start
+  with it, then names with a word that starts with it, then names that
+  have it somewhere inside. Among names that fit as well, what was
+  changed last is first. A click on a heading orders by that column
+  instead, a second click the other way, and a third is the best fit
+  again. The order is over everything that was found, not only over
+  what is listed: with ten thousand found and the first 2000 listed,
+  the largest listed are the largest there are. **List more** lists as
+  many again.
+
+  **Show all in a Files pane** lists what was found in a Files pane,
+  each file by its path from the folder that holds them all
+  (`letters/to-anna.txt`). There everything a Files pane does works on
+  them at once: copy or move them to the other pane, rename many,
+  delete, make checksums, run your own commands. Ctrl and a click
+  select some of what was found, and Shift and a click a range, to show
+  only those. The chip **Found files ✖** above the list, or going to
+  another folder, lists the folder alone again.
+
+  When fewer than ten names are found, names that are close to a word
+  are listed after them, in a fainter colour: one with a letter wrong,
+  missing, too many or swapped (`reprot` finds `report.pdf`; a word of
+  nine letters or more may have two such slips, one of fewer than five
+  none), and one whose words begin with the letters typed (`lta` finds
+  `Letter to Anna.txt`). A word in quotes is never taken that loosely.
+
   The text can ask for more than a part of a name:
 
   | Typed | Finds |
   | --- | --- |
   | `rome anna` | Names with both words in them, whatever the case |
-  | `"to anna"` | Names with this text, spaces and all |
+  | `"to anna"` | Names with this text, spaces and all, as it is written |
+  | `rome -draft`, `not:*.tmp`, `-type:folder` | What does not have it: a dash or `not:` turns round whatever follows |
+  | `anna\|ben`, `*.jpg\|*.png`, `size:>1gb \| type:video` | What holds for either |
+  | `path:photos/2026` | What has this text in its path, the folders and the name |
   | `*.jpg`, `rome*`, `a?.txt` | Names that fit the pattern as a whole: `*` is any run of characters, `?` is one |
   | `regex:^img_\d+` | Names in which the regular expression is found. The **Regex** box makes the whole text one |
   | `size:>10mb`, `size:<1kb`, `size:1mb..2gb`, `size:empty` | Files of that size |
@@ -930,6 +1087,20 @@ that, each without reading the disk for the answer:
   All that is typed has to hold: `*.pdf size:>1mb date:2026` is this
   year's large PDF files. The three lists in the pane set a kind, a size
   and a date without typing.
+
+  **Search names under this folder** (in the View menu and the command
+  search, and in the menu of a folder that was found) keeps a search to
+  what is under one folder. The pane then names the folder, and a click
+  on that name looks everywhere again.
+
+  The **Searches** menu of the pane has **Save this search**, the
+  searches you saved and the ones you went somewhere from lately, each
+  asked again with a click. It also has the names of folders that a
+  search passes over, such as `node_modules, .git`: what is in a folder
+  of such a name is left out wherever the folder is, the pane says how
+  many were left out, and **List those too** lists them for that one
+  search. The saved searches and those names are part of an exported
+  setup.
 
   **Inside files** opens a box for a text, and lists the files that
   have it in them, with the first line that has it. It is off until you
@@ -999,7 +1170,7 @@ The system does not tell what another machine changes in such a folder,
 so one on screen is read again every 15 seconds on Linux. F5 reads it at
 once.
 
-## Servers (SFTP)
+## Servers (SFTP, WebDAV)
 
 A folder on a server that speaks SSH is gone to without mounting it.
 Connect to a server… in the Go menu and in the command list, or a path
@@ -1030,7 +1201,29 @@ Not there yet: an archive on a server opens as a file, not as a folder;
 a picture there is not previewed as a picture; nothing is copied straight
 between an archive and a server; a server that asks more than a password
 when signing in, or whose key is signed by a certificate, cannot be
-signed in to. WebDAV is to come.
+signed in to.
+
+### WebDAV
+
+Nextcloud, ownCloud, many NAS boxes and web servers set up for it share
+files over WebDAV, which is HTTP with a few more requests. Such a folder
+is written `davs://` for HTTPS and `dav://` for plain HTTP, with the
+folder the server gives: `davs://anna@cloud.example.com/remote.php/dav/files/anna`
+for Nextcloud. An address that starts with `https://` is taken as well.
+
+- **Signing in.** With a name before the server, the password is asked
+  for and sent with each request (HTTP Basic). Over `dav://` it goes
+  unencrypted: use `davs://` wherever the server has it. Without a name,
+  nothing is sent, and a server that wants one says so. The certificate
+  of an HTTPS server is checked as the system checks it, so one you
+  added to the system is taken (on Android, against the usual list).
+- **Files** are listed, previewed, copied and moved there and back,
+  renamed, deleted and made, as on an SFTP server. A file that is
+  written is kept on this machine until it is whole and then sent at
+  once, since not every server takes a file whose length it is not told.
+- WebDAV has no links and no permissions of Unix, and most servers keep
+  the time a file arrived, not the time it was changed: a copy there is
+  as new as the copy.
 
 ## The setup in a file
 
@@ -1047,9 +1240,10 @@ machine, or to give it to someone who wants ffss as you have it.
 - the keys and mouse buttons you gave to commands, and your presets of
   them;
 - the theme in use, your own themes, the font and the zoom;
-- the settings: vim keys, where a search starts, what a swipe does,
-  whether copies wait for one another and are checked, and how much room
-  the kept files may take;
+- the settings: vim keys, where a search starts, the folders a search
+  passes over and the searches you saved, what a swipe does, whether
+  copies wait for one another and are checked, how much room the kept
+  files may take, and your own commands;
 - the rows of Edit > File types: the program that opens a kind of file,
   and the colour of its name. A program is named as this machine has
   it, so leave the part unticked on a machine that has other programs.
@@ -1102,6 +1296,9 @@ Each release on GitHub has:
   installing.
 - `ffss-<version>-macos-arm64.tar.xz`: `ffss.app`, for Apple silicon
   (see Making a release for what macOS asks the first time).
+
+The package for the Microsoft Store is made by the MSIX workflow for each
+tag; `packaging/msix/STORE.md` says how it gets into the Store.
 
 The Flatpak also comes from a signed repository of ffss's own (not
 Flathub), and then updates with your other Flatpaks, with `flatpak

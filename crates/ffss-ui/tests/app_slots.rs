@@ -71,8 +71,14 @@ fn an_app_s_own_slots_are_coloured_written_read_and_changed() {
     assert_eq!(other.app(0), Color32::from_rgb(0, 255, 0));
     assert_eq!(other.app(1), Color32::from_rgb(250, 251, 252));
 
-    // The Themes window draws a row for each of them, and the theme
-    // stays as it is when nothing in the window is touched.
+    // The Themes window draws a row for each of them and the app's own
+    // picture, in the theme in use, and the theme stays as it is when
+    // nothing in the window is touched.
+    static DRAWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    ffss_ui::themes::set_app_picture(|ui, theme| {
+        DRAWN.lock().unwrap().push(theme.name.clone());
+        ui.label("Steps");
+    });
     let ctx = egui::Context::default();
     let mut window = ffss_ui::themes::ThemesWindow::default();
     window.toggle();
@@ -89,4 +95,8 @@ fn an_app_s_own_slots_are_coloured_written_read_and_changed() {
         out.textures_delta.clear();
     }
     assert_eq!(themes.current(), &mine);
+    assert_eq!(
+        *DRAWN.lock().unwrap(),
+        [mine.name.clone(), mine.name.clone()]
+    );
 }

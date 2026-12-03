@@ -298,7 +298,7 @@ pub fn patch<'a>(
 }
 
 /// The entry `name` of the folder `dir` as it is now, if it is there.
-fn entry_named(dir: &Path, name: &std::ffi::OsStr) -> Option<Entry> {
+pub(crate) fn entry_named(dir: &Path, name: &std::ffi::OsStr) -> Option<Entry> {
     let path = dir.join(name);
     let own = std::fs::symlink_metadata(&path).ok()?;
     let link = own.is_symlink();
@@ -498,7 +498,7 @@ pub fn name_key(name: &str) -> Vec<u8> {
 /// longer number is the larger, and at the end the name as it is, which
 /// tells apart two names that differ only in case or in the zeros
 /// before a number.
-fn push_name_key(name: &str, key: &mut Vec<u8>) {
+pub(crate) fn push_name_key(name: &str, key: &mut Vec<u8>) {
     let bytes = name.as_bytes();
     let mut i = 0;
     while i < bytes.len() {

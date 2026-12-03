@@ -238,6 +238,14 @@ fn ordered(
     order
 }
 
+/// What the pane lists: its folder, or the files of many folders.
+fn shown_folder(pane: &FilesPane, state: &mut AppState) -> Folder {
+    match &pane.flat {
+        Some(flat) => flat.folder(),
+        None => state.folder(&pane.dir),
+    }
+}
+
 pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut AppState) {
     // A pane just made shows the columns the user chose for new ones.
     if std::mem::take(&mut pane.fresh.0) {
@@ -277,7 +285,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // Two fingers slide the list aside, and the folder they lead to in:
     // up and down the folders, or with Ctrl held back and forward, or
     // the other way round for the user who swapped them.
-    let below = match state.folder(&pane.dir) {
+    // A list of many folders is left with its folder, and read again
+    // after F5 and each task.
+    if let Some(flat) = &pane.flat {
+        if flat.dir != pane.dir {
+            pane.flat = None;
+        } else if let Some(new) = flat.renewed(pane.hidden, state.flat_round, &state.wake) {
+            pane.flat = Some(new);
+        }
+    }
+    let below = match shown_folder(pane, state) {
         Folder::Ready(listing) => pane.below(&listing),
         _ => None,
     };
@@ -340,7 +357,29 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     slid.set_clip_rect(clip);
     let ui = &mut slid;
 
-    let listing = match state.folder(&pane.dir) {
+    if let Some(flat) = &pane.flat {
+        let mut leave = false;
+        ui.horizontal(|ui| {
+            let hover = match flat.source {
+                crate::flat::Source::Tree => {
+                    "The files of this folder and of every folder below it. A click lists this folder alone again"
+                }
+                crate::flat::Source::Found(_) => {
+                    "What the search found, from the folders it is in. A click lists this folder alone"
+                }
+            };
+            leave = ui.button(flat.label()).on_hover_text(hover).clicked();
+            if let Some(note) = flat.note() {
+                ui.weak(note);
+            }
+        });
+        if leave {
+            pane.flat = None;
+            pane.selected.clear();
+            pane.cursor = None;
+        }
+    }
+    let listing = match shown_folder(pane, state) {
         Folder::Reading => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -388,6 +427,41 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 .filter(|e| !pane.selected.contains(&e.name))
                 .map(|e| e.name.clone())
                 .collect()
+        }
+        Some(Select::SameEnding) => {
+            let under = (pane.cursor.as_ref()).and_then(|c| entries.iter().find(|e| e.name == *c));
+            match under {
+                None => state.info("The cursor is on nothing to take the ending of"),
+                Some(under) => {
+                    let (folder, ending) = (under.is_folder(), under.extension());
+                    let same: Vec<String> = (entries.iter())
+                        .filter(|e| e.is_folder() == folder && e.extension() == ending)
+                        .map(|e| e.name.clone())
+                        .collect();
+                    let said = match (folder, &ending) {
+                        (true, _) => format!("{} folders selected", same.len()),
+                        (false, Some(ending)) => format!("{} .{ending} files selected", same.len()),
+                        (false, None) => format!("{} files without an ending selected", same.len()),
+                    };
+                    pane.selected.extend(same);
+                    state.info(said);
+                }
+            }
+        }
+        Some(Select::Kept) => {
+            let kept: std::collections::HashSet<&std::path::Path> =
+                state.kept_selection.iter().map(|p| p.as_path()).collect();
+            let here: std::collections::BTreeSet<String> = (entries.iter())
+                .filter(|e| kept.contains(e.path_in(&pane.dir).as_path()))
+                .map(|e| e.name.clone())
+                .collect();
+            let said = match (here.len(), kept.len()) {
+                (0, 0) => "No selection was kept: keep one first".to_owned(),
+                (0, n) => format!("None of the {n} kept is in this folder"),
+                (here, n) => format!("{here} of the {n} kept selected"),
+            };
+            pane.selected = here;
+            state.info(said);
         }
         None => {}
     }
@@ -716,6 +790,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let marked = ui.visuals().warn_fg_color;
     let keys = &state.keymap;
     let key_of = |cmd: Cmd| keys.text(cmd);
+    let own_commands = crate::usercmds::offered(state);
     let has_clip = state.clip.is_some();
     let bookmarks = &state.bookmarks;
     let mut sort = pane.sort;
@@ -1043,10 +1118,17 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     ui.separator();
                     item(ui, "Open with…", Cmd::OpenWith);
                     item(ui, "Properties…", Cmd::Properties);
+                    if !entry.is_folder() {
+                        item(ui, "Checksums…", Cmd::Checksums);
+                    }
+                    if ffss_core::checksum::is_list(&path) {
+                        item(ui, "Check the files it lists", Cmd::CheckChecksums);
+                    }
                     ui.separator();
                     item(ui, "New folder…", Cmd::NewFolder);
                     item(ui, "New file…", Cmd::NewFile);
                     item(ui, "Pack into an archive…", Cmd::Pack);
+                    crate::usercmds::submenu(ui, &own_commands, &mut asked);
                     ui.separator();
                     if ui.button("Copy path").clicked() {
                         ui.ctx().copy_text(path.display().to_string());

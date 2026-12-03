@@ -11,13 +11,12 @@
 //! its inode. A folder's row says which row its first entry has, and each
 //! row which is the next in the same folder.
 //!
-//! - **A search** ([`Index::search`]) looks for the text in the block of
-//!   names from one end to the other, with the processor's widest
-//!   instructions and on every core. Ten million names take a few
-//!   hundredths of a second, for a text of any length, so there is no
-//!   second structure to keep in step with the names. The names are
-//!   kept a second time in lower case, which is the block that is
-//!   searched.
+//! - **A search** ([`find`], in `look.rs`) asks every row in turn, on
+//!   every core, whether its name holds what was asked. Half a million
+//!   names take a few hundredths of a second and ten million a few
+//!   tenths, so there is no second structure to keep in step with the
+//!   names. The names are kept a second time in lower case, which is
+//!   what is searched.
 //! - **The size of a folder** is the sum of what is under it, added up
 //!   from the last row to the first once the table is built. A file with
 //!   several names is counted once.
@@ -46,12 +45,20 @@
 //! ([`Index::save`]) so that the next start has it before the disk was
 //! read ([`Index::load`]).
 //!
-//! A search can ask for more than a part of a name: see [`Query`]. And
-//! a folder can be asked for its largest parts ([`Index::used`], in
-//! `used.rs`), to draw what takes its room.
+//! A search can ask for more than a part of a name: see [`Query`], in
+//! `query.rs`. It finds a name whatever marks its letters have
+//! (`fold.rs`), gives what it found in an order over all of it
+//! (`look.rs`), and falls back on names that are close to a word when
+//! it found next to nothing (`close.rs`). And a folder can be asked
+//! for its largest parts ([`Index::used`], in `used.rs`), to draw what
+//! takes its room.
 
+mod close;
+mod fold;
+mod look;
 mod query;
 
+pub use look::{By, Hit, Hits, Order, Want, find};
 pub use query::Query;
 
 mod change;
@@ -427,13 +434,6 @@ impl Index {
         Some((others, all))
     }
 
-    /// The rows whose name contains every word of `text`, whatever the
-    /// case: at most `at_most` of them, and how many there are in all.
-    /// It ends early, with what it has, when `stop` is set.
-    pub fn search(&self, text: &str, at_most: usize, stop: &AtomicBool) -> Found {
-        self.table().search(text, at_most, stop)
-    }
-
     /// Writes the table to `file`, by way of a file beside it, so that a
     /// table that is only half written is never read.
     pub fn save(&self, file: &Path) -> io::Result<()> {
@@ -753,96 +753,6 @@ impl Table {
     fn read_at(&self, root: &Path, row: u32) -> PathBuf {
         let path = self.path(root, row);
         crate::host::read_at(&path).unwrap_or(path)
-    }
-
-    /// See [`Index::search`].
-    fn search(&self, text: &str, at_most: usize, stop: &AtomicBool) -> Found {
-        let mut words: Vec<Vec<u8>> = (text.split_whitespace())
-            .map(|word| {
-                let mut lower = Vec::with_capacity(word.len());
-                push_lower(word.as_bytes(), &mut lower);
-                lower
-            })
-            .collect();
-        // The longest word is the rarest, as a rule: it is looked for,
-        // and the others only in the names it was found in.
-        words.sort_by_key(|word| std::cmp::Reverse(word.len()));
-        let Some((first, others)) = words.split_first() else {
-            return Found::default();
-        };
-        let rows = self.rows();
-        let parts = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
-        // Not worth a thread for less than a megabyte of names.
-        let parts = parts.min(self.lower.len() / (1 << 20) + 1);
-        let finder = memchr::memmem::Finder::new(first);
-        let others: Vec<_> = (others.iter()).map(memchr::memmem::Finder::new).collect();
-        let part = |from: usize, to: usize| {
-            let (start, end) = (self.name_at[from] as usize, self.name_at[to] as usize);
-            let mut found = Found::default();
-            let mut row = from;
-            let mut seen = None;
-            let mut at = start;
-            while at < end && !stop.load(Relaxed) {
-                // Looked for a piece at a time, so that it can be stopped.
-                let piece = end.min(at + (4 << 20));
-                // A name may lie across the end of a piece.
-                let reach = end.min(piece + first.len() - 1);
-                for hit in finder.find_iter(&self.lower[at..reach]) {
-                    let hit = at + hit;
-                    // The row the hit is in: further on than the last.
-                    if (self.name_at[row + 1] as usize) <= hit {
-                        row +=
-                            self.name_at[row + 1..to + 1].partition_point(|s| *s as usize <= hit);
-                    }
-                    let name = self.name_at[row] as usize..self.name_at[row + 1] as usize;
-                    // Not one that begins in a name and ends in the next.
-                    if hit + first.len() > name.end {
-                        continue;
-                    }
-                    // Not a name that is on the disk no longer.
-                    if self.flags[row] & GONE != 0 {
-                        continue;
-                    }
-                    if !(others.iter()).all(|other| other.find(&self.lower[name.clone()]).is_some())
-                    {
-                        continue;
-                    }
-                    // A text that is in a name twice finds it once.
-                    if seen == Some(row) {
-                        continue;
-                    }
-                    seen = Some(row);
-                    found.total += 1;
-                    if found.rows.len() < at_most {
-                        found.rows.push(row as u32);
-                    }
-                }
-                at = piece;
-            }
-            found
-        };
-        let found: Vec<Found> = match parts {
-            0 | 1 => vec![part(0, rows)],
-            parts => std::thread::scope(|scope| {
-                let part = &part;
-                let running: Vec<_> = (0..parts)
-                    .map(|i| {
-                        let (from, to) = (rows * i / parts, rows * (i + 1) / parts);
-                        scope.spawn(move || part(from, to))
-                    })
-                    .collect();
-                (running.into_iter())
-                    .map(|part| part.join().unwrap_or_default())
-                    .collect()
-            }),
-        };
-        let mut all = Found::default();
-        for some in found {
-            all.total += some.total;
-            let room = at_most - all.rows.len();
-            all.rows.extend(some.rows.into_iter().take(room));
-        }
-        all
     }
 }
 
@@ -1246,7 +1156,9 @@ mod tests {
         let index = built(dir.path());
         assert_eq!(found(&index, "\u{e9}t\u{c9}").len(), 1);
         assert_eq!(found(&index, "Z\u{dc}RICH").len(), 1);
-        assert_eq!(found(&index, "zurich").len(), 0);
+        // And without the marks on its letters.
+        assert_eq!(found(&index, "zurich ete").len(), 1);
+        assert_eq!(found(&index, "zorich").len(), 0);
     }
 
     #[test]

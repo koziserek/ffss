@@ -2398,31 +2398,22 @@ fn what_a_search_found_is_a_table_ordered_by_a_click_on_a_heading() {
         let label = format!("Order what was found by {heading}");
         assert!(shown(&h, &label), "no heading for {heading}");
     }
-    // The rows of the Search pane: the Files pane lists notes.txt too.
-    let row = |h: &Harness<'static, FfssApp>, name: &str| {
-        let heading = h.get_by_label("Order what was found by Name").rect().left();
-        (h.query_all_by_label_contains(name))
-            .map(|node| node.rect())
-            .filter(|rect| (rect.left() - heading).abs() < 30.0)
-            .map(|rect| rect.center().y)
-            .next()
-            .unwrap_or_else(|| panic!("{name} is not in the table"))
-    };
-    // The largest first: the letter has 11 bytes, the notes 9.
+    // The largest first: the letter has 11 bytes, the notes 9. The
+    // rows of the Search pane are meant: the Files pane lists notes.txt
+    // too.
     h.get_by_label("Order what was found by Size").click();
-    h.run_steps(3);
-    assert!(row(&h, "to-anna.txt") < row(&h, "notes.txt"));
+    wait_for_rows(&mut h, &["to-anna.txt", "notes.txt"]);
     // A second click turns the order round.
     h.get_by_label("Order what was found by Size").click();
-    h.run_steps(3);
-    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    wait_for_rows(&mut h, &["notes.txt", "to-anna.txt"]);
     h.get_by_label("Order what was found by Name").click();
-    h.run_steps(3);
-    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    wait_for_rows(&mut h, &["notes.txt", "to-anna.txt"]);
+    // By folder, the last first: the letter is in the folder below the
+    // one of the notes.
     h.get_by_label("Order what was found by Folder").click();
-    h.run_steps(3);
-    // The notes are in the folder above the one of the letter.
-    assert!(row(&h, "notes.txt") < row(&h, "to-anna.txt"));
+    wait_for_rows(&mut h, &["notes.txt", "to-anna.txt"]);
+    h.get_by_label("Order what was found by Folder").click();
+    wait_for_rows(&mut h, &["to-anna.txt", "notes.txt"]);
 }
 
 /// Takes what is typed out of the text box that has the keys.
@@ -2511,6 +2502,15 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
     // Without the tick the text is not looked for any more, and the
     // names are searched as before.
     h.get_by_label("Inside files").click();
+    // What was found by reading stays listed until the names are
+    // looked through.
+    for _ in 0..300 {
+        h.run_steps(3);
+        if !shown(&h, "found in") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     wait_for(&mut h, "1 found");
     assert!(!shown(&h, "found in") && !shown(&h, "2: how is ANNA?"));
     h.get_by_label_contains("to-ben.txt").click();
@@ -2519,6 +2519,217 @@ fn a_text_is_searched_inside_the_files_that_were_found() {
         h.state().state.active_dir.as_deref(),
         Some(at.join("letters").as_path())
     );
+}
+
+/// Where the row of `name` is in the table of the Search pane, from
+/// the top: the Files pane lists names too.
+fn search_row(h: &Harness<'static, FfssApp>, name: &str) -> Option<f32> {
+    let heading = h.query_by_label("Order what was found by Name")?;
+    let heading = heading.rect().left();
+    (h.query_all_by_label_contains(name))
+        .map(|node| node.rect())
+        .filter(|rect| (rect.left() - heading).abs() < 30.0)
+        .map(|rect| rect.center().y)
+        .next()
+}
+
+/// Draws until the table of the Search pane has the rows of `names`,
+/// one under the other in this order. A search runs beside the window:
+/// what it found is there a little after it was asked for, and what
+/// was found before stays listed until then.
+fn wait_for_rows(h: &mut Harness<'static, FfssApp>, names: &[&str]) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        let rows: Option<Vec<f32>> = names.iter().map(|name| search_row(h, name)).collect();
+        if rows.is_some_and(|rows| rows.is_sorted_by(|a, b| a < b)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the rows {names:?} were never listed in this order");
+}
+
+/// Draws until the table of the Search pane has no row of `name`.
+fn wait_for_no_row(h: &mut Harness<'static, FfssApp>, name: &str) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        if search_row(h, name).is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the row {name:?} stayed listed");
+}
+
+#[test]
+fn the_best_fit_is_first_and_marks_on_letters_do_not_matter() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("photos/old notes.txt"), "").unwrap();
+    std::fs::write(at.join("photos/keynotes.txt"), "").unwrap();
+    std::fs::write(at.join("photos/N\u{f4}tes de Paris.txt"), "").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "notes");
+    wait_for(&mut h, "4 found");
+    // The name that is the word, the one that starts with it whatever
+    // marks its letters have, the one with a word that starts with it,
+    // and the one that has it inside.
+    // With its icon before it, a name is not a part of another.
+    let (notes, key) = ("\u{1f4c4} notes.txt", "\u{1f4c4} keynotes.txt");
+    wait_for_rows(&mut h, &[notes, "tes de Paris.txt", "old notes.txt", key]);
+    // A heading orders it, and a third click is the best fit again.
+    h.get_by_label("Order what was found by Name").click();
+    wait_for_rows(&mut h, &[key, notes]);
+    h.get_by_label("Order what was found by Name").click();
+    wait_for_rows(&mut h, &[notes, key]);
+    h.get_by_label("Order what was found by Name").click();
+    wait_for_rows(&mut h, &[notes, "old notes.txt", key]);
+    // A word in a folder above, with one in the name.
+    h.state_mut().state.search_asked = true;
+    h.run_steps(2);
+    clear_text(&mut h, 5);
+    type_keys(&mut h, "photos key");
+    wait_for_rows(&mut h, &[key]);
+    wait_for(&mut h, "1 found");
+    // Turned round, and either of two.
+    clear_text(&mut h, 10);
+    type_keys(&mut h, "notes -old -key");
+    wait_for_no_row(&mut h, key);
+    wait_for_rows(&mut h, &[notes, "tes de Paris.txt"]);
+    wait_for(&mut h, "2 found");
+    clear_text(&mut h, 15);
+    type_keys(&mut h, "budget|anna");
+    wait_for_rows(&mut h, &["budget.csv"]);
+    wait_for_rows(&mut h, &["to-anna.txt"]);
+    wait_for(&mut h, "2 found");
+}
+
+#[test]
+fn names_that_are_close_are_listed_when_nothing_is_found() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    // Two letters the wrong way round.
+    type_keys(&mut h, "budegt");
+    wait_for(
+        &mut h,
+        "Nothing has this in its name. 1 name is close to it:",
+    );
+    wait_for_rows(&mut h, &["budget.csv"]);
+    // In quotes it is taken as it is written.
+    clear_text(&mut h, 6);
+    type_keys(&mut h, "\"budegt\"");
+    wait_for(&mut h, "Nothing was found.");
+}
+
+#[test]
+fn a_search_is_kept_to_a_folder_and_passes_over_others() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("photos/list.txt"), "").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    wait_for(&mut h, "11 B");
+    // Asked for from the folder a Files pane shows.
+    h.state_mut().state.active_dir = Some(at.join("letters"));
+    h.state_mut().run(Action::SearchHere);
+    wait_for(&mut h, "In letters");
+    type_keys(&mut h, "txt");
+    wait_for_rows(&mut h, &["to-anna.txt"]);
+    wait_for_no_row(&mut h, "notes.txt");
+    wait_for(&mut h, "1 found");
+    // A click on the folder looks everywhere again.
+    h.get_by_label_contains("In letters").click();
+    wait_for(&mut h, "3 found");
+    // What is in folders the user named is counted and not listed.
+    h.state_mut().state.searches.skip = "Letters, .git".to_owned();
+    wait_for(
+        &mut h,
+        "2 found \u{b7} 1 more in folders that are passed over",
+    );
+    h.get_by_label("List those too").click();
+    wait_for(&mut h, "3 found");
+    assert!(!shown(&h, "passed over"));
+}
+
+#[test]
+fn a_search_is_saved_and_asked_again_from_the_menu() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "*.txt");
+    wait_for(&mut h, "2 found");
+    h.get_by_label("Searches").click();
+    h.run_steps(3);
+    h.get_by_label("Save this search").click();
+    h.run_steps(3);
+    assert_eq!(h.state().state.searches.saved.len(), 1);
+    // Going to what was found makes it one of those used lately.
+    h.state_mut().state.search_asked = true;
+    h.run_steps(2);
+    clear_text(&mut h, 5);
+    type_keys(&mut h, "anna");
+    wait_for(&mut h, "1 found");
+    h.get_by_label_contains("to-anna.txt").click();
+    wait_for(&mut h, "Dear Anna");
+    let lately: Vec<String> = (h.state().state.searches.recent.iter())
+        .map(|kept| kept.text.clone())
+        .collect();
+    assert_eq!(lately, ["anna"]);
+    // The saved one is asked again from the menu.
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "1 found");
+    h.get_by_label("Searches").click();
+    h.run_steps(3);
+    assert!(shown(&h, "Used lately"));
+    h.get_by_label("*.txt").click();
+    wait_for(&mut h, "2 found");
+    // And taken off the list there.
+    h.get_by_label("Searches").click();
+    h.run_steps(3);
+    h.get_by_label("Forget the saved search *.txt").click();
+    h.run_steps(3);
+    assert!(h.state().state.searches.saved.is_empty());
+}
+
+#[test]
+fn more_of_what_was_found_is_listed_when_asked_for() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::create_dir(at.join("many")).unwrap();
+    for i in 0..2100 {
+        std::fs::write(at.join(format!("many/bulk {i}.dat")), vec![0; i % 7]).unwrap();
+    }
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "bulk");
+    wait_for(&mut h, "2\u{202f}100 found, the first 2\u{202f}000 listed");
+    h.get_by_label("List more").click();
+    // All of them are listed a moment later, and no more can be.
+    for _ in 0..200 {
+        h.run_steps(3);
+        if !shown(&h, "listed") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(shown(&h, "2\u{202f}100 found") && !shown(&h, "List more"));
 }
 
 /// As [`wait_for`], for as long as the system may take to tell of a
@@ -5224,4 +5435,308 @@ fn copying_to_the_other_pane_without_one_says_so() {
     h.state_mut().run(Action::ToOtherPane { moving: false });
     h.run_steps(2);
     assert!(shown(&h, "There is no other Files pane here"));
+}
+
+#[test]
+fn the_compare_pane_makes_two_folders_the_same() {
+    let dir = sample();
+    let at = dir.path();
+    std::fs::create_dir(at.join("a")).unwrap();
+    std::fs::create_dir(at.join("b")).unwrap();
+    std::fs::write(at.join("a/only-left.txt"), "left\n").unwrap();
+    std::fs::write(at.join("b/only-right.txt"), "right\n").unwrap();
+    let mut h = harness(at);
+    wait_for(&mut h, "budget.csv");
+    let (first, second) = two_files_panes(&mut h);
+    for (tile, to) in [(second, "b"), (first, "a")] {
+        h.state_mut().run(Action::Go {
+            tile: Some(tile),
+            to: at.join(to),
+        });
+        h.run_steps(3);
+    }
+    use_pane(&mut h, first);
+    wait_for(&mut h, "only-left.txt");
+    h.state_mut().run(Action::CompareFolders(None));
+    wait_for(&mut h, "2 names differ");
+    h.get_by_label("Make them the same: 1 to the right, 1 to the left")
+        .click();
+    wait_until(&mut h, "the copies", || {
+        at.join("b/only-left.txt").exists() && at.join("a/only-right.txt").exists()
+    });
+    assert_eq!(text(at.join("b/only-left.txt")), "left\n");
+    h.get_by_label("Compare again").click();
+    wait_for(&mut h, "The two folders are the same");
+}
+
+#[test]
+fn the_compare_pane_shows_two_selected_files_line_by_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("one.txt"), "same\nleft\n").unwrap();
+    std::fs::write(at.join("two.txt"), "same\nright\n").unwrap();
+    let mut h = harness(at);
+    wait_for(&mut h, "one.txt");
+    h.state_mut()
+        .run(Action::Select(ffss_app::state::Select::All));
+    h.run_steps(3);
+    h.state_mut().run(Action::CompareFiles(None));
+    wait_for(&mut h, "1 lines only on the left, 1 only on the right");
+    assert!(shown(&h, "- left"));
+    assert!(shown(&h, "+ right"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_of_your_own_runs_with_the_file_under_the_cursor() {
+    use ffss_core::usercmd::UserCommand;
+    let dir = sample();
+    let at = dir.path();
+    let mut h = harness(at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::OpenUserCommands);
+    h.run_steps(2);
+    h.get_by_label("➕ Add a command").click();
+    h.run_steps(2);
+    let command = UserCommand {
+        name: "Keep a copy".into(),
+        line: "cp %f %d/copy-of-%n.bak".into(),
+        terminal: false,
+    };
+    h.state_mut().state.user_commands = vec![command.clone()];
+    ffss_app::usercmds::set_names(&[command]);
+    h.state_mut().run(Action::OpenUserCommands);
+    h.run_steps(2);
+    h.key_press(Key::End);
+    h.run_steps(3);
+    h.state_mut().run(Action::RunUser(0));
+    wait_until(&mut h, "the command", || {
+        at.join("copy-of-notes.txt.bak").exists()
+    });
+    assert_eq!(text(at.join("copy-of-notes.txt.bak")), "buy milk\n");
+    // It is a command of the command search too.
+    use ffss_ui::keymap::Command as _;
+    let all = ffss_app::commands::Cmd::all();
+    assert!(all.iter().any(|c| c.label() == "Keep a copy"));
+}
+
+#[test]
+fn many_files_are_renamed_by_a_regex_or_one_name_to_a_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("IMG_0001.jpg"), "a").unwrap();
+    std::fs::write(at.join("IMG_0002.jpg"), "b").unwrap();
+    let mut h = harness(at);
+    wait_for(&mut h, "IMG_0001.jpg");
+    h.state_mut()
+        .run(Action::Select(ffss_app::state::Select::All));
+    h.run_steps(3);
+    h.key_press(Key::F2);
+    wait_for(&mut h, "New names for these 2 items.");
+    h.get_by_label("Regex").click();
+    h.get_by_label("Find").click();
+    h.run_steps(2);
+    h.get_by_label("Find").type_text(r"IMG_0*(\d+)");
+    h.get_by_label("Replace with").click();
+    h.run_steps(2);
+    h.get_by_label("Replace with").type_text("rome $1");
+    h.run_steps(2);
+    assert!(shown(&h, "IMG_0002.jpg becomes rome 2.jpg"));
+    // Written by hand, one to a line.
+    h.get_by_label("One name to a line").click();
+    h.run_steps(2);
+    h.get_by_label("New names").click();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_label("New names")
+        .type_text("first.jpg\nsecond.jpg");
+    h.run_steps(2);
+    assert!(shown(&h, "IMG_0002.jpg becomes second.jpg"));
+    h.get_by_label("Rename 2").click();
+    wait_until(&mut h, "the renames", || {
+        at.join("first.jpg").exists() && at.join("second.jpg").exists()
+    });
+}
+
+#[test]
+fn checksums_are_made_saved_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("abc.txt"), "abc").unwrap();
+    let mut h = harness(at);
+    wait_for(&mut h, "abc.txt");
+    h.key_press(Key::End);
+    h.run_steps(3);
+    h.state_mut().run(Action::MakeChecksums);
+    wait_for(
+        &mut h,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    h.get_by_label("Save as abc.txt.sha256").click();
+    wait_until(&mut h, "the list", || at.join("abc.txt.sha256").exists());
+    wait_for(&mut h, "abc.txt.sha256");
+    // The cursor goes to the list once the folder lists it.
+    let list = at.join("abc.txt.sha256");
+    for _ in 0..200 {
+        let on = h.state().state.picked.as_ref().map(|(p, _)| p.clone());
+        if on.as_ref() == Some(&list) {
+            break;
+        }
+        h.state_mut().run(Action::GoToPath(list.clone()));
+        h.run_steps(3);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.state_mut().run(Action::CheckChecksums);
+    wait_for(&mut h, "1 as listed, 0 not");
+}
+
+#[test]
+fn the_same_ending_is_selected_and_a_selection_is_kept_for_later() {
+    use ffss_app::state::Select;
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    for name in ["a.jpg", "b.JPG", "c.png", "d.jpg"] {
+        std::fs::write(at.join(name), "x").unwrap();
+    }
+    let mut h = harness(at);
+    wait_for(&mut h, "a.jpg");
+    h.key_press(Key::Home);
+    h.run_steps(3);
+    h.state_mut().run(Action::Select(Select::SameEnding));
+    h.run_steps(3);
+    wait_for(&mut h, "3 .jpg files selected");
+    let jpgs = [at.join("a.jpg"), at.join("b.JPG"), at.join("d.jpg")];
+    assert_eq!(h.state().state.targets, jpgs);
+    h.state_mut().run(Action::KeepSelection);
+    h.state_mut().run(Action::Select(Select::None));
+    h.run_steps(3);
+    h.state_mut().run(Action::Select(Select::Kept));
+    h.run_steps(3);
+    wait_for(&mut h, "3 of the 3 kept selected");
+    assert_eq!(h.state().state.targets, jpgs);
+}
+
+#[test]
+fn a_folder_gone_to_before_is_jumped_to_by_a_few_letters() {
+    let dir = sample();
+    let at = dir.path();
+    let mut h = harness(at);
+    wait_for(&mut h, "budget.csv");
+    for to in ["letters", "photos"] {
+        h.state_mut().run(Action::Go {
+            tile: None,
+            to: at.join(to),
+        });
+        h.run_steps(3);
+    }
+    h.key_press_modifiers(CTRL, Key::J);
+    h.run_steps(2);
+    wait_for(&mut h, "Jump to a folder");
+    type_keys(&mut h, "lett");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    assert_eq!(active_dir(&h), at.join("letters"));
+}
+
+#[test]
+fn tab_given_to_the_next_files_pane_goes_there_and_moves_no_focus() {
+    use ffss_app::commands::Cmd;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let tab = egui::KeyboardShortcut::new(egui::Modifiers::NONE, Key::Tab);
+    (h.state_mut().state.keymap).assign(Cmd::NextFilesPane, None, tab);
+    let first = h.state().state.active_files;
+    h.state_mut().run(Action::GoInNewPane(at.join("letters")));
+    wait_for(&mut h, "to-anna.txt");
+    let second = h.state().state.active_files;
+    assert_ne!(first, second);
+    // egui moves its focus from widget to widget with Tab, before any
+    // shortcut is looked at: the user's Tab is taken from it.
+    let focused = |h: &Harness<'static, FfssApp>| h.ctx.memory(|m| m.focused());
+    let before = focused(&h);
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    assert_eq!(h.state().state.active_files, first);
+    assert_eq!(focused(&h), before);
+    h.key_press(Key::Tab);
+    h.run_steps(2);
+    assert_eq!(h.state().state.active_files, second);
+    assert_eq!(focused(&h), before);
+}
+
+#[test]
+fn the_flat_view_lists_the_files_of_every_folder_below() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::create_dir_all(at.join("letters/old")).unwrap();
+    std::fs::write(at.join("letters/old/to-ben.txt"), "Dear Ben,\n").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.key_press_modifiers(CTRL, Key::B);
+    wait_for(&mut h, "letters/old/to-ben.txt");
+    assert!(shown(&h, "letters/to-anna.txt"));
+    assert!(shown(&h, "Flat view ✖"));
+    // A file in it is acted on where it is.
+    h.state_mut()
+        .run(Action::Select(ffss_app::state::Select::All));
+    h.run_steps(3);
+    let mut targets = h.state().state.targets.clone();
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            at.join("budget.csv"),
+            at.join("letters/old/to-ben.txt"),
+            at.join("letters/to-anna.txt"),
+            at.join("notes.txt"),
+        ]
+    );
+    // A file that a task makes is listed when the task ends.
+    std::fs::write(at.join("photos/new.jpg"), "x").unwrap();
+    h.state_mut().run(Action::Reload);
+    wait_for(&mut h, "photos/new.jpg");
+    h.get_by_label("Flat view ✖").click();
+    h.run_steps(3);
+    wait_for(&mut h, "letters");
+    assert!(!shown(&h, "letters/to-anna.txt"));
+}
+
+#[test]
+fn what_a_search_found_is_selected_and_shown_in_a_files_pane() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "*.txt");
+    wait_for(&mut h, "2 found");
+    assert!(shown(&h, "Show all in a Files pane"));
+    // Ctrl and a click select, and go nowhere; Shift and a click select
+    // a range.
+    h.get_by_label_contains("notes.txt")
+        .click_modifiers(egui::Modifiers::COMMAND);
+    wait_for(&mut h, "Show 1 in a Files pane");
+    h.get_by_label_contains("to-anna.txt")
+        .click_modifiers(egui::Modifiers::SHIFT);
+    wait_for(&mut h, "Show 2 in a Files pane");
+    h.get_by_label("Show 2 in a Files pane").click();
+    // Listed from the folder that holds them both.
+    wait_for(&mut h, "letters/to-anna.txt");
+    assert!(shown(&h, "Found files ✖"));
+    assert!(shown(&h, "notes.txt"));
+    assert!(!shown(&h, "budget.csv"));
+    assert_eq!(active_dir(&h), at);
+    h.state_mut()
+        .run(Action::Select(ffss_app::state::Select::All));
+    h.run_steps(3);
+    let mut targets = h.state().state.targets.clone();
+    targets.sort();
+    assert_eq!(
+        targets,
+        [at.join("letters/to-anna.txt"), at.join("notes.txt")]
+    );
 }

@@ -146,6 +146,8 @@ pub enum Cmd {
     VerifyCopies,
     /// Search the names of all files for a text.
     SearchNames,
+    /// Search the names of what is under the folder of the Files pane.
+    SearchHere,
     /// Open a Terminal pane in the folder of the Files pane.
     TerminalHere,
     /// Take the keys from a Terminal pane and give them to the Files
@@ -221,6 +223,26 @@ pub enum Cmd {
     /// Show a Markdown or XML file as its text in the Preview pane last
     /// clicked, or as the page or the tree it is again.
     ToggleAsText,
+    /// Hold the folders of the two Files panes against each other, to
+    /// make them the same.
+    CompareFolders,
+    /// Hold two files against each other, line by line.
+    CompareFiles,
+    /// The user's own command at this place in their list.
+    User(u8),
+    /// The window that lists the user's own commands.
+    UserCommands,
+    /// Keep the paths of what is selected, to select them again.
+    KeepSelection,
+    /// Jump to a folder gone to often and lately, by a few letters.
+    Jump,
+    /// List the files of every folder below the one shown, or not.
+    FlatView,
+    /// Make the checksums of the selected files.
+    Checksums,
+    /// Check the files that the list of checksums under the cursor
+    /// names.
+    CheckChecksums,
 }
 
 impl Command for Cmd {
@@ -236,6 +258,8 @@ impl Command for Cmd {
             Cmd::GoTo,
             Cmd::Connect,
             Cmd::Recent,
+            Cmd::Jump,
+            Cmd::FlatView,
             Cmd::Bookmarks,
             Cmd::GoWhenAlone,
             Cmd::Bookmark,
@@ -277,9 +301,16 @@ impl Command for Cmd {
             Cmd::EmptyTrash,
             Cmd::ShowSpace,
             Cmd::Eject,
+            Cmd::CompareFolders,
+            Cmd::CompareFiles,
+            Cmd::Checksums,
+            Cmd::CheckChecksums,
             Cmd::Select(Select::All),
             Cmd::Select(Select::None),
             Cmd::Select(Select::Invert),
+            Cmd::Select(Select::SameEnding),
+            Cmd::KeepSelection,
+            Cmd::Select(Select::Kept),
             Cmd::SelectPattern,
             Cmd::DeselectPattern,
             Cmd::Filter,
@@ -291,6 +322,7 @@ impl Command for Cmd {
             Cmd::QueueCopies,
             Cmd::VerifyCopies,
             Cmd::SearchNames,
+            Cmd::SearchHere,
             Cmd::ShowMessages,
             Cmd::NewWorkspace,
             Cmd::NewEmptyWorkspace,
@@ -343,6 +375,8 @@ impl Command for Cmd {
         v.extend(Turn::ALL.into_iter().map(Cmd::PictureTurn));
         v.push(Cmd::ToggleAnchor);
         v.push(Cmd::ToggleAsText);
+        v.push(Cmd::UserCommands);
+        v.extend((0..crate::usercmds::count()).map(|at| Cmd::User(at as u8)));
         v
     }
 
@@ -399,6 +433,11 @@ impl Command for Cmd {
             Cmd::Select(Select::All) => "select.all".into(),
             Cmd::Select(Select::None) => "select.none".into(),
             Cmd::Select(Select::Invert) => "select.invert".into(),
+            Cmd::Select(Select::SameEnding) => "select.same_ending".into(),
+            Cmd::Select(Select::Kept) => "select.kept".into(),
+            Cmd::KeepSelection => "select.keep".into(),
+            Cmd::Jump => "go.jump".into(),
+            Cmd::FlatView => "view.flat".into(),
             Cmd::SelectPattern => "select.pattern".into(),
             Cmd::DeselectPattern => "select.pattern.out".into(),
             Cmd::Filter => "filter".into(),
@@ -407,6 +446,7 @@ impl Command for Cmd {
             Cmd::QueueCopies => "tasks.queue".into(),
             Cmd::VerifyCopies => "tasks.verify".into(),
             Cmd::SearchNames => "search.names".into(),
+            Cmd::SearchHere => "search.here".into(),
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::LeaveTerminal => "leave_terminal".into(),
             Cmd::KeepTerminalText => "terminal.keep_text".into(),
@@ -456,6 +496,12 @@ impl Command for Cmd {
             Cmd::PictureTurn(Turn::Previous) => "picture.previous_page".into(),
             Cmd::ToggleAnchor => "pane.anchor.toggle".into(),
             Cmd::ToggleAsText => "preview.as_text.toggle".into(),
+            Cmd::CompareFolders => "compare.folders".into(),
+            Cmd::CompareFiles => "compare.files".into(),
+            Cmd::User(at) => format!("user.{}", usize::from(at) + 1),
+            Cmd::UserCommands => "user_commands".into(),
+            Cmd::Checksums => "checksums.make".into(),
+            Cmd::CheckChecksums => "checksums.check".into(),
         }
     }
 
@@ -525,6 +571,13 @@ impl Command for Cmd {
             Cmd::Select(Select::All) => "Select all".into(),
             Cmd::Select(Select::None) => "Select nothing".into(),
             Cmd::Select(Select::Invert) => "Invert the selection".into(),
+            Cmd::Select(Select::SameEnding) => {
+                "Select the files whose name ends as the one under the cursor".into()
+            }
+            Cmd::Select(Select::Kept) => "Select again what was kept".into(),
+            Cmd::KeepSelection => "Keep the selection, to select it again later".into(),
+            Cmd::Jump => "Jump to a folder you go to often, by a few letters…".into(),
+            Cmd::FlatView => "Flat view: the files of every folder below this one".into(),
             Cmd::SelectPattern => "Select by pattern, as in *.jpg…".into(),
             Cmd::DeselectPattern => "Deselect by pattern, as in *.jpg…".into(),
             Cmd::Filter => "Filter: list only the names that match a text or a pattern".into(),
@@ -537,6 +590,7 @@ impl Command for Cmd {
                 "Verify copies: read each copy again and compare it, on or off".into()
             }
             Cmd::SearchNames => "Search the names of all your files…".into(),
+            Cmd::SearchHere => "Search the names under this folder…".into(),
             Cmd::TerminalHere => "Open a terminal in this folder".into(),
             Cmd::LeaveTerminal => "Leave the terminal: the keys go back to the Files pane".into(),
             Cmd::KeepTerminalText => {
@@ -551,7 +605,7 @@ impl Command for Cmd {
             }
             Cmd::Recent => "Go to a recent folder…".into(),
             Cmd::GoTo => "Go to a folder by its path…".into(),
-            Cmd::Connect => "Connect to a server (SFTP)…".into(),
+            Cmd::Connect => "Connect to a server (SFTP, WebDAV)…".into(),
             Cmd::NewWorkspace => "New workspace".into(),
             Cmd::NewEmptyWorkspace => "New empty workspace".into(),
             Cmd::CloseWorkspace => "Close workspace".into(),
@@ -602,6 +656,18 @@ impl Command for Cmd {
             Cmd::ToggleAsText => {
                 "Preview: show a Markdown or XML file as its text, or as a page or a tree".into()
             }
+            Cmd::CompareFolders => {
+                "Compare the folders of the two Files panes, to make them the same".into()
+            }
+            Cmd::CompareFiles => {
+                "Compare two files line by line: two selected, or under the two cursors".into()
+            }
+            Cmd::User(at) => crate::usercmds::name(usize::from(at)),
+            Cmd::UserCommands => "Your commands: add, change or take away…".into(),
+            Cmd::Checksums => "Checksums of the selected files: SHA-256, MD5 and others…".into(),
+            Cmd::CheckChecksums => {
+                "Check the files that the list of checksums under the cursor names…".into()
+            }
         }
     }
 
@@ -634,6 +700,9 @@ impl Command for Cmd {
             Cmd::GoTo => vec![ks(cmd, Key::L)],
             Cmd::SearchNames => vec![ks(cmd, Key::F)],
             Cmd::Recent => vec![ks(cmd, Key::E)],
+            // As `z` and `j` jump in the shells that rank folders so.
+            Cmd::Jump => vec![ks(cmd, Key::J)],
+            Cmd::FlatView => vec![ks(cmd, Key::B)],
             Cmd::Bookmark => vec![ks(cmd, Key::D)],
             Cmd::Bookmarks => vec![ks(cmd, Key::G)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
@@ -753,11 +822,15 @@ impl Command for Cmd {
             Cmd::TerminalHere => "Terminal",
             Cmd::Bookmarks => "Bookmarks",
             Cmd::Recent => "Recent",
+            Cmd::Jump => "Jump",
+            Cmd::FlatView => "Flat",
             Cmd::ShowTasks => "Tasks",
             Cmd::ShowHistory => "History",
             Cmd::Shortcuts => "Shortcuts",
             Cmd::FocusMode => "Focus",
             Cmd::Themes => "Themes",
+            Cmd::CompareFolders => "Compare",
+            Cmd::CompareFiles => "Diff",
             _ => return self.label(),
         };
         short.into()
@@ -862,6 +935,7 @@ impl Cmd {
             Cmd::QueueCopies => Action::ToggleQueue,
             Cmd::VerifyCopies => Action::ToggleVerify,
             Cmd::SearchNames => Action::ShowSearch,
+            Cmd::SearchHere => Action::SearchHere,
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::LeaveTerminal => Action::LeaveTerminal,
             Cmd::KeepTerminalText => Action::ToggleKeepTerminalText,
@@ -914,6 +988,15 @@ impl Cmd {
             Cmd::PictureTurn(turn) => Action::PictureTurn(turn),
             Cmd::ToggleAnchor => Action::ToggleAnchor,
             Cmd::ToggleAsText => Action::ToggleAsText,
+            Cmd::CompareFolders => Action::CompareFolders(None),
+            Cmd::CompareFiles => Action::CompareFiles(None),
+            Cmd::User(at) => Action::RunUser(usize::from(at)),
+            Cmd::UserCommands => Action::OpenUserCommands,
+            Cmd::Checksums => Action::MakeChecksums,
+            Cmd::KeepSelection => Action::KeepSelection,
+            Cmd::Jump => Action::OpenJump,
+            Cmd::FlatView => Action::ToggleFlat,
+            Cmd::CheckChecksums => Action::CheckChecksums,
         }
     }
 }

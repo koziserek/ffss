@@ -9,7 +9,8 @@
 //! starts in there: `sftp://nas.local/~/notes`.
 //!
 //! A server is reached through a [`Backend`], one for each way of talking
-//! to one. So far that is SFTP ([`sftp`]). What is done to files is
+//! to one: SFTP ([`sftp`]) and WebDAV ([`webdav`], `dav://` and
+//! `davs://`, the second over HTTPS). What is done to files is
 //! written once, against that trait, in [`jobs`]: a copy reads from one
 //! side and writes to the other, whichever of them is the disk.
 //!
@@ -24,6 +25,7 @@ mod jobs;
 mod sftp;
 mod ssh_config;
 mod test_server;
+mod webdav;
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -42,6 +44,10 @@ pub use test_server::serve_folder;
 pub enum Scheme {
     /// Files over SSH.
     Sftp,
+    /// WebDAV over plain HTTP.
+    Dav,
+    /// WebDAV over HTTPS.
+    Davs,
     /// A folder of this machine that stands in for a server: see
     /// [`serve_folder`].
     #[doc(hidden)]
@@ -52,6 +58,8 @@ impl Scheme {
     fn word(self) -> &'static str {
         match self {
             Scheme::Sftp => "sftp",
+            Scheme::Dav => "dav",
+            Scheme::Davs => "davs",
             Scheme::Test => "test",
         }
     }
@@ -59,6 +67,8 @@ impl Scheme {
     fn of_word(word: &str) -> Option<Scheme> {
         match word.to_ascii_lowercase().as_str() {
             "sftp" | "ssh" => Some(Scheme::Sftp),
+            "dav" | "webdav" => Some(Scheme::Dav),
+            "davs" | "webdavs" => Some(Scheme::Davs),
             // Only a folder that is served is one: nothing else makes a
             // path of this kind.
             "test" => Some(Scheme::Test),
@@ -178,7 +188,12 @@ pub fn typed(text: &str) -> Option<PathBuf> {
         false => text.trim().to_owned(),
     };
     let (scheme, rest) = text.split_once("://")?;
-    let scheme = Scheme::of_word(scheme)?;
+    // A WebDAV address is often given as the web's own: it is one.
+    let scheme = match scheme.to_ascii_lowercase().as_str() {
+        "http" => Scheme::Dav,
+        "https" => Scheme::Davs,
+        scheme => Scheme::of_word(scheme)?,
+    };
     let (name, inner) = match rest.split_once('/') {
         Some((name, inner)) => (name, Some(inner)),
         None => (rest, None),
@@ -355,6 +370,7 @@ pub fn connect(server: &Server, answers: &Answers) -> Result<(), Need> {
     }
     let backend = match server.scheme {
         Scheme::Sftp => sftp::connect(server, &answers)?,
+        Scheme::Dav | Scheme::Davs => webdav::connect(server, &answers)?,
         Scheme::Test => test_server::connect(server, &answers)?,
     };
     held(|h| h.insert(server.clone(), Held { backend, answers }));

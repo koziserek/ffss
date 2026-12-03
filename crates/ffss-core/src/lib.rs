@@ -27,10 +27,15 @@
 pub mod admin;
 pub mod archive;
 pub mod by_kind;
+pub mod checksum;
+pub mod compare;
 pub mod contents;
 mod copy;
 pub mod desktop;
+pub mod diff;
 pub mod disks;
+pub mod flat;
+pub mod frecency;
 pub mod hardlinks;
 pub mod history;
 pub mod host;
@@ -47,10 +52,12 @@ pub mod pattern;
 pub mod places;
 pub mod preview;
 pub mod remote;
+pub mod rename;
 pub mod run;
 pub mod shells;
 pub mod size;
 pub mod tags;
 pub mod trashed;
+pub mod usercmd;
 
 pub use list::{Entry, Kind, Listing, Sort, SortBy};
