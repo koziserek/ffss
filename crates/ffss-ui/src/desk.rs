@@ -107,6 +107,19 @@ impl<P: Pane> Desk<P> {
         }
     }
 
+    /// A desk without a workspace, which [`Desk::restored`] turns down:
+    /// what stands in for a saved desk that could not be read.
+    pub fn unread() -> Self {
+        Desk {
+            next_id: 0,
+            workspaces: Vec::new(),
+            active: 0,
+            windows: Vec::new(),
+            drawers: Drawers::default(),
+            raise: None,
+        }
+    }
+
     /// Puts right what saving does not keep. `None` for a saved desk
     /// without a workspace, which cannot be shown.
     pub fn restored(mut self) -> Option<Self> {

@@ -1859,6 +1859,7 @@ dependencies = [
  "ffss-term",
  "ffss-ui",
  "notify",
+ "ron",
  "rustix 1.1.6",
  "serde",
  "serde_json",

@@ -175,6 +175,9 @@ letters: code in colours, a Markdown page and the way gone by its
 links, an XML tree),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
+`restore.rs` (the state kept between runs read part by part, so that a
+part that cannot be read does not take the others with it, and a copy
+kept of a file that could not be read in full),
 `setup.rs` (the whole setup written to one file and taken from one: the
 format of the file, reading it part by part, and the window for both),
 `files.rs` (the Files pane), `tags.rs` (the tags of the files a Files
@@ -337,6 +340,11 @@ only `main.rs` does: a test says its own folder. A job looks
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.
+  eframe keeps it as RON, and serde reads a pane through a value of no
+  type first (`tag = "kind"`, `flatten`), where a newtype such as a
+  `TileId` written as `(7)` cannot be read: keep one in a pane as its
+  bare number (`tile_number` in `panes.rs`), and test that a pane holding
+  it reads back from `ron`.
   What the user chose also goes into the setup that Edit > Export setup
   writes (`setup.rs` of the app): add it to the section it fits, as a
   field that may be missing, so that a file from before still reads.

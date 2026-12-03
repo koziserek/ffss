@@ -30,9 +30,7 @@ fn main() -> eframe::Result {
             .with_icon(ffss_app::app_icon())
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0]),
-        // Where eframe keeps the settings: under the name, not the window's
-        // id, so that they stay where they are in a Flatpak too.
-        persistence_path: eframe::storage_dir(ffss_ui::app::name()).map(|dir| dir.join("app.ron")),
+        persistence_path: ffss_app::storage_file(),
         ..Default::default()
     };
     // `ffss-app some/folder` starts in that folder.
