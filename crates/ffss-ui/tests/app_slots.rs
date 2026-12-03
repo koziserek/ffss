@@ -36,6 +36,17 @@ fn an_app_s_own_slots_are_coloured_written_read_and_changed() {
         assert_eq!(t.app(0), t.get(Slot::TermGreen), "{}", t.name);
         assert_eq!(t.colors().app, [t.app(0), t.app(1)], "{}", t.name);
     }
+    // A theme made from a published scheme says which, with the colours
+    // the scheme names, and the app's own themes are made from none.
+    let nord = theme::palette("Nord").unwrap();
+    assert!(nord.dark);
+    assert_eq!(theme::rgb(nord.orange), Color32::from_rgb(0xd0, 0x87, 0x70));
+    assert!(theme::palette(theme::DARK).is_none());
+    for t in theme::builtins() {
+        if let Some(p) = theme::palette(&t.name) {
+            assert_eq!(p.dark, t.dark, "{}", t.name);
+        }
+    }
     let dark = &theme::builtins()[0];
     assert_eq!(dark.app(1), Color32::from_rgb(1, 2, 3));
     // A place no slot has is text, not a panic.

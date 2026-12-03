@@ -568,6 +568,13 @@ pub fn builtins() -> &'static [ThemeSpec] {
     &ALL
 }
 
+/// The colour scheme the built-in theme called `name` is made from.
+/// None for a theme that is made from none: the app's own themes, and
+/// every theme of the user.
+pub fn palette(name: &str) -> Option<&'static Palette> {
+    PALETTES.iter().find(|p| p.name == name)
+}
+
 /// The built-in theme called `name`; the app's dark one for a name that none
 /// has.
 fn builtin(name: &str) -> &'static ThemeSpec {
@@ -765,7 +772,7 @@ const fn grey(v: u8) -> Color32 {
     Color32::from_rgb(v, v, v)
 }
 
-const fn rgb(hex: u32) -> Color32 {
+pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
@@ -927,30 +934,37 @@ fn own_light() -> ThemeSpec {
 }
 
 /// The colours a published colour scheme gives, from which
-/// [`Palette::theme`] makes a theme.
-struct Palette {
-    name: &'static str,
-    dark: bool,
+/// [`Palette::theme`] makes a theme. Each is `0xrrggbb` ([`rgb`]).
+///
+/// An app finds the scheme of a built-in theme with [`palette`], to make
+/// the colours of its own slots ([`AppSlot::usual`]) from the scheme's
+/// colours by their names, as the slots here are made.
+#[derive(Debug)]
+pub struct Palette {
+    pub name: &'static str,
+    pub dark: bool,
     /// Behind a pane, behind a window or a menu, and behind a text box
     /// or a table.
-    panel: u32,
-    window: u32,
-    field: u32,
+    pub panel: u32,
+    pub window: u32,
+    pub field: u32,
     /// A button, a button under the pointer, and a shade darker or
     /// lighter than that for edges.
-    button: u32,
-    hovered: u32,
-    edge: u32,
-    text: u32,
+    pub button: u32,
+    pub hovered: u32,
+    pub edge: u32,
+    pub text: u32,
     /// Comments and hints.
-    muted: u32,
-    accent: u32,
-    red: u32,
-    yellow: u32,
-    green: u32,
-    cyan: u32,
-    blue: u32,
-    purple: u32,
+    pub muted: u32,
+    pub accent: u32,
+    pub red: u32,
+    /// No slot here takes it: it is for the slots of an app.
+    pub orange: u32,
+    pub yellow: u32,
+    pub green: u32,
+    pub cyan: u32,
+    pub blue: u32,
+    pub purple: u32,
     /// Text where the scheme is known for another choice than
     /// [`Palette::theme`] makes, such as Gruvbox's aqua links. These are
     /// kept readable in the same way.
@@ -958,7 +972,7 @@ struct Palette {
 }
 
 /// The parts `a` and `b` are made of, `t` of the way from `a` to `b`.
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let part = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
     Color32::from_rgb(part(a.r(), b.r()), part(a.g(), b.g()), part(a.b(), b.b()))
 }
@@ -985,7 +999,7 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 
 /// `color`, moved towards `to` as far as it takes to show on each of
 /// `on` with a contrast of `least`.
-fn shown_on(color: Color32, on: &[Color32], least: f32, to: Color32) -> Color32 {
+pub fn shown_on(color: Color32, on: &[Color32], least: f32, to: Color32) -> Color32 {
     (0..=20)
         .map(|step| mix(color, to, step as f32 / 20.0))
         .find(|c| on.iter().all(|on| contrast(*c, *on) >= least))
@@ -1127,6 +1141,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x7b88a1,
         accent: 0x88c0d0,
         red: 0xbf616a,
+        orange: 0xd08770,
         yellow: 0xebcb8b,
         green: 0xa3be8c,
         cyan: 0x8fbcbb,
@@ -1147,6 +1162,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x6272a4,
         accent: 0xbd93f9,
         red: 0xff5555,
+        orange: 0xffb86c,
         yellow: 0xf1fa8c,
         green: 0x50fa7b,
         cyan: 0x8be9fd,
@@ -1167,6 +1183,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x7f849c,
         accent: 0xcba6f7,
         red: 0xf38ba8,
+        orange: 0xfab387,
         yellow: 0xf9e2af,
         green: 0xa6e3a1,
         cyan: 0x94e2d5,
@@ -1187,6 +1204,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x8c8fa1,
         accent: 0x8839ef,
         red: 0xd20f39,
+        orange: 0xfe640b,
         yellow: 0xdf8e1d,
         green: 0x40a02b,
         cyan: 0x179299,
@@ -1207,6 +1225,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x657b83,
         accent: 0x268bd2,
         red: 0xdc322f,
+        orange: 0xcb4b16,
         yellow: 0xb58900,
         green: 0x859900,
         cyan: 0x2aa198,
@@ -1227,6 +1246,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x93a1a1,
         accent: 0x268bd2,
         red: 0xdc322f,
+        orange: 0xcb4b16,
         yellow: 0xb58900,
         green: 0x859900,
         cyan: 0x2aa198,
@@ -1247,6 +1267,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x98989d,
         accent: 0x0a84ff,
         red: 0xff453a,
+        orange: 0xff9f0a,
         yellow: 0xffd60a,
         green: 0x32d74b,
         cyan: 0x64d2ff,
@@ -1267,6 +1288,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x8e8e93,
         accent: 0x007aff,
         red: 0xff3b30,
+        orange: 0xff9500,
         yellow: 0xffcc00,
         green: 0x28cd41,
         cyan: 0x32ade6,
@@ -1287,6 +1309,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x928374,
         accent: 0xfe8019,
         red: 0xfb4934,
+        orange: 0xfe8019,
         yellow: 0xfabd2f,
         green: 0xb8bb26,
         cyan: 0x8ec07c,
@@ -1307,6 +1330,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x928374,
         accent: 0xaf3a03,
         red: 0x9d0006,
+        orange: 0xaf3a03,
         yellow: 0xb57614,
         green: 0x79740e,
         cyan: 0x427b58,
@@ -1327,6 +1351,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x565f89,
         accent: 0x7aa2f7,
         red: 0xf7768e,
+        orange: 0xff9e64,
         yellow: 0xe0af68,
         green: 0x9ece6a,
         cyan: 0x7dcfff,
@@ -1347,6 +1372,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x5c6370,
         accent: 0x61afef,
         red: 0xe06c75,
+        orange: 0xd19a66,
         yellow: 0xe5c07b,
         green: 0x98c379,
         cyan: 0x56b6c2,
@@ -1367,6 +1393,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x75715e,
         accent: 0xa6e22e,
         red: 0xf92672,
+        orange: 0xfd971f,
         yellow: 0xe6db74,
         green: 0xa6e22e,
         cyan: 0x66d9ef,
@@ -1387,6 +1414,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x8b949e,
         accent: 0x58a6ff,
         red: 0xf85149,
+        orange: 0xdb6d28,
         yellow: 0xd29922,
         green: 0x3fb950,
         cyan: 0x39c5cf,
@@ -1407,6 +1435,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x6e7781,
         accent: 0x0969da,
         red: 0xcf222e,
+        orange: 0xbc4c00,
         yellow: 0x9a6700,
         green: 0x1a7f37,
         cyan: 0x1b7c83,
@@ -1427,6 +1456,7 @@ const PALETTES: &[Palette] = &[
         muted: 0x859289,
         accent: 0xa7c080,
         red: 0xe67e80,
+        orange: 0xe69875,
         yellow: 0xdbbc7f,
         green: 0xa7c080,
         cyan: 0x83c092,
@@ -1535,6 +1565,7 @@ fn commander_modern() -> ThemeSpec {
         muted: 0x8098d0,
         accent: 0x45cbd8,
         red: 0xff7a7a,
+        orange: 0xffa96b,
         yellow: 0xffd866,
         green: 0x7fe08e,
         cyan: 0x62e2ea,
