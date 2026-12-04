@@ -248,6 +248,9 @@ struct Saved {
     /// Whether Files panes list folders before the files.
     #[serde(default = "yes")]
     folders_first: bool,
+    /// Whether Files panes start their list with `..`.
+    #[serde(default)]
+    parent_row: bool,
     /// Whether a search for a name starts in all disks, not in the home
     /// folder only.
     #[serde(default)]
@@ -477,6 +480,7 @@ impl FfssApp {
             state.vim = s.vim;
             state.go_when_alone = s.go_when_alone;
             state.folders_first = s.folders_first;
+            state.parent_row = s.parent_row;
             state.names.all = s.search_all;
             state.searches = s.searches;
             state.swipe_history = s.swipe_history;
@@ -1424,6 +1428,15 @@ impl FfssApp {
                 self.state.info(match self.state.folders_first {
                     true => "Files panes list folders before the files",
                     false => "Files panes list folders among the files",
+                });
+            }
+            Action::ToggleParentRow => {
+                self.state.parent_row = !self.state.parent_row;
+                self.state.info(match self.state.parent_row {
+                    true => {
+                        "Files panes start with \"..\", which goes up to the folder they are in"
+                    }
+                    false => "Files panes no longer start with \"..\"",
                 });
             }
             Action::ColumnsForNewPanes => {
@@ -3031,6 +3044,7 @@ impl eframe::App for FfssApp {
             vim: self.state.vim,
             go_when_alone: self.state.go_when_alone,
             folders_first: self.state.folders_first,
+            parent_row: self.state.parent_row,
             search_all: self.state.names.all,
             searches: self.state.searches.clone(),
             swipe_history: self.state.swipe_history,

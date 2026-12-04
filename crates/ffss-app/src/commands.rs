@@ -46,6 +46,8 @@ pub enum Cmd {
     ToggleFoldersFirst,
     /// The same for every Files pane that never said for itself.
     FoldersFirstUsual,
+    /// A row named `..` at the top of every Files pane, which goes up.
+    ParentRow,
     /// New Files panes start with the columns of this one.
     ColumnsForNewPanes,
     ShowMessages,
@@ -268,6 +270,7 @@ impl Command for Cmd {
             Cmd::ToggleTags,
             Cmd::ToggleFoldersFirst,
             Cmd::FoldersFirstUsual,
+            Cmd::ParentRow,
             Cmd::ColumnsForNewPanes,
             Cmd::Copy,
             Cmd::Cut,
@@ -396,6 +399,7 @@ impl Command for Cmd {
             Cmd::ToggleTags => "show_tags".into(),
             Cmd::ToggleFoldersFirst => "folders_first".into(),
             Cmd::FoldersFirstUsual => "folders_first.usual".into(),
+            Cmd::ParentRow => "parent_row".into(),
             Cmd::ColumnsForNewPanes => "columns_for_new_panes".into(),
             Cmd::ShowMessages => "show_messages".into(),
             Cmd::Copy => "copy".into(),
@@ -524,6 +528,10 @@ impl Command for Cmd {
             }
             Cmd::FoldersFirstUsual => {
                 "Folders first in all panes that do not say for themselves, or among the files"
+                    .into()
+            }
+            Cmd::ParentRow => {
+                "Show \"..\" at the top of Files panes, to go up to the folder they are in, or not"
                     .into()
             }
             Cmd::ColumnsForNewPanes => "Use the columns of this pane for new Files panes".into(),
@@ -892,6 +900,7 @@ impl Cmd {
             Cmd::ToggleTags => Action::ToggleTags,
             Cmd::ToggleFoldersFirst => Action::ToggleFoldersFirst,
             Cmd::FoldersFirstUsual => Action::ToggleFoldersFirstUsual,
+            Cmd::ParentRow => Action::ToggleParentRow,
             Cmd::ColumnsForNewPanes => Action::ColumnsForNewPanes,
             Cmd::ShowMessages => Action::ShowMessages,
             Cmd::Copy => Action::Copy,

@@ -169,6 +169,7 @@ struct Settings {
     vim_keys: Option<bool>,
     go_when_alone: Option<bool>,
     folders_first: Option<bool>,
+    parent_row: Option<bool>,
     search_all_disks: Option<bool>,
     /// The names of the folders a search passes over, with commas
     /// between.
@@ -190,6 +191,7 @@ impl Settings {
             self.vim_keys,
             self.go_when_alone,
             self.folders_first,
+            self.parent_row,
             self.search_all_disks,
             self.swipe_history,
             self.queue_copies,
@@ -461,6 +463,7 @@ impl FfssApp {
             vim_keys: Some(state.vim),
             go_when_alone: Some(state.go_when_alone),
             folders_first: Some(state.folders_first),
+            parent_row: Some(state.parent_row),
             search_all_disks: Some(state.names.all),
             search_passes_over: Some(state.searches.skip.clone()),
             saved_searches: Some(state.searches.saved.clone()),
@@ -605,6 +608,7 @@ impl FfssApp {
                 set(&mut state.vim, settings.vim_keys);
                 set(&mut state.go_when_alone, settings.go_when_alone);
                 set(&mut state.folders_first, settings.folders_first);
+                set(&mut state.parent_row, settings.parent_row);
                 set(&mut state.names.all, settings.search_all_disks);
                 if let Some(names) = settings.search_passes_over {
                     state.searches.skip = names;
@@ -1141,6 +1145,7 @@ mod tests {
         app.state.vim = true;
         app.state.verify = true;
         app.state.folders_first = false;
+        app.state.parent_row = true;
         app.state.kept_limits = Limits {
             gigabytes: Some(2),
             percent: None,
@@ -1176,6 +1181,7 @@ mod tests {
         assert_eq!(to.desk.workspaces[0].name, "Mine");
         assert!(to.state.shell.hidden.is(Bar::Status));
         assert!(!to.state.folders_first);
+        assert!(to.state.parent_row);
         assert_eq!(to.state.new_columns, from.state.new_columns);
         assert_eq!(to.themes.current(), from.themes.current());
         assert!(to.state.vim && to.state.verify);
