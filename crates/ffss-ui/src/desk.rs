@@ -743,7 +743,8 @@ fn panes_of<P: Pane>(
 }
 
 /// Every kind of pane that can be added now, with the keys that add it:
-/// the kinds View > Modules leaves switched on, in the order set there.
+/// the kinds View > Panes > Modules leaves switched on, in the order set
+/// there.
 pub fn new_pane_entries<K: Kind>(
     modules: &Modules<K>,
     keys: impl Fn(K) -> String,

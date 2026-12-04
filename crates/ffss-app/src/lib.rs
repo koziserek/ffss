@@ -1323,13 +1323,13 @@ impl FfssApp {
                 let hidden = !self.state.shell.hidden.is(bar);
                 self.state.shell.hidden.set(bar, hidden);
                 // The status bar says where what it says goes now, and
-                // the other bars how to get them back: a tick under View
+                // the other bars how to get them back: a tick under View > Show or hide
                 // may be out of sight, in focus mode.
                 let name = bar.name();
                 let keys = self.state.keymap.text(Cmd::ToggleBar(bar));
                 let back = match keys.is_empty() {
-                    true => format!("View > {name} brings it back"),
-                    false => format!("{keys} or View > {name} brings it back"),
+                    true => format!("View > Show or hide > {name} brings it back"),
+                    false => format!("{keys} or View > Show or hide > {name} brings it back"),
                 };
                 match (bar, hidden) {
                     (Bar::Status, true) => self.state.info(format!(
@@ -2212,82 +2212,77 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 };
                 menu_item(ui, s, Cmd::Bookmark, label);
             });
+            // Grouped by what an entry acts on, so that the menu stays
+            // short enough for a window 800 px tall, with room to grow:
+            // the files that show, the searches and lists, the panes and
+            // workspaces, the window's bars, and the look last.
             ui.menu_button("View", |ui| {
                 menu_item(ui, s, Cmd::ToggleHidden, "Show hidden files");
+                menu_item(ui, s, Cmd::ToggleTags, "Show tags and stars");
                 menu_item(
                     ui,
                     s,
                     Cmd::FlatView,
                     "Flat view: the files of every folder below",
                 );
-                menu_item(ui, s, Cmd::ToggleTags, "Show tags and stars");
-                menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
-                menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");
                 menu_item(ui, s, Cmd::Filter, "Filter the names…");
-                ui.menu_button("Columns of new Files panes", |ui| {
-                    new_columns_menu(ui, s);
+                ui.menu_button("Files panes", |ui| {
+                    menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
+                    menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");
+                    ui.menu_button("Columns of new Files panes", |ui| {
+                        new_columns_menu(ui, s);
+                    });
                 });
-                ui.separator();
-                ui.menu_button("Add pane", |ui| {
-                    let offered: Vec<PaneKind> = s.shell.modules.offered().collect();
-                    for k in offered {
-                        let label = pane::atoms(k, ui);
-                        menu_item(ui, s, Cmd::AddPane(k), label);
-                    }
-                });
-                // It stays open on a click, so a type can go several places.
-                let stays = egui::containers::menu::MenuConfig::new()
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-                egui::containers::menu::SubMenuButton::new("Modules")
-                    .config(stays)
-                    .ui(ui, |ui| s.shell.modules.menu(ui));
-                menu_item(ui, s, Cmd::NewPane, "New pane: select from list");
-                menu_item(ui, s, Cmd::SearchPanes, "Search for pane");
-                menu_item(ui, s, Cmd::NewWorkspace, "New workspace");
-                menu_item(ui, s, Cmd::NewEmptyWorkspace, "New empty workspace");
-                menu_item(ui, s, Cmd::CloseWorkspace, "Close workspace");
-                menu_item(ui, s, Cmd::ResetLayout, "Reset layout");
-                for (edge, drawer) in self.desk.drawers.iter() {
-                    let label = match drawer.open {
-                        true => format!("Hide {}", edge.label()),
-                        false => format!("Show {}", edge.label()),
-                    };
-                    menu_item(ui, s, Cmd::ToggleDrawer(edge), label);
-                }
-                menu_item(ui, s, Cmd::FocusMode, "Focus mode");
-                ui.separator();
-                for bar in Bar::ALL {
-                    let keys = s.keymap.text(Cmd::ToggleBar(bar));
-                    let shown = !s.shell.hidden.is(bar);
-                    if widgets::menu_tick(ui, shown, bar.name(), keys) {
-                        s.request(Action::ToggleBar(bar));
-                    }
-                }
                 ui.separator();
                 menu_item(ui, s, Cmd::SearchNames, "Search names…");
                 menu_item(ui, s, Cmd::SearchHere, "Search names under this folder…");
                 menu_item(ui, s, Cmd::ShowTasks, "Tasks");
                 menu_item(ui, s, Cmd::ShowMessages, "Messages");
                 menu_item(ui, s, Cmd::ShowHistory, "History");
-                let mut on = s.diagnostics.is_on();
-                let hint = "Shows over the window what takes time, frame by frame, and writes \
-                            the same to a log file once a second. For finding what makes the \
-                            app slow. It is off again when the app is started the next time.";
-                if ui
-                    .checkbox(&mut on, "Diagnostics")
-                    .on_hover_text(hint)
-                    .changed()
-                {
-                    s.diagnostics.set(on);
-                }
-                if let Some(path) = s.diagnostics.log_path().map(|p| p.display().to_string())
-                    && ui
-                        .button("Copy path of diagnostics log")
-                        .on_hover_text(&path)
-                        .clicked()
-                {
-                    ui.ctx().copy_text(path);
-                }
+                ui.separator();
+                ui.menu_button("Panes", |ui| {
+                    ui.menu_button("Add pane", |ui| {
+                        let offered: Vec<PaneKind> = s.shell.modules.offered().collect();
+                        for k in offered {
+                            let label = pane::atoms(k, ui);
+                            menu_item(ui, s, Cmd::AddPane(k), label);
+                        }
+                    });
+                    // It stays open on a click, so a type can go several places.
+                    let stays = egui::containers::menu::MenuConfig::new()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                    egui::containers::menu::SubMenuButton::new("Modules")
+                        .config(stays)
+                        .ui(ui, |ui| s.shell.modules.menu(ui));
+                    menu_item(ui, s, Cmd::NewPane, "New pane: select from list");
+                    menu_item(ui, s, Cmd::SearchPanes, "Search for pane");
+                });
+                ui.menu_button("Workspaces", |ui| {
+                    menu_item(ui, s, Cmd::NewWorkspace, "New workspace");
+                    menu_item(ui, s, Cmd::NewEmptyWorkspace, "New empty workspace");
+                    menu_item(ui, s, Cmd::CloseWorkspace, "Close workspace");
+                    ui.separator();
+                    menu_item(ui, s, Cmd::ResetLayout, "Reset layout");
+                });
+                // The window's own parts, each with a tick that says
+                // whether it shows.
+                ui.menu_button("Show or hide", |ui| {
+                    for bar in Bar::ALL {
+                        let keys = s.keymap.text(Cmd::ToggleBar(bar));
+                        let shown = !s.shell.hidden.is(bar);
+                        if widgets::menu_tick(ui, shown, bar.name(), keys) {
+                            s.request(Action::ToggleBar(bar));
+                        }
+                    }
+                    ui.separator();
+                    for (edge, drawer) in self.desk.drawers.iter() {
+                        let keys = s.keymap.text(Cmd::ToggleDrawer(edge));
+                        if widgets::menu_tick(ui, drawer.open, edge.title(), keys) {
+                            s.request(Cmd::ToggleDrawer(edge).action());
+                        }
+                    }
+                });
+                menu_item(ui, s, Cmd::FocusMode, "Focus mode");
                 ui.separator();
                 let mut changed = false;
                 let themes = &mut self.themes;
@@ -2341,6 +2336,26 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 let s = &mut self.state;
                 menu_item(ui, s, Cmd::ReportIssue, "Report issue or idea…");
                 menu_item(ui, s, Cmd::Licences, "Licences…");
+                ui.separator();
+                let mut on = s.diagnostics.is_on();
+                let hint = "Shows over the window what takes time, frame by frame, and writes \
+                            the same to a log file once a second. For finding what makes the \
+                            app slow. It is off again when the app is started the next time.";
+                if ui
+                    .checkbox(&mut on, "Diagnostics")
+                    .on_hover_text(hint)
+                    .changed()
+                {
+                    s.diagnostics.set(on);
+                }
+                if let Some(path) = s.diagnostics.log_path().map(|p| p.display().to_string())
+                    && ui
+                        .button("Copy path of diagnostics log")
+                        .on_hover_text(&path)
+                        .clicked()
+                {
+                    ui.ctx().copy_text(path);
+                }
             });
             if self.state.shell.shows(Bar::Workspaces) {
                 ui.separator();
@@ -3227,7 +3242,7 @@ fn shortcuts(state: &mut AppState, ctx: &egui::Context) {
     state.pending.extend(actions);
 }
 
-/// View > Columns of new Files panes: which columns a Files pane starts
+/// View > Files panes > Columns of new Files panes: which columns a Files pane starts
 /// with, and how wide. The panes there now keep theirs.
 fn new_columns_menu(ui: &mut egui::Ui, s: &mut AppState) {
     let new = &mut s.new_columns;

@@ -3101,6 +3101,8 @@ fn each_bar_is_left_out_by_its_tick_under_view_and_comes_back() {
     let tick = |h: &mut Harness<'static, FfssApp>, bar: Bar| {
         h.get_by_label("View").click();
         h.run_steps(3);
+        h.get_by_label("Show or hide").hover();
+        h.run_steps(3);
         h.get_by_label(bar.name()).click();
         h.run_steps(3);
         // The menu is closed again, so that only the bars are looked at.
@@ -3150,8 +3152,10 @@ fn without_the_status_bar_what_it_says_shows_over_the_panes() {
         shown(&h, "Status bar hidden"),
         "it does not say where it went"
     );
-    // Its tick under View shows the keys.
+    // Its tick under View > Show or hide shows the keys.
     h.get_by_label("View").click();
+    h.run_steps(3);
+    h.get_by_label("Show or hide").hover();
     h.run_steps(3);
     let said = ffss_ui::keymap::format(&keys);
     assert!(shown(&h, &said), "the tick does not show {said}");
@@ -5325,6 +5329,8 @@ fn the_function_key_bar_shows_what_the_keys_do_and_a_click_runs_one() {
     assert!(h.state().state.shell.hidden.is(Bar::Keys));
     assert!(!shown(&h, "F2 Rename"));
     h.get_by_label("View").click();
+    h.run_steps(3);
+    h.get_by_label("Show or hide").hover();
     h.run_steps(3);
     h.get_by_label(Bar::Keys.name()).click();
     h.run_steps(3);

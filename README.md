@@ -98,7 +98,7 @@ edge, that slide in when asked for and out again, and push the
 workspace aside while they show. A drawer is laid out as a workspace is:
 its panes split, stack as tabs, maximize and merge from the same ☰ menu,
 and when it slides in again, commands act on the pane used there last. Ctrl+Shift with the arrow that
-points at an edge shows or hides its drawer; View has the same entries.
+points at an edge shows or hides its drawer; View > Show or hide has the same ticks.
 A pane goes into a drawer from its ☰ menu ("Move to left drawer"), and
 an empty drawer offers the kinds of pane to start with. A drawer is there
 whichever workspace shows, and in focus mode. A Terminal in the bottom
@@ -110,7 +110,7 @@ way to its edge of the window to close it.
 
 | Pane | What it shows |
 | --- | --- |
-| Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, drag a heading to put its column at another place, and right-click the headings to hide a column or show it again. Folders are listed before the files; View > Folders first in this pane puts them among the files for one pane, and Folders first in all panes for every pane that was not told for itself. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
+| Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, drag a heading to put its column at another place, and right-click the headings to hide a column or show it again. Folders are listed before the files; View > Files panes > Folders first in this pane puts them among the files for one pane, and Folders first in all panes for every pane that was not told for itself. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor: code in the colours of its language, a Markdown file as a page, an XML file as a tree, other text as it is, a picture, a page of a PDF file, or its first bytes. The folder or archive under the cursor as a list. |
 | Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |
@@ -305,7 +305,7 @@ only when a key or button was pressed while it was held. ffss starts
 with two mouse shortcuts, the back and forward buttons, and they can be
 changed as any other.
 
-The ticks under View leave out one kind of bar at a time: the status
+The ticks under View > Show or hide leave out one kind of bar at a time: the status
 bar, the workspace bar, the tab bars of the panels and the toolbars of
 the panes. Each can be given a shortcut and starts without one. What is
 left out stays out the next time ffss starts. Without the status bar,
@@ -313,7 +313,7 @@ what it says shows over the panes for a moment.
 
 ### The function keys and presets
 
-View > Function key bar puts a row along the bottom of the window that
+View > Show or hide > Function key bar puts a row along the bottom of the window that
 says what F1 to F10 do, as the file managers with two panes have it.
 While Shift, Ctrl or Alt is held, it says what the keys do with that
 key. A click on a key does what pressing it does. It shows the keys as

@@ -8,7 +8,7 @@
 //! where it happens.
 //!
 //! Off, which it is unless asked for, it costs a check of one flag per
-//! pane and frame and two counters that are added to. On (View >
+//! pane and frame and two counters that are added to. On (Help >
 //! Diagnostics, or the app's name in capitals and `_DIAGNOSTICS=1` when
 //! the app starts: `EDITOR_DIAGNOSTICS=1` for an app called editor) it takes the
 //! time of every frame and of every pane in it, and once a second it

@@ -56,6 +56,12 @@ fn sample() -> tempfile::TempDir {
     dir
 }
 
+/// Opens the submenu `name` of the open menu, as the pointer over it does.
+fn within(h: &mut Harness<'static, FfssApp>, name: &str) {
+    h.get_by_role_and_label(Role::Button, name).hover();
+    h.run_steps(3);
+}
+
 fn wait_for(h: &mut Harness<'static, FfssApp>, text: &str) {
     for _ in 0..200 {
         h.run_steps(3);
@@ -166,16 +172,16 @@ fn the_view_menu_chooses_a_theme_and_zooms() {
 }
 
 #[test]
-fn the_view_menu_turns_diagnostics_on_and_off() {
+fn the_help_menu_turns_diagnostics_on_and_off() {
     let dir = sample();
     let mut h = harness(dir.path());
-    open(&mut h, "View");
+    open(&mut h, "Help");
     h.get_by_role_and_label(Role::CheckBox, "Diagnostics")
         .click();
     h.run_steps(3);
     assert!(h.state().state.diagnostics.is_on());
     h.run_steps(3);
-    open(&mut h, "View");
+    open(&mut h, "Help");
     h.get_by_role_and_label(Role::CheckBox, "Diagnostics")
         .click();
     h.run_steps(3);
@@ -189,20 +195,46 @@ fn the_view_menu_opens_workspaces_and_panes() {
     let workspaces = |h: &Harness<'static, FfssApp>| h.state().desk.workspaces.len();
     let before = workspaces(&h);
     open(&mut h, "View");
+    within(&mut h, "Workspaces");
     pick(&mut h, "New empty workspace");
     assert_eq!(workspaces(&h), before + 1);
     assert!(shown(&h, "Empty workspace"));
     open(&mut h, "View");
+    within(&mut h, "Workspaces");
     pick(&mut h, "Close workspace");
     assert_eq!(workspaces(&h), before);
     open(&mut h, "View");
+    within(&mut h, "Workspaces");
     pick(&mut h, "New workspace");
     assert_eq!(workspaces(&h), before + 1);
     open(&mut h, "View");
+    within(&mut h, "Workspaces");
     pick(&mut h, "Reset layout");
     open(&mut h, "View");
     pick(&mut h, "Tasks");
     assert!(shown(&h, "Nothing is being copied, moved or deleted."));
+}
+
+#[test]
+fn the_view_menu_shows_and_hides_a_drawer_with_its_tick() {
+    use ffss_ui::drawers::Edge;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    let open_now = |h: &Harness<'static, FfssApp>| h.state().desk.drawers.get(Edge::Left).open;
+    assert!(!open_now(&h));
+    for want in [true, false] {
+        open(&mut h, "View");
+        within(&mut h, "Show or hide");
+        // Its keys follow its name.
+        (h.query_all_by_role(Role::CheckBox))
+            .find(|n| (n.accesskit_node().label()).is_some_and(|l| l.starts_with("Left drawer")))
+            .expect("a tick for the left drawer")
+            .click();
+        h.run_steps(5);
+        assert_eq!(open_now(&h), want, "after the tick");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+    }
 }
 
 /// The picture the window asked for in the last frame, if it asked:
