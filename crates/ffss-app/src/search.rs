@@ -20,6 +20,11 @@
 //!   ([`Searches`]) are in a menu of the pane, and are kept between
 //!   runs.
 //!
+//! - **The keys of Search names go to a Search pane** as far as the user
+//!   chose ([`reach_label`]): any one there is, one of the workspace
+//!   that shows or of a drawer, only one that shows, or a new one each
+//!   time.
+//!
 //! They are listed in a table like the one of a Files pane: a click on
 //! a heading orders it, the columns of the name and of the line can be
 //! made wider, and a click on a row shows the file in its folder.
@@ -35,6 +40,7 @@ use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
 use ffss_core::index::{self, Index, Query};
 use ffss_core::{contents, list, size};
+use ffss_ui::desk::Reach;
 use ffss_ui::fonts;
 use ffss_ui::shell::Head;
 use serde::{Deserialize, Serialize};
@@ -1488,6 +1494,17 @@ pub(crate) fn search_pane(
                 path.display()
             )),
         }
+    }
+}
+
+/// What the Search names shortcut does with each [`Reach`], as the
+/// Edit menu and the status line say it.
+pub fn reach_label(reach: Reach) -> &'static str {
+    match reach {
+        Reach::Anywhere => "Goes to the Search pane, wherever it is",
+        Reach::WorkspaceOrDrawer => "Goes to one in this workspace or a drawer",
+        Reach::Workspace => "Goes to one this workspace shows",
+        Reach::New => "Always opens a new Search pane",
     }
 }
 

@@ -52,7 +52,7 @@ use egui::RichText;
 use egui_tiles::Tree;
 use ffss_core::ops::Job;
 use ffss_core::places;
-use ffss_ui::desk::{self, Desk, Workspace};
+use ffss_ui::desk::{self, Desk, Reach, Workspace};
 use ffss_ui::fonts::{self, FontChoice, MENU_SIZES};
 use ffss_ui::keybar;
 use ffss_ui::keymap::{self, Command as _, Keymap};
@@ -268,6 +268,9 @@ struct Saved {
     /// and down the folders only with Ctrl held.
     #[serde(default)]
     swipe_history: bool,
+    /// How far the keys of the search for names look for a Search pane.
+    #[serde(default)]
+    search_reach: Reach,
     /// Whether a copy or a move waits for the ones before it to end.
     #[serde(default)]
     queue: bool,
@@ -492,6 +495,7 @@ impl FfssApp {
             state.names.all = s.search_all;
             state.searches = s.searches;
             state.swipe_history = s.swipe_history;
+            state.search_reach = s.search_reach;
             state.new_columns = s.new_columns;
             state.queue = s.queue;
             state.verify = s.verify;
@@ -1527,7 +1531,8 @@ impl FfssApp {
                 let is = |p: &Pane| matches!(p, Pane::Search(_)).then_some(0);
                 let new = || Pane::Search(Default::default());
                 let had = self.state.shell.focused_pane;
-                let tile = (self.desk).show_pane(&mut self.state.shell, is, new);
+                let reach = self.state.search_reach;
+                let tile = (self.desk).show_pane_within(&mut self.state.shell, reach, is, new);
                 // Asked for again while it has the keys: the other of
                 // the home folder and all disks.
                 let usual = self.state.names.all;
@@ -1542,13 +1547,20 @@ impl FfssApp {
             Action::SearchHere => {
                 let is = |p: &Pane| matches!(p, Pane::Search(_)).then_some(0);
                 let new = || Pane::Search(Default::default());
-                let tile = (self.desk).show_pane(&mut self.state.shell, is, new);
+                let reach = self.state.search_reach;
+                let tile = (self.desk).show_pane_within(&mut self.state.shell, reach, is, new);
                 let here = self.state.active_dir.clone();
                 if let Some(Pane::Search(search)) = self.desk.pane_mut(tile) {
                     search.under = here;
                 }
                 self.state.shell.focused_pane = Some(tile);
                 self.state.search_asked = true;
+            }
+            Action::SetSearchReach(reach) => {
+                self.state.search_reach = reach;
+                let said = search::reach_label(reach);
+                self.state
+                    .info(format!("The Search names shortcut now: {said}"));
             }
             Action::ToggleSearchAll => {
                 self.state.names.all = !self.state.names.all;
@@ -2211,6 +2223,15 @@ impl FfssApp {
                 if r.changed() {
                     s.request(Action::ToggleSearchAll);
                 }
+                ui.menu_button("Search names shortcut", |ui| {
+                    for reach in Reach::ALL {
+                        let keys = s.keymap.text(Cmd::SearchReach(reach));
+                        let on = s.search_reach == reach;
+                        if widgets::menu_tick(ui, on, search::reach_label(reach), keys) {
+                            s.request(Action::SetSearchReach(reach));
+                        }
+                    }
+                });
                 let mut on = s.swipe_history;
                 let r = ui
                     .checkbox(&mut on, "Swipe goes back and forward")
@@ -3080,6 +3101,7 @@ impl eframe::App for FfssApp {
             search_all: self.state.names.all,
             searches: self.state.searches.clone(),
             swipe_history: self.state.swipe_history,
+            search_reach: self.state.search_reach,
             queue: self.state.queue,
             verify: self.state.verify,
             keep_terminal_text: self.state.keep_terminal_text,

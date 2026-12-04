@@ -43,7 +43,7 @@ use std::sync::mpsc;
 
 use ffss_core::by_kind::Rule;
 use ffss_core::kept::Limits;
-use ffss_ui::desk::Desk;
+use ffss_ui::desk::{Desk, Reach};
 use ffss_ui::fonts::FontChoice;
 use ffss_ui::keymap::{Keymap, Preset};
 use ffss_ui::pane::Modules;
@@ -171,6 +171,8 @@ struct Settings {
     folders_first: Option<bool>,
     parent_row: Option<bool>,
     search_all_disks: Option<bool>,
+    /// How far the Search names shortcut looks for a Search pane.
+    search_shortcut: Option<Reach>,
     /// The names of the folders a search passes over, with commas
     /// between.
     search_passes_over: Option<String>,
@@ -204,6 +206,7 @@ impl Settings {
             + usize::from(self.kept_files.is_some())
             + usize::from(self.user_commands.is_some())
             + usize::from(self.search_passes_over.is_some())
+            + usize::from(self.search_shortcut.is_some())
             + usize::from(self.saved_searches.is_some())
     }
 }
@@ -467,6 +470,7 @@ impl FfssApp {
             folders_first: Some(state.folders_first),
             parent_row: Some(state.parent_row),
             search_all_disks: Some(state.names.all),
+            search_shortcut: Some(state.search_reach),
             search_passes_over: Some(state.searches.skip.clone()),
             saved_searches: Some(state.searches.saved.clone()),
             swipe_history: Some(state.swipe_history),
@@ -613,6 +617,9 @@ impl FfssApp {
                 set(&mut state.folders_first, settings.folders_first);
                 set(&mut state.parent_row, settings.parent_row);
                 set(&mut state.names.all, settings.search_all_disks);
+                if let Some(reach) = settings.search_shortcut {
+                    state.search_reach = reach;
+                }
                 if let Some(names) = settings.search_passes_over {
                     state.searches.skip = names;
                 }

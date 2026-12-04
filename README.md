@@ -1123,6 +1123,13 @@ that, each without reading the disk for the answer:
   pane, or press Ctrl+F once more while the search has the keys, and it
   looks through every disk of this machine. Edit > Search names in all
   disks says which of the two a search starts with, and is kept.
+
+  Edit > Search names shortcut says where Ctrl+F (and Search names
+  under this folder) takes you when a Search pane is already open:
+  to that pane wherever it is (the usual), to one in the workspace
+  that shows or in a drawer (a hidden drawer slides in), only to one
+  that shows now, or always to a new Search pane. When none is within
+  reach, a new one opens in the workspace that shows.
 - **How large a folder is** with all that is in it, in the size column
   of the Files pane. A file with several names is counted once.
 - **The other names** of a file with hard links.
