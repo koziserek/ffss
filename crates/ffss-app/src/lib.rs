@@ -26,6 +26,7 @@ pub mod checksums;
 pub mod clipboard;
 pub mod commands;
 pub mod compare;
+pub mod copyto;
 pub mod dialogs;
 pub mod files;
 pub mod flat;
@@ -277,6 +278,9 @@ struct Saved {
     /// Whether copies are read again and held against their files.
     #[serde(default)]
     verify: bool,
+    /// What the Copy to dialogue was set to when it was last used.
+    #[serde(default)]
+    copy_choices: Option<copyto::Choices>,
     /// Whether what the terminals show is kept for the next run.
     #[serde(default = "yes")]
     keep_terminal_text: bool,
@@ -364,6 +368,14 @@ const FOCUS_HINT: &str = "Focus mode: ";
 
 pub struct FfssApp {
     pub state: AppState,
+    /// The Files pane that commands act on, and the one they acted on
+    /// before it: where the Copy to dialogue copies to unless told
+    /// otherwise. Both of the workspace that shows.
+    files_now: Option<egui_tiles::TileId>,
+    files_before: Option<egui_tiles::TileId>,
+    /// The workspace they are of, and for how many frames after it
+    /// came to show no pane counts as used before.
+    files_workspace: Option<(egui::Id, u8)>,
     /// The workspaces and windows, with the panes in them.
     pub desk: Desk<Pane>,
     pub palette: Palette,
@@ -446,6 +458,9 @@ impl FfssApp {
             kinds_window: Default::default(),
             user_commands_window: Default::default(),
             checksums_window: Default::default(),
+            files_now: None,
+            files_before: None,
+            files_workspace: None,
             setup_window: Default::default(),
             report_window: Default::default(),
             wayland: None,
@@ -499,6 +514,7 @@ impl FfssApp {
             state.new_columns = s.new_columns;
             state.queue = s.queue;
             state.verify = s.verify;
+            state.copy_choices = s.copy_choices;
             state.keep_terminal_text = s.keep_terminal_text;
             state.close_done_terminals = s.close_done_terminals;
             state.kept_limits = s.kept_limits;
@@ -617,6 +633,166 @@ impl FfssApp {
             return None;
         }
         Some(files[(at + 1) % files.len()])
+    }
+
+    /// Notes which Files pane commands act on, and which one they acted
+    /// on before. Another workspace has other panes under the same
+    /// numbers: when one comes to show, there is none before, and the
+    /// first frames are not looked at, in which its Files pane is yet
+    /// to say that it is the one.
+    fn follow_files_used(&mut self) {
+        let workspace = self.desk.workspaces[self.desk.active].tree.id();
+        match &mut self.files_workspace {
+            Some((shows, wait)) if *shows == workspace => {
+                if *wait > 0 {
+                    *wait -= 1;
+                    self.files_now = self.state.active_files;
+                    return;
+                }
+            }
+            _ => {
+                self.files_workspace = Some((workspace, 3));
+                self.files_before = None;
+                self.files_now = self.state.active_files;
+                return;
+            }
+        }
+        if self.state.active_files != self.files_now {
+            self.files_before = self.files_now;
+            self.files_now = self.state.active_files;
+        }
+    }
+
+    /// The folders the Copy to dialogue offers for files of the folder
+    /// `origin`: the folder of each Files pane that shows another one,
+    /// each folder once. First those of the workspace or window the
+    /// files are in, as they lie on screen, then those of the other
+    /// workspaces, of the drawers and of the other windows. The pane
+    /// that was used before this one is ticked, when it is among the
+    /// first: else the other Files pane, as a plain copy would take.
+    fn copy_targets(&mut self, origin: &std::path::Path) -> Vec<copyto::Target> {
+        let from = self.files_pane();
+        let here = windows::window_of(from);
+        let before = self
+            .files_before
+            .filter(|tile| windows::window_of(*tile) == here);
+        let other = self.other_files_pane();
+        let active = self.desk.active;
+        let mut targets: Vec<copyto::Target> = Vec::new();
+        let mut ticked = None;
+        let mut add = |tree: &Tree<Pane>, names: &pane::PaneNames, group: Option<String>| {
+            for tile in layout::panes_in_order(tree) {
+                let Some(egui_tiles::Tile::Pane(Pane::Files(files))) = tree.tiles.get(tile) else {
+                    continue;
+                };
+                if files.dir == origin || targets.iter().any(|t| t.dir == files.dir) {
+                    continue;
+                }
+                // The pane used before, rather than the one beside.
+                let wanted = Some(tile) == before || (Some(tile) == other && ticked.is_none());
+                if group.is_none() && wanted {
+                    ticked = Some(targets.len());
+                }
+                let label = match names.get(tile) {
+                    Some(name) if !name.is_empty() => name.to_owned(),
+                    _ => panes::folder_name(&files.dir),
+                };
+                // What a link cannot be made in. Not asked of the disk
+                // here: a folder that was read says it of itself.
+                let in_archive = matches!(
+                    self.state.folder_read(&files.dir),
+                    Some(listing) if listing.archive.is_some()
+                );
+                targets.push(copyto::Target {
+                    no_links: in_archive || ffss_core::remote::is_inside(&files.dir),
+                    dir: files.dir.clone(),
+                    label,
+                    group: group.clone(),
+                    bookmark: false,
+                    ticked: false,
+                });
+            }
+        };
+        // Where the files are: the workspace that shows, a drawer, or a
+        // window of its own.
+        let desk = &self.desk;
+        let main = here == windows::MAIN;
+        if main {
+            let ws = &desk.workspaces[active];
+            add(&ws.tree, &ws.names, None);
+        }
+        for (edge, drawer) in desk.drawers.iter() {
+            if edge.window() == here {
+                add(&drawer.tree, &drawer.names, None);
+            }
+        }
+        for window in desk.windows.iter().filter(|w| w.id == here) {
+            add(&window.tree, &window.names, None);
+        }
+        // And everywhere else.
+        for (n, ws) in desk.workspaces.iter().enumerate() {
+            if !(main && n == active) {
+                let group = format!("Workspace {}", ws.name);
+                add(&ws.tree, &ws.names, Some(group));
+            }
+        }
+        for (edge, drawer) in desk.drawers.iter() {
+            if edge.window() != here {
+                add(&drawer.tree, &drawer.names, Some(edge.title().to_owned()));
+            }
+        }
+        for window in desk.windows.iter().filter(|w| w.id != here) {
+            let group = format!("Window {}", window.id);
+            add(&window.tree, &window.names, Some(group));
+        }
+        if let Some(at) = ticked {
+            targets[at].ticked = true;
+        }
+        // The bookmarks that no pane shows.
+        for dir in &self.state.bookmarks {
+            if dir == origin || targets.iter().any(|t| t.dir == *dir) {
+                continue;
+            }
+            targets.push(copyto::Target {
+                no_links: ffss_core::remote::is_inside(dir),
+                dir: dir.clone(),
+                label: panes::folder_name(dir),
+                group: None,
+                bookmark: true,
+                ticked: false,
+            });
+        }
+        targets
+    }
+
+    /// Opens the Copy to dialogue for what is selected, set to move it
+    /// with `moving`.
+    fn ask_copy_to(&mut self, moving: bool) {
+        let from = self.state.targets.clone();
+        let Some(origin) = self.state.active_dir.clone() else {
+            return self.state.info("No folder is shown to copy from");
+        };
+        if from.is_empty() {
+            return self.state.info("Nothing is selected");
+        }
+        let targets = self.copy_targets(&origin);
+        // As copies are set to be done, until the dialogue was used.
+        let mut choices = self.state.copy_choices.clone().unwrap_or(copyto::Choices {
+            one_by_one: self.state.queue,
+            verify: self.state.verify,
+            ..copyto::Choices::default()
+        });
+        // What is made is as it was left, but a move is only ever what
+        // was asked for by name.
+        use ffss_core::report::Deed;
+        choices.deed = match (moving, choices.deed) {
+            (true, _) => Deed::Move,
+            (false, Deed::Move) => Deed::Copy,
+            (false, deed) => deed,
+        };
+        self.state.dialog = Some(Dialog::CopyTo(copyto::CopyTo::new(
+            from, origin, targets, choices,
+        )));
     }
 
     /// The folder of the other Files pane: see [`Self::other_files_pane`].
@@ -1579,6 +1755,9 @@ impl FfssApp {
             Action::ToggleCloseDoneTerminals => self.state.toggle_close_done_terminals(),
             Action::ClearTasks => self.state.clear_tasks(),
             Action::Start(job) => self.state.start(job),
+            Action::StartPlanned(job, plan) => self.state.start_planned(job, &plan),
+            Action::CopyTo(order) => self.state.copy_to(order),
+            Action::AskCopyTo { moving } => self.ask_copy_to(moving),
             Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),
             Action::AsAdmin(job) => self.state.start_as_admin(job),
             Action::ShowTrash => {
@@ -1725,7 +1904,12 @@ impl FfssApp {
                 let outside = (self.state.clipboard.as_mut()).and_then(|c| c.files());
                 let ours = self.state.clip.as_ref().map(|c| c.paths.clone());
                 match outside.or(ours) {
-                    Some(from) => self.state.start(Job::Link { from, to, hard }),
+                    Some(from) => self.state.start(Job::Link {
+                        from,
+                        to,
+                        hard,
+                        how: ffss_core::ops::How::keeping_both(),
+                    }),
                     None => (self.state).info("Copy what the link is to lead to first"),
                 }
             }
@@ -2150,6 +2334,8 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Paste, "Paste");
                 menu_item(ui, s, Cmd::PasteLink, "Paste as a link");
                 menu_item(ui, s, Cmd::PasteHardLink, "Paste as a hard link");
+                menu_item(ui, s, Cmd::CopyTo, "Copy to…");
+                menu_item(ui, s, Cmd::MoveTo, "Move to…");
                 ui.separator();
                 menu_item(ui, s, Cmd::Rename, "Rename…");
                 menu_item(ui, s, Cmd::NewFolder, "New folder…");
@@ -3026,6 +3212,7 @@ impl eframe::App for FfssApp {
         self.kinds_window.show(&ctx, &mut self.state);
         self.user_commands_window.show(&ctx, &mut self.state);
         self.checksums_window.show(&ctx, &mut self.state);
+        copyto::show_reports(&ctx, &mut self.state);
         if let Some(asked) = self.setup_window.show(&ctx, &self.state.wake) {
             self.setup_asked(&ctx, asked);
         }
@@ -3050,6 +3237,7 @@ impl eframe::App for FfssApp {
         self.follow_focus_mode(&ctx);
         self.focus_note(&ctx);
         self.follow_panes();
+        self.follow_files_used();
         self.end_closed_terminals();
         self.state.terminals.ask();
         if let Some(text) = self.state.to_clipboard.take() {
@@ -3104,6 +3292,7 @@ impl eframe::App for FfssApp {
             search_reach: self.state.search_reach,
             queue: self.state.queue,
             verify: self.state.verify,
+            copy_choices: self.state.copy_choices.clone(),
             keep_terminal_text: self.state.keep_terminal_text,
             close_done_terminals: self.state.close_done_terminals,
             kept_limits: self.state.kept_limits,

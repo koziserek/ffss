@@ -557,6 +557,7 @@ fn what_cannot_be_done_on_a_server_is_refused_with_why() {
         from: vec![a.clone()],
         to: f.disk.clone(),
         hard: false,
+        how: crate::ops::How::keeping_both(),
     });
     assert!(linked.contains("A link can only be made on this computer"));
     let dated = said(Job::Dates {
@@ -597,6 +598,7 @@ fn what_cannot_be_done_on_a_server_is_refused_with_why() {
         from: vec![disk],
         to: f.disk.join("elsewhere"),
         hard: false,
+        how: crate::ops::How::keeping_both(),
     };
     assert!(run(&link, &Progress::default()).is_none());
 }

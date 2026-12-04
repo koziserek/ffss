@@ -1257,6 +1257,7 @@ fn what_is_only_done_on_the_disk_is_refused_in_an_archive() {
         from: vec![at.join("b.txt")],
         to: zip.join("docs"),
         hard: false,
+        how: crate::ops::How::keeping_both(),
     });
     assert!(
         said.starts_with("A link can only be made on the disk"),

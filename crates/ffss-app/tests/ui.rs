@@ -5878,3 +5878,335 @@ fn what_a_search_found_is_selected_and_shown_in_a_files_pane() {
         [at.join("letters/to-anna.txt"), at.join("notes.txt")]
     );
 }
+
+/// Three Files pane: the folder of the sample, `letters` and `photos`,
+/// with the first in use, `photos` used before it, and the cursor on
+/// `notes.txt`.
+fn three_files_panes(at: &Path) -> Harness<'static, FfssApp> {
+    let mut h = harness(at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::GoInNewPane(at.join("letters")));
+    wait_for(&mut h, "to-anna.txt");
+    h.state_mut().run(Action::GoInNewPane(at.join("photos")));
+    h.run_steps(5);
+    h.state_mut().run(Action::StepFilesPane { forward: true });
+    wait_for(&mut h, "budget.csv");
+    h.run_steps(3);
+    h.key_press(Key::End);
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+    h
+}
+
+/// The folders the Copy to dialogue offers, and which are ticked.
+fn copy_to_targets(h: &Harness<'static, FfssApp>) -> Vec<(String, bool, Option<String>)> {
+    match &h.state().state.dialog {
+        Some(ffss_app::dialogs::Dialog::CopyTo(dialog)) => (dialog.targets.iter())
+            .map(|t| (t.label.clone(), t.ticked, t.group.clone()))
+            .collect(),
+        other => panic!("the Copy to dialogue is not open: {other:?}"),
+    }
+}
+
+/// The files in `dir` that are reports of a copy.
+fn reports_in(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| names_report(path))
+        .collect();
+    found.sort();
+    found
+}
+
+fn names_report(path: &Path) -> bool {
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    name.contains(" report 20") && name.ends_with(".txt")
+}
+
+#[test]
+fn copy_to_copies_into_the_ticked_panes_and_reports_it() {
+    use egui::accesskit::Role;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old").unwrap();
+    aged(at.join("letters/notes.txt"), 1_000_000_000);
+    let mut h = three_files_panes(&at);
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    wait_for(&mut h, "To the folders of these panes");
+    assert!(shown(&h, "notes.txt from"));
+    // The pane used before this one is ticked, and the other is listed.
+    assert_eq!(
+        copy_to_targets(&h),
+        [
+            ("letters".to_owned(), false, None),
+            ("photos".to_owned(), true, None)
+        ]
+    );
+    h.get_by_role_and_label(Role::CheckBox, "letters").click();
+    h.run_steps(2);
+    assert!(shown(&h, "Copy to 2 folders"));
+    // What is there is overwritten, and the report is also written
+    // where the file came from.
+    h.get_by_role_and_label(Role::RadioButton, "Overwrite")
+        .click();
+    h.get_by_role_and_label(Role::CheckBox, "One by one")
+        .click();
+    let origin = at.file_name().unwrap().to_string_lossy().into_owned();
+    h.get_by_label(&format!("Write it to a file in {origin}"))
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Copy to 2 folders").click();
+    wait_until(&mut h, "both copies", || {
+        at.join("photos/notes.txt").exists() && text(at.join("letters/notes.txt")) == "buy milk\n"
+    });
+    // The report shows in a window: what went where, and the name that
+    // was there.
+    wait_for(&mut h, "Copy report");
+    wait_for(&mut h, "into 2 folders");
+    assert!(shown(&h, &format!("To {}", at.join("letters").display())));
+    assert!(shown(&h, "1 name was already there:"));
+    assert!(shown(&h, "notes.txt: replaced"));
+    assert!(shown(&h, "1 item copied"));
+    // And is a file beside what was copied, and nowhere else.
+    wait_until(&mut h, "the report", || reports_in(&at).len() == 1);
+    let written = text(&reports_in(&at)[0]);
+    assert!(written.starts_with("Copy report\n"), "{written}");
+    assert!(written.contains("notes.txt: replaced"), "{written}");
+    assert!(reports_in(&at.join("photos")).is_empty());
+    h.get_by_label("Close the report").click();
+    h.run_steps(3);
+    assert!(!shown(&h, "into 2 folders"));
+    // Each folder was a task of its own, and is undone by itself.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    wait_for(&mut h, "Undone: Copy notes.txt to ");
+    // The dialogue opens as it was left, but for the panes.
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    wait_for(&mut h, "To the folders of these panes");
+    let choices = h.state().state.copy_choices.clone().unwrap();
+    assert_eq!(choices.conflict, ffss_app::copyto::Conflict::Replace);
+    assert!(choices.one_by_one && choices.report_at_origin && choices.show_report);
+    assert_eq!(
+        copy_to_targets(&h).iter().filter(|t| t.1).count(),
+        1,
+        "only the pane used before is ticked"
+    );
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!shown(&h, "To the folders of these panes"));
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_to_makes_links_and_asks_about_each_folder_whose_names_are_there() {
+    use egui::accesskit::Role;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/notes.txt"), "old letters").unwrap();
+    std::fs::write(at.join("photos/notes.txt"), "old photos").unwrap();
+    let mut h = three_files_panes(&at);
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    wait_for(&mut h, "To the folders of these panes");
+    h.get_by_role_and_label(Role::CheckBox, "letters").click();
+    h.get_by_role_and_label(Role::RadioButton, "Links").click();
+    h.get_by_label("Show it at the end").click();
+    h.get_by_label("Write it to a file in each folder copied to")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Link to 2 folders").click();
+    // One question for each folder, one after the other.
+    let is_link = |path: PathBuf| std::fs::symlink_metadata(path).unwrap().is_symlink();
+    for _ in 0..2 {
+        wait_for(&mut h, "This name is already in ");
+        assert!(shown(&h, "Link: names already there"));
+        // The first is replaced by the link, the second left alone.
+        let first = !is_link(at.join("letters/notes.txt")) && !is_link(at.join("photos/notes.txt"));
+        match first {
+            true => h.get_by_label("Replace").click(),
+            false => h.get_by_label("Skip them").click(),
+        }
+        h.run_steps(3);
+    }
+    let (letters, photos) = (at.join("letters"), at.join("photos"));
+    wait_until(&mut h, "a report in each folder", || {
+        reports_in(&letters).len() == 1 && reports_in(&photos).len() == 1
+    });
+    let linked = [&letters, &photos].map(|dir| is_link(dir.join("notes.txt")));
+    assert_eq!(linked.iter().filter(|is| **is).count(), 1, "{linked:?}");
+    let report = text(&reports_in(&letters)[0]);
+    assert!(report.starts_with("Link report\n"), "{report}");
+    assert!(report.contains("notes.txt: replaced"), "{report}");
+    assert!(report.contains("notes.txt: left alone"), "{report}");
+    assert!(report.contains("1 item linked"), "{report}");
+    // It was asked not to be shown.
+    h.run_steps(3);
+    assert!(!shown(&h, "into 2 folders"));
+}
+
+#[test]
+fn copy_to_lists_the_panes_of_other_workspaces_in_a_fold() {
+    use egui::accesskit::Role;
+    use ffss_ui::shell::Ask;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The Files pane of another workspace shows letters.
+    h.state_mut().run(Action::Shell(Ask::Workspace(1)));
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::Go {
+        tile: None,
+        to: at.join("letters"),
+    });
+    wait_for(&mut h, "to-anna.txt");
+    h.state_mut().run(Action::Shell(Ask::Workspace(0)));
+    wait_for(&mut h, "budget.csv");
+    h.run_steps(5);
+    h.key_press(Key::End);
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("notes.txt")]);
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    wait_for(&mut h, "To the folders of these panes");
+    // Nothing is ticked: no other pane of this workspace shows another
+    // folder. The one of the other workspace is in the fold.
+    let targets = copy_to_targets(&h);
+    assert_eq!(targets.len(), 1, "{targets:?}");
+    assert!(!targets[0].1);
+    assert!(targets[0].2.as_deref().unwrap().starts_with("Workspace "));
+    assert!(shown(&h, "No other Files pane here shows another folder."));
+    assert!(!shown(&h, "Workspace "));
+    h.get_by_label_contains("Other workspaces, drawers and windows (1)")
+        .click();
+    wait_for(&mut h, "Workspace ");
+    h.get_by_role_and_label(Role::CheckBox, "letters").click();
+    h.run_steps(2);
+    h.get_by_label("Copy").click();
+    wait_until(&mut h, "the copy", || at.join("letters/notes.txt").exists());
+    wait_for(&mut h, "Copy report");
+}
+
+#[test]
+fn copy_to_with_nothing_selected_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    h.run_steps(5);
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    h.run_steps(2);
+    assert!(shown(&h, "Nothing is selected"));
+    assert!(h.state().state.dialog.is_none());
+}
+
+#[test]
+fn move_to_copies_into_every_folder_but_the_last_and_moves_into_that() {
+    use egui::accesskit::Role;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = three_files_panes(&at);
+    h.state_mut().run(Action::AskCopyTo { moving: true });
+    wait_for(&mut h, "To the folders of these panes");
+    h.get_by_role_and_label(Role::CheckBox, "letters").click();
+    h.run_steps(2);
+    // Only a copy in which something was there or went wrong is to be
+    // reported: this one is not.
+    h.get_by_label("Only when a name was already there or something went wrong")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Move to 2 folders").click();
+    wait_until(&mut h, "the move", || !at.join("notes.txt").exists());
+    assert_eq!(text(at.join("letters/notes.txt")), "buy milk\n");
+    assert_eq!(text(at.join("photos/notes.txt")), "buy milk\n");
+    wait_for(&mut h, "Moved 1 item to photos");
+    h.run_steps(5);
+    assert!(!shown(&h, "Move report"));
+    // Copy to opens set to copy again, and with the rest as it was.
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    wait_for(&mut h, "To the folders of these panes");
+    match &h.state().state.dialog {
+        Some(ffss_app::dialogs::Dialog::CopyTo(dialog)) => {
+            assert_eq!(dialog.choices.deed, ffss_core::report::Deed::Copy);
+            assert!(dialog.choices.report_only_notable);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn files_stay_where_they_are_when_a_copy_before_the_move_fails() {
+    use ffss_app::copyto::{Choices, Order};
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // The first folder is not there, so nothing can be copied into it.
+    let choices = Choices {
+        deed: ffss_core::report::Deed::Move,
+        ..Choices::default()
+    };
+    h.state_mut().state.copy_to(Order {
+        from: vec![at.join("notes.txt")],
+        to: vec![at.join("nowhere"), at.join("letters")],
+        choices,
+    });
+    wait_for(&mut h, "Not done: Move notes.txt to letters");
+    assert!(at.join("notes.txt").exists());
+    assert!(!at.join("letters/notes.txt").exists());
+}
+
+#[test]
+fn copy_to_takes_a_bookmark_and_a_path_that_is_typed() {
+    use egui::accesskit::Role;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.bookmarks = vec![at.join("letters")];
+    h.key_press(Key::End);
+    h.run_steps(2);
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    wait_for(&mut h, "To the folders of these panes");
+    // Nothing is ticked, so there is nothing to do yet.
+    assert!(shown(&h, "No other Files pane here shows another folder."));
+    h.get_by_label_contains("Bookmarks (1)").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::CheckBox, "letters").click();
+    h.run_steps(2);
+    if let Some(ffss_app::dialogs::Dialog::CopyTo(dialog)) = &mut h.state_mut().state.dialog {
+        dialog.typed = "photos".to_owned();
+    }
+    h.run_steps(2);
+    h.get_by_label("Copy to 2 folders").click();
+    wait_until(&mut h, "both copies", || {
+        at.join("letters/notes.txt").exists() && at.join("photos/notes.txt").exists()
+    });
+    wait_for(&mut h, "Copy report");
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_to_hard_links_a_folder_as_a_folder_of_hard_links() {
+    use ffss_app::copyto::{Choices, Order};
+    use std::os::unix::fs::MetadataExt as _;
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    let choices = Choices {
+        deed: ffss_core::report::Deed::HardLink,
+        ..Choices::default()
+    };
+    h.state_mut().state.copy_to(Order {
+        from: vec![at.join("letters")],
+        to: vec![at.join("photos")],
+        choices,
+    });
+    wait_for(&mut h, "Hard link report");
+    assert!(shown(&h, "1 item hard linked"));
+    let (here, there) = (
+        at.join("letters/to-anna.txt"),
+        at.join("photos/letters/to-anna.txt"),
+    );
+    let ino = |path: &Path| std::fs::metadata(path).unwrap().ino();
+    assert_eq!(ino(&here), ino(&there));
+}

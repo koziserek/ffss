@@ -168,7 +168,13 @@ pub enum Dialog {
         choosing: bool,
         /// Whether a file there that has other names is written into.
         into: bool,
+        /// What goes with it when it is one folder of a copy that the
+        /// Copy to dialogue asked for: copies or links are made as it
+        /// says.
+        plan: Option<crate::copyto::Plan>,
     },
+    /// Where is what is selected copied to, and how? See `copyto`.
+    CopyTo(crate::copyto::CopyTo),
 }
 
 /// The dates and the owner of a file as the Properties have them in
@@ -417,6 +423,10 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::Pack { .. } => "Pack into an archive",
         Dialog::PutBack { to, .. } if remote::is_inside(to) => "Changed on this computer",
         Dialog::PutBack { .. } => "Changed outside the archive",
+        Dialog::CopyTo(_) => "Copy or move to",
+        Dialog::Clash {
+            plan: Some(plan), ..
+        } if plan.deed.links() => "Link: names already there",
         Dialog::Clash { moving: false, .. } => "Copy: names already there",
         Dialog::Clash { moving: true, .. } => "Move: names already there",
     };
@@ -558,6 +568,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     each,
                     choosing,
                     into,
+                    plan,
                 } => {
                     let about = Clashing {
                         from,
@@ -567,12 +578,18 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         sides,
                         verify: state.verify,
                         into: *into,
+                        plan: plan.as_ref(),
                     };
                     match *choosing {
                         true => clash_each(ui, &about, each, choosing, into),
                         false => clash(ui, &about, choosing, into),
                     }
                 }
+                Dialog::CopyTo(copy_to) => match crate::copyto::ui(ui, copy_to) {
+                    crate::copyto::Said::Open => Answer::Open,
+                    crate::copyto::Said::Cancel => Answer::Cancel,
+                    crate::copyto::Said::Go(order) => Answer::Do(Action::CopyTo(order)),
+                },
             };
         });
     let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
@@ -580,11 +597,16 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Answer::Open if open && !esc => state.dialog = Some(dialog),
         // An archive whose password was not typed stays locked, and
         // does not ask again by itself.
-        Answer::Open | Answer::Cancel => {
-            if let Dialog::Unlock { archive, .. } = dialog {
-                state.leave_locked(archive);
-            }
-        }
+        Answer::Open | Answer::Cancel => match dialog {
+            Dialog::Unlock { archive, .. } => state.leave_locked(archive),
+            // One folder of a copy into several that is not copied to.
+            Dialog::Clash {
+                to,
+                plan: Some(plan),
+                ..
+            } => state.leave_planned(plan.batch, &to),
+            _ => {}
+        },
         Answer::Do(action) => state.request(action),
     }
 }
@@ -1676,11 +1698,45 @@ struct Clashing<'a> {
     /// Whether a file there that has other names is written into, as
     /// the user ticked.
     into: bool,
+    /// What the Copy to dialogue said of it, when it asked for it.
+    plan: Option<&'a crate::copyto::Plan>,
 }
 
 impl Clashing<'_> {
+    /// Whether links are made, not copies.
+    fn links(&self) -> bool {
+        self.plan.is_some_and(|plan| plan.deed.links())
+    }
+
+    /// `copied`, as in `The other 2 are copied whatever you choose`.
+    fn done(&self) -> &'static str {
+        match (self.links(), self.moving) {
+            (true, _) => "linked",
+            (false, true) => "moved",
+            (false, false) => "copied",
+        }
+    }
+
+    /// What the button that starts it says.
+    fn go(&self) -> &'static str {
+        match (self.links(), self.moving) {
+            (true, _) => "Link them",
+            (false, true) => "Move them",
+            (false, false) => "Copy them",
+        }
+    }
+
     /// Starts the copy or the move, done as `how` says.
     fn job(&self, how: How) -> Action {
+        if let Some(plan) = self.plan {
+            let how = How {
+                verify: plan.verify,
+                into: self.into && !plan.deed.links(),
+                ..how
+            };
+            let job = plan.job(self.from.to_vec(), self.to.to_owned(), how);
+            return Action::StartPlanned(job, plan.clone());
+        }
         let how = How {
             verify: self.verify,
             into: self.into,
@@ -1724,7 +1780,12 @@ fn sides_text(sides: &Sides) -> String {
 /// get the new content too. It also asks when a folder is put into a
 /// folder: what the files in that one are is not looked at before.
 /// Nothing is drawn when neither is so.
-fn other_names(ui: &mut Ui, sides: &[Sides], into: &mut bool) {
+fn other_names(ui: &mut Ui, about: &Clashing<'_>, into: &mut bool) {
+    // A link takes a name over, and is written into nothing.
+    if about.links() {
+        return;
+    }
+    let sides = about.sides;
     let linked = (sides.iter())
         .filter(|sides| sides.there.names > 1 && !sides.here.folder)
         .count();
@@ -1829,16 +1890,11 @@ fn clash_each(
                 ui.add(egui::Label::new(known).truncate());
             }
         });
-    other_names(ui, about.sides, into);
+    other_names(ui, about, into);
     ui.add_space(4.0);
     let mut answer = Answer::Open;
     ui.horizontal(|ui| {
-        let go = if about.moving {
-            "Move them"
-        } else {
-            "Copy them"
-        };
-        if ui.button(go).clicked() {
+        if ui.button(about.go()).clicked() {
             let each = there.iter().cloned().zip(each.iter().copied()).collect();
             answer = Answer::Do(about.job(How {
                 each,
@@ -1861,7 +1917,7 @@ fn clash_each(
 
 /// The question about names that are there, one answer for all.
 fn clash(ui: &mut Ui, about: &Clashing<'_>, choosing: &mut bool, into: &mut bool) -> Answer {
-    let (from, to, moving, there) = (about.from, about.to, about.moving, about.there);
+    let (from, to, there) = (about.from, about.to, about.there);
     ui.label(match there.len() {
         1 => format!("This name is already in {}:", folder_name(to)),
         n => format!("These {n} names are already in {}:", folder_name(to)),
@@ -1870,13 +1926,13 @@ fn clash(ui: &mut Ui, about: &Clashing<'_>, choosing: &mut bool, into: &mut bool
     ui.add_space(4.0);
     let rest = from.len() - there.len().min(from.len());
     if rest > 0 {
-        let verb = if moving { "moved" } else { "copied" };
+        let verb = about.done();
         ui.weak(match rest {
             1 => format!("The other one is {verb} whatever you choose."),
             n => format!("The other {n} are {verb} whatever you choose."),
         });
     }
-    other_names(ui, about.sides, into);
+    other_names(ui, about, into);
     let mut answer = Answer::Open;
     let job = |clash: Clash| about.job(clash.into());
     ui.horizontal_wrapped(|ui| {
