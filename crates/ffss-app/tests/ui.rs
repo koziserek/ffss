@@ -5634,7 +5634,7 @@ fn a_folder_gone_to_before_is_jumped_to_by_a_few_letters() {
         });
         h.run_steps(3);
     }
-    h.key_press_modifiers(CTRL, Key::J);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::J);
     h.run_steps(2);
     wait_for(&mut h, "Jump to a folder");
     type_keys(&mut h, "lett");
@@ -5680,7 +5680,7 @@ fn the_flat_view_lists_the_files_of_every_folder_below() {
     std::fs::write(at.join("letters/old/to-ben.txt"), "Dear Ben,\n").unwrap();
     let mut h = harness(&at);
     wait_for(&mut h, "budget.csv");
-    h.key_press_modifiers(CTRL, Key::B);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::B);
     wait_for(&mut h, "letters/old/to-ben.txt");
     assert!(shown(&h, "letters/to-anna.txt"));
     assert!(shown(&h, "Flat view ✖"));
