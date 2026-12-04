@@ -2092,7 +2092,7 @@ fn columns_menu(
         .add_enabled(differ, egui::Button::new("Use these columns for new panes"))
         .on_hover_text(
             "Files panes opened from now on start with these columns and widths. \
-             View > Columns of new Files panes changes them too",
+             View > Files panes > Columns of new Files panes changes them too",
         )
         .clicked();
     if asked {

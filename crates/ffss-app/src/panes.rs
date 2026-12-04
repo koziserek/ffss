@@ -422,8 +422,9 @@ impl From<ColumnOrder> for Vec<String> {
 }
 
 /// The columns a Files pane starts with when it is made: which are
-/// shown and how wide. The user chooses them under View > Columns of new
-/// Files panes, or takes them from a pane with the menu of its headings.
+/// shown and how wide. The user chooses them under View > Files panes >
+/// Columns of new Files panes, or takes them from a pane with the menu of
+/// its headings.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct NewColumns {
     #[serde(flatten)]

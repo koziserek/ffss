@@ -35,18 +35,43 @@ impl<A> Entry<A> {
 
 /// Scores `label` against `query`: every query character must appear in
 /// order. Lower is better; consecutive and word-start matches score best.
+/// Each place the first character is found is tried as the start, so a
+/// word that matches as a whole later in the label is not lost to a
+/// scattered match earlier on: "lett" finds "letters" in
+/// `/var/folders/…/letters`.
 pub fn fuzzy_score(query: &str, label: &str) -> Option<usize> {
     let label: Vec<char> = label.to_lowercase().chars().collect();
-    let mut pos = 0;
+    let query: Vec<char> = (query.to_lowercase().chars())
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let Some(&first) = query.first() else {
+        return Some(0);
+    };
+    (0..label.len())
+        .filter(|&i| label[i] == first)
+        .filter_map(|i| score_from(&query, &label, i))
+        .min()
+}
+
+/// The score of `query` in `label` with its first character at `start`,
+/// each one after that at the first place it is found.
+fn score_from(query: &[char], label: &[char], start: usize) -> Option<usize> {
+    let mut pos = start;
     let mut score = 0;
     let mut last: Option<usize> = None;
-    for q in query.to_lowercase().chars().filter(|c| !c.is_whitespace()) {
-        let found = (pos..label.len()).find(|&i| label[i] == q)?;
+    for (n, &q) in query.iter().enumerate() {
+        let found = match n {
+            0 => start,
+            _ => (pos..label.len()).find(|&i| label[i] == q)?,
+        };
         let word_start = found == 0 || !label[found - 1].is_alphanumeric();
+        // What was passed over before the first character counts from
+        // the start of the label, as if it had been searched from there.
+        let from = if n == 0 { 0 } else { pos };
         score += match last {
             Some(l) if l + 1 == found => 0,
             _ if word_start => 1,
-            _ => 3 + (found - pos),
+            _ => 3 + (found - from),
         };
         last = Some(found);
         pos = found + 1;
@@ -210,5 +235,9 @@ mod tests {
         let worse = fuzzy_score("undo", "Run checks on selected source").unwrap_or(usize::MAX);
         assert!(good < worse);
         assert_eq!(fuzzy_score("", "anything"), Some(0));
+        // A whole word later in a path beats letters strewn before it.
+        let word = fuzzy_score("lett", "/var/folders/x/T/.tmp1/letters").unwrap();
+        let strewn = fuzzy_score("lett", "/var/folders/x/T/.tmp1/photos").unwrap();
+        assert!(word < strewn, "{word} {strewn}");
     }
 }

@@ -3101,6 +3101,8 @@ fn each_bar_is_left_out_by_its_tick_under_view_and_comes_back() {
     let tick = |h: &mut Harness<'static, FfssApp>, bar: Bar| {
         h.get_by_label("View").click();
         h.run_steps(3);
+        h.get_by_label("Show or hide").hover();
+        h.run_steps(3);
         h.get_by_label(bar.name()).click();
         h.run_steps(3);
         // The menu is closed again, so that only the bars are looked at.
@@ -3150,8 +3152,10 @@ fn without_the_status_bar_what_it_says_shows_over_the_panes() {
         shown(&h, "Status bar hidden"),
         "it does not say where it went"
     );
-    // Its tick under View shows the keys.
+    // Its tick under View > Show or hide shows the keys.
     h.get_by_label("View").click();
+    h.run_steps(3);
+    h.get_by_label("Show or hide").hover();
     h.run_steps(3);
     let said = ffss_ui::keymap::format(&keys);
     assert!(shown(&h, &said), "the tick does not show {said}");
@@ -5400,6 +5404,8 @@ fn the_function_key_bar_shows_what_the_keys_do_and_a_click_runs_one() {
     assert!(!shown(&h, "F2 Rename"));
     h.get_by_label("View").click();
     h.run_steps(3);
+    h.get_by_label("Show or hide").hover();
+    h.run_steps(3);
     h.get_by_label(Bar::Keys.name()).click();
     h.run_steps(3);
     h.key_press(Key::Escape);
@@ -5702,7 +5708,7 @@ fn a_folder_gone_to_before_is_jumped_to_by_a_few_letters() {
         });
         h.run_steps(3);
     }
-    h.key_press_modifiers(CTRL, Key::J);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::J);
     h.run_steps(2);
     wait_for(&mut h, "Jump to a folder");
     type_keys(&mut h, "lett");
@@ -5748,7 +5754,7 @@ fn the_flat_view_lists_the_files_of_every_folder_below() {
     std::fs::write(at.join("letters/old/to-ben.txt"), "Dear Ben,\n").unwrap();
     let mut h = harness(&at);
     wait_for(&mut h, "budget.csv");
-    h.key_press_modifiers(CTRL, Key::B);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::B);
     wait_for(&mut h, "letters/old/to-ben.txt");
     assert!(shown(&h, "letters/to-anna.txt"));
     assert!(shown(&h, "Flat view ✖"));

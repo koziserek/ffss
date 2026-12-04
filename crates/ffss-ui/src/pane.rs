@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// A kind of pane ("editor" in Blender's terms). Any pane can be switched
 /// to any other kind from its header.
 pub trait Kind: Copy + Eq + Debug + Serialize + DeserializeOwned + 'static {
-    /// Every kind, in the usual order: as View > Modules lists them until
+    /// Every kind, in the usual order: as View > Panes > Modules lists them until
     /// someone moves them.
     fn all() -> &'static [Self];
 
@@ -144,7 +144,7 @@ impl<K: Kind> Modules<K> {
     }
 
     /// Moves `kind` to place `to`, counted from 0 among all kinds as View >
-    /// Modules lists them. A place past the end is the last one.
+    /// Panes > Modules lists them. A place past the end is the last one.
     pub fn move_to(&mut self, kind: K, to: usize) {
         let mut all = self.all();
         let Some(at) = all.iter().position(|k| *k == kind) else {
@@ -171,7 +171,8 @@ impl<K: Kind> Modules<K> {
         self.order = if order == K::all() { Vec::new() } else { order };
     }
 
-    /// The list under View > Modules: a tick for each kind, and a grip to
+    /// The list under View > Panes > Modules: a tick for each kind, and a
+    /// grip to
     /// move it by.
     pub fn menu(&mut self, ui: &mut Ui) {
         ui.weak("Pane types on offer, in this order");
