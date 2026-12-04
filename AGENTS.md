@@ -187,6 +187,8 @@ them), `folders.rs`, `bars.rs` (the edges of the screen that Android
 keeps for its own bars, and the strip under its top bar that the status
 line goes in), `pen.rs` (a pen's hover and side buttons, and a mouse's
 buttons and wheel, on Android, which the window library leaves out),
+`touch.rs` (a finger on Android: a slide scrolls, a hold then a move
+drags, a hold then a lift opens the menu),
 `wl_dnd.rs`
 (paths dragged to and from other programs on Wayland, which the window
 library leaves out), `swipe.rs` (two fingers moved sideways on a

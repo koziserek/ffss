@@ -7,6 +7,8 @@
 //! - The activity passes on what a pen or a mouse does
 //!   ([`pointer_event`]): hover, the side buttons, the right button, the
 //!   wheel (`ffss_ui::pen`).
+//! - A finger slid on the screen scrolls, and drags only after it was
+//!   held still (`ffss_ui::touch`, from the app's `raw_input_hook`).
 //! - The activity says which edges of the screen Android keeps for its
 //!   own bars and for the keyboard on the screen ([`screen_edges`]),
 //!   where nothing can be clicked (`ffss_ui::bars`).
@@ -15,7 +17,8 @@
 //!   nowhere else of its own. The device's storage is home.
 //!
 //! It is aimed at a tablet with a mouse, a keyboard or a pen: the
-//! interface is the desktop's, with nothing made for fingers or a phone.
+//! interface is the desktop's. A finger scrolls, taps and holds, and
+//! nothing else is made for fingers or a phone.
 //! For every other system the crate is empty.
 
 #![cfg(target_os = "android")]

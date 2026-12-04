@@ -6,7 +6,8 @@
 //! (`android/` at the root of the repository) keeps every event of a pen
 //! or a mouse to itself and hands it to [`push`], and the app turns what
 //! gathered into egui's pointer events before each frame ([`take_into`]).
-//! A finger still goes the library's way.
+//! A finger still goes the library's way, and `touch` makes its slide a
+//! scroll.
 //!
 //! What the buttons do:
 //!

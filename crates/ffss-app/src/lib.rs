@@ -2801,6 +2801,8 @@ impl eframe::App for FfssApp {
         // window passes on, before the mouse's shortcuts look at it.
         #[cfg(target_os = "android")]
         {
+            // A finger first, while the window's events are all fingers.
+            ffss_ui::touch::take_into(ctx, raw_input);
             ffss_ui::pen::take_into(ctx, raw_input);
             ffss_ui::bars::keep_out(ctx, raw_input);
         }

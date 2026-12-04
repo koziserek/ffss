@@ -59,6 +59,7 @@ pub mod table;
 mod testpane;
 pub mod theme;
 pub mod themes;
+pub mod touch;
 pub mod ui_zoom;
 pub mod widgets;
 pub mod windows;
