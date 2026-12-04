@@ -132,9 +132,14 @@ pub fn track(ui: &Ui, id: Id, area: Rect, plain: Ways, held: Ways) -> Slide {
     let id = id.with("swipe");
     let mut s: State = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let line = ui.ctx().options(|o| o.input_options.line_scroll_speed);
+    // A finger slid on the screen scrolls, and is no swipe.
+    let finger = crate::touch::sliding(ui.ctx());
     let (now, dt, over, steps) = ui.input(|i| {
         let over = i.pointer.hover_pos().is_some_and(|p| area.contains(p));
-        let steps: Vec<Step> = i.events.iter().filter_map(step).collect();
+        let steps: Vec<Step> = match finger {
+            true => Vec::new(),
+            false => i.events.iter().filter_map(step).collect(),
+        };
         (i.time, i.stable_dt.min(0.1), over, steps)
     });
     let width = area.width().max(1.0);

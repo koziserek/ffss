@@ -1385,7 +1385,8 @@ flakes are not turned on.
 
 ffss also runs on an Android tablet (Android 11 or newer), as the same
 interface as on a desktop: it is made for a tablet with a mouse, a
-keyboard or a pen, not for fingers or a phone.
+keyboard or a pen, not for a phone. A finger scrolls, taps and
+holds (below), but nothing else is made for fingers.
 
 ```sh
 android/build.sh                     # dist/android/ffss-<version>.apk
@@ -1403,6 +1404,12 @@ tablet's storage. What is different there:
   nothing can be clicked, and stays one size whatever the zoom.
 - A pen's hover works, its first side button is the right button, its
   second the middle one, and its third opens the search over commands.
+- A finger slid over a list, a page or a picture scrolls it, and a
+  flick goes on for a while. A tap clicks and two taps open. To drag a
+  file, a pane's edge or a column, hold the finger still for half a
+  second and then move it; held and lifted without moving, it opens the
+  menu of what is under it, as the right button does. A pen and a mouse
+  still drag at once.
 - The keyboard on the screen shows and hides with a tap of three
   fingers; ffss never brings it up by itself.
 - Android has no trash: Delete asks, then deletes for good. Files that
