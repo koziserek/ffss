@@ -1872,7 +1872,7 @@ dependencies = [
 
 [[package]]
 name = "ffss-android"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "eframe",
  "ffss-app",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "ffss-app"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "arboard",
  "chrono",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "ffss-core"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ar",
  "bzip2",
@@ -1955,14 +1955,14 @@ dependencies = [
 
 [[package]]
 name = "ffss-term"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "alacritty_terminal",
 ]
 
 [[package]]
 name = "ffss-ui"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "chrono",
  "eframe",
