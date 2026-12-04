@@ -17,7 +17,8 @@ use ffss_ui::windows::MoveTo;
 
 use crate::panes::PaneKind;
 use crate::picture::{Turn, Zoom};
-use crate::state::{Action, Select};
+use crate::state::{Action, Rate, Select};
+use ffss_core::tags::Grade;
 
 /// A command that can be given keyboard shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +119,8 @@ pub enum Cmd {
     /// Type the password of an archive that is locked with one.
     Unlock,
     Select(Select),
+    /// Change the stars of what is selected, or reject it.
+    Rate(Rate),
     /// Select the names that match a pattern, such as `*.jpg`, after
     /// asking for it.
     SelectPattern,
@@ -319,6 +322,21 @@ impl Command for Cmd {
             Cmd::Select(Select::SameEnding),
             Cmd::KeepSelection,
             Cmd::Select(Select::Kept),
+            Cmd::Select(Select::Rejected),
+            Cmd::Select(Select::Stars(1)),
+            Cmd::Select(Select::Stars(2)),
+            Cmd::Select(Select::Stars(3)),
+            Cmd::Select(Select::Stars(4)),
+            Cmd::Select(Select::Stars(5)),
+            Cmd::Rate(Rate::To(Grade::stars(0))),
+            Cmd::Rate(Rate::To(Grade::stars(1))),
+            Cmd::Rate(Rate::To(Grade::stars(2))),
+            Cmd::Rate(Rate::To(Grade::stars(3))),
+            Cmd::Rate(Rate::To(Grade::stars(4))),
+            Cmd::Rate(Rate::To(Grade::stars(5))),
+            Cmd::Rate(Rate::To(Grade::Rejected)),
+            Cmd::Rate(Rate::More),
+            Cmd::Rate(Rate::Less),
             Cmd::SelectPattern,
             Cmd::DeselectPattern,
             Cmd::Filter,
@@ -449,6 +467,12 @@ impl Command for Cmd {
             Cmd::Select(Select::Invert) => "select.invert".into(),
             Cmd::Select(Select::SameEnding) => "select.same_ending".into(),
             Cmd::Select(Select::Kept) => "select.kept".into(),
+            Cmd::Select(Select::Rejected) => "select.rejected".into(),
+            Cmd::Select(Select::Stars(stars)) => format!("select.stars_{stars}"),
+            Cmd::Rate(Rate::To(Grade::Rejected)) => "stars.reject".into(),
+            Cmd::Rate(Rate::To(grade)) => format!("stars.{}", grade.whole()),
+            Cmd::Rate(Rate::More) => "stars.more".into(),
+            Cmd::Rate(Rate::Less) => "stars.less".into(),
             Cmd::KeepSelection => "select.keep".into(),
             Cmd::Jump => "go.jump".into(),
             Cmd::FlatView => "view.flat".into(),
@@ -595,6 +619,20 @@ impl Command for Cmd {
                 "Select the files whose name ends as the one under the cursor".into()
             }
             Cmd::Select(Select::Kept) => "Select again what was kept".into(),
+            Cmd::Select(Select::Rejected) => "Select what is rejected".into(),
+            Cmd::Select(Select::Stars(1)) => "Select what has a star or more".into(),
+            Cmd::Select(Select::Stars(5)) => "Select what has 5 stars".into(),
+            Cmd::Select(Select::Stars(stars)) => {
+                format!("Select what has {stars} stars or more")
+            }
+            Cmd::Rate(Rate::To(Grade::Rejected)) => "Stars: reject the selected files".into(),
+            Cmd::Rate(Rate::To(grade)) => match grade.whole() {
+                0 => "Stars: take them from the selected files".into(),
+                1 => "Stars: give the selected files 1 star".into(),
+                stars => format!("Stars: give the selected files {stars} stars"),
+            },
+            Cmd::Rate(Rate::More) => "Stars: one more for the selected files".into(),
+            Cmd::Rate(Rate::Less) => "Stars: one less for the selected files".into(),
             Cmd::KeepSelection => "Keep the selection, to select it again later".into(),
             Cmd::Jump => "Jump to a folder you go to often, by a few letters…".into(),
             Cmd::FlatView => "Flat view: the files of every folder below this one".into(),
@@ -756,6 +794,14 @@ impl Command for Cmd {
             // the other arrows show and hide the drawers.
             Cmd::LeaveTerminal => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowUp)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
+            // The numbers that the programs for photos give stars
+            // with, and their X for a photo that is not wanted: here
+            // with Ctrl and Alt, since a number alone is typed to jump
+            // to a name.
+            Cmd::Rate(Rate::To(Grade::Rejected)) => vec![ks(cmd | alt, Key::X)],
+            Cmd::Rate(Rate::To(grade)) => (Key::from_name(&grade.whole().to_string()).into_iter())
+                .map(|key| ks(cmd | alt, key))
+                .collect(),
             // The + and - of the number pad, as in the file managers
             // with two panes. On the other keys + is Shift and =.
             Cmd::SelectPattern => vec![ks(Modifiers::NONE, Key::Plus)],
@@ -955,6 +1001,7 @@ impl Cmd {
             Cmd::Pack => Action::AskPack,
             Cmd::Unlock => Action::AskUnlock,
             Cmd::Select(change) => Action::Select(change),
+            Cmd::Rate(rate) => Action::Rate(rate),
             Cmd::SelectPattern => Action::AskSelect { add: true },
             Cmd::DeselectPattern => Action::AskSelect { add: false },
             Cmd::Filter => Action::AskFilter,

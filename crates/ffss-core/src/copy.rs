@@ -1192,6 +1192,16 @@ pub(crate) mod attributes {
         set(path, name, value).is_ok()
     }
 
+    /// Notes `value` on `path` under `name`, or takes away what is
+    /// noted under it when there is no value.
+    pub(crate) fn change(path: &Path, name: &CStr, value: Option<&[u8]>) -> std::io::Result<()> {
+        match value {
+            Some(value) => set(path, name, value)?,
+            None => rustix::fs::lremovexattr(path, name)?,
+        }
+        Ok(())
+    }
+
     /// Notes `value` on `path` under `name`, on a link itself.
     fn set(path: &Path, name: &CStr, value: &[u8]) -> rustix::io::Result<()> {
         rustix::fs::lsetxattr(path, name, value, XattrFlags::empty())

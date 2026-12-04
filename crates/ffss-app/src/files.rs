@@ -86,9 +86,10 @@ use ffss_ui::{fonts, long_list, widgets};
 
 use crate::commands::Cmd;
 use crate::panes::{Col, Columns, FilesPane, NewColumns, counted, entry_icon, when};
-use crate::state::{Action, AppState, Dragged, Folder, Select, drop_on};
+use crate::state::{Action, AppState, Dragged, Folder, Rate, Select, drop_on};
 use crate::tags;
 use crate::vim::{self, Ask};
+use ffss_core::tags::Grade;
 
 /// How long a pause may be between two letters of a name typed to jump
 /// to it, in seconds. After it the next letter starts a new name.
@@ -489,6 +490,31 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 (here, n) => format!("{here} of the {n} kept selected"),
             };
             pane.selected = here;
+            state.info(said);
+        }
+        Some(by @ (Select::Rejected | Select::Stars(_))) => {
+            // Asked of the disk for every file that is listed: what
+            // the rows show is only known of the rows that were drawn.
+            let has = |entry: &&&Entry| {
+                let given = ffss_core::tags::of(&entry.path_in(&pane.dir));
+                match by {
+                    Select::Stars(stars) => given.grade().whole() >= stars,
+                    _ => given.rejected(),
+                }
+            };
+            let found: std::collections::BTreeSet<String> =
+                (entries.iter().filter(has).map(|e| e.name.clone())).collect();
+            let what = match by {
+                Select::Stars(1) => "with a star or more".to_owned(),
+                Select::Stars(5) => "with 5 stars".to_owned(),
+                Select::Stars(stars) => format!("with {stars} stars or more"),
+                _ => "rejected".to_owned(),
+            };
+            let said = match found.len() {
+                0 => format!("Nothing {what} is listed here"),
+                n => format!("{n} {what} selected"),
+            };
+            pane.selected = found;
             state.info(said);
         }
         None => {}
@@ -1181,6 +1207,19 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     ui.separator();
                     item(ui, "Open with…", Cmd::OpenWith);
                     item(ui, "Properties…", Cmd::Properties);
+                    if crate::tags::usual() {
+                        ui.menu_button("Stars", |ui| {
+                            for stars in (0..=5).rev() {
+                                let label = match stars {
+                                    0 => "No stars".to_owned(),
+                                    stars => "★".repeat(stars),
+                                };
+                                let grade = Grade::stars(stars as u8);
+                                item(ui, &label, Cmd::Rate(Rate::To(grade)));
+                            }
+                            item(ui, "Rejected", Cmd::Rate(Rate::To(Grade::Rejected)));
+                        });
+                    }
                     if !entry.is_folder() {
                         item(ui, "Checksums…", Cmd::Checksums);
                     }

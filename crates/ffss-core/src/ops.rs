@@ -31,6 +31,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::kept::Keeper;
+use crate::tags::Grade;
 use crate::{archive, copy, trashed};
 
 /// What happens when a name is already in the folder copied or moved to.
@@ -194,6 +195,9 @@ pub enum Job {
         user: Option<String>,
         group: Option<String>,
     },
+    /// Each file gets the grade beside it: stars, or that it is
+    /// rejected (see [`crate::tags`]).
+    Rate(Vec<(PathBuf, Grade)>),
     /// These things of the trash, back to where each was.
     PutBack(Vec<trashed::Item>),
     /// These things of the trash, gone for good.
@@ -247,6 +251,15 @@ impl Job {
             ),
             Job::Dates { path, .. } => format!("Change the dates of {}", name_of(path)),
             Job::Owner { path, .. } => format!("Change who {} belongs to", name_of(path)),
+            Job::Rate(grades) => {
+                let paths: Vec<_> = grades.iter().map(|(path, _)| path.clone()).collect();
+                match grades.as_slice() {
+                    [(_, first), rest @ ..] if rest.iter().all(|(_, grade)| grade == first) => {
+                        format!("{}: {}", first.in_words(), items(&paths))
+                    }
+                    _ => format!("Change the stars of {}", items(&paths)),
+                }
+            }
             Job::PutBack(found) => format!("Take {} out of the trash", trashed::items(found)),
             Job::Purge(found) => format!("Delete {} from the trash", trashed::items(found)),
             Job::EmptyTrash => "Empty the trash".to_owned(),
@@ -263,6 +276,7 @@ impl Job {
             | Job::Link { from, .. } => from.len(),
             Job::Trash(paths) | Job::Delete(paths) | Job::Untrash(paths) => paths.len(),
             Job::RenameMany(names) => names.len(),
+            Job::Rate(grades) => grades.len(),
             Job::Restore(paths) => paths.len(),
             Job::PutBack(found) | Job::Purge(found) => found.len(),
             Job::Rename { .. }
@@ -413,6 +427,12 @@ impl Outcome {
                     Job::Link { to, .. } => ("Made a link to", format!(" in {}", name_of(to))),
                     Job::Trash(_) => ("Moved", " to the trash".to_owned()),
                     Job::RenameMany(_) => ("Renamed", String::new()),
+                    Job::Rate(grades) => match grades.as_slice() {
+                        [(_, first), rest @ ..] if rest.iter().all(|(_, g)| g == first) => {
+                            ("Rated", format!(": {}", first.in_words().to_lowercase()))
+                        }
+                        _ => ("Changed the stars of", String::new()),
+                    },
                     Job::Restore(_) => ("Put back", String::new()),
                     Job::Untrash(_) | Job::PutBack(_) => ("Took", " out of the trash".to_owned()),
                     Job::Purge(_) => ("Deleted", " from the trash".to_owned()),
@@ -610,6 +630,7 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
             }
         }
         Job::RenameMany(names) => rename_many(names, progress, out),
+        Job::Rate(grades) => rate(grades, progress, out),
         Job::Restore(paths) => restore(paths, progress, out),
         Job::NewFile { dir, name } => match new_file(dir, name) {
             Ok(made) => {
@@ -677,6 +698,35 @@ fn each(
                 .push(format!("Could not {verb} {}: {e}", name_of(path))),
         }
         progress.items.fetch_add(1, Relaxed);
+    }
+}
+
+/// Gives each file its grade until asked to stop. What undoes it gives
+/// each file that was changed the grade it had.
+fn rate(grades: &[(PathBuf, Grade)], progress: &Progress, out: &mut Outcome) {
+    let mut before = Vec::new();
+    for (path, grade) in grades {
+        if progress.stopped() {
+            out.stopped = true;
+            break;
+        }
+        progress.set_now(path);
+        match crate::tags::rate(path, *grade) {
+            Ok(was) => {
+                out.done += 1;
+                if was != *grade {
+                    before.push((path.clone(), was));
+                }
+            }
+            Err(e) => out.errors.push(format!(
+                "Could not change the stars of {}: {e}",
+                name_of(path)
+            )),
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+    if !before.is_empty() {
+        out.undo = Some(Job::Rate(before));
     }
 }
 

@@ -48,6 +48,7 @@ use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
 use ffss_core::remote::{self, Answers, Ask as RemoteAsk, Need, Server};
+use ffss_core::tags::Grade;
 use ffss_core::{Listing, hardlinks, list, places, preview};
 use ffss_ui::desk::Reach;
 use ffss_ui::diagnostics::{self, Diagnostics};
@@ -210,6 +211,10 @@ pub enum Action {
     AskProperties,
     /// Change what is selected in the Files pane.
     Select(Select),
+    /// Change the stars of what is selected in the Files pane.
+    Rate(Rate),
+    /// Give these files this grade: asked of a pane that shows them.
+    RateFiles(Vec<PathBuf>, Grade),
     /// Ask for a pattern, such as `*.jpg`: the names that match it are
     /// selected with `add`, and taken out of the selection without.
     AskSelect {
@@ -474,6 +479,32 @@ pub enum Select {
     /// What was kept with [`Action::KeepSelection`] and is in this
     /// folder, as the selection.
     Kept,
+    /// What is rejected, as the selection.
+    Rejected,
+    /// What has this many stars or more, as the selection.
+    Stars(u8),
+}
+
+/// A change to the stars of files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rate {
+    /// This grade: a number of stars, or rejected.
+    To(Grade),
+    /// A star more than each has, up to five, and a star less. A
+    /// rejected file counts as one without stars.
+    More,
+    Less,
+}
+
+impl Rate {
+    /// What a file that has `now` gets.
+    pub fn of(self, now: Grade) -> Grade {
+        match self {
+            Rate::To(grade) => grade,
+            Rate::More => Grade::stars(now.whole() + 1),
+            Rate::Less => Grade::stars(now.whole().saturating_sub(1)),
+        }
+    }
 }
 
 /// The files noted with Copy or Cut, for Paste.
@@ -2907,7 +2938,28 @@ impl AppState {
         });
     }
 
-    /// Opens `path` with `program`, which is then offered first.
+    /// Changes the stars of `paths` as `rate` says, as a task that can
+    /// be undone. The stars a file has are asked of the disk only where
+    /// the change goes by them.
+    pub fn rate(&mut self, paths: Vec<PathBuf>, rate: Rate) {
+        let Some(first) = paths.first() else {
+            return self.info("Nothing is selected to give stars to");
+        };
+        if let Err(why) = crate::tags::can_rate(first) {
+            return self.info(why);
+        }
+        let grades = (paths.into_iter())
+            .map(|path| {
+                let now = match rate {
+                    Rate::To(grade) => grade,
+                    Rate::More | Rate::Less => ffss_core::tags::of(&path).grade(),
+                };
+                (path, rate.of(now))
+            })
+            .collect();
+        self.start(Job::Rate(grades));
+    }
+
     /// Keeps `pattern` among those Select by pattern offers next time,
     /// as the first of them.
     pub fn note_pattern(&mut self, pattern: &str) {
@@ -2917,6 +2969,7 @@ impl AppState {
         self.patterns.truncate(PATTERNS_KEPT);
     }
 
+    /// Opens `path` with `program`, which is then offered first.
     pub fn open_with(&mut self, path: &Path, program: String, always: bool) {
         // A program of this machine cannot reach a file on a server.
         if remote::is_inside(path) {
@@ -3526,6 +3579,7 @@ impl AppState {
                 | Job::Permissions { .. }
                 | Job::Dates { .. }
                 | Job::Owner { .. }
+                | Job::Rate(_)
                 | Job::Eject(_)
         );
         if quick && outcome.is_clean() {
@@ -3582,6 +3636,7 @@ impl AppState {
     /// Reads the folders on screen, the places and the preview again.
     pub fn reload(&mut self) {
         self.folders.reload(&self.wake);
+        self.tags.again();
         self.flat_round += 1;
         self.read_names_again();
         // Looked for again, and the old list shown until then.

@@ -1578,6 +1578,8 @@ impl FfssApp {
             Action::ToggleKeepTerminalText => self.state.toggle_keep_terminal_text(),
             Action::ToggleCloseDoneTerminals => self.state.toggle_close_done_terminals(),
             Action::ClearTasks => self.state.clear_tasks(),
+            Action::Rate(rate) => self.state.rate(self.state.targets.clone(), rate),
+            Action::RateFiles(paths, grade) => self.state.rate(paths, state::Rate::To(grade)),
             Action::Start(job) => self.state.start(job),
             Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),
             Action::AsAdmin(job) => self.state.start_as_admin(job),
@@ -2198,7 +2200,33 @@ impl FfssApp {
                     );
                     menu_item(ui, s, Cmd::KeepSelection, "Keep the selection");
                     menu_item(ui, s, Cmd::Select(Select::Kept), "Select what was kept");
+                    if tags::usual() {
+                        ui.separator();
+                        let rejected = Cmd::Select(Select::Rejected);
+                        menu_item(ui, s, rejected, "Select what is rejected");
+                        for stars in 1..=5 {
+                            let label = format!("Select {} or more", "★".repeat(stars));
+                            menu_item(ui, s, Cmd::Select(Select::Stars(stars as u8)), label);
+                        }
+                    }
                 });
+                if tags::usual() {
+                    ui.menu_button("Stars", |ui| {
+                        for stars in (0..=5).rev() {
+                            let label = match stars {
+                                0 => "No stars".to_owned(),
+                                stars => "★".repeat(stars),
+                            };
+                            let to = state::Rate::To(ffss_core::tags::Grade::stars(stars as u8));
+                            menu_item(ui, s, Cmd::Rate(to), label);
+                        }
+                        let reject = state::Rate::To(ffss_core::tags::Grade::Rejected);
+                        menu_item(ui, s, Cmd::Rate(reject), "Rejected");
+                        ui.separator();
+                        menu_item(ui, s, Cmd::Rate(state::Rate::More), "One star more");
+                        menu_item(ui, s, Cmd::Rate(state::Rate::Less), "One star less");
+                    });
+                }
                 ui.separator();
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
                 ui.separator();

@@ -93,6 +93,7 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
         | Job::Permissions { .. }
         | Job::Dates { .. }
         | Job::Owner { .. }
+        | Job::Rate(_)
         | Job::PutBack(_)
         | Job::Purge(_)
         | Job::EmptyTrash

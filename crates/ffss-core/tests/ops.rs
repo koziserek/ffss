@@ -427,3 +427,57 @@ fn the_dates_of_a_file_are_changed_and_changed_back() {
     });
     assert!(!said.is_empty());
 }
+
+#[test]
+fn stars_are_given_to_files_and_taken_back() {
+    use ffss_core::tags::{self, Grade};
+    let dir = work();
+    let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+    let job = Job::Rate(vec![
+        (a.clone(), Grade::stars(4)),
+        (b.clone(), Grade::stars(4)),
+    ]);
+    assert_eq!(job.title(), "4 stars: 2 items");
+    let mixed = Job::Rate(vec![
+        (a.clone(), Grade::Rejected),
+        (b.clone(), Grade::stars(1)),
+    ]);
+    assert_eq!(mixed.title(), "Change the stars of 2 items");
+    let out = done(&job);
+    if !out.is_clean() {
+        // A disk or a system that keeps no stars says so of each file.
+        assert_eq!((out.done, out.errors.len()), (0, 2), "{out:?}");
+        assert!(out.errors[0].starts_with("Could not change the stars of a.txt"));
+        return;
+    }
+    assert_eq!(out.summary(&job), "Rated 2 items: 4 stars");
+    assert_eq!(tags::of(&a).grade(), Grade::stars(4));
+    // What undoes it names only the files that changed.
+    let again = done(&job);
+    assert_eq!((again.done, again.undo), (2, None));
+    let out = done(&mixed);
+    assert_eq!(out.summary(&mixed), "Changed the stars of 2 items");
+    assert_eq!(tags::of(&a).grade(), Grade::Rejected);
+    let undo = out.undo.expect("a change of stars is undone");
+    assert!(done(&undo).is_clean());
+    assert_eq!(tags::of(&a).grade(), Grade::stars(4));
+    assert_eq!(tags::of(&b).grade(), Grade::stars(4));
+    // A file that is not there is named, and the rest is done.
+    let job = Job::Rate(vec![
+        (dir.path().join("gone.txt"), Grade::stars(1)),
+        (a.clone(), Grade::stars(1)),
+    ]);
+    let out = done(&job);
+    assert_eq!((out.done, out.errors.len()), (1, 1));
+    assert!(
+        out.summary(&job)
+            .starts_with("Rated 1 of 2 items: 1 star; Could not")
+    );
+    // Asked to stop, nothing is done.
+    let progress = Progress::default();
+    progress
+        .stop
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let out = ops::run(&Job::Rate(vec![(a, Grade::stars(2))]), &progress);
+    assert!(out.stopped && out.done == 0);
+}

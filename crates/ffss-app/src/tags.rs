@@ -11,11 +11,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use ffss_core::tags::{Color, Tags};
+use ffss_core::tags::{Color, Grade, Tags};
 use ffss_core::{Entry, Listing, remote};
 use ffss_ui::theme::Colors;
 
@@ -29,6 +30,9 @@ const FOLDERS_KEPT: usize = 32;
 #[derive(Default)]
 pub struct Read {
     known: Arc<Mutex<Known>>,
+    /// Counts the times the folders were read again: a file that a
+    /// pane asks about by itself is asked about once for each.
+    round: AtomicU64,
     /// Where the thread that reads takes its paths from: started with
     /// the first one.
     ask: OnceLock<Sender<(PathBuf, Wake)>>,
@@ -42,7 +46,14 @@ struct Known {
     /// it is: a folder that is read again may land where the old one
     /// was.
     asked: HashMap<PathBuf, (Arc<Listing>, HashSet<OsString>)>,
+    /// The files that were asked about by themselves, each with the
+    /// round it was asked in.
+    alone: HashMap<PathBuf, u64>,
 }
+
+/// What is known of more files than this that were asked about by
+/// themselves is forgotten.
+const ALONE_KEPT: usize = 256;
 
 impl Read {
     /// The tags of `entry` in `listing` as far as they are known, and
@@ -57,6 +68,7 @@ impl Read {
         let mut known = self.known.lock().ok()?;
         if known.asked.len() > FOLDERS_KEPT {
             known.asked.clear();
+            known.alone.clear();
             known.tags.clear();
         }
         let asked = known
@@ -72,6 +84,46 @@ impl Read {
         }
         known.tags.get(&path).cloned()
     }
+}
+
+impl Read {
+    /// The tags of the file at `path` as far as they are known, for a
+    /// pane that shows one file and not a folder: asked for once, and
+    /// once more after each time the folders were read again. `wake`
+    /// is called when they are there.
+    pub fn at(&self, path: &Path, wake: &Wake) -> Option<Arc<Tags>> {
+        let round = self.round.load(Relaxed);
+        let mut known = self.known.lock().ok()?;
+        if known.alone.len() > ALONE_KEPT {
+            known.alone.clear();
+        }
+        if known.alone.insert(path.to_owned(), round) != Some(round) {
+            let ask = self.ask.get_or_init(|| reader(self.known.clone()));
+            let _ = ask.send((path.to_owned(), wake.clone()));
+        }
+        known.tags.get(path).cloned()
+    }
+
+    /// The folders were read again: what a file by itself was given
+    /// may have changed.
+    pub fn again(&self) {
+        self.round.fetch_add(1, Relaxed);
+    }
+}
+
+/// Why the file at `path` cannot be given stars, when it cannot: the
+/// system keeps none, or the file is on a server or in an archive.
+pub fn can_rate(path: &Path) -> Result<(), &'static str> {
+    if !usual() {
+        return Err("This system keeps no stars on files");
+    }
+    if remote::is_inside(path) {
+        return Err("A file on a server keeps no stars");
+    }
+    if ffss_core::archive::is_inside(path) {
+        return Err("A file in an archive keeps no stars");
+    }
+    Ok(())
 }
 
 /// Whether the files of `listing` are on a disk that may keep tags.
@@ -130,6 +182,9 @@ pub fn in_words(tags: &Tags) -> String {
     if tags.rating > 0 {
         lines.push(format!("Stars: {}", stars_of_five(tags)));
     }
+    if tags.rejected() {
+        lines.push("Rejected".to_owned());
+    }
     if let Some(comment) = &tags.comment {
         lines.push(format!("Comment: {comment}"));
     }
@@ -154,6 +209,59 @@ pub fn dots(ui: &mut egui::Ui, tags: &Tags, colors: &Colors) {
                 .circle_filled(rect.center(), across / 2.0, color(colors, of));
         }
     }
+}
+
+/// The mark of a file that is rejected, on its button.
+pub const REJECT: &str = "✖";
+
+/// What a click on the star `star` of five asks for when the file has
+/// `now`: that many stars, or none when it has just that many.
+pub fn clicked(now: Grade, star: u8) -> Grade {
+    match now == Grade::stars(star) {
+        true => Grade::stars(0),
+        false => Grade::stars(star),
+    }
+}
+
+/// The mark for rejected and five stars in a row, to click: the stars
+/// the file has are in the colour of the text and the others faint. A
+/// click on a star gives that many, a click on the last star it has
+/// takes them all away, and the mark rejects the file or takes that
+/// back. Gives the grade that was asked for, if one was.
+pub fn pick(ui: &mut egui::Ui, now: Grade) -> Option<Grade> {
+    let mut asked = None;
+    let rejected = now == Grade::Rejected;
+    let reject = ui
+        .selectable_label(rejected, REJECT)
+        .on_hover_text(match rejected {
+            true => "Rejected. A click takes that back",
+            false => "Reject it",
+        });
+    if reject.clicked() {
+        asked = Some(match rejected {
+            true => Grade::stars(0),
+            false => Grade::Rejected,
+        });
+    }
+    let (strong, faint) = (
+        ui.visuals().strong_text_color(),
+        ui.visuals().weak_text_color(),
+    );
+    ui.spacing_mut().item_spacing.x = 0.0;
+    for star in 1..=5 {
+        let has = !rejected && now.whole() >= star;
+        let text = egui::RichText::new("★").color(if has { strong } else { faint });
+        let label = egui::Label::new(text).sense(egui::Sense::click());
+        let hint = match (now == Grade::stars(star), star) {
+            (true, _) => "Take the stars away".to_owned(),
+            (false, 1) => "1 star".to_owned(),
+            (false, stars) => format!("{stars} stars"),
+        };
+        if ui.add(label).on_hover_text(hint).clicked() {
+            asked = Some(clicked(now, star));
+        }
+    }
+    asked
 }
 
 /// Whether tags are shown in a Files pane that never said: where the

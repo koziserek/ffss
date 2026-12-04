@@ -33,6 +33,7 @@ use egui::{RichText, Ui};
 use egui_tiles::TileId;
 use ffss_core::preview::Preview;
 use ffss_core::preview::markdown::Target;
+use ffss_core::tags::Grade;
 use ffss_core::{Entry, Kind as EntryKind, Listing, Sort, list, places, size};
 use ffss_ui::fonts;
 use ffss_ui::pane::{self, Kind as _};
@@ -1111,8 +1112,19 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
         (Some(path), _) => {
             head.bar().label(RichText::new(folder_name(path)).strong());
         }
-        (None, Some((_, entry))) => {
+        (None, Some((path, entry))) => {
             head.bar().label(RichText::new(&entry.name).strong());
+            // Its stars, to see and to give, where a file keeps any.
+            // Whether it is in an archive is not asked of the disk for
+            // every frame: a click there says that it keeps none.
+            if crate::tags::usual() && !ffss_core::remote::is_inside(path) {
+                let given = state.tags.at(path, &state.wake);
+                let now = given.map_or(Grade::stars(0), |given| given.grade());
+                let asked = head.bar().scope(|ui| crate::tags::pick(ui, now)).inner;
+                if let Some(grade) = asked {
+                    state.request(Action::RateFiles(vec![path.clone()], grade));
+                }
+            }
         }
         (None, None) => {}
     }

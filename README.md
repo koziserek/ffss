@@ -255,6 +255,7 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Ctrl+Z | Undo the last change to files; again for the one before it |
 | Ctrl+Shift+Z, Ctrl+Y | Redo what was undone |
 | Alt+Enter | Properties: size, dates, owner, and who may read, write and run it |
+| Ctrl+Alt+0 to Ctrl+Alt+5, Ctrl+Alt+X | Give no stars to five stars, or reject (see Tags and stars) |
 | Delete | Move to the trash |
 | Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
@@ -745,9 +746,41 @@ back. A pane too narrow to keep room for the names leaves it out by
 itself.
 
 ffss reads them from the disk for the rows that are shown, and shows
-them. It does not change them yet, and a search does not look at them.
-A file in an archive or on a server has none here, and Windows keeps
-none.
+them. A search does not look at them. A file in an archive or on a
+server has none here, and Windows keeps none.
+
+### Giving stars
+
+Stars are given to what is selected, or to what the cursor is on:
+
+| Keys | Do |
+| --- | --- |
+| Ctrl+Alt+1 to Ctrl+Alt+5 | Give that many stars |
+| Ctrl+Alt+0 | Take the stars away |
+| Ctrl+Alt+X | Reject it: looked at and not wanted |
+
+Edit > Stars and the right-click menu of a file have the same, and
+Edit > Stars has One star more and One star less. All of them are
+commands (F3, "Stars: …"), so Edit > Keyboard shortcuts gives them the
+keys you like. A file that is rejected loses its stars, and one that
+gets stars is rejected no more. Undo takes a change of stars back.
+
+The header of the Preview pane shows the stars of the file it shows,
+after its name: ✖ and five stars. A click on a star gives that many, a
+click on the last star it has takes them away, and ✖ rejects the file
+or takes that back.
+
+Edit > More ways to select has Select what is rejected and Select ★★★
+or more for each number of stars: to move the rejected photos to the
+trash in one go, or to copy the best ones somewhere.
+
+The stars are written the way the system writes them, so Dolphin and
+Finder show them too: on Linux as the number `user.baloo.rating`, on a
+Mac as `kMDItemStarRating`. No system has a number for a rejected file,
+so that is the tag `Rejected` (red on a Mac), which ffss gives and
+takes away; your other tags and the comment are left as they are. A
+disk that keeps no such notes, as the card of a camera (exFAT) and
+most USB sticks, takes no stars, and ffss says so.
 
 ## What takes the space
 
