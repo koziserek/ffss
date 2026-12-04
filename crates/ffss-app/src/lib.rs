@@ -2280,6 +2280,11 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 ui.menu_button("Files panes", |ui| {
                     menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
                     menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");
+                    // The same tick as the one the column headings offer.
+                    let keys = s.keymap.text(Cmd::ParentRow);
+                    if widgets::menu_tick(ui, s.parent_row, "Show \"..\" at the top", keys) {
+                        s.request(Cmd::ParentRow.action());
+                    }
                     ui.menu_button("Columns of new Files panes", |ui| {
                         new_columns_menu(ui, s);
                     });

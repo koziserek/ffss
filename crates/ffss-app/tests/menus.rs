@@ -237,6 +237,31 @@ fn the_view_menu_shows_and_hides_a_drawer_with_its_tick() {
     }
 }
 
+#[test]
+fn the_view_menu_shows_dot_dot_with_its_tick() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "notes.txt");
+    let on = |h: &Harness<'static, FfssApp>| h.state().state.parent_row;
+    assert!(!on(&h));
+    for want in [true, false] {
+        open(&mut h, "View");
+        within(&mut h, "Files panes");
+        // Its keys, if it has any, follow its name.
+        (h.query_all_by_role(Role::CheckBox))
+            .find(|n| {
+                (n.accesskit_node().label())
+                    .is_some_and(|l| l.starts_with("Show \"..\" at the top"))
+            })
+            .expect("a tick for \"..\"")
+            .click();
+        h.run_steps(5);
+        assert_eq!(on(&h), want, "after the tick");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+    }
+}
+
 /// The picture the window asked for in the last frame, if it asked:
 /// the test stands in for the graphics card, which gives it.
 fn give_picture(h: &mut Harness<'static, FfssApp>) -> bool {
