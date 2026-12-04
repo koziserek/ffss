@@ -11,6 +11,13 @@
 //! the pane keeps all three.
 //! The arrow keys move the cursor, Enter goes into a
 //! folder or opens a file, and Backspace goes up.
+//! Where the user wants it (the right-click menu of the headings, or
+//! the command search), the list
+//! starts with a row named `..`, whatever its order: Enter or a double
+//! click on it goes up, and what is dropped on it goes into the folder
+//! up there. It is never selected, so Copy, the trash and the others
+//! never take it; a list of many folders (the flat view, what a search
+//! sent) has none.
 //! The cursor's bar is drawn only in the Files pane that is used, the
 //! one the keys go to; the others keep their cursor without it.
 //!
@@ -90,6 +97,11 @@ const TYPING_PAUSE: f64 = 1.0;
 /// How wide the names of a list stay at least for the tags to have a
 /// column beside them.
 const NAME_BESIDE_TAGS: f32 = 120.0;
+
+/// The name of the row that goes up to the folder this one is in, where
+/// the user wants one (`AppState::parent_row`). No entry has this name,
+/// so a cursor on it is a cursor on that row.
+pub(crate) const UP: &str = "..";
 
 /// The start of a name that is being typed to jump to it, and when its
 /// last letter came.
@@ -416,8 +428,24 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let folder_sizes = sizes_of_folders(ui, tile, &listing, state);
     let order = listed(ui, tile, &listing, pane, state.folders_first, &folder_sizes);
     let entries: Vec<&Entry> = order.iter().map(|i| &listing.entries[*i]).collect();
+    // The row `..` comes first, whatever the order, where the user wants
+    // it and there is a folder to go up to. A list of many folders has
+    // none: its own button leads back to the folder.
+    let up = places::parent(&pane.dir).filter(|_| state.parent_row && pane.flat.is_none());
+    let lead = usize::from(up.is_some());
+    // The rows of the list are its entries after that row.
+    let rows = entries.len() + lead;
+    let entry_of = |row: usize| row.checked_sub(lead).map(|i| entries[i]);
+    let row_name = |row: usize| entry_of(row).map_or(UP, |e| e.name.as_str()).to_owned();
+    let row_of = |name: &str| match lead == 1 && name == UP {
+        true => Some(0),
+        false => (entries.iter().position(|e| e.name == name)).map(|i| i + lead),
+    };
+    // The names of a range of rows, which is what selecting them selects:
+    // the row `..` is never selected.
     let names = |range: std::ops::RangeInclusive<usize>| {
-        (entries[range].iter().map(|e| e.name.clone())).collect::<std::collections::BTreeSet<_>>()
+        (range.filter_map(entry_of).map(|e| e.name.clone()))
+            .collect::<std::collections::BTreeSet<_>>()
     };
     match pane.select.take() {
         Some(Select::All) => pane.selected = entries.iter().map(|e| e.name.clone()).collect(),
@@ -539,7 +567,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         }
     });
 
-    let mut at = (pane.cursor.as_deref()).and_then(|c| entries.iter().position(|e| e.name == c));
+    // Where the cursor is, as a row of the list.
+    let mut at = (pane.cursor.as_deref()).and_then(row_of);
     let mut enter = None;
     let mut go_up = false;
     // The keys are this pane's while it is the one worked with and
@@ -597,7 +626,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             let found =
                 (entries.iter()).position(|e| e.name.to_lowercase().starts_with(&typed.text));
             if let Some(to) = found {
-                at = Some(to);
+                at = Some(to + lead);
                 pane.cursor = Some(entries[to].name.clone());
                 pane.reveal = true;
             }
@@ -610,8 +639,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(TYPING_PAUSE));
     }
-    if keys && !entries.is_empty() {
-        let last = entries.len() - 1;
+    if keys && rows > 0 {
+        let last = rows - 1;
         let page = (ui.available_height() / row_height(ui)).floor().max(1.0) as usize;
         // With Shift an arrow selects from where it started to where it is.
         let shift = ui.input(|i| i.modifiers.shift);
@@ -672,9 +701,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 }
                 Ask::Next | Ask::Previous => {
                     let forward = *ask == Ask::Next;
-                    let from = on.unwrap_or(0);
-                    match vim::find(names, &pane.keys.found, from, forward, on.is_none()) {
-                        Some(to) => moved = Some(to),
+                    // From the row `..` as from before the first entry.
+                    let entry = on.and_then(|r| r.checked_sub(lead));
+                    let from = entry.unwrap_or(0);
+                    match vim::find(names, &pane.keys.found, from, forward, entry.is_none()) {
+                        Some(to) => moved = Some(to + lead),
                         None => state.info(format!(
                             "No name in this folder contains \"{}\"",
                             pane.keys.found
@@ -689,16 +720,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         if let Some(to) = moved {
             if shift {
                 let from = (pane.anchor.as_deref())
-                    .and_then(|a| entries.iter().position(|e| e.name == a))
+                    .and_then(row_of)
                     .or(at)
                     .unwrap_or(to);
-                pane.anchor = Some(entries[from].name.clone());
+                pane.anchor = Some(row_name(from));
                 pane.selected = names(from.min(to)..=from.max(to));
             } else {
                 pane.anchor = None;
             }
             at = Some(to);
-            pane.cursor = Some(entries[to].name.clone());
+            pane.cursor = Some(row_name(to));
             pane.reveal = true;
         }
         if pressed(ui, Key::Enter) {
@@ -709,8 +740,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             if pane.keys.visual {
                 // From the entry under the cursor, which is selected.
                 let i = at.unwrap_or(0);
-                let name = entries[i].name.clone();
-                pane.selected = [name.clone()].into();
+                let name = row_name(i);
+                pane.selected = names(i..=i);
                 pane.anchor = Some(name.clone());
                 pane.cursor = Some(name);
                 at = Some(i);
@@ -719,14 +750,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         // Space takes the entry into the selection, or out of it, and
         // goes on to the next, so that holding it selects a run.
         if (!typing && pressed(ui, Key::Space)) || pressed(ui, Key::Insert) {
+            // The row `..` is passed over: it is never selected.
             let i = at.unwrap_or(0);
-            let name = &entries[i].name;
-            if !pane.selected.remove(name) {
-                pane.selected.insert(name.clone());
+            if let Some(entry) = entry_of(i)
+                && !pane.selected.remove(&entry.name)
+            {
+                pane.selected.insert(entry.name.clone());
             }
             let next = (i + 1).min(last);
             at = Some(next);
-            pane.cursor = Some(entries[next].name.clone());
+            pane.cursor = Some(row_name(next));
             pane.reveal = true;
         }
         if !pane.selected.is_empty() && pressed(ui, Key::Escape) {
@@ -814,6 +847,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let (size_usual, date_usual) = size_and_date_width(ui);
     let mut columns = pane.columns;
     let mut tags_on = pane.tags;
+    let mut parent_row = state.parent_row;
     let for_new = state.new_columns;
     let mut make_usual = false;
     let size_width = columns.size_width.unwrap_or(size_usual);
@@ -877,7 +911,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         .header(row, |mut header| {
             let mut menu = |r: &egui::Response| {
                 r.context_menu(|ui| {
-                    make_usual |= columns_menu(ui, &mut columns, &mut tags_on, &for_new);
+                    make_usual |=
+                        columns_menu(ui, &mut columns, &mut tags_on, &mut parent_row, &for_new);
                 });
             };
             for (col, _) in &shown {
@@ -906,13 +941,41 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             }
         })
         .body(|body| {
-            body.rows(row, entries.len(), |mut row| {
+            body.rows(row, rows, |mut row| {
                 let i = row.index();
-                let entry = entries[i];
                 // The bar is drawn in the pane that is used only, so that it
                 // shows which one the keys go to.
                 let on_bar = active && at == Some(i);
                 row.set_selected(on_bar);
+                let Some(entry) = entry_of(i) else {
+                    // The row `..`: a name and nothing beside it. It goes
+                    // up, and what is dropped on it goes there.
+                    let Some(up) = &up else { return };
+                    for (col, _) in &shown {
+                        row.col(|ui| {
+                            if *col == Col::Name {
+                                let color = ui.visuals().text_color();
+                                let name = icon_and_name(ui, "📁", UP, color);
+                                ui.add(egui::Label::new(name).selectable(false).truncate());
+                            }
+                        });
+                    }
+                    let r = row.response().on_hover_text(format!(
+                        "Up to the folder this one is in: {}",
+                        up.display()
+                    ));
+                    if r.clicked() {
+                        clicked = Some(i);
+                    }
+                    if r.double_clicked() {
+                        enter = Some(i);
+                    }
+                    if r.middle_clicked() {
+                        asked.push(Action::GoInNewPane(up.clone()));
+                    }
+                    asked.extend(drop_on(&r, up, air.as_ref(), &mut drop_hint));
+                    return;
+                };
                 // Weak text is chosen to show on a pane. On the bar it
                 // has the colour of the bar's text, which shows there in
                 // every theme.
@@ -1153,6 +1216,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if tags_on != pane.tags {
         pane.tags = tags_on;
     }
+    if parent_row != state.parent_row {
+        asked.push(Action::ToggleParentRow);
+    }
     pane.columns = columns;
     if make_usual {
         state.new_columns = NewColumns::of(pane);
@@ -1164,16 +1230,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if let Some(files) = offers_of {
         state.offers(files, ui.ctx().cumulative_frame_nr());
     }
-    if let Some(i) = drag_from {
+    if let Some(entry) = drag_from.and_then(entry_of) {
         // The selection goes along when the row is part of it, else the
         // row alone.
-        let name = &entries[i].name;
+        let name = &entry.name;
         let paths = match pane.selected.contains(name) {
             true => (entries.iter())
                 .filter(|e| pane.selected.contains(&e.name))
                 .map(|e| e.path_in(&pane.dir))
                 .collect(),
-            false => vec![entries[i].path_in(&pane.dir)],
+            false => vec![entry.path_in(&pane.dir)],
         };
         egui::DragAndDrop::set_payload(ui.ctx(), Dragged { paths });
     }
@@ -1198,17 +1264,18 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         state.drop_hint = drop_hint;
     }
     if let Some(i) = clicked {
-        let name = entries[i].name.clone();
+        let name = row_name(i);
         if held.shift {
             // From where the range starts, or from the cursor, to here.
             let from = (pane.anchor.as_deref())
-                .and_then(|a| entries.iter().position(|e| e.name == a))
+                .and_then(row_of)
                 .or(at)
                 .unwrap_or(i);
-            pane.anchor = Some(entries[from].name.clone());
+            pane.anchor = Some(row_name(from));
             pane.selected = names(from.min(i)..=from.max(i));
         } else if held.command {
-            if !pane.selected.remove(&name) {
+            // The row `..` is never selected.
+            if entry_of(i).is_some() && !pane.selected.remove(&name) {
                 pane.selected.insert(name.clone());
             }
             pane.anchor = Some(name.clone());
@@ -1223,19 +1290,21 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if let Some(i) = menu_on {
         // The menu is about what was clicked: the selection if that is
         // part of it, else this entry alone.
-        if !pane.selected.contains(&entries[i].name) {
+        let name = row_name(i);
+        if !pane.selected.contains(&name) {
             pane.selected.clear();
         }
-        pane.cursor = Some(entries[i].name.clone());
+        pane.cursor = Some(name);
         at = Some(i);
     }
     // What the panes go by that are locked to this one, and, of the one
     // last used, the ones that follow.
-    let picked = at.map(|i| (entries[i].path_in(&pane.dir), entries[i].clone()));
+    // The row `..` is none of them.
+    let picked = (at.and_then(entry_of)).map(|e| (e.path_in(&pane.dir), e.clone()));
     // The files before and after it, which a preview reads ahead. Not
     // in an archive or on a server, where reading one costs more than
     // waiting for it.
-    let around: Vec<PathBuf> = match (at, on_disk) {
+    let around: Vec<PathBuf> = match (at.and_then(|r| r.checked_sub(lead)), on_disk) {
         (Some(i), true) => {
             let file = |e: &&&Entry| e.kind == ffss_core::Kind::File;
             // A few rows each way: a long run of folders has none.
@@ -1254,8 +1323,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         state.picked = picked.clone();
         state.around = around.clone();
         state.targets = match pane.selected.is_empty() {
-            true => at
-                .map(|i| entries[i].path_in(&pane.dir))
+            true => (at.and_then(entry_of))
+                .map(|e| e.path_in(&pane.dir))
                 .into_iter()
                 .collect(),
             false => (entries.iter())
@@ -1269,14 +1338,19 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         state.request(action);
     }
     if let Some(i) = enter {
-        let entry = entries[i];
-        let path = entry.path_in(&pane.dir);
         // Enter goes into an archive as into a folder, and runs a
-        // program, which it reads the start of first.
-        match opens_as_folder(entry, &pane.dir) {
-            true => pane.go(path),
-            false if entry.program => state.request(Action::Enter(path)),
-            false => state.request(Action::Open(path)),
+        // program, which it reads the start of first. On the row `..`
+        // it goes up.
+        match entry_of(i) {
+            None => drop(pane.go_up()),
+            Some(entry) => {
+                let path = entry.path_in(&pane.dir);
+                match opens_as_folder(entry, &pane.dir) {
+                    true => pane.go(path),
+                    false if entry.program => state.request(Action::Enter(path)),
+                    false => state.request(Action::Open(path)),
+                }
+            }
         }
     } else if let Some(path) = go_into {
         pane.go(path);
@@ -1952,7 +2026,13 @@ fn drag_headings(
 /// which columns are shown, the widths back as they were at first, and
 /// the columns of new Files panes (`for_new`) taken or given. True when
 /// the user asked that new panes start with the columns of this one.
-fn columns_menu(ui: &mut Ui, columns: &mut Columns, tags: &mut bool, for_new: &NewColumns) -> bool {
+fn columns_menu(
+    ui: &mut Ui,
+    columns: &mut Columns,
+    tags: &mut bool,
+    parent_row: &mut bool,
+    for_new: &NewColumns,
+) -> bool {
     ui.add_enabled(false, egui::Checkbox::new(&mut true, "Name"));
     let mut size = !columns.no_size;
     if ui.checkbox(&mut size, "Size").changed() {
@@ -1963,6 +2043,12 @@ fn columns_menu(ui: &mut Ui, columns: &mut Columns, tags: &mut bool, for_new: &N
         columns.no_changed = !changed;
     }
     ui.checkbox(tags, "Tags and stars");
+    ui.separator();
+    ui.checkbox(parent_row, "\"..\" at the top, in every pane")
+        .on_hover_text(
+            "A first row that goes up to the folder this one is in, \
+             whatever the order. It is never selected",
+        );
     ui.separator();
     let widths_set = columns.size_width.is_some()
         || columns.changed_width.is_some()

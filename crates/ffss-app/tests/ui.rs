@@ -5276,6 +5276,80 @@ fn folders_are_listed_first_or_among_the_files() {
 }
 
 #[test]
+fn a_row_named_two_dots_goes_up_and_is_never_selected() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    // Off until the user asks for it.
+    assert!(!shown(&h, "📁 .."));
+    // The menu of the headings turns it on.
+    let heading = middle_of(&h, "Order by Size");
+    h.hover_at(heading);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: heading,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    h.get_by_label("\"..\" at the top, in every pane").click();
+    wait_for(&mut h, "📁 ..");
+    assert!(h.state().state.parent_row);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    // First, whatever the order.
+    assert!(row_of(&h, "📁 ..") < row_of(&h, "📁 letters"));
+    h.state_mut().run(Action::ToggleFoldersFirst);
+    h.run_steps(3);
+    assert!(row_of(&h, "📁 ..") < row_of(&h, "budget.csv"));
+    h.state_mut().run(Action::ToggleFoldersFirst);
+    h.run_steps(3);
+    // On it, the commands have nothing to act on.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    assert!(h.state().state.targets.is_empty());
+    assert!(h.state().state.picked.is_none());
+    // Space selects nothing on it and goes on to the next row.
+    h.key_press(Key::Space);
+    h.run_steps(2);
+    assert!(!shown(&h, "selected"));
+    assert_eq!(h.state().state.targets, [at.join("letters")]);
+    // A range from it leaves it out.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(h.state().state.targets, [at.join("letters")]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    assert!(shown(&h, "4 selected"));
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    // Enter on it goes up, with the cursor on the folder that was left.
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "to-anna.txt");
+    h.key_press(Key::Home);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    wait_for(&mut h, "budget.csv");
+    assert_eq!(h.state().state.active_dir.as_deref(), Some(at.as_path()));
+    assert_eq!(h.state().state.targets, [at.join("letters")]);
+    // And it goes when the user no longer wants it.
+    h.state_mut().run(Action::ToggleParentRow);
+    h.run_steps(3);
+    assert!(!h.state().state.parent_row);
+    assert!(shown(&h, "Files panes no longer start with"));
+}
+
+#[test]
 fn a_shortcut_is_recorded_with_its_modifiers() {
     use ffss_ui::keymap::Command;
     use ffss_ui::shell::Bar;

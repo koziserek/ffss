@@ -120,6 +120,8 @@ pub enum Action {
     /// What a Files pane does that never said: folders first, or among
     /// the files.
     ToggleFoldersFirstUsual,
+    /// Show a row named `..` at the top of the Files panes, or not.
+    ToggleParentRow,
     /// New Files panes are to start with the columns of the Files pane.
     ColumnsForNewPanes,
     /// Open a file with the program the system has for it. One in an
@@ -1391,6 +1393,10 @@ pub struct AppState {
     /// Whether a Files pane lists folders before the files, unless the
     /// pane says otherwise for itself.
     pub folders_first: bool,
+    /// Whether a Files pane starts its list with a row named `..`, the
+    /// folder this one is in, as the file managers with two panes do.
+    /// Off until the user asks for it.
+    pub parent_row: bool,
     /// What two fingers moved sideways do in a Files pane. Off, they go
     /// up and down the folders, and with Ctrl held (⌘ on a Mac) back and
     /// forward. On, it is the other way round.
@@ -1722,6 +1728,7 @@ impl Default for AppState {
             keep_terminal_text: true,
             go_when_alone: false,
             folders_first: true,
+            parent_row: false,
             swipe_history: false,
             new_columns: NewColumns::default(),
             pending: Vec::new(),
