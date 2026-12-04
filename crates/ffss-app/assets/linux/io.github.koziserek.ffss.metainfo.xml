@@ -17,7 +17,10 @@
       into a window of its own. Workspaces keep a layout each.
     </p>
     <ul>
-      <li>Files, Parent, Preview, Places, Tasks, Messages and Terminal panes</li>
+      <li>A search that knows the name of every file already, and lists what it finds as you type</li>
+      <li>Photos gone through and chosen among: a photo and its raw file as one row, stars and rejects kept in XMP files, the Exif of a photo</li>
+      <li>A picture of what takes the space in a folder, as rings, boxes or bars</li>
+      <li>Files, Parent, Preview, Places, Tasks, Messages, Terminal, Search, Space, Compare, Metadata and Trash panes</li>
       <li>Archives open as folders: ZIP, tar, 7z, RAR, ISO and more</li>
       <li>Copying, moving and deleting run in the background, and can be stopped and undone</li>
       <li>Every command can be searched for and given a shortcut, with vim keys if you want them</li>
@@ -45,6 +48,9 @@
     <keyword>folders</keyword>
     <keyword>panes</keyword>
     <keyword>archive</keyword>
+    <keyword>search</keyword>
+    <keyword>photos</keyword>
+    <keyword>disk usage</keyword>
   </keywords>
   <requires>
     <display_length compare="ge">640</display_length>
