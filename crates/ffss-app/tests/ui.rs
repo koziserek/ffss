@@ -5705,7 +5705,12 @@ fn a_folder_gone_to_before_is_jumped_to_by_a_few_letters() {
     h.key_press_modifiers(CTRL, Key::J);
     h.run_steps(2);
     wait_for(&mut h, "Jump to a folder");
-    type_keys(&mut h, "lett");
+    // The letters are looked for in the whole path, and the folder the
+    // test starts in is one of those gone to: a few letters can be in
+    // its random name too (a TMPDIR of `/tmp/nix-shell.xet` holds
+    // "l", "e", "t" and "t"), and it may come first. The whole name is
+    // in no such path.
+    type_keys(&mut h, "letters");
     h.run_steps(2);
     h.key_press(Key::Enter);
     wait_for(&mut h, "to-anna.txt");
