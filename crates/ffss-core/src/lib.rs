@@ -45,6 +45,7 @@ pub mod info;
 pub mod journal;
 pub mod kept;
 pub mod list;
+pub mod meta;
 pub mod mime;
 pub mod offers;
 pub mod open;

@@ -121,9 +121,10 @@ way to its edge of the window to close it.
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 | Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
 | Compare | The folders of two Files panes held against each other, to make them the same; or two files, line by line. |
+| Metadata | What is noted about the file under the cursor, to change: its stars, title, description, keywords and label. And what the file says of itself: a photo of how it was taken, a piece of music of what it is. |
 
-With several Files panes open, the Parent, Preview, Places and Space
-panes go by the one that was used last. The 🔗 button in the header of each locks
+With several Files panes open, the Parent, Preview, Places, Space and
+Metadata panes go by the one that was used last. The 🔗 button in the header of each locks
 it to one Files pane instead, so that each of two Files panes can have a
 Preview of its own; the button then shows 🔒 and the name of that pane.
 The lock is kept with the layout. When the Files pane is closed, the pane
@@ -875,6 +876,42 @@ itself.
   under the list says so, and a click there lists everything again. A
   file that loses its stars leaves the list. It is a look at one
   folder: it is not saved with the pane.
+
+## The Metadata pane
+
+File > Metadata opens a pane for the file the cursor of the Files pane
+is on. It goes by the Files pane last used, or by the one it is locked
+to, as the Preview pane does, so it can stand beside the list and the
+picture while you go through a folder.
+
+- **Stars**: ✖ and five stars, to click as in the Preview pane.
+- **Title, Description, Keywords and Label** are boxes to type into.
+  What you typed is written when you leave the box or press Enter, as
+  a task that Undo takes back. Keywords have commas between them. A
+  label is a colour as the programs for photos name it (Red, Yellow,
+  Green, Blue, Purple), or a word of your own. They are kept in the
+  notes file beside a photo (see Notes files beside photos), which is
+  made when the photo has none; so only a photo, a raw file or a film,
+  or a file that has a notes file already, has these boxes.
+- **Kept in** names the notes files of the file. When two of them say
+  different things, the pane says which one is shown, and **Bring in
+  sync** makes them say the same.
+- **The photo says** when it was taken, the camera and the lens, the
+  focal length, the aperture, the exposure, the ISO, the flash, how
+  many pixels it has, where it was taken, by whom, and the program
+  that wrote it: its Exif, from JPEG, TIFF, HEIC, AVIF, PNG and WebP
+  pictures and from the raw files of most cameras.
+- **The music says** its title, artist, album, track, date, genre,
+  composer and comment, how long it plays, and its bitrate, sample
+  rate and channels: from MP3, FLAC, Ogg, Opus, M4A, WAV, AIFF, APE,
+  WavPack and Musepack files.
+- **In its row** lists the other files of a row that is folded (see
+  Files of the same name as one row): stars and notes given in the
+  pane are given to them too.
+
+What a file says of itself is only read. ffss changes nothing in a
+photo or in a piece of music: the tags of music cannot be changed
+here yet. A file on a server has no metadata here.
 
 ## What takes the space
 

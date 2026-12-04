@@ -137,6 +137,9 @@ of several, in `index/look.rs` the look through the rows for it, the
 order of what was found and where in a name what was typed is, in
 `index/fold.rs` a name without the marks on its letters, and in
 `index/close.rs` the names that are close to a word that is in none),
+`meta.rs` (what a photo says of how it was taken and a piece of music
+of what it is, read only; the only module that names `exif` and
+`lofty`),
 `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
 for), `compare.rs` (two folders held against each other, and the copies
@@ -222,6 +225,9 @@ for the command search), `compare.rs` (the Compare pane: two folders made the sa
 line by line),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
+`metadata.rs` (the Metadata pane: the notes of the file under the
+cursor to type, and what a photo or music says of itself, read beside
+the window),
 `restore.rs` (the state kept between runs read part by part, so that a
 part that cannot be read does not take the others with it, and a copy
 kept of a file that could not be read in full),

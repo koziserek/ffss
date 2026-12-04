@@ -74,6 +74,9 @@ pub enum Cmd {
     EmptyTrash,
     /// Bring the Space pane on screen: what takes the room in the folder.
     ShowSpace,
+    /// Bring the Metadata pane on screen: the notes of a file, and what
+    /// a photo or a piece of music says of itself.
+    ShowMetadata,
     /// Make the disk the folder is on ready to be taken out.
     Eject,
     /// Move what is selected to the trash.
@@ -330,6 +333,7 @@ impl Command for Cmd {
             Cmd::ShowTrash,
             Cmd::EmptyTrash,
             Cmd::ShowSpace,
+            Cmd::ShowMetadata,
             Cmd::Eject,
             Cmd::CompareFolders,
             Cmd::CompareFiles,
@@ -471,6 +475,7 @@ impl Command for Cmd {
             Cmd::ShowTrash => "show_trash".into(),
             Cmd::EmptyTrash => "empty_trash".into(),
             Cmd::ShowSpace => "show_space".into(),
+            Cmd::ShowMetadata => "show_metadata".into(),
             Cmd::Eject => "eject".into(),
             Cmd::Trash => "trash".into(),
             Cmd::Delete => "delete".into(),
@@ -627,6 +632,9 @@ impl Command for Cmd {
             Cmd::ShowTrash => "Show the trash: put things back, or delete them for good".into(),
             Cmd::EmptyTrash => "Empty the trash…".into(),
             Cmd::ShowSpace => "Show what takes the space in this folder".into(),
+            Cmd::ShowMetadata => {
+                "Show the metadata of the file: its notes, and what a photo or music says".into()
+            }
             Cmd::Eject => "Eject the disk this folder is on".into(),
             Cmd::Trash => "Move the selected files to the trash".into(),
             Cmd::Delete => "Delete the selected files for good…".into(),
@@ -1039,6 +1047,7 @@ impl Cmd {
             Cmd::ShowTrash => Action::ShowTrash,
             Cmd::EmptyTrash => Action::AskEmptyTrash,
             Cmd::ShowSpace => Action::ShowSpace,
+            Cmd::ShowMetadata => Action::ShowMetadata,
             Cmd::Eject => Action::EjectHere,
             Cmd::Trash => Action::Trash,
             Cmd::Delete => Action::AskDelete,

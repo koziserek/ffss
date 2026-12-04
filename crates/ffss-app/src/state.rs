@@ -228,6 +228,10 @@ pub enum Action {
     Rate(Rate),
     /// Give these files this grade: asked of a pane that shows them.
     RateFiles(Vec<PathBuf>, Grade),
+    /// Give these files these notes: asked of the Metadata pane.
+    NoteFiles(Vec<PathBuf>, Vec<ffss_core::xmp::Field>),
+    /// Bring the Metadata pane on screen.
+    ShowMetadata,
     /// Whether the cursor goes to the next row after stars were given
     /// with a key.
     ToggleRateAdvance,
@@ -1648,6 +1652,8 @@ pub struct AppState {
     pub names: Names,
     /// The tags and stars of the files that are shown: see `tags`.
     pub tags: crate::tags::Read,
+    /// What photos and music say of themselves: see `metadata`.
+    pub facts: crate::metadata::Read,
     /// Set to put the keys into the text box of the Search pane.
     pub search_asked: bool,
     /// The user's own commands: see `ffss_core::usercmd`.
@@ -1897,6 +1903,7 @@ impl Default for AppState {
             actions_row: true,
             names: Names::default(),
             tags: Default::default(),
+            facts: Default::default(),
             search_asked: false,
             user_commands: Vec::new(),
             kept_selection: Vec::new(),

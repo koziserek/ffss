@@ -33,6 +33,7 @@ pub mod history;
 pub mod instance;
 pub mod kinds;
 pub mod licences;
+pub mod metadata;
 pub mod panes;
 pub mod picture;
 pub mod restore;
@@ -1720,6 +1721,14 @@ impl FfssApp {
                 }
                 self.state.rate(paths, state::Rate::To(grade))
             }
+            Action::NoteFiles(mut paths, fields) => {
+                let picked = self.state.picked.as_ref().map(|(path, _)| path);
+                if paths.first() == picked && paths.len() == 1 {
+                    paths.extend(self.state.picked_with.iter().cloned());
+                }
+                let notes = paths.into_iter().map(|path| (path, fields.clone()));
+                self.state.start(Job::Note(notes.collect()));
+            }
             Action::Start(job) => self.state.start(job),
             Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),
             Action::AsAdmin(job) => self.state.start_as_admin(job),
@@ -1728,9 +1737,16 @@ impl FfssApp {
                 let new = || Pane::Trash(Default::default());
                 (self.desk).show_pane(&mut self.state.shell, is, new);
             }
-            Action::ShowSpace => {
-                let is = |p: &Pane| matches!(p, Pane::Space(_)).then_some(0);
-                let new = || Pane::Space(Default::default());
+            Action::ShowSpace | Action::ShowMetadata => {
+                let space = matches!(action, Action::ShowSpace);
+                let is = |p: &Pane| match (p, space) {
+                    (Pane::Space(_), true) | (Pane::Metadata(_), false) => Some(0),
+                    _ => None,
+                };
+                let new = || match space {
+                    true => Pane::Space(Default::default()),
+                    false => Pane::Metadata(Default::default()),
+                };
                 // A new one is a tab beside the Preview pane, which goes
                 // by a Files pane as it does: as a tab of the Files pane
                 // it would hide the folder it draws.
@@ -2255,6 +2271,7 @@ impl FfssApp {
                     s.request(Action::ToggleCloseDoneTerminals);
                 }
                 menu_item(ui, s, Cmd::Properties, "Properties…");
+                menu_item(ui, s, Cmd::ShowMetadata, "Metadata");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
                 menu_item(
                     ui,
