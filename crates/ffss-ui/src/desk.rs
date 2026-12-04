@@ -66,6 +66,42 @@ pub fn set_shares<P>(tiles: &mut Tiles<P>, linear: TileId, shares: &[(TileId, f3
     }
 }
 
+/// How far [`Desk::show_pane_within`] looks for a pane before it adds a
+/// new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Reach {
+    /// Everywhere: the workspace that shows and the open drawers first,
+    /// then a window of its own or a hidden drawer, then another
+    /// workspace, which is then shown.
+    #[default]
+    Anywhere,
+    /// The workspace that shows and the drawers, a hidden one sliding in.
+    WorkspaceOrDrawer,
+    /// Only what shows: the workspace and the open drawers.
+    Workspace,
+    /// Nowhere: a new pane every time.
+    New,
+}
+
+impl Reach {
+    pub const ALL: [Reach; 4] = [
+        Reach::Anywhere,
+        Reach::WorkspaceOrDrawer,
+        Reach::Workspace,
+        Reach::New,
+    ];
+
+    /// A stable name, for the ids of commands.
+    pub fn id(self) -> &'static str {
+        match self {
+            Reach::Anywhere => "anywhere",
+            Reach::WorkspaceOrDrawer => "workspace_or_drawer",
+            Reach::Workspace => "workspace",
+            Reach::New => "new",
+        }
+    }
+}
+
 /// What carrying out an [`Ask`] has to say: something for the status
 /// line, or as an error why nothing was done.
 pub type Said = Result<Option<String>, String>;
@@ -492,6 +528,19 @@ impl<P: Pane> Desk<P> {
         rank: impl Fn(&P) -> Option<u8>,
         new: impl FnOnce() -> P,
     ) -> TileId {
+        self.show_pane_within(shell, Reach::Anywhere, rank, new)
+    }
+
+    /// As [`Desk::show_pane`], looking for the pane only as far as
+    /// `reach` says: a pane past it is left where it is, and `new` is
+    /// added to the workspace that shows.
+    pub fn show_pane_within(
+        &mut self,
+        shell: &mut Shell<P::Kind>,
+        reach: Reach,
+        rank: impl Fn(&P) -> Option<u8>,
+        new: impl FnOnce() -> P,
+    ) -> TileId {
         let ranked = |tree: &Tree<P>, place: u8, workspace: Option<usize>| {
             let panes = tree.tiles.iter().filter_map(|(id, tile)| match tile {
                 Tile::Pane(pane) => Some(((rank(pane)?, place, id.0), workspace, *id)),
@@ -512,6 +561,14 @@ impl<P: Pane> Desk<P> {
         for w in &self.windows {
             found.extend(ranked(&w.tree, 1, None));
         }
+        // What shows has place 0; a hidden drawer is the only place 1
+        // that is in no window of its own.
+        found.retain(|&((_, place, _), _, tile)| match reach {
+            Reach::Anywhere => true,
+            Reach::WorkspaceOrDrawer => place == 0 || Edge::of_tile(tile).is_some(),
+            Reach::Workspace => place == 0,
+            Reach::New => false,
+        });
         match found.into_iter().min_by_key(|(key, ..)| *key) {
             Some((_, workspace, tile)) => {
                 // It was just found, so there is nothing to say.
@@ -1164,6 +1221,64 @@ mod tests {
         assert_eq!(Edge::of_tile(shown), Some(edge));
         assert!(desk.drawers.get(edge).open);
         assert_eq!(desk.active, 0);
+    }
+
+    #[test]
+    fn how_far_a_pane_is_looked_for_is_up_to_the_reach() {
+        let logs = |p: &P| matches!(p, P::Log).then_some(0);
+        // A desk whose Log panes are in a hidden drawer and in "Other",
+        // with "Browse" showing and none of its own.
+        let start = || {
+            let mut desk = desk();
+            let mut shell = Shell::<K>::default();
+            let (edge, kind) = (Edge::Right, K::Log);
+            desk.apply(Ask::AddToDrawer { edge, kind }, &mut shell, &reset)
+                .unwrap();
+            desk.apply(Ask::ToggleDrawer(edge), &mut shell, &reset)
+                .unwrap();
+            let log = layout::panes_in_order(&desk.workspaces[0].tree)[2];
+            let (op, tile) = (PaneOp::Close, Some(log));
+            desk.apply(Ask::Pane { op, tile }, &mut shell, &reset)
+                .unwrap();
+            (desk, shell)
+        };
+        let (mut desk, mut shell) = start();
+        let before = panes(&desk.workspaces[0].tree);
+        let shown = desk.show_pane_within(&mut shell, Reach::WorkspaceOrDrawer, logs, || P::Log);
+        assert_eq!(Edge::of_tile(shown), Some(Edge::Right));
+        assert!(desk.drawers.get(Edge::Right).open);
+        // Once it shows, it is found without sliding in.
+        let again = desk.show_pane_within(&mut shell, Reach::Workspace, logs, || P::Log);
+        assert_eq!(again, shown);
+        assert_eq!(panes(&desk.workspaces[0].tree), before);
+
+        // The hidden drawer is passed over: a new one in "Browse".
+        let (mut desk, mut shell) = start();
+        let shown = desk.show_pane_within(&mut shell, Reach::Workspace, logs, || P::Log);
+        assert_eq!(windows::window_of(shown), windows::MAIN);
+        assert!(!desk.drawers.get(Edge::Right).open);
+        assert_eq!(
+            (desk.active, panes(&desk.workspaces[0].tree)),
+            (0, before + 1)
+        );
+        assert_eq!(shell.focused_pane, Some(shown));
+        // Always a new one, even beside the one just added.
+        let new = desk.show_pane_within(&mut shell, Reach::New, logs, || P::Log);
+        assert_ne!(new, shown);
+        assert_eq!(panes(&desk.workspaces[0].tree), before + 2);
+
+        // Without a drawer, "WorkspaceOrDrawer" does not go to "Other".
+        let mut desk = desk_without_logs_here();
+        let mut shell = Shell::<K>::default();
+        desk.show_pane_within(&mut shell, Reach::WorkspaceOrDrawer, logs, || P::Log);
+        assert_eq!(desk.active, 0);
+        assert_eq!(panes(&desk.workspaces[1].tree), 1);
+    }
+
+    fn desk_without_logs_here() -> Desk<P> {
+        let browse = Workspace::new("Browse", 0, |tiles| panel(tiles, vec![P::List]));
+        let other = Workspace::new("Other", 1, |tiles| panel(tiles, vec![P::Log]));
+        Desk::new(vec![browse, other])
     }
 
     #[test]

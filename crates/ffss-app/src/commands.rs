@@ -6,6 +6,7 @@
 //! function keys of the file managers with two panes ([`commander`]).
 
 use egui::{Key, KeyboardShortcut, Modifiers};
+use ffss_ui::desk::Reach;
 use ffss_ui::drawers::Edge;
 use ffss_ui::keymap::{Command, Keymap, MouseShortcut, Preset};
 use ffss_ui::layout::PaneOp;
@@ -176,6 +177,8 @@ pub enum Cmd {
     /// Turn the vim keys of the Files pane on, or off again.
     VimKeys,
     SearchAll,
+    /// What the keys of SearchNames do when a Search pane is open.
+    SearchReach(Reach),
     /// Swap what a swipe with two fingers does with and without Ctrl.
     SwipeHistory,
     /// Zoom the whole interface in, out, or back to 100 %.
@@ -358,6 +361,10 @@ impl Command for Cmd {
             Cmd::Shortcuts,
             Cmd::VimKeys,
             Cmd::SearchAll,
+            Cmd::SearchReach(Reach::Anywhere),
+            Cmd::SearchReach(Reach::WorkspaceOrDrawer),
+            Cmd::SearchReach(Reach::Workspace),
+            Cmd::SearchReach(Reach::New),
             Cmd::SwipeHistory,
             Cmd::Themes,
             Cmd::FileTypes,
@@ -473,6 +480,7 @@ impl Command for Cmd {
             Cmd::Shortcuts => "keyboard_shortcuts".into(),
             Cmd::VimKeys => "vim_keys".into(),
             Cmd::SearchAll => "search.all".into(),
+            Cmd::SearchReach(reach) => format!("search.shortcut.{}", reach.id()),
             Cmd::SwipeHistory => "swipe_history".into(),
             Cmd::Themes => "themes".into(),
             Cmd::FileTypes => "file_types".into(),
@@ -624,6 +632,10 @@ impl Command for Cmd {
             Cmd::VimKeys => "Vim keys: h, j, k, l and the like, on or off".into(),
             Cmd::SearchAll => {
                 "Search names: start in all disks, or in your home folder only".into()
+            }
+            Cmd::SearchReach(reach) => {
+                let said = crate::search::reach_label(reach).to_lowercase();
+                format!("Search names shortcut: {said}")
             }
             Cmd::SwipeHistory => {
                 "Swipe: two fingers go back and forward, or up and down the folders".into()
@@ -960,6 +972,7 @@ impl Cmd {
             Cmd::Shortcuts => Action::OpenShortcuts,
             Cmd::VimKeys => Action::ToggleVim,
             Cmd::SearchAll => Action::ToggleSearchAll,
+            Cmd::SearchReach(reach) => Action::SetSearchReach(reach),
             Cmd::SwipeHistory => Action::ToggleSwipe,
             Cmd::Themes => Action::OpenThemes,
             Cmd::FileTypes => Action::OpenKinds,

@@ -49,6 +49,7 @@ use ffss_core::places::Place;
 use ffss_core::preview::Preview;
 use ffss_core::remote::{self, Answers, Ask as RemoteAsk, Need, Server};
 use ffss_core::{Listing, hardlinks, list, places, preview};
+use ffss_ui::desk::Reach;
 use ffss_ui::diagnostics::{self, Diagnostics};
 use ffss_ui::keymap::{Keymap, Presets};
 use ffss_ui::messages::Messages;
@@ -293,6 +294,9 @@ pub enum Action {
     /// Whether a search looks through all disks or the home folder,
     /// unless its pane says otherwise: the other of the two.
     ToggleSearchAll,
+    /// How far the keys of the search for names look for a Search pane
+    /// before they open a new one.
+    SetSearchReach(Reach),
     /// Ask a running task to stop, or take one that waits off the list.
     StopTask(u64),
     /// Make a running task wait, or let one that waits go on.
@@ -1395,6 +1399,9 @@ pub struct AppState {
     /// up and down the folders, and with Ctrl held (⌘ on a Mac) back and
     /// forward. On, it is the other way round.
     pub swipe_history: bool,
+    /// How far the keys of the search for names look for a Search pane
+    /// before they open a new one.
+    pub search_reach: Reach,
     /// The columns a Files pane starts with, as the user chose them.
     pub new_columns: NewColumns,
     pub pending: Vec<Action>,
@@ -1723,6 +1730,7 @@ impl Default for AppState {
             go_when_alone: false,
             folders_first: true,
             swipe_history: false,
+            search_reach: Reach::default(),
             new_columns: NewColumns::default(),
             pending: Vec::new(),
             status: None,
