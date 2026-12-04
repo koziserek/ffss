@@ -25,6 +25,7 @@
 #        ffss-<version>-windows-x86_64.zip
 #        ffss-<version>-macos-arm64.tar.xz
 #        ffss-<version>-linux-x86_64.flatpak
+#        ffss-<version>-android-arm64.apk
 #      The Linux program is linked against glibc 2.31 and the usual
 #      loader, so it runs on other distributions, also older ones. (On
 #      NixOS itself use the flake instead: nix run .) Its archive holds
@@ -35,7 +36,14 @@
 #      from the flake's `macos` shell: zig links it against Apple's SDK,
 #      which nixpkgs fetches, and rcodesign signs ffss.app ad hoc. A Mac
 #      that downloads it asks once to allow it, under System Settings >
-#      Privacy & Security, since no Developer ID signed it.
+#      Privacy & Security, since no Developer ID signed it. The Android
+#      package is built by android/build.sh in the flake's `android`
+#      shell, for tablets with an ARM processor. It is signed with your
+#      key in ~/.config/ffss/android.keystore (android/key.sh makes it;
+#      FFSS_ANDROID_KEYSTORE names another file), so that a tablet
+#      installs each release over the one before. With
+#      FFSS_ANDROID_KEYSTORE= (empty) it is signed with the debug key of
+#      this machine instead.
 #
 # Without --publish nothing is tagged or released: the run leaves main
 # merged, checked and at the new version, and the Linux archive to try.
@@ -57,8 +65,8 @@
 #   ./release-nix.sh --publish        all release files, the tag and the release
 #
 # It needs `gh auth login` done once. Everything else comes from the flake:
-# its `release` shell for this script, its `windows` and `macos` shells
-# for those builds, and the shell of ./check-nix.sh for the checks.
+# its `release` shell for this script, its `windows`, `macos` and
+# `android` shells for those builds, and the shell of ./check-nix.sh for the checks.
 #
 # With --publish, ./release-flatpak.sh also adds the version to ffss's
 # own Flatpak repository on the gh-pages branch, which GitHub Pages
@@ -91,6 +99,8 @@ main() {
   fi
 
   local nix=(nix --extra-experimental-features 'nix-command flakes')
+  # The key that signs the Android package; empty for the debug key.
+  local android_key=${FFSS_ANDROID_KEYSTORE-${XDG_CONFIG_HOME:-$HOME/.config}/ffss/android.keystore}
   local merged=()
   say() { printf '\n== %s\n' "$*"; }
   # Ends the run without a release, back on main.
@@ -133,6 +143,11 @@ main() {
     { echo "gh is not logged in to GitHub. Run: gh auth login" >&2; exit 1; }
   (( ! publish )) || command -v flatpak >/dev/null ||
     { echo "Flatpak is not installed, which --publish needs for the Flatpak. Install it with your system (on NixOS: services.flatpak.enable = true)." >&2; exit 1; }
+  if (( publish )) && [[ -n "$android_key" && ! -f "$android_key" ]]; then
+    echo "--publish also signs the Android package, but its key $android_key is not there." >&2
+    echo "Make it with android/key.sh, name another file with FFSS_ANDROID_KEYSTORE, or sign with this machine's debug key with FFSS_ANDROID_KEYSTORE= (empty)." >&2
+    exit 1
+  fi
   git fetch --quiet --prune --tags origin
   local last
   last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -v -- - | sort -V | tail -n 1 || true)
@@ -269,9 +284,9 @@ $text
   if (( dry )); then
     echo "Would release $next (crates are at $current, newest tag is ${last:-none})."
     if (( publish )); then
-      echo "Would build the archives for Linux, Windows and macOS and the Flatpak, tag v$next, make the release on GitHub and update the Flatpak repository."
+      echo "Would build the archives for Linux, Windows and macOS, the Flatpak and the Android package, tag v$next, make the release on GitHub and update the Flatpak repository."
     else
-      echo "Would build only the Linux archive; --publish builds the ones for Windows and macOS and publishes them all."
+      echo "Would build only the Linux archive; --publish builds the ones for Windows, macOS and Android and publishes them all."
     fi
     exit
   fi
@@ -356,6 +371,13 @@ $text
 
     say "Flatpak x86_64"
     ./release-flatpak.sh --release "$out"
+
+    say "Android arm64"
+    local sign=()
+    [[ -z "$android_key" ]] || sign=(--sign "$android_key")
+    "${nix[@]}" develop .#android --command \
+      android/build.sh --dist ${sign[@]+"${sign[@]}"}
+    cp "dist/android/ffss-$next.apk" "$out/ffss-$next-android-arm64.apk"
   fi
 
   (cd "$out" && local f=(*) && sha256sum -- "${f[@]}" > SHA256SUMS)
@@ -384,7 +406,7 @@ $text
     cat <<EOT
 
 Only the Linux archive was built, and nothing is published. main is at
-$next. For Windows, macOS, the tag and the release:
+$next. For Windows, macOS, Android, the tag and the release:
   ./release-nix.sh --publish
 EOT
   fi
