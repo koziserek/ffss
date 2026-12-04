@@ -122,6 +122,19 @@ pub enum Action {
     /// What a Files pane does that never said: folders first, or among
     /// the files.
     ToggleFoldersFirstUsual,
+    /// List files of one name as one row in the Files pane, or each
+    /// by itself again.
+    ToggleFold,
+    /// Open the folded row the cursor is on, or fold it again.
+    ToggleUnfold,
+    /// Ask which endings lead a folded row.
+    AskFoldLead,
+    /// These endings lead a folded row: in the Files pane, or with
+    /// `usual` in every pane that never said.
+    SetFoldLead {
+        lead: Vec<String>,
+        usual: bool,
+    },
     /// Show a row named `..` at the top of the Files panes, or not.
     ToggleParentRow,
     /// New Files panes are to start with the columns of the Files pane.
@@ -1424,6 +1437,14 @@ pub struct AppState {
     /// Whether a Files pane lists folders before the files, unless the
     /// pane says otherwise for itself.
     pub folders_first: bool,
+    /// The endings that lead a folded row of a Files pane, the first
+    /// one first, unless the pane says otherwise for itself.
+    pub fold_lead: Vec<String>,
+    /// The other files of the folded row the cursor of the Files pane
+    /// is on: what a rename of that row renames with it.
+    pub picked_with: Vec<PathBuf>,
+    /// How many rows of the Files pane `targets` are the files of.
+    pub target_rows: usize,
     /// Whether a Files pane starts its list with a row named `..`, the
     /// folder this one is in, as the file managers with two panes do.
     /// Off until the user asks for it.
@@ -1763,6 +1784,9 @@ impl Default for AppState {
             close_done_terminals: false,
             go_when_alone: false,
             folders_first: true,
+            fold_lead: ffss_core::folded::usual_lead(),
+            picked_with: Vec::new(),
+            target_rows: 0,
             parent_row: false,
             swipe_history: false,
             search_reach: Reach::default(),

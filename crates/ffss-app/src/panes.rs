@@ -253,6 +253,24 @@ pub struct FilesPane {
     /// where the user changed it.
     #[serde(default = "tags::usual", skip_serializing_if = "tags_as_usual")]
     pub tags: bool,
+    /// Whether files of one name that differ in their ending are
+    /// listed as one row (`ffss_core::folded`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fold: bool,
+    /// The endings that lead a folded row, the first one first, where
+    /// the user said so for this pane. A pane that never said goes by
+    /// what is usual (`AppState::fold_lead`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<Vec<String>>,
+    /// The names whose rows the user opened, to see each of their
+    /// files, in the folder that is shown.
+    #[serde(skip)]
+    pub unfolded: BTreeSet<String>,
+    /// A command asked for the row under the cursor to be opened, or
+    /// folded again: done when the pane is drawn next, which knows the
+    /// rows.
+    #[serde(skip)]
+    pub unfold: bool,
     /// Which of the size and the date have a column, and how wide the
     /// user made the columns. Saved only where the user changed them.
     #[serde(default, skip_serializing_if = "Columns::is_usual")]
@@ -473,6 +491,10 @@ impl FilesPane {
             folders_first: None,
             hidden: false,
             tags: tags::usual(),
+            fold: false,
+            lead: None,
+            unfolded: BTreeSet::new(),
+            unfold: false,
             columns: Columns::default(),
             back: Vec::new(),
             forward: Vec::new(),
@@ -583,6 +605,9 @@ impl FilesPane {
         self.anchor = None;
         self.select = None;
         self.matching = None;
+        // The rows that were opened are of the folder that was left.
+        self.unfolded.clear();
+        self.unfold = false;
         self.keys.arrive();
     }
 }
@@ -2094,6 +2119,19 @@ mod tests {
         // One saved before it had an order or a filter.
         let old: Pane = serde_json::from_str(r#"{"kind":"Files","dir":"/tmp"}"#).unwrap();
         assert_eq!(old, Pane::files("/tmp".into()));
+        // A pane that folds files of one name says so, with the
+        // endings that lead its rows where they are its own.
+        let Pane::Files(mut folds) = Pane::files("/tmp".into()) else {
+            panic!("a Files pane")
+        };
+        folds.fold = true;
+        folds.lead = Some(vec!["cr2".to_owned()]);
+        let json = serde_json::to_string(&Pane::Files(folds.clone())).unwrap();
+        assert!(json.contains(r#""fold":true,"lead":["cr2"]"#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<Pane>(&json).unwrap(),
+            Pane::Files(folds)
+        );
         for kind in PaneKind::all() {
             let pane = Pane::new(*kind);
             assert_eq!(pane.kind(), *kind);

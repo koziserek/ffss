@@ -734,6 +734,44 @@ be pasted in any other, also in another workspace or window.
   the group a file belongs to, each by name or by number. Giving a file
   to another user is for the administrator: see below.
 
+## Files of the same name as one row
+
+A camera writes a photo as `IMG_1234.JPG` and its raw file as
+`IMG_1234.CR2`, and a program for photos adds its notes as
+`IMG_1234.xmp`. View > Files panes > Fold files of the same name in
+this pane lists such files as one row:
+
+- **The row** is one of the files, the leading one, with its size, its
+  date and its preview. `+2` after the name says that two more files
+  are folded with it, and the pointer over the name tells which.
+- **What is done to the row is done to all its files**: copy, move,
+  trash, delete (the question names each file first), drag, pack,
+  checksums, your own commands, and stars. Rename asks for one name and
+  gives it to all of them, each with its own ending.
+- **Which files are one row**: those whose names are the same up to
+  the last dot. A file named after another file with one more ending
+  belongs to it, so `IMG_1234.CR2.xmp` is folded with the rest. It
+  works for any files, not only photos: `report.tex` and `report.pdf`
+  are one row too. Folders are never folded, and neither is a file
+  without an ending.
+- **The leading file** is the first of a list of endings that one of
+  the files has: `jpg, jpeg, heic, heif, jxl, avif, png, tif, tiff,
+  dng` to start with, so the picture leads and not the raw file. Where
+  no file has an ending of the list, the largest leads. View > Files
+  panes > Endings that lead a folded row changes the list, for the
+  pane or for every pane that never said: put `cr2` first and the raw
+  file leads.
+- **To get at one file** of a row, open the row: View > Files panes >
+  Open or fold the row under the cursor, also in the right-click menu.
+  Its files are then listed each by itself, until the same command
+  folds them again or you go to another folder.
+- **A filter** keeps a row when it keeps any of its files.
+
+Folding is off until you turn it on, and each pane says for itself.
+All three are commands (F3, "Fold…") that can be given keys. Only a
+Files pane folds: the Search, the Compare and the Trash pane list
+every file.
+
 ## Tags and stars
 
 On Linux and macOS the list of a Files pane has a column for the tags

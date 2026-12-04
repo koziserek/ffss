@@ -169,6 +169,8 @@ struct Settings {
     vim_keys: Option<bool>,
     go_when_alone: Option<bool>,
     folders_first: Option<bool>,
+    /// The endings that lead a folded row, the first one first.
+    fold_lead: Option<Vec<String>>,
     parent_row: Option<bool>,
     search_all_disks: Option<bool>,
     /// How far the Search names shortcut looks for a Search pane.
@@ -468,6 +470,7 @@ impl FfssApp {
             vim_keys: Some(state.vim),
             go_when_alone: Some(state.go_when_alone),
             folders_first: Some(state.folders_first),
+            fold_lead: Some(state.fold_lead.clone()),
             parent_row: Some(state.parent_row),
             search_all_disks: Some(state.names.all),
             search_shortcut: Some(state.search_reach),
@@ -615,6 +618,9 @@ impl FfssApp {
                 set(&mut state.vim, settings.vim_keys);
                 set(&mut state.go_when_alone, settings.go_when_alone);
                 set(&mut state.folders_first, settings.folders_first);
+                if let Some(lead) = settings.fold_lead {
+                    state.fold_lead = lead;
+                }
                 set(&mut state.parent_row, settings.parent_row);
                 set(&mut state.names.all, settings.search_all_disks);
                 if let Some(reach) = settings.search_shortcut {
@@ -1159,6 +1165,7 @@ mod tests {
         app.state.vim = true;
         app.state.verify = true;
         app.state.folders_first = false;
+        app.state.fold_lead = vec!["cr2".to_owned(), "jpg".to_owned()];
         app.state.parent_row = true;
         app.state.kept_limits = Limits {
             gigabytes: Some(2),
@@ -1195,6 +1202,7 @@ mod tests {
         assert_eq!(to.desk.workspaces[0].name, "Mine");
         assert!(to.state.shell.hidden.is(Bar::Status));
         assert!(!to.state.folders_first);
+        assert_eq!(to.state.fold_lead, ["cr2", "jpg"]);
         assert!(to.state.parent_row);
         assert_eq!(to.state.new_columns, from.state.new_columns);
         assert_eq!(to.themes.current(), from.themes.current());

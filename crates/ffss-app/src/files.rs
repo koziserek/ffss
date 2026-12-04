@@ -77,6 +77,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use egui::{Key, Modifiers, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_tiles::TileId;
+use ffss_core::folded::Folded;
 use ffss_core::list::FolderSizes;
 use ffss_core::pattern::Pattern;
 use ffss_core::{Entry, Listing, Sort, SortBy, archive, hardlinks, list, places, size};
@@ -85,7 +86,7 @@ use ffss_ui::swipe::{self, Slide, Ways, Went};
 use ffss_ui::{fonts, long_list, widgets};
 
 use crate::commands::Cmd;
-use crate::panes::{Col, Columns, FilesPane, NewColumns, counted, entry_icon, when};
+use crate::panes::{Col, Columns, FilesPane, NewColumns, counted, entry_icon, folder_name, when};
 use crate::state::{Action, AppState, Dragged, Folder, Rate, Select, drop_on};
 use crate::tags;
 use crate::vim::{self, Ask};
@@ -253,6 +254,66 @@ fn ordered(
     };
     ui.data_mut(|d| d.insert_temp(id, kept));
     order
+}
+
+/// The rows of `listing` with the files of one name folded
+/// (`ffss_core::folded`), kept while the list, its order, the endings
+/// that lead and the rows the user opened stay the same. `order` is
+/// what the pane lists without folding.
+fn folded_rows(
+    ui: &Ui,
+    tile: TileId,
+    listing: &Arc<Listing>,
+    pane: &FilesPane,
+    state: &AppState,
+    order: &Arc<Vec<usize>>,
+    sizes: &Arc<FolderSizes>,
+) -> Arc<Folded> {
+    type Kept = (
+        Arc<Vec<usize>>,
+        Arc<Vec<usize>>,
+        Vec<String>,
+        std::collections::BTreeSet<String>,
+        Arc<Folded>,
+    );
+    // A filter keeps a row when it keeps one of its files, so the
+    // files are folded as they are without the filter.
+    let all = match Pattern::new(&pane.filter).is_empty() {
+        true => order.clone(),
+        false => ordered(
+            ui,
+            egui::Id::unique(("files-listed-unfiltered", tile)),
+            listing,
+            (pane.order(state.folders_first), pane.hidden, String::new()),
+            sizes,
+        ),
+    };
+    let lead = pane.lead.as_ref().unwrap_or(&state.fold_lead);
+    let id = egui::Id::unique(("files-folded", tile));
+    if let Some(kept) = ui.data(|d| d.get_temp::<Kept>(id))
+        && Arc::ptr_eq(&kept.0, &all)
+        && Arc::ptr_eq(&kept.1, order)
+        && kept.2 == *lead
+        && kept.3 == pane.unfolded
+    {
+        return kept.4;
+    }
+    let folded = Arc::new(ffss_core::folded::fold(
+        &listing.entries,
+        &all,
+        order,
+        lead,
+        &pane.unfolded,
+    ));
+    let kept: Kept = (
+        all,
+        order.clone(),
+        lead.clone(),
+        pane.unfolded.clone(),
+        folded.clone(),
+    );
+    ui.data_mut(|d| d.insert_temp(id, kept));
+    folded
 }
 
 /// What the pane lists: its folder, or the files of many folders.
@@ -432,7 +493,54 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     };
     let folder_sizes = sizes_of_folders(ui, tile, &listing, state);
     let order = listed(ui, tile, &listing, pane, state.folders_first, &folder_sizes);
-    let entries: Vec<&Entry> = order.iter().map(|i| &listing.entries[*i]).collect();
+    // Files of one name are one row where the pane folds them: then
+    // the rows are the leading files.
+    let folded =
+        (pane.fold).then(|| folded_rows(ui, tile, &listing, pane, state, &order, &folder_sizes));
+    // Where each row's entry is among the entries.
+    let places: &[usize] = match &folded {
+        Some(folded) => &folded.rows,
+        None => &order,
+    };
+    let entries: Vec<&Entry> = places.iter().map(|i| &listing.entries[*i]).collect();
+    // The row under the cursor is opened, or folded again, for the
+    // frames after this one.
+    if std::mem::take(&mut pane.unfold)
+        && let Some(folded) = &folded
+    {
+        let at = (pane.cursor.as_ref()).and_then(|c| entries.iter().position(|e| e.name == *c));
+        match at.and_then(|at| folded.name(places[at])) {
+            Some(name) => {
+                if !pane.unfolded.remove(name) {
+                    pane.unfolded.insert(name.to_owned());
+                }
+                ui.ctx().request_repaint();
+            }
+            None => state.info("The cursor is on a file that is alone with its name"),
+        }
+    }
+    // The other files of a row, and all the files of the rows that are
+    // selected: what is done to a folded row is done to all its files.
+    let dir = pane.dir.clone();
+    let others_of = |at: usize| -> Vec<PathBuf> {
+        let Some(folded) = &folded else {
+            return Vec::new();
+        };
+        (folded.with(places[at]).iter())
+            .map(|i| listing.entries[*i].path_in(&dir))
+            .collect()
+    };
+    let row_paths = |at: usize| -> Vec<PathBuf> {
+        let mut paths = vec![entries[at].path_in(&dir)];
+        paths.extend(others_of(at));
+        paths
+    };
+    let paths_of = |selected: &std::collections::BTreeSet<String>| -> Vec<PathBuf> {
+        (entries.iter().enumerate())
+            .filter(|(_, e)| selected.contains(&e.name))
+            .flat_map(|(at, _)| row_paths(at))
+            .collect()
+    };
     // The row `..` comes first, whatever the order, where the user wants
     // it and there is a folder to go up to. A list of many folders has
     // none: its own button leads back to the folder.
@@ -566,6 +674,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // What the list holds, and what could not be read of it.
     ui.horizontal(|ui| {
         ui.weak(counted(&entries));
+        if let Some(folded) = folded.as_ref().filter(|folded| folded.any()) {
+            ui.weak(format!(
+                "· folded from {} files",
+                size::thousands(folded.files as u64)
+            ))
+            .on_hover_text(
+                "Files of the same name are listed as one row here, and what is done to a \
+                 row is done to all its files. View > Files panes turns that off",
+            );
+        }
         // The names are listed before the sizes and dates are known.
         if !listing.complete {
             ui.spinner();
@@ -594,7 +712,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 .count();
             ui.label(format!("· {} selected", size::thousands(n as u64)));
         }
-        let left_out = listing.entries.len() - entries.len();
+        // What a folded row stands for is listed, though it has no row.
+        let listed = folded.as_ref().map_or(entries.len(), |folded| folded.files);
+        let left_out = listing.entries.len() - listed;
         if left_out > 0 {
             let why = match (Pattern::new(&pane.filter).is_empty(), pane.hidden) {
                 (true, _) => "hidden",
@@ -1053,8 +1173,25 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                                         .filter(|_| !on_bar)
                                         .unwrap_or(ui.visuals().text_color()),
                                 };
-                                let name = icon_and_name(ui, icon, &entry.name, color);
-                                let r = ui.add(egui::Label::new(name).selectable(false).truncate());
+                                let mut name = icon_and_name(ui, icon, &entry.name, color);
+                                // How many more files the row stands for.
+                                let more = i.checked_sub(lead).map(&others_of).unwrap_or_default();
+                                if !more.is_empty() {
+                                    let font = fonts::list_font(ui.style());
+                                    let format = egui::TextFormat::simple(font, weak(ui));
+                                    name.append(&format!("  +{}", more.len()), 0.0, format);
+                                }
+                                let mut r =
+                                    ui.add(egui::Label::new(name).selectable(false).truncate());
+                                if !more.is_empty() {
+                                    let names: Vec<String> =
+                                        more.iter().map(|path| folder_name(path)).collect();
+                                    r = r.on_hover_text(format!(
+                                        "Folded with it: {}. What is done to this row is done \
+                                         to them too",
+                                        names.join(", ")
+                                    ));
+                                }
                                 if entry.names > 1 {
                                     r.on_hover_text(format!(
                                         "This file has {} names: it is in other places too. \
@@ -1184,11 +1321,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                         // The menu is about the selection if this entry
                         // is part of it, else about this entry alone.
                         let files: Vec<PathBuf> = match pane.selected.contains(&entry.name) {
-                            true => (entries.iter())
-                                .filter(|e| pane.selected.contains(&e.name))
-                                .map(|e| e.path_in(&pane.dir))
-                                .collect(),
-                            false => vec![path.clone()],
+                            true => paths_of(&pane.selected),
+                            false => row_paths(i - lead),
                         };
                         let found = (offers_now.as_ref())
                             .filter(|(of, _)| *of == files)
@@ -1236,6 +1370,11 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     ui.separator();
                     item(ui, "Open with…", Cmd::OpenWith);
                     item(ui, "Properties…", Cmd::Properties);
+                    if (folded.as_ref())
+                        .is_some_and(|folded| folded.name(places[i - lead]).is_some())
+                    {
+                        item(ui, "Open this row, or fold it again", Cmd::Unfold);
+                    }
                     if crate::tags::usual() {
                         ui.menu_button("Stars", |ui| {
                             for stars in (0..=5).rev() {
@@ -1303,11 +1442,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         // row alone.
         let name = &entry.name;
         let paths = match pane.selected.contains(name) {
-            true => (entries.iter())
-                .filter(|e| pane.selected.contains(&e.name))
-                .map(|e| e.path_in(&pane.dir))
-                .collect(),
-            false => vec![entry.path_in(&pane.dir)],
+            true => paths_of(&pane.selected),
+            false => (drag_from.and_then(|row| row.checked_sub(lead)))
+                .map(&row_paths)
+                .unwrap_or_default(),
         };
         egui::DragAndDrop::set_payload(ui.ctx(), Dragged { paths });
     }
@@ -1390,15 +1528,18 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         state.active_archive = listing.archive.clone();
         state.picked = picked.clone();
         state.around = around.clone();
+        // The row under the cursor, as a row of the entries.
+        let under = at.and_then(|row| row.checked_sub(lead));
+        state.picked_with = under.map(&others_of).unwrap_or_default();
         state.targets = match pane.selected.is_empty() {
-            true => (at.and_then(entry_of))
-                .map(|e| e.path_in(&pane.dir))
-                .into_iter()
-                .collect(),
+            true => under.map(&row_paths).unwrap_or_default(),
+            false => paths_of(&pane.selected),
+        };
+        state.target_rows = match pane.selected.is_empty() {
+            true => usize::from(under.is_some()),
             false => (entries.iter())
                 .filter(|e| pane.selected.contains(&e.name))
-                .map(|e| e.path_in(&pane.dir))
-                .collect(),
+                .count(),
         };
     }
     (state.sources).show(tile, &pane.dir, pane.hidden, picked, around, drawn);

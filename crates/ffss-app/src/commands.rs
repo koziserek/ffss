@@ -48,6 +48,12 @@ pub enum Cmd {
     ToggleFoldersFirst,
     /// The same for every Files pane that never said for itself.
     FoldersFirstUsual,
+    /// List files of one name as one row in this pane, or not.
+    ToggleFold,
+    /// Open the folded row under the cursor, or fold it again.
+    Unfold,
+    /// Say which endings lead a folded row.
+    FoldLead,
     /// A row named `..` at the top of every Files pane, which goes up.
     ParentRow,
     /// New Files panes start with the columns of this one.
@@ -278,6 +284,9 @@ impl Command for Cmd {
             Cmd::ToggleTags,
             Cmd::ToggleFoldersFirst,
             Cmd::FoldersFirstUsual,
+            Cmd::ToggleFold,
+            Cmd::Unfold,
+            Cmd::FoldLead,
             Cmd::ParentRow,
             Cmd::ColumnsForNewPanes,
             Cmd::Copy,
@@ -427,6 +436,9 @@ impl Command for Cmd {
             Cmd::ToggleTags => "show_tags".into(),
             Cmd::ToggleFoldersFirst => "folders_first".into(),
             Cmd::FoldersFirstUsual => "folders_first.usual".into(),
+            Cmd::ToggleFold => "fold".into(),
+            Cmd::Unfold => "fold.open".into(),
+            Cmd::FoldLead => "fold.lead".into(),
             Cmd::ParentRow => "parent_row".into(),
             Cmd::ColumnsForNewPanes => "columns_for_new_panes".into(),
             Cmd::ShowMessages => "show_messages".into(),
@@ -566,6 +578,11 @@ impl Command for Cmd {
                 "Folders first in all panes that do not say for themselves, or among the files"
                     .into()
             }
+            Cmd::ToggleFold => {
+                "Fold files of the same name into one row in this pane, or list each".into()
+            }
+            Cmd::Unfold => "Fold: open the row under the cursor, or fold it again".into(),
+            Cmd::FoldLead => "Fold: which endings lead a row…".into(),
             Cmd::ParentRow => {
                 "Show \"..\" at the top of Files panes, to go up to the folder they are in, or not"
                     .into()
@@ -965,6 +982,9 @@ impl Cmd {
             Cmd::ToggleTags => Action::ToggleTags,
             Cmd::ToggleFoldersFirst => Action::ToggleFoldersFirst,
             Cmd::FoldersFirstUsual => Action::ToggleFoldersFirstUsual,
+            Cmd::ToggleFold => Action::ToggleFold,
+            Cmd::Unfold => Action::ToggleUnfold,
+            Cmd::FoldLead => Action::AskFoldLead,
             Cmd::ParentRow => Action::ToggleParentRow,
             Cmd::ColumnsForNewPanes => Action::ColumnsForNewPanes,
             Cmd::ShowMessages => Action::ShowMessages,

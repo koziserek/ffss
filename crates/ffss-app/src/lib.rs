@@ -253,6 +253,9 @@ struct Saved {
     /// Whether Files panes list folders before the files.
     #[serde(default = "yes")]
     folders_first: bool,
+    /// The endings that lead a folded row of a Files pane.
+    #[serde(default = "ffss_core::folded::usual_lead")]
+    fold_lead: Vec<String>,
     /// Whether Files panes start their list with `..`.
     #[serde(default)]
     parent_row: bool,
@@ -491,6 +494,7 @@ impl FfssApp {
             state.vim = s.vim;
             state.go_when_alone = s.go_when_alone;
             state.folders_first = s.folders_first;
+            state.fold_lead = s.fold_lead;
             state.parent_row = s.parent_row;
             state.names.all = s.search_all;
             state.searches = s.searches;
@@ -1436,6 +1440,57 @@ impl FfssApp {
                     });
                 }
             }
+            Action::ToggleFold => {
+                let tile = self.files_pane();
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    files.fold = !files.fold;
+                    files.unfolded.clear();
+                    self.state.info(match files.fold {
+                        true => {
+                            "This pane lists files of the same name as one row: what is done \
+                             to the row is done to all of them"
+                        }
+                        false => "This pane lists every file by itself",
+                    });
+                }
+            }
+            Action::ToggleUnfold => self.in_files(
+                |f| {
+                    f.unfold = f.fold;
+                    f.fold
+                },
+                "This pane folds no files: turn that on in View > Files panes first",
+            ),
+            Action::AskFoldLead => {
+                let tile = self.files_pane();
+                let own = match self.desk.pane_mut(tile) {
+                    Some(Pane::Files(files)) => files.lead.clone(),
+                    _ => None,
+                };
+                let lead = own.unwrap_or_else(|| self.state.fold_lead.clone());
+                self.state.dialog = Some(Dialog::fold_lead(&lead));
+            }
+            Action::SetFoldLead { lead, usual } => {
+                let said = lead.join(", ");
+                if usual {
+                    self.state.fold_lead = lead;
+                    self.state.info(format!(
+                        "In panes that never said, a folded row is led by: {said}"
+                    ));
+                } else {
+                    let same = lead == self.state.fold_lead;
+                    self.in_files(
+                        |f| {
+                            // A pane that does as is usual goes by it again.
+                            f.lead = (!same).then_some(lead);
+                            true
+                        },
+                        "",
+                    );
+                    self.state
+                        .info(format!("In this pane a folded row is led by: {said}"));
+                }
+            }
             Action::ToggleFoldersFirstUsual => {
                 self.state.folders_first = !self.state.folders_first;
                 self.state.info(match self.state.folders_first {
@@ -1579,7 +1634,15 @@ impl FfssApp {
             Action::ToggleCloseDoneTerminals => self.state.toggle_close_done_terminals(),
             Action::ClearTasks => self.state.clear_tasks(),
             Action::Rate(rate) => self.state.rate(self.state.targets.clone(), rate),
-            Action::RateFiles(paths, grade) => self.state.rate(paths, state::Rate::To(grade)),
+            Action::RateFiles(mut paths, grade) => {
+                // The file under the cursor of a list that folds stands
+                // for the files folded with it.
+                let picked = self.state.picked.as_ref().map(|(path, _)| path);
+                if paths.first() == picked && paths.len() == 1 {
+                    paths.extend(self.state.picked_with.iter().cloned());
+                }
+                self.state.rate(paths, state::Rate::To(grade))
+            }
             Action::Start(job) => self.state.start(job),
             Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),
             Action::AsAdmin(job) => self.state.start_as_admin(job),
@@ -1752,10 +1815,10 @@ impl FfssApp {
                 paths => self.state.dialog = Some(Dialog::Delete(paths)),
             },
             Action::AskRename => match self.state.picked.clone() {
-                _ if self.state.targets.len() > 1 && self.state.active_archive.is_some() => self
+                _ if self.state.target_rows > 1 && self.state.active_archive.is_some() => self
                     .state
                     .info("In an archive, rename one at a time: select only one"),
-                _ if self.state.targets.len() > 1 => {
+                _ if self.state.target_rows > 1 => {
                     let paths = self.state.targets.clone();
                     // When each was changed, as the list read it.
                     let listing = match self.state.active_dir.clone() {
@@ -1777,7 +1840,10 @@ impl FfssApp {
                         .collect();
                     self.state.dialog = Some(Dialog::rename_many(paths, dates));
                 }
-                Some((path, _)) => self.state.dialog = Some(Dialog::rename(path)),
+                Some((path, _)) => {
+                    let with = self.state.picked_with.clone();
+                    self.state.dialog = Some(Dialog::rename(path, with))
+                }
                 None => self.state.info("The cursor is on nothing to rename"),
             },
             Action::AskNewFile => match self.state.active_dir.clone() {
@@ -2308,6 +2374,16 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 ui.menu_button("Files panes", |ui| {
                     menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
                     menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");
+                    ui.separator();
+                    menu_item(
+                        ui,
+                        s,
+                        Cmd::ToggleFold,
+                        "Fold files of the same name in this pane",
+                    );
+                    menu_item(ui, s, Cmd::Unfold, "Open or fold the row under the cursor");
+                    menu_item(ui, s, Cmd::FoldLead, "Endings that lead a folded row…");
+                    ui.separator();
                     ui.menu_button("Columns of new Files panes", |ui| {
                         new_columns_menu(ui, s);
                     });
@@ -3125,6 +3201,7 @@ impl eframe::App for FfssApp {
             vim: self.state.vim,
             go_when_alone: self.state.go_when_alone,
             folders_first: self.state.folders_first,
+            fold_lead: self.state.fold_lead.clone(),
             parent_row: self.state.parent_row,
             search_all: self.state.names.all,
             searches: self.state.searches.clone(),
