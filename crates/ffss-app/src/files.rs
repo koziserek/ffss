@@ -826,6 +826,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         let left_out = listing.entries.len() - listed;
         if left_out > 0 {
             let why = match (Pattern::new(&pane.filter).is_empty(), pane.hidden) {
+                _ if pane.only.is_some() => "not listed",
                 (true, _) => "hidden",
                 (false, true) => "not matching",
                 (false, false) => "hidden or not matching",
@@ -1647,6 +1648,12 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         // The row under the cursor, as a row of the entries.
         let under = at.and_then(|row| row.checked_sub(lead));
         state.picked_with = under.map(&others_of).unwrap_or_default();
+        state.picked_with_sizes = match (&folded, under) {
+            (Some(folded), Some(at)) => (folded.with(places[at]).iter())
+                .map(|i| listing.entries[*i].size)
+                .collect(),
+            _ => Vec::new(),
+        };
         state.targets = match pane.selected.is_empty() {
             true => under.map(&row_paths).unwrap_or_default(),
             false => paths_of(&pane.selected),

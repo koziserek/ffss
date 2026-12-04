@@ -1463,6 +1463,8 @@ pub struct AppState {
     /// The other files of the folded row the cursor of the Files pane
     /// is on: what a rename of that row renames with it.
     pub picked_with: Vec<PathBuf>,
+    /// How long each of them is, where the list says.
+    pub picked_with_sizes: Vec<Option<u64>>,
     /// How many rows of the Files pane `targets` are the files of.
     pub target_rows: usize,
     /// Whether a Files pane starts its list with a row named `..`, the
@@ -1810,6 +1812,7 @@ impl Default for AppState {
             rate_advance: false,
             notes_way: Default::default(),
             picked_with: Vec::new(),
+            picked_with_sizes: Vec::new(),
             target_rows: 0,
             parent_row: false,
             swipe_history: false,

@@ -92,6 +92,7 @@ fn stars_go_into_a_notes_file_and_a_pane_lists_only_what_has_them() {
     wait_shown(&mut h, "IMG_1.CR2", false);
     wait_shown(&mut h, "IMG_2.CR2", true);
     wait_shown(&mut h, "only ★★★★ or more", true);
+    wait_shown(&mut h, "not listed", true);
     h.state_mut().run(Action::Only(Some(Select::Rejected)));
     wait_shown(&mut h, "IMG_2.CR2", false);
     wait_shown(&mut h, "IMG_3.CR2", true);

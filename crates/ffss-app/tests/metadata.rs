@@ -183,3 +183,30 @@ fn two_notes_files_are_brought_in_sync_from_the_pane() {
     };
     assert_eq!((stars(&short), stars(&full)), (Some(4), Some(4)));
 }
+
+#[test]
+fn the_files_of_a_folded_row_are_named_and_get_the_notes_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("IMG_1.jpg"), "no picture").unwrap();
+    std::fs::write(at.join("IMG_1.CR2"), "raw file").unwrap();
+    let mut h = harness(&at);
+    wait_shown(&mut h, "IMG_1.jpg", true);
+    h.state_mut().run(Cmd::ToggleFold.action());
+    h.state_mut().run(Cmd::ShowMetadata.action());
+    h.key_press(Key::Home);
+    wait_shown(&mut h, "In its row", true);
+    wait_shown(&mut h, "IMG_1.CR2", true);
+    wait_shown(&mut h, "8 B", true);
+    fill(&mut h, "Title", "Dawn");
+    wait_shown(&mut h, "Changed the notes of 2 items", true);
+    // The two share one notes file.
+    let title = |name: &str| {
+        tags::of(&at.join(name))
+            .notes
+            .and_then(|seen| seen.notes.title)
+    };
+    assert_eq!(title("IMG_1.CR2").as_deref(), Some("Dawn"));
+    assert_eq!(title("IMG_1.jpg").as_deref(), Some("Dawn"));
+    assert!(at.join("IMG_1.xmp").is_file());
+}

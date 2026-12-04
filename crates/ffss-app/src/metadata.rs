@@ -12,8 +12,8 @@
 //! - What a photo says of how it was taken, and a piece of music of
 //!   what it is (`ffss_core::meta`): read only, and read beside the
 //!   window, once for each state of the file ([`Read`]).
-//! - The other files of its row, in a pane that folds files of the
-//!   same name.
+//! - The other files of its row with how long each is, in a pane that
+//!   folds files of the same name.
 //!
 //! It goes by a Files pane as the Preview pane does: the one last
 //! used, or the one it is locked to.
@@ -309,11 +309,19 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
             if !with.is_empty() {
                 ui.separator();
                 ui.strong("In its row");
-                for other in &with {
-                    if let Some(name) = other.file_name() {
-                        ui.label(name.to_string_lossy());
-                    }
-                }
+                egui::Grid::new("metadata-row")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        for (at, other) in with.iter().enumerate() {
+                            let Some(name) = other.file_name() else {
+                                continue;
+                            };
+                            ui.label(name.to_string_lossy());
+                            let size = state.picked_with_sizes.get(at).copied().flatten();
+                            ui.weak(size.map(ffss_core::size::human).unwrap_or_default());
+                            ui.end_row();
+                        }
+                    });
                 ui.weak("Stars and notes that are given here are given to these too");
             }
         });

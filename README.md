@@ -905,7 +905,7 @@ picture while you go through a folder.
   composer and comment, how long it plays, and its bitrate, sample
   rate and channels: from MP3, FLAC, Ogg, Opus, M4A, WAV, AIFF, APE,
   WavPack and Musepack files.
-- **In its row** lists the other files of a row that is folded (see
+- **In its row** lists the other files of a row that is folded, with their sizes (see
   Files of the same name as one row): stars and notes given in the
   pane are given to them too.
 
