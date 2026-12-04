@@ -1289,7 +1289,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                                 };
                                 let mut name = icon_and_name(ui, icon, &entry.name, color);
                                 // How many more files the row stands for.
-                                let more = i.checked_sub(lead).map(&others_of).unwrap_or_default();
+                                let more = i.checked_sub(lead).map(others_of).unwrap_or_default();
                                 if !more.is_empty() {
                                     let font = fonts::list_font(ui.style());
                                     let format = egui::TextFormat::simple(font, weak(ui));
@@ -1561,7 +1561,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         let paths = match pane.selected.contains(name) {
             true => paths_of(&pane.selected),
             false => (drag_from.and_then(|row| row.checked_sub(lead)))
-                .map(&row_paths)
+                .map(row_paths)
                 .unwrap_or_default(),
         };
         egui::DragAndDrop::set_payload(ui.ctx(), Dragged { paths });
@@ -1647,7 +1647,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         state.around = around.clone();
         // The row under the cursor, as a row of the entries.
         let under = at.and_then(|row| row.checked_sub(lead));
-        state.picked_with = under.map(&others_of).unwrap_or_default();
+        state.picked_with = under.map(others_of).unwrap_or_default();
         state.picked_with_sizes = match (&folded, under) {
             (Some(folded), Some(at)) => (folded.with(places[at]).iter())
                 .map(|i| listing.entries[*i].size)
@@ -1655,7 +1655,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             _ => Vec::new(),
         };
         state.targets = match pane.selected.is_empty() {
-            true => under.map(&row_paths).unwrap_or_default(),
+            true => under.map(row_paths).unwrap_or_default(),
             false => paths_of(&pane.selected),
         };
         state.target_rows = match pane.selected.is_empty() {
