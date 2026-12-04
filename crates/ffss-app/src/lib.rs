@@ -2496,8 +2496,12 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Paste, "Paste");
                 menu_item(ui, s, Cmd::PasteLink, "Paste as a link");
                 menu_item(ui, s, Cmd::PasteHardLink, "Paste as a hard link");
-                menu_item(ui, s, Cmd::CopyTo, "Copy to…");
-                menu_item(ui, s, Cmd::MoveTo, "Move to…");
+                // A menu of their own: the Edit menu is as long as a
+                // small window is tall.
+                ui.menu_button("Copy or move to", |ui| {
+                    menu_item(ui, s, Cmd::CopyTo, "Copy to…");
+                    menu_item(ui, s, Cmd::MoveTo, "Move to…");
+                });
                 ui.separator();
                 menu_item(ui, s, Cmd::Rename, "Rename…");
                 menu_item(ui, s, Cmd::NewFolder, "New folder…");
