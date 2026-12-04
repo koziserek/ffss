@@ -127,6 +127,16 @@ pub enum Cmd {
     Select(Select),
     /// Change the stars of what is selected, or reject it.
     Rate(Rate),
+    /// Go to the next row after stars were given with a key, or stay.
+    RateAdvance,
+    /// List only what has these stars, or everything again.
+    Only(Option<Select>),
+    /// Name new notes files `IMG.xmp`, or `IMG.CR2.xmp`.
+    NotesName,
+    /// Make new notes files under both names, or under one.
+    NotesBoth,
+    /// Bring the notes files of what is selected in sync.
+    SyncNotes,
     /// Select the names that match a pattern, such as `*.jpg`, after
     /// asking for it.
     SelectPattern,
@@ -346,6 +356,17 @@ impl Command for Cmd {
             Cmd::Rate(Rate::To(Grade::Rejected)),
             Cmd::Rate(Rate::More),
             Cmd::Rate(Rate::Less),
+            Cmd::RateAdvance,
+            Cmd::Only(None),
+            Cmd::Only(Some(Select::Rejected)),
+            Cmd::Only(Some(Select::Stars(1))),
+            Cmd::Only(Some(Select::Stars(2))),
+            Cmd::Only(Some(Select::Stars(3))),
+            Cmd::Only(Some(Select::Stars(4))),
+            Cmd::Only(Some(Select::Stars(5))),
+            Cmd::NotesName,
+            Cmd::NotesBoth,
+            Cmd::SyncNotes,
             Cmd::SelectPattern,
             Cmd::DeselectPattern,
             Cmd::Filter,
@@ -485,6 +506,13 @@ impl Command for Cmd {
             Cmd::Rate(Rate::To(grade)) => format!("stars.{}", grade.whole()),
             Cmd::Rate(Rate::More) => "stars.more".into(),
             Cmd::Rate(Rate::Less) => "stars.less".into(),
+            Cmd::RateAdvance => "stars.advance".into(),
+            Cmd::Only(Some(Select::Stars(stars))) => format!("only.stars_{stars}"),
+            Cmd::Only(Some(_)) => "only.rejected".into(),
+            Cmd::Only(None) => "only.all".into(),
+            Cmd::NotesName => "notes.name".into(),
+            Cmd::NotesBoth => "notes.both".into(),
+            Cmd::SyncNotes => "notes.sync".into(),
             Cmd::KeepSelection => "select.keep".into(),
             Cmd::Jump => "go.jump".into(),
             Cmd::FlatView => "view.flat".into(),
@@ -650,6 +678,21 @@ impl Command for Cmd {
             },
             Cmd::Rate(Rate::More) => "Stars: one more for the selected files".into(),
             Cmd::Rate(Rate::Less) => "Stars: one less for the selected files".into(),
+            Cmd::RateAdvance => {
+                "Stars: go to the next file after giving them with a key, or stay".into()
+            }
+            Cmd::Only(Some(Select::Stars(1))) => "List only what has a star or more".into(),
+            Cmd::Only(Some(Select::Stars(5))) => "List only what has 5 stars".into(),
+            Cmd::Only(Some(Select::Stars(stars))) => {
+                format!("List only what has {stars} stars or more")
+            }
+            Cmd::Only(Some(_)) => "List only what is rejected".into(),
+            Cmd::Only(None) => "List everything again, whatever its stars".into(),
+            Cmd::NotesName => {
+                "Notes files: name new ones IMG.xmp, or with the whole name, IMG.CR2.xmp".into()
+            }
+            Cmd::NotesBoth => "Notes files: make new ones under both names, or under one".into(),
+            Cmd::SyncNotes => "Notes files: bring those of the selected files in sync".into(),
             Cmd::KeepSelection => "Keep the selection, to select it again later".into(),
             Cmd::Jump => "Jump to a folder you go to often, by a few letters…".into(),
             Cmd::FlatView => "Flat view: the files of every folder below this one".into(),
@@ -1022,6 +1065,11 @@ impl Cmd {
             Cmd::Unlock => Action::AskUnlock,
             Cmd::Select(change) => Action::Select(change),
             Cmd::Rate(rate) => Action::Rate(rate),
+            Cmd::RateAdvance => Action::ToggleRateAdvance,
+            Cmd::Only(by) => Action::Only(by),
+            Cmd::NotesName => Action::ToggleNotesName,
+            Cmd::NotesBoth => Action::ToggleNotesBoth,
+            Cmd::SyncNotes => Action::SyncNotes,
             Cmd::SelectPattern => Action::AskSelect { add: true },
             Cmd::DeselectPattern => Action::AskSelect { add: false },
             Cmd::Filter => Action::AskFilter,

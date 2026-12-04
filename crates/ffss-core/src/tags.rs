@@ -143,12 +143,15 @@ pub struct Tags {
     /// The stars in halves: 10 is five stars, 0 is none given.
     pub rating: u8,
     pub comment: Option<String>,
+    /// What the notes files beside the file say (`sidecar.rs`), where
+    /// it has any. Their stars are the ones that count.
+    pub notes: Option<Box<crate::sidecar::Seen>>,
 }
 
 impl Tags {
     /// Whether nothing was given to the file.
     pub fn is_empty(&self) -> bool {
-        self.tags.is_empty() && self.rating == 0 && self.comment.is_none()
+        self.tags.is_empty() && self.rating == 0 && self.comment.is_none() && self.notes.is_none()
     }
 
     /// The names of the tags with commas between them.
@@ -180,6 +183,34 @@ impl Tags {
         }
     }
 
+    /// The tags and stars with what the notes files of the file say.
+    /// Their stars count over those the system keeps, which only say
+    /// the same again for the programs that do not read notes files;
+    /// but half a star that the system keeps on top of theirs stays.
+    fn with(mut self, notes: Option<crate::sidecar::Seen>) -> Tags {
+        match notes.as_ref().and_then(|seen| seen.notes.rating) {
+            Some(stars) if stars < 0 => {
+                self.rating = 0;
+                if !self.rejected() {
+                    self.tags.push(Tag {
+                        name: REJECTED.to_owned(),
+                        color: None,
+                    });
+                }
+            }
+            Some(stars) => {
+                let stars = stars.clamp(0, 5) as u8;
+                if self.rating / 2 != stars {
+                    self.rating = stars * 2;
+                }
+                self.tags.retain(|tag| !is_rejected(&tag.name));
+            }
+            None => {}
+        }
+        self.notes = notes.map(Box::new);
+        self
+    }
+
     fn add(&mut self, tag: Tag) {
         match self.tags.iter_mut().find(|has| has.name == tag.name) {
             // The same tag from both systems: the colour is kept.
@@ -195,7 +226,7 @@ pub fn of(path: &Path) -> Tags {
     if crate::remote::is_inside(path) {
         return Tags::default();
     }
-    read(path)
+    read(path).with(crate::sidecar::read(path))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -221,11 +252,64 @@ fn is_rejected(name: &str) -> bool {
 /// Gives the file at `path` the grade `grade`, and says what it had
 /// before. A rejected file loses its stars, and a file that gets stars
 /// is rejected no more.
+///
+/// The stars go into the notes files beside the file (`sidecar.rs`),
+/// which a photo gets when it has none, and into what the system keeps
+/// on the file itself. One of the two is enough: the disk of a camera
+/// keeps nothing on a file, and a text gets no notes file.
 pub fn rate(path: &Path, grade: Grade) -> Result<Grade, String> {
     if crate::remote::is_inside(path) {
         return Err("a file on a server keeps no stars".to_owned());
     }
-    write(path, grade)
+    let before = of(path).grade();
+    let stars = match grade {
+        Grade::Rejected => -1,
+        Grade::Stars(_) => grade.whole() as i8,
+    };
+    let noted = crate::sidecar::write(path, &[crate::xmp::Field::Rating(stars)])?;
+    match (noted, write(path, grade)) {
+        (Some(_), _) | (None, Ok(_)) => Ok(before),
+        (None, Err(e)) => Err(e),
+    }
+}
+
+/// Gives the file at `path` these notes, and says what it had under
+/// each of them before. The stars among them go the way of [`rate`];
+/// the rest is kept in the notes files beside the file, which only a
+/// photo gets when it has none.
+pub fn note(path: &Path, fields: &[crate::xmp::Field]) -> Result<Vec<crate::xmp::Field>, String> {
+    use crate::xmp::Field;
+    if crate::remote::is_inside(path) {
+        return Err("a file on a server keeps no notes".to_owned());
+    }
+    let (stars, rest): (Vec<&Field>, Vec<&Field>) =
+        (fields.iter()).partition(|field| matches!(field, Field::Rating(_)));
+    let mut before = Vec::new();
+    if !rest.is_empty() {
+        let rest: Vec<Field> = rest.into_iter().cloned().collect();
+        let wrote = crate::sidecar::write(path, &rest)?
+            .ok_or("only a photo, or a file with a notes file beside it, keeps such notes")?;
+        let was = wrote.before.fields();
+        let kind = std::mem::discriminant::<Field>;
+        before.extend(
+            rest.iter()
+                .filter_map(|field| was.iter().find(|was| kind(was) == kind(field)).cloned()),
+        );
+    }
+    for field in stars {
+        let Field::Rating(stars) = field else {
+            continue;
+        };
+        let grade = match *stars {
+            ..0 => Grade::Rejected,
+            stars => Grade::stars(stars as u8),
+        };
+        before.push(Field::Rating(match rate(path, grade)? {
+            Grade::Rejected => -1,
+            was => was.whole() as i8,
+        }));
+    }
+    Ok(before)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

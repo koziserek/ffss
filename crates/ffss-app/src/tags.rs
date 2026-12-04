@@ -112,11 +112,8 @@ impl Read {
 }
 
 /// Why the file at `path` cannot be given stars, when it cannot: the
-/// system keeps none, or the file is on a server or in an archive.
+/// file is on a server or in an archive.
 pub fn can_rate(path: &Path) -> Result<(), &'static str> {
-    if !usual() {
-        return Err("This system keeps no stars on files");
-    }
     if remote::is_inside(path) {
         return Err("A file on a server keeps no stars");
     }
@@ -128,9 +125,7 @@ pub fn can_rate(path: &Path) -> Result<(), &'static str> {
 
 /// Whether the files of `listing` are on a disk that may keep tags.
 fn can_have(listing: &Listing) -> bool {
-    cfg!(any(target_os = "linux", target_os = "macos"))
-        && listing.archive.is_none()
-        && !remote::is_inside(&listing.dir)
+    listing.archive.is_none() && !remote::is_inside(&listing.dir)
 }
 
 /// Starts the thread that reads the tags of the paths it is sent, and
@@ -188,6 +183,26 @@ pub fn in_words(tags: &Tags) -> String {
     if let Some(comment) = &tags.comment {
         lines.push(format!("Comment: {comment}"));
     }
+    if let Some(seen) = &tags.notes {
+        let notes = &seen.notes;
+        let said = [
+            ("Label", notes.label.clone()),
+            ("Title", notes.title.clone()),
+            ("Description", notes.description.clone()),
+            (
+                "Keywords",
+                Some(notes.keywords.join(", ")).filter(|k| !k.is_empty()),
+            ),
+        ];
+        for (what, text) in said {
+            if let Some(text) = text {
+                lines.push(format!("{what}: {text}"));
+            }
+        }
+        if seen.differ {
+            lines.push(DIFFER_HINT.to_owned());
+        }
+    }
     lines.join("\n")
 }
 
@@ -210,6 +225,14 @@ pub fn dots(ui: &mut egui::Ui, tags: &Tags, colors: &Colors) {
         }
     }
 }
+
+/// The mark of a file whose two notes files say different things.
+pub const DIFFER: &str = "≠";
+
+/// What that mark means, and what puts it right.
+pub const DIFFER_HINT: &str = "Its two notes files say different things: what the one changed \
+                               last says is shown. \"Notes files: bring in sync\" makes them \
+                               the same";
 
 /// The mark of a file that is rejected, on its button.
 pub const REJECT: &str = "✖";
@@ -264,8 +287,9 @@ pub fn pick(ui: &mut egui::Ui, now: Grade) -> Option<Grade> {
     asked
 }
 
-/// Whether tags are shown in a Files pane that never said: where the
-/// system has them.
+/// Whether tags are shown in a Files pane that never said. Every
+/// system has them: where it keeps none on a file, the notes file
+/// beside a photo keeps its stars.
 pub fn usual() -> bool {
-    cfg!(any(target_os = "linux", target_os = "macos"))
+    true
 }

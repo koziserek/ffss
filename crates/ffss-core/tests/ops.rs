@@ -502,3 +502,82 @@ fn stars_are_given_to_files_and_taken_back() {
     let out = ops::run(&Job::Rate(vec![(a, Grade::stars(2))]), &progress);
     assert!(out.stopped && out.done == 0);
 }
+
+#[test]
+fn the_stars_of_a_photo_go_into_the_notes_file_beside_it() {
+    use ffss_core::tags::{self, Grade};
+    use ffss_core::xmp::Field;
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("IMG_1.CR2");
+    fs::write(&photo, "raw").unwrap();
+    let notes = dir.path().join("IMG_1.xmp");
+    // Whatever the disk keeps on a file, the notes file keeps them.
+    let job = Job::Rate(vec![(photo.clone(), Grade::stars(3))]);
+    let out = done(&job);
+    assert!(out.is_clean(), "{out:?}");
+    assert!(
+        fs::read_to_string(&notes)
+            .unwrap()
+            .contains("xmp:Rating=\"3\"")
+    );
+    assert_eq!(tags::of(&photo).grade(), Grade::stars(3));
+    // What another program writes there counts from then on.
+    let text = fs::read_to_string(&notes).unwrap();
+    fs::write(&notes, text.replace("Rating=\"3\"", "Rating=\"-1\"")).unwrap();
+    assert_eq!(tags::of(&photo).grade(), Grade::Rejected);
+    assert!(tags::of(&photo).rejected());
+    fs::write(&notes, text.replace("Rating=\"3\"", "Rating=\"5\"")).unwrap();
+    assert_eq!(tags::of(&photo).grade(), Grade::stars(5));
+    assert!(done(&out.undo.unwrap()).is_clean());
+    assert_eq!(tags::of(&photo).grade(), Grade::stars(0));
+
+    // The other notes, and what undoes them.
+    let fields = vec![
+        Field::Title("Dawn".to_owned()),
+        Field::Keywords(vec!["sea".to_owned(), "sky".to_owned()]),
+        Field::Rating(-1),
+    ];
+    let job = Job::Note(vec![(photo.clone(), fields)]);
+    assert_eq!(job.title(), "Change the notes of IMG_1.CR2");
+    let out = done(&job);
+    assert_eq!(out.summary(&job), "Changed the notes of 1 item");
+    let seen = tags::of(&photo).notes.unwrap().notes;
+    assert_eq!(seen.title.as_deref(), Some("Dawn"));
+    assert_eq!(seen.keywords, ["sea", "sky"]);
+    assert_eq!(seen.rating, Some(-1));
+    assert!(done(&out.undo.unwrap()).is_clean());
+    let seen = tags::of(&photo).notes.unwrap().notes;
+    assert_eq!(
+        (seen.title, seen.keywords.len(), seen.rating),
+        (None, 0, Some(0))
+    );
+    // A text keeps no title.
+    let text = dir.path().join("a.txt");
+    fs::write(&text, "text").unwrap();
+    let job = Job::Note(vec![(text, vec![Field::Title("x".to_owned())])]);
+    let out = done(&job);
+    assert!(out.errors[0].starts_with("Could not change the notes of a.txt: only a photo"));
+
+    // Two notes files that say different things are brought in line.
+    let full = dir.path().join("IMG_1.CR2.xmp");
+    let said = fs::read_to_string(&notes).unwrap();
+    fs::write(&full, said.replace("Rating=\"0\"", "Rating=\"4\"")).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    fs::File::options()
+        .write(true)
+        .open(&notes)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    assert!(tags::of(&photo).notes.unwrap().differ);
+    assert_eq!(tags::of(&photo).grade(), Grade::stars(4));
+    let job = Job::SyncNotes(vec![photo.clone()]);
+    assert_eq!(job.title(), "Bring the notes files of IMG_1.CR2 in sync");
+    let out = done(&job);
+    assert_eq!(
+        out.summary(&job),
+        "Brought the notes files of 1 item in sync"
+    );
+    assert!(!tags::of(&photo).notes.unwrap().differ);
+    assert!(fs::read_to_string(&notes).unwrap().contains("Rating=\"4\""));
+}

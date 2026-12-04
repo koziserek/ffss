@@ -157,6 +157,101 @@ fn listed(
     )
 }
 
+/// The rows of `order` that a pane lists which lists only what is
+/// rejected, or what has some stars or more (`FilesPane::only`), and
+/// whether the disk is still being asked.
+///
+/// What the rows show is only known of the rows that were drawn, so
+/// every file of the folder is asked about, beside the window, once
+/// for each reading of the folder. Until the answer is there, the rows
+/// are those of the answer before it: a file that was just given stars
+/// does not make the list jump.
+fn only_by_stars(
+    ui: &Ui,
+    tile: TileId,
+    listing: &Arc<Listing>,
+    pane: &FilesPane,
+    order: Arc<Vec<usize>>,
+) -> (Arc<Vec<usize>>, bool) {
+    type Names = Arc<std::collections::BTreeSet<String>>;
+    type Found = Arc<std::sync::OnceLock<Names>>;
+    type Rows = Arc<Vec<usize>>;
+    #[derive(Clone)]
+    struct Kept {
+        listing: Arc<Listing>,
+        by: Select,
+        found: Found,
+        /// The answer before this one, for the same question.
+        last: Option<Names>,
+        /// The rows that were given, for the order and the names they
+        /// were made of.
+        rows: Option<(Rows, Names, Rows)>,
+    }
+    let id = egui::Id::unique(("files-only", tile));
+    let Some(by) = pane.only else {
+        ui.data_mut(|d| d.remove::<Kept>(id));
+        return (order, false);
+    };
+    let mut kept = ui.data(|d| d.get_temp::<Kept>(id));
+    let asked = (kept.as_ref()).is_some_and(|k| Arc::ptr_eq(&k.listing, listing) && k.by == by);
+    if !asked {
+        let last = kept
+            .as_ref()
+            .filter(|k| k.by == by && k.listing.dir == listing.dir);
+        let last = last.and_then(|k| k.found.get().cloned().or(k.last.clone()));
+        let found: Found = Default::default();
+        let (ctx, listing, to) = (ui.ctx().clone(), listing.clone(), found.clone());
+        kept = Some(Kept {
+            listing: listing.clone(),
+            by,
+            found,
+            last,
+            rows: None,
+        });
+        ffss_ui::diagnostics::count_background();
+        std::thread::spawn(move || {
+            let has = |entry: &&Entry| {
+                let given = ffss_core::tags::of(&entry.path_in(&listing.dir));
+                match by {
+                    Select::Stars(stars) => given.grade().whole() >= stars,
+                    _ => given.rejected(),
+                }
+            };
+            let can = listing.archive.is_none() && !ffss_core::remote::is_inside(&listing.dir);
+            let names = (listing.entries.iter())
+                .filter(|entry| can && !entry.is_folder())
+                .filter(has)
+                .map(|entry| entry.name.clone())
+                .collect();
+            let _ = to.set(Arc::new(names));
+            ctx.request_repaint();
+        });
+    }
+    let Some(mut kept) = kept else {
+        return (order, false);
+    };
+    let reading = kept.found.get().is_none();
+    let names = kept.found.get().cloned().or(kept.last.clone());
+    let rows = match (&names, &kept.rows) {
+        (None, _) => Arc::new(Vec::new()),
+        (Some(names), Some((of, from, rows)))
+            if Arc::ptr_eq(of, &order) && Arc::ptr_eq(from, names) =>
+        {
+            rows.clone()
+        }
+        (Some(names), _) => {
+            let rows: Vec<usize> = (order.iter().copied())
+                .filter(|at| names.contains(&listing.entries[*at].name))
+                .collect();
+            let rows = Arc::new(rows);
+            kept.rows = Some((order, names.clone(), rows.clone()));
+            rows
+        }
+    };
+    ui.data_mut(|d| d.insert_temp(id, kept));
+    (rows, reading)
+}
+
 /// How large each folder in `listing` is with all that is under it, as
 /// far as a table of names knows: kept while the listing and the tables
 /// stay the same.
@@ -493,6 +588,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     };
     let folder_sizes = sizes_of_folders(ui, tile, &listing, state);
     let order = listed(ui, tile, &listing, pane, state.folders_first, &folder_sizes);
+    let (order, reading_stars) = only_by_stars(ui, tile, &listing, pane, order);
     // Files of one name are one row where the pane folds them: then
     // the rows are the leading files.
     let folded =
@@ -712,6 +808,19 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 .count();
             ui.label(format!("· {} selected", size::thousands(n as u64)));
         }
+        if let Some(by) = pane.only {
+            let what = match by {
+                Select::Stars(stars) => format!("only {} or more", "★".repeat(stars.into())),
+                _ => "only what is rejected".to_owned(),
+            };
+            let r = ui.selectable_label(true, format!("· {what}"));
+            if r.on_hover_text("A click lists everything again").clicked() {
+                pane.only = None;
+            }
+            if reading_stars {
+                ui.weak("· reading the stars…");
+            }
+        }
         // What a folded row stands for is listed, though it has no row.
         let listed = folded.as_ref().map_or(entries.len(), |folded| folded.files);
         let left_out = listing.entries.len() - listed;
@@ -772,6 +881,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // With the vim keys on, letters are keys: what they ask for.
     let vim = state.vim;
     let mut asks: Vec<Ask> = Vec::new();
+    // Stars were given with a key: on to the next row.
+    if std::mem::take(&mut pane.advance) {
+        asks.push(Ask::Down(1));
+    }
     if vim {
         for c in letters.chars() {
             asks.extend(pane.keys.press(c, now));
@@ -1249,7 +1362,10 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                                 };
                                 ui.spacing_mut().item_spacing.x = 3.0;
                                 tags::dots(ui, &given, &colors);
-                                let text = [given.stars(), given.names()];
+                                let differ = given.notes.as_ref().is_some_and(|n| n.differ);
+                                let differ = differ.then(|| tags::DIFFER.to_owned());
+                                let text =
+                                    [differ.unwrap_or_default(), given.stars(), given.names()];
                                 let text = text.iter().filter(|part| !part.is_empty());
                                 let text = text.cloned().collect::<Vec<_>>().join(" ");
                                 let text =

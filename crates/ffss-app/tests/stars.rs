@@ -1,6 +1,8 @@
 //! Stars given to files with the keys, from the menus and in the Preview
-//! pane, a file that is rejected, and selecting by either. The tests end
-//! early where the system or the disk keeps no stars on files.
+//! pane, a file that is rejected, and selecting by either. The files are
+//! photos, so each gets a notes file beside it that keeps its stars
+//! (`tests/sidecars.rs`), whatever the disk keeps on a file: `a.xmp`
+//! is there from the start, and is given what `a.jpg` is given.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -16,7 +18,7 @@ use ffss_app::state::{Action, Rate, Select};
 use ffss_core::tags::{self, Grade};
 use ffss_ui::keymap::Command as _;
 
-/// A folder of three photos, or none where no stars are kept.
+/// A folder of three photos, the first with a notes file.
 fn photos() -> Option<tempfile::TempDir> {
     let dir = tempfile::tempdir().unwrap();
     for name in ["a.jpg", "b.jpg", "c.jpg"] {
@@ -110,7 +112,7 @@ fn the_keys_give_stars_to_what_the_cursor_is_on_and_undo_takes_them_back() {
         .run(Cmd::Rate(Rate::To(Grade::stars(2))).action());
     wait_until(&mut h, "all three", || grade("c.jpg") == Grade::stars(2));
     assert_eq!(grade("b.jpg"), Grade::stars(2));
-    wait_for(&mut h, "Rated 3 items: 2 stars");
+    wait_for(&mut h, "Rated 4 items: 2 stars");
 }
 
 #[test]
@@ -123,21 +125,23 @@ fn files_are_selected_by_their_stars_and_by_being_rejected() {
     let mut h = harness(&at);
     wait_for(&mut h, "c.jpg");
     h.state_mut().run(Action::Select(Select::Stars(3)));
-    wait_for(&mut h, "2 with 3 stars or more selected");
-    assert_eq!(selected(&h), names(&["a.jpg", "b.jpg"]));
+    // The notes file of a photo has its stars: it goes where the
+    // photo goes.
+    wait_for(&mut h, "4 with 3 stars or more selected");
+    assert_eq!(selected(&h), names(&["a.jpg", "a.xmp", "b.jpg", "b.xmp"]));
     h.state_mut().run(Action::Select(Select::Stars(5)));
-    wait_for(&mut h, "1 with 5 stars selected");
-    assert_eq!(selected(&h), names(&["a.jpg"]));
+    wait_for(&mut h, "2 with 5 stars selected");
+    assert_eq!(selected(&h), names(&["a.jpg", "a.xmp"]));
     h.state_mut().run(Action::Select(Select::Rejected));
-    wait_for(&mut h, "1 rejected selected");
-    assert_eq!(selected(&h), names(&["c.jpg"]));
+    wait_for(&mut h, "2 rejected selected");
+    assert_eq!(selected(&h), names(&["c.jpg", "c.xmp"]));
     h.state_mut().run(Action::Rate(Rate::To(Grade::stars(0))));
     let grade = || tags::of(&at.join("c.jpg")).grade();
     wait_until(&mut h, "no more rejected", || grade() == Grade::stars(0));
     h.state_mut().run(Action::Select(Select::Rejected));
     wait_for(&mut h, "Nothing rejected is listed here");
     h.state_mut().run(Action::Select(Select::Stars(1)));
-    wait_for(&mut h, "2 with a star or more selected");
+    wait_for(&mut h, "4 with a star or more selected");
 }
 
 #[test]

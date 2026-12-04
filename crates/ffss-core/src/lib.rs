@@ -56,9 +56,11 @@ pub mod remote;
 pub mod rename;
 pub mod run;
 pub mod shells;
+pub mod sidecar;
 pub mod size;
 pub mod tags;
 pub mod trashed;
 pub mod usercmd;
+pub mod xmp;
 
 pub use list::{Entry, Kind, Listing, Sort, SortBy};

@@ -101,7 +101,12 @@ the system),
 `info.rs` (what the Properties show), `size.rs` (sizes as text),
 `hardlinks.rs` (how many names a file has, and where the others are),
 `tags.rs` (the tags, the stars and the comment that other programs
-noted on a file, read from its extended attributes),
+noted on a file, read from its extended attributes, and giving it
+stars), `xmp.rs` and `sidecar.rs` (the notes file beside a photo, as
+`IMG.xmp`: the stars, the label, the title, the description and the
+keywords in it, changed where they stand with every other byte kept,
+and two notes files of one photo kept in sync), `folded.rs` (the files
+of one name as one row),
 `ops.rs` (copy, move, trash, delete, rename one or many, new folder or
 file, links, permissions, dates, owner, and putting things back, each a
 `Job` that says how far it is, can be paused and stopped, and whose
@@ -378,7 +383,8 @@ only `main.rs` does: a test says its own folder. A job looks
 - **Only `preview/code.rs` names the libraries that read code**
   (`syntect` and the grammars of `two-face`), only `preview/markdown.rs`
   the one that reads Markdown (`pulldown-cmark`), and only
-  `preview/xml.rs` `roxmltree` for a preview. What they give
+  `preview/xml.rs` `roxmltree` for a preview (`xmp.rs` names it too,
+  to find where a note stands in a notes file). What they give
   (`code::Code`, `markdown::Page`, `xml::Tree`) is made on the thread
   that reads the file, and the app only draws it. A part of code gets
   its colour from a `Slot` of the theme (`theme::CodeColors`), never

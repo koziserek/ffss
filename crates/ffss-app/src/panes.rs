@@ -271,6 +271,15 @@ pub struct FilesPane {
     /// rows.
     #[serde(skip)]
     pub unfold: bool,
+    /// Stars were given with a key to the file under the cursor, and
+    /// the cursor goes to the next row: done when the pane is drawn
+    /// next, which knows the rows.
+    #[serde(skip)]
+    pub advance: bool,
+    /// Only what is rejected, or has this many stars or more, is
+    /// listed: `Select::Rejected` or `Select::Stars`.
+    #[serde(skip)]
+    pub only: Option<crate::state::Select>,
     /// Which of the size and the date have a column, and how wide the
     /// user made the columns. Saved only where the user changed them.
     #[serde(default, skip_serializing_if = "Columns::is_usual")]
@@ -495,6 +504,8 @@ impl FilesPane {
             lead: None,
             unfolded: BTreeSet::new(),
             unfold: false,
+            advance: false,
+            only: None,
             columns: Columns::default(),
             back: Vec::new(),
             forward: Vec::new(),
@@ -1144,8 +1155,15 @@ fn preview(mut head: Head<'_>, own: TileId, pane: &mut PreviewPane, state: &mut 
             // every frame: a click there says that it keeps none.
             if crate::tags::usual() && !ffss_core::remote::is_inside(path) {
                 let given = state.tags.at(path, &state.wake);
-                let now = given.map_or(Grade::stars(0), |given| given.grade());
+                let now = given
+                    .as_ref()
+                    .map_or(Grade::stars(0), |given| given.grade());
                 let asked = head.bar().scope(|ui| crate::tags::pick(ui, now)).inner;
+                let differ = given.and_then(|given| given.notes.as_ref().map(|n| n.differ));
+                if differ == Some(true) {
+                    let mark = head.bar().label(crate::tags::DIFFER);
+                    mark.on_hover_text(crate::tags::DIFFER_HINT);
+                }
                 if let Some(grade) = asked {
                     state.request(Action::RateFiles(vec![path.clone()], grade));
                 }

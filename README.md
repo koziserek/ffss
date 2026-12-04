@@ -774,10 +774,11 @@ every file.
 
 ## Tags and stars
 
-On Linux and macOS the list of a Files pane has a column for the tags
-and stars that other programs gave a file: Dolphin and the other
-programs of Linux desktops, and Finder on a Mac, whose tags keep their
-colour as a dot. The pointer over the column tells them in full, with
+The list of a Files pane has a column for the tags and stars that
+other programs gave a file: Dolphin and the other programs of Linux
+desktops, Finder on a Mac, whose tags keep their colour as a dot, and
+on every system the programs for photos, which keep the stars of a
+photo in a notes file beside it (see Notes files beside photos). The pointer over the column tells them in full, with
 the comment of the file, and so do the Properties (Alt+Enter). View >
 Show tags and stars takes the column away from a pane and brings it
 back. A pane too narrow to keep room for the names leaves it out by
@@ -785,7 +786,8 @@ itself.
 
 ffss reads them from the disk for the rows that are shown, and shows
 them. A search does not look at them. A file in an archive or on a
-server has none here, and Windows keeps none.
+server has none here. Windows keeps none on a file itself, so there
+only the notes files beside photos say something.
 
 ### Giving stars
 
@@ -818,7 +820,61 @@ Mac as `kMDItemStarRating`. No system has a number for a rejected file,
 so that is the tag `Rejected` (red on a Mac), which ffss gives and
 takes away; your other tags and the comment are left as they are. A
 disk that keeps no such notes, as the card of a camera (exFAT) and
-most USB sticks, takes no stars, and ffss says so.
+most USB sticks, and Windows, keep the stars of a photo all the same,
+in its notes file; another file takes no stars there, and ffss says
+so.
+
+### Notes files beside photos
+
+A photo, a raw file of a camera or a film that is given stars gets a
+notes file beside it: `IMG_4121.xmp` beside `IMG_4121.CR2`. That is the
+XMP file that Lightroom, Bridge, Capture One, darktable and digiKam
+read and write, so the stars you give here are there when you open the
+folder in one of them, and theirs are shown here. Rejected is the
+rating -1 in it, as they write it. ffss never writes into a photo
+itself.
+
+- **The notes file counts.** Where a file has one, its stars are the
+  ones shown, on every system and every disk; what the system keeps on
+  the file says the same again for the programs that read no notes
+  files. A file of any kind that has a notes file beside it keeps its
+  stars there; a file that is no photo gets none made, and keeps its
+  stars only where the system keeps them.
+- **Two names are in use**, and both are read: `IMG_4121.xmp`, which
+  Lightroom looks for, and `IMG_4121.CR2.xmp`, which darktable writes.
+  A new notes file gets the first name. "Notes files: name new ones
+  IMG.xmp, or with the whole name" (F3, or Edit > Stars > Notes files
+  beside photos) changes that, and "Notes files: make new ones under
+  both names" makes both.
+- **Two notes files of one photo are kept in sync.** What you change
+  is written to each one that is there. When another program changed
+  one of them, the one changed last counts, and the row shows `≠`
+  before its stars: nothing is written just because you looked. "Notes
+  files: bring those of the selected files in sync" makes them say the
+  same; that is not undone by Undo.
+- **Only the notes are changed.** Of a notes file ffss changes the
+  stars, and from the Metadata pane the label, the title, the
+  description and the keywords, each where it stands. All that another
+  program keeps there, as the steps of an edit, stays byte for byte.
+- A JPEG and a raw file of one name share `IMG_4121.xmp`, so they have
+  the same stars. A pane that folds files of the same name lists the
+  notes file in the row of its photo, and moves, copies and deletes it
+  with it; without folding it is a file like any other, and Select ★★★
+  or more selects it with its photo.
+- darktable reads a notes file when it imports a photo, and afterwards
+  only with its setting "look for updated XMP files on startup".
+  Lightroom reads `IMG.xmp` beside a raw file, not beside a JPEG.
+
+### Going through a shoot
+
+- "Stars: go to the next file after giving them with a key" (Edit >
+  Stars) moves the cursor on after each grade, so a folder is gone
+  through with one key for each photo. A selection stays where it is.
+- Edit > Stars > List only shows only what is rejected, or what has ★★★
+  or more, for each number of stars, in the pane you are in. The line
+  under the list says so, and a click there lists everything again. A
+  file that loses its stars leaves the list. It is a look at one
+  folder: it is not saved with the pane.
 
 ## What takes the space
 

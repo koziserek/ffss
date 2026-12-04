@@ -228,6 +228,17 @@ pub enum Action {
     Rate(Rate),
     /// Give these files this grade: asked of a pane that shows them.
     RateFiles(Vec<PathBuf>, Grade),
+    /// Whether the cursor goes to the next row after stars were given
+    /// with a key.
+    ToggleRateAdvance,
+    /// Whether a new notes file is named `IMG.xmp` or `IMG.CR2.xmp`.
+    ToggleNotesName,
+    /// Whether a new notes file is made under both names.
+    ToggleNotesBoth,
+    /// Bring the notes files of what is selected in sync.
+    SyncNotes,
+    /// List only what has these stars in the Files pane, or all again.
+    Only(Option<Select>),
     /// Ask for a pattern, such as `*.jpg`: the names that match it are
     /// selected with `add`, and taken out of the selection without.
     AskSelect {
@@ -1440,6 +1451,11 @@ pub struct AppState {
     /// The endings that lead a folded row of a Files pane, the first
     /// one first, unless the pane says otherwise for itself.
     pub fold_lead: Vec<String>,
+    /// Whether the cursor of a Files pane goes to the next row after
+    /// stars were given with a key to the file it is on.
+    pub rate_advance: bool,
+    /// How new notes files are made (`ffss_core::sidecar`).
+    pub notes_way: ffss_core::sidecar::Way,
     /// The other files of the folded row the cursor of the Files pane
     /// is on: what a rename of that row renames with it.
     pub picked_with: Vec<PathBuf>,
@@ -1785,6 +1801,8 @@ impl Default for AppState {
             go_when_alone: false,
             folders_first: true,
             fold_lead: ffss_core::folded::usual_lead(),
+            rate_advance: false,
+            notes_way: Default::default(),
             picked_with: Vec::new(),
             target_rows: 0,
             parent_row: false,
@@ -3588,6 +3606,8 @@ impl AppState {
                 | Job::Owner { .. }
                 | Job::Rate(_)
                 | Job::RateBy { .. }
+                | Job::Note(_)
+                | Job::SyncNotes(_)
                 | Job::Eject(_)
         );
         if quick && outcome.is_clean() {

@@ -204,6 +204,13 @@ pub enum Job {
         paths: Vec<PathBuf>,
         more: bool,
     },
+    /// Each file gets the notes beside it: its title, its keywords
+    /// and the like, in the notes file beside it (see
+    /// [`crate::sidecar`]).
+    Note(Vec<(PathBuf, Vec<crate::xmp::Field>)>),
+    /// The notes files of each of these files say the same from now
+    /// on: what the one changed last says.
+    SyncNotes(Vec<PathBuf>),
     /// These things of the trash, back to where each was.
     PutBack(Vec<trashed::Item>),
     /// These things of the trash, gone for good.
@@ -268,6 +275,11 @@ impl Job {
             }
             Job::RateBy { paths, more: true } => format!("A star more: {}", items(paths)),
             Job::RateBy { paths, more: false } => format!("A star less: {}", items(paths)),
+            Job::Note(notes) => {
+                let paths: Vec<_> = notes.iter().map(|(path, _)| path.clone()).collect();
+                format!("Change the notes of {}", items(&paths))
+            }
+            Job::SyncNotes(paths) => format!("Bring the notes files of {} in sync", items(paths)),
             Job::PutBack(found) => format!("Take {} out of the trash", trashed::items(found)),
             Job::Purge(found) => format!("Delete {} from the trash", trashed::items(found)),
             Job::EmptyTrash => "Empty the trash".to_owned(),
@@ -285,7 +297,8 @@ impl Job {
             Job::Trash(paths) | Job::Delete(paths) | Job::Untrash(paths) => paths.len(),
             Job::RenameMany(names) => names.len(),
             Job::Rate(grades) => grades.len(),
-            Job::RateBy { paths, .. } => paths.len(),
+            Job::RateBy { paths, .. } | Job::SyncNotes(paths) => paths.len(),
+            Job::Note(notes) => notes.len(),
             Job::Restore(paths) => paths.len(),
             Job::PutBack(found) | Job::Purge(found) => found.len(),
             Job::Rename { .. }
@@ -444,6 +457,8 @@ impl Outcome {
                     },
                     Job::RateBy { more: true, .. } => ("Gave a star more to", String::new()),
                     Job::RateBy { more: false, .. } => ("Took a star from", String::new()),
+                    Job::Note(_) => ("Changed the notes of", String::new()),
+                    Job::SyncNotes(_) => ("Brought the notes files of", " in sync".to_owned()),
                     Job::Restore(_) => ("Put back", String::new()),
                     Job::Untrash(_) | Job::PutBack(_) => ("Took", " out of the trash".to_owned()),
                     Job::Purge(_) => ("Deleted", " from the trash".to_owned()),
@@ -651,6 +666,49 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
                 })
                 .collect();
             rate(&grades, progress, out)
+        }
+        Job::Note(notes) => {
+            let mut before = Vec::new();
+            for (path, fields) in notes {
+                if progress.stopped() {
+                    out.stopped = true;
+                    break;
+                }
+                progress.set_now(path);
+                match crate::tags::note(path, fields) {
+                    Ok(was) => {
+                        out.done += 1;
+                        if was != *fields {
+                            before.push((path.clone(), was));
+                        }
+                    }
+                    Err(e) => out.errors.push(format!(
+                        "Could not change the notes of {}: {e}",
+                        name_of(path)
+                    )),
+                }
+                progress.items.fetch_add(1, Relaxed);
+            }
+            if !before.is_empty() {
+                out.undo = Some(Job::Note(before));
+            }
+        }
+        Job::SyncNotes(paths) => {
+            for path in paths {
+                if progress.stopped() {
+                    out.stopped = true;
+                    break;
+                }
+                progress.set_now(path);
+                match crate::sidecar::sync(path) {
+                    Ok(_) => out.done += 1,
+                    Err(e) => out.errors.push(format!(
+                        "Could not bring the notes files of {} in sync: {e}",
+                        name_of(path)
+                    )),
+                }
+                progress.items.fetch_add(1, Relaxed);
+            }
         }
         Job::Restore(paths) => restore(paths, progress, out),
         Job::NewFile { dir, name } => match new_file(dir, name) {
