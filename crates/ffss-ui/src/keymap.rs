@@ -469,14 +469,16 @@ fn is_function_key(key: Key) -> bool {
 ///
 /// Cut, copy, paste and undo are among them. A desktop window turns Ctrl+X, C
 /// and V into the clipboard event before they are keys (egui-winit), so a
-/// shortcut on one of them never fires, and cannot be recorded.
+/// shortcut on one of them never fires, and cannot be recorded. A browser
+/// sends them as keys and as clipboard events.
 ///
-/// With Shift they are keys and mean nothing to a text box, so
-/// Ctrl+Shift+V works while typing.
+/// With Shift they are keys on the desktop and mean nothing to a text
+/// box, so Ctrl+Shift+V works there while typing. A browser pastes on it
+/// (as plain text), so in a browser it gives way as well.
 pub fn text_box_uses(k: &KeyboardShortcut) -> bool {
     use Key::*;
     let m = k.modifiers;
-    let clipboard = m.command && !m.shift;
+    let clipboard = m.command && (!m.shift || cfg!(target_arch = "wasm32"));
     matches!(
         k.logical_key,
         ArrowLeft | ArrowRight | ArrowUp | ArrowDown | Home | End | Backspace | Delete
@@ -894,7 +896,11 @@ mod tests {
         assert!(text_box_uses(&ks(cmd, Key::ArrowRight)));
         assert!(text_box_uses(&ks(cmd, Key::ArrowDown)));
         assert!(text_box_uses(&ks(cmd, Key::V)));
-        assert!(!text_box_uses(&ks(cmd | Modifiers::SHIFT, Key::V)));
+        // Only a browser pastes on Ctrl+Shift+V.
+        assert_eq!(
+            text_box_uses(&ks(cmd | Modifiers::SHIFT, Key::V)),
+            cfg!(target_arch = "wasm32")
+        );
         assert!(text_box_uses(&ks(cmd | Modifiers::SHIFT, Key::Home)));
         // These mean nothing to a text box, so they work while typing.
         for key in [Key::L, Key::G, Key::M, Key::S, Key::W, Key::Comma] {
