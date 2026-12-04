@@ -64,6 +64,16 @@ impl Grade {
         }
     }
 
+    /// A star more than this, up to five, or a star less, down to
+    /// none. A rejected file counts as one without stars, and half a
+    /// star as none.
+    pub fn stepped(self, more: bool) -> Grade {
+        match more {
+            true => Grade::stars(self.whole() + 1),
+            false => Grade::stars(self.whole().saturating_sub(1)),
+        }
+    }
+
     /// The grade in words: `Rejected`, `No stars`, `1 star`,
     /// `3.5 stars`.
     pub fn in_words(self) -> String {
@@ -938,6 +948,9 @@ mod tests {
         assert_eq!(Grade::Stars(7).in_words(), "3.5 stars");
         assert_eq!(Grade::Stars(7).whole(), 3);
         assert_eq!(Grade::Rejected.whole(), 0);
+        assert_eq!(Grade::Rejected.stepped(false), Grade::stars(0));
+        assert_eq!(Grade::Stars(7).stepped(true), Grade::stars(4));
+        assert_eq!(Grade::stars(5).stepped(true), Grade::stars(5));
     }
 
     #[test]

@@ -35,6 +35,7 @@ pub mod desktop;
 pub mod diff;
 pub mod disks;
 pub mod flat;
+pub mod folded;
 pub mod frecency;
 pub mod hardlinks;
 pub mod history;

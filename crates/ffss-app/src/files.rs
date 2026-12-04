@@ -104,6 +104,10 @@ const NAME_BESIDE_TAGS: f32 = 120.0;
 /// so a cursor on it is a cursor on that row.
 pub(crate) const UP: &str = "..";
 
+/// The names of the files that have the stars a selection asked for,
+/// once the disk was asked about each.
+type ByStars = std::sync::OnceLock<std::collections::BTreeSet<String>>;
+
 /// The start of a name that is being typed to jump to it, and when its
 /// last letter came.
 #[derive(Clone, Default)]
@@ -448,6 +452,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         (range.filter_map(entry_of).map(|e| e.name.clone()))
             .collect::<std::collections::BTreeSet<_>>()
     };
+    let by_stars = egui::Id::unique(("files-by-stars", tile));
     match pane.select.take() {
         Some(Select::All) => pane.selected = entries.iter().map(|e| e.name.clone()).collect(),
         Some(Select::None) => pane.selected.clear(),
@@ -493,31 +498,55 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             state.info(said);
         }
         Some(by @ (Select::Rejected | Select::Stars(_))) => {
-            // Asked of the disk for every file that is listed: what
-            // the rows show is only known of the rows that were drawn.
-            let has = |entry: &&&Entry| {
-                let given = ffss_core::tags::of(&entry.path_in(&pane.dir));
-                match by {
-                    Select::Stars(stars) => given.grade().whole() >= stars,
-                    _ => given.rejected(),
-                }
-            };
-            let found: std::collections::BTreeSet<String> =
-                (entries.iter().filter(has).map(|e| e.name.clone())).collect();
+            // Asked of the disk for every file that is listed, since
+            // what the rows show is only known of the rows that were
+            // drawn: so beside the window, and selected when the
+            // answer is there.
+            let paths: Vec<(String, PathBuf)> = (entries.iter())
+                .map(|e| (e.name.clone(), e.path_in(&pane.dir)))
+                .collect();
+            let found: Arc<ByStars> = Default::default();
+            ui.data_mut(|d| d.insert_temp(by_stars, (by, pane.dir.clone(), found.clone())));
+            let ctx = ui.ctx().clone();
+            ffss_ui::diagnostics::count_background();
+            std::thread::spawn(move || {
+                let has = |path: &std::path::Path| {
+                    let given = ffss_core::tags::of(path);
+                    match by {
+                        Select::Stars(stars) => given.grade().whole() >= stars,
+                        _ => given.rejected(),
+                    }
+                };
+                let names = (paths.into_iter())
+                    .filter(|(_, path)| has(path))
+                    .map(|(name, _)| name)
+                    .collect();
+                let _ = found.set(names);
+                ctx.request_repaint();
+            });
+        }
+        None => {}
+    }
+    // The files that were asked for by their stars, once the disk
+    // said which they are. In another folder by now, they are let go.
+    if let Some((by, dir, found)) =
+        ui.data(|d| d.get_temp::<(Select, PathBuf, Arc<ByStars>)>(by_stars))
+        && let Some(found) = found.get()
+    {
+        ui.data_mut(|d| d.remove::<(Select, PathBuf, Arc<ByStars>)>(by_stars));
+        if dir == pane.dir {
             let what = match by {
                 Select::Stars(1) => "with a star or more".to_owned(),
                 Select::Stars(5) => "with 5 stars".to_owned(),
                 Select::Stars(stars) => format!("with {stars} stars or more"),
                 _ => "rejected".to_owned(),
             };
-            let said = match found.len() {
+            state.info(match found.len() {
                 0 => format!("Nothing {what} is listed here"),
                 n => format!("{n} {what} selected"),
-            };
-            pane.selected = found;
-            state.info(said);
+            });
+            pane.selected = found.clone();
         }
-        None => {}
     }
     if let Some((text, add)) = pane.matching.take() {
         let said = select_matching(pane, &entries, &text, add);

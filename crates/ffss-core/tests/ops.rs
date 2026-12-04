@@ -473,6 +473,27 @@ fn stars_are_given_to_files_and_taken_back() {
         out.summary(&job)
             .starts_with("Rated 1 of 2 items: 1 star; Could not")
     );
+    // A star more and a star less go by what each file has.
+    let more = Job::RateBy {
+        paths: vec![a.clone(), b.clone()],
+        more: true,
+    };
+    assert_eq!(more.title(), "A star more: 2 items");
+    let out = done(&more);
+    assert_eq!(out.summary(&more), "Gave a star more to 2 items");
+    assert_eq!(tags::of(&a).grade(), Grade::stars(2));
+    assert_eq!(tags::of(&b).grade(), Grade::stars(5));
+    let less = Job::RateBy {
+        paths: vec![b.clone()],
+        more: false,
+    };
+    assert_eq!(less.title(), "A star less: b.txt");
+    let out = done(&less);
+    assert_eq!(out.summary(&less), "Took a star from 1 item");
+    assert_eq!(
+        out.undo,
+        Some(Job::Rate(vec![(b.clone(), Grade::stars(5))]))
+    );
     // Asked to stop, nothing is done.
     let progress = Progress::default();
     progress

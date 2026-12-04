@@ -183,7 +183,4 @@ fn every_grade_has_a_command_with_a_name_and_keys() {
         Cmd::Select(Select::Stars(4)).label(),
         "Select what has 4 stars or more"
     );
-    assert_eq!(Rate::Less.of(Grade::Rejected), Grade::stars(0));
-    assert_eq!(Rate::More.of(Grade::Stars(7)), Grade::stars(4));
-    assert_eq!(Rate::More.of(Grade::stars(5)), Grade::stars(5));
 }

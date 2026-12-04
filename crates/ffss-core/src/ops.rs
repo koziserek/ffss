@@ -198,6 +198,12 @@ pub enum Job {
     /// Each file gets the grade beside it: stars, or that it is
     /// rejected (see [`crate::tags`]).
     Rate(Vec<(PathBuf, Grade)>),
+    /// Each file gets a star more than it has, up to five, or a star
+    /// less. What it has is asked when the job runs.
+    RateBy {
+        paths: Vec<PathBuf>,
+        more: bool,
+    },
     /// These things of the trash, back to where each was.
     PutBack(Vec<trashed::Item>),
     /// These things of the trash, gone for good.
@@ -260,6 +266,8 @@ impl Job {
                     _ => format!("Change the stars of {}", items(&paths)),
                 }
             }
+            Job::RateBy { paths, more: true } => format!("A star more: {}", items(paths)),
+            Job::RateBy { paths, more: false } => format!("A star less: {}", items(paths)),
             Job::PutBack(found) => format!("Take {} out of the trash", trashed::items(found)),
             Job::Purge(found) => format!("Delete {} from the trash", trashed::items(found)),
             Job::EmptyTrash => "Empty the trash".to_owned(),
@@ -277,6 +285,7 @@ impl Job {
             Job::Trash(paths) | Job::Delete(paths) | Job::Untrash(paths) => paths.len(),
             Job::RenameMany(names) => names.len(),
             Job::Rate(grades) => grades.len(),
+            Job::RateBy { paths, .. } => paths.len(),
             Job::Restore(paths) => paths.len(),
             Job::PutBack(found) | Job::Purge(found) => found.len(),
             Job::Rename { .. }
@@ -433,6 +442,8 @@ impl Outcome {
                         }
                         _ => ("Changed the stars of", String::new()),
                     },
+                    Job::RateBy { more: true, .. } => ("Gave a star more to", String::new()),
+                    Job::RateBy { more: false, .. } => ("Took a star from", String::new()),
                     Job::Restore(_) => ("Put back", String::new()),
                     Job::Untrash(_) | Job::PutBack(_) => ("Took", " out of the trash".to_owned()),
                     Job::Purge(_) => ("Deleted", " from the trash".to_owned()),
@@ -631,6 +642,16 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
         }
         Job::RenameMany(names) => rename_many(names, progress, out),
         Job::Rate(grades) => rate(grades, progress, out),
+        Job::RateBy { paths, more } => {
+            // What each has is asked here, beside the window.
+            let grades: Vec<_> = (paths.iter())
+                .map(|path| {
+                    let now = crate::tags::of(path).grade();
+                    (path.clone(), now.stepped(*more))
+                })
+                .collect();
+            rate(&grades, progress, out)
+        }
         Job::Restore(paths) => restore(paths, progress, out),
         Job::NewFile { dir, name } => match new_file(dir, name) {
             Ok(made) => {

@@ -442,7 +442,8 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
         | Job::Purge(_)
         | Job::EmptyTrash
         | Job::Eject(_)
-        | Job::Rate(_) => {
+        | Job::Rate(_)
+        | Job::RateBy { .. } => {
             return None;
         }
     }

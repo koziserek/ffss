@@ -496,17 +496,6 @@ pub enum Rate {
     Less,
 }
 
-impl Rate {
-    /// What a file that has `now` gets.
-    pub fn of(self, now: Grade) -> Grade {
-        match self {
-            Rate::To(grade) => grade,
-            Rate::More => Grade::stars(now.whole() + 1),
-            Rate::Less => Grade::stars(now.whole().saturating_sub(1)),
-        }
-    }
-}
-
 /// The files noted with Copy or Cut, for Paste.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clip {
@@ -2939,8 +2928,7 @@ impl AppState {
     }
 
     /// Changes the stars of `paths` as `rate` says, as a task that can
-    /// be undone. The stars a file has are asked of the disk only where
-    /// the change goes by them.
+    /// be undone.
     pub fn rate(&mut self, paths: Vec<PathBuf>, rate: Rate) {
         let Some(first) = paths.first() else {
             return self.info("Nothing is selected to give stars to");
@@ -2948,16 +2936,11 @@ impl AppState {
         if let Err(why) = crate::tags::can_rate(first) {
             return self.info(why);
         }
-        let grades = (paths.into_iter())
-            .map(|path| {
-                let now = match rate {
-                    Rate::To(grade) => grade,
-                    Rate::More | Rate::Less => ffss_core::tags::of(&path).grade(),
-                };
-                (path, rate.of(now))
-            })
-            .collect();
-        self.start(Job::Rate(grades));
+        self.start(match rate {
+            Rate::To(grade) => Job::Rate(paths.into_iter().map(|path| (path, grade)).collect()),
+            Rate::More => Job::RateBy { paths, more: true },
+            Rate::Less => Job::RateBy { paths, more: false },
+        });
     }
 
     /// Keeps `pattern` among those Select by pattern offers next time,
@@ -3580,6 +3563,7 @@ impl AppState {
                 | Job::Dates { .. }
                 | Job::Owner { .. }
                 | Job::Rate(_)
+                | Job::RateBy { .. }
                 | Job::Eject(_)
         );
         if quick && outcome.is_clean() {

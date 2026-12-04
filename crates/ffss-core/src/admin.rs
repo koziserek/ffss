@@ -63,7 +63,10 @@ fn paths(job: &Job) -> Vec<&Path> {
             paths.push(to);
             paths
         }
-        Job::Trash(paths) | Job::Delete(paths) | Job::Untrash(paths) => all(paths),
+        Job::Trash(paths)
+        | Job::Delete(paths)
+        | Job::Untrash(paths)
+        | Job::RateBy { paths, .. } => all(paths),
         Job::Rename { path, .. }
         | Job::Permissions { path, .. }
         | Job::Dates { path, .. }
