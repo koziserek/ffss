@@ -183,6 +183,18 @@ pub fn read(path: &Path) -> Option<Seen> {
     })
 }
 
+/// The file at `file` under the name the disk has for it. On a disk
+/// that takes `a.XMP` for `a.xmp`, a notes file found under one is
+/// written under the name it has, so that it keeps it.
+fn as_named(file: &Path) -> PathBuf {
+    let real = std::fs::canonicalize(file).ok();
+    let real = real.as_deref().and_then(Path::file_name);
+    match (real, file.file_name()) {
+        (Some(real), Some(asked)) if real.eq_ignore_ascii_case(asked) => file.with_file_name(real),
+        _ => file.to_owned(),
+    }
+}
+
 /// What a change of notes did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wrote {
@@ -262,7 +274,11 @@ pub fn write_as(path: &Path, fields: &[Field], way: Way) -> Result<Option<Wrote>
             }
         }
         if is_new || text != loaded.text {
-            crate::ops::write_whole(&loaded.file, text.as_bytes()).map_err(|e| {
+            let file = match is_new {
+                true => loaded.file.clone(),
+                false => as_named(&loaded.file),
+            };
+            crate::ops::write_whole(&file, text.as_bytes()).map_err(|e| {
                 let name = loaded.file.file_name().unwrap_or_default();
                 format!("{}: {e}", name.to_string_lossy())
             })?;
@@ -386,7 +402,13 @@ mod tests {
         let seen = read(&photo).unwrap();
         assert!(seen.differ);
         assert_eq!(seen.notes.rating, Some(4));
-        assert_eq!(seen.files, [full.clone(), short.clone()]);
+        // Where the disk takes `.XMP` for `.xmp`, it is found as that.
+        let names = |files: &[PathBuf]| -> Vec<String> {
+            (files.iter().filter_map(|file| file.file_name()))
+                .map(|name| name.to_string_lossy().to_lowercase())
+                .collect()
+        };
+        assert_eq!(names(&seen.files), ["img_1.cr2.xmp", "img_1.xmp"]);
         assert_eq!(fs::read_to_string(&short).unwrap(), with(1));
 
         assert_eq!(sync(&photo).unwrap(), std::slice::from_ref(&short));
@@ -401,6 +423,12 @@ mod tests {
         let wrote = write_as(&photo, &fields, SHORT).unwrap().unwrap();
         assert_eq!(wrote.before.rating, Some(4));
         assert_eq!(wrote.files.len(), 2);
+        // Each keeps the name it had, capitals and all.
+        let mut listed: Vec<String> = (fs::read_dir(dir.path()).unwrap())
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        listed.sort();
+        assert_eq!(listed, ["IMG_1.CR2", "IMG_1.CR2.XMP", "IMG_1.xmp"]);
         for file in [&short, &full] {
             let notes = xmp::read(&fs::read_to_string(file).unwrap()).unwrap();
             assert_eq!(notes.rating, Some(5));
