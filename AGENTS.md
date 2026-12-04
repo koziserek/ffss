@@ -260,6 +260,9 @@ key, of pasted text and of the mouse).
   colours from `theme::colors(ctx)` and egui's visuals, never a literal
   in a pane. Names, sizes and dates of files are drawn in
   `fonts::list_font`, which is a font of its own in the IBM Plex choice. Check a new layout in dark, in light and in Terminus 16.
+  An app with a Terminal pane sets fonts with `fonts::apply_with_terminal`;
+  `fonts::apply` leaves the terminal's symbol and emoji fonts out, for an
+  app that has none.
 - **A file is opened through `AppState::open`**, which asks the user's
   table of programs first (`kinds.rs`). A name in a list gets its
   colour from `Kinds::tints`, asked once for a list in a frame; it

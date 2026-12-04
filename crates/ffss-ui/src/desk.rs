@@ -120,6 +120,33 @@ impl<P: Pane> Desk<P> {
         }
     }
 
+    /// A desk of parts an app kept one by one, as one that saved them
+    /// before there was a desk does. `next_id` is what [`Desk::next_id`]
+    /// said when they were saved. `None` without a workspace.
+    pub fn from_parts(
+        workspaces: Vec<Workspace<P>>,
+        active: usize,
+        windows: Vec<Detached<P>>,
+        drawers: Drawers<P>,
+        next_id: usize,
+    ) -> Option<Self> {
+        let desk = Desk {
+            next_id: next_id.max(workspaces.len()),
+            workspaces,
+            active,
+            windows,
+            drawers,
+            raise: None,
+        };
+        desk.restored()
+    }
+
+    /// The number the next new tree is told apart by, for an app that
+    /// saves the parts of its desk one by one: see [`Desk::from_parts`].
+    pub fn next_id(&self) -> usize {
+        self.next_id
+    }
+
     /// Puts right what saving does not keep. `None` for a saved desk
     /// without a workspace, which cannot be shown.
     pub fn restored(mut self) -> Option<Self> {
@@ -1023,6 +1050,28 @@ mod tests {
         let offered = new_pane_entries(&modules, |_| String::new());
         let labels: Vec<&str> = offered.iter().map(|e| e.label.as_str()).collect();
         assert_eq!(labels, ["📋 List", "📜 Log"]);
+    }
+
+    #[test]
+    fn a_desk_is_put_together_from_parts_an_app_kept_one_by_one() {
+        let mut desk = desk();
+        let mut shell = Shell::<K>::default();
+        desk.apply(Ask::NewWorkspace, &mut shell, &reset).unwrap();
+        let next = desk.next_id();
+        assert_eq!(next, 3);
+        let Desk {
+            workspaces,
+            windows,
+            drawers,
+            ..
+        } = desk;
+        // A place among the tabs that is no longer there is put right.
+        let back = Desk::<P>::from_parts(workspaces, 7, windows, drawers, next).unwrap();
+        assert_eq!(back.active, 2);
+        assert_eq!(back.next_id(), next, "new trees go on from where they were");
+        // Without a workspace there is nothing to show.
+        let none = Desk::<P>::from_parts(Vec::new(), 0, Vec::new(), Drawers::default(), 0);
+        assert!(none.is_none());
     }
 
     #[test]
