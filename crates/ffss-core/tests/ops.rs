@@ -112,6 +112,7 @@ fn every_job_has_a_title() {
                 from: vec![p("a.txt")],
                 to: p("docs"),
                 hard: false,
+                how: ffss_core::ops::How::keeping_both(),
             },
             "Make a link to a.txt in docs",
         ),
@@ -120,6 +121,7 @@ fn every_job_has_a_title() {
                 from: two.clone(),
                 to: p("docs"),
                 hard: true,
+                how: ffss_core::ops::How::keeping_both(),
             },
             "Make a hard link to 2 items in docs",
         ),
@@ -354,7 +356,7 @@ fn what_is_not_there_is_named_and_the_rest_is_done() {
 }
 
 #[test]
-fn a_folder_has_no_second_name() {
+fn a_hard_link_to_a_folder_is_a_folder_of_hard_links() {
     let dir = work();
     let at = dir.path();
     let into = at.join("into");
@@ -363,15 +365,16 @@ fn a_folder_has_no_second_name() {
         from: vec![at.join("docs"), at.join("a.txt"), at.join("gone.txt")],
         to: into.clone(),
         hard: true,
+        how: ffss_core::ops::How::keeping_both(),
     });
-    assert_eq!(out.done, 1, "{out:?}");
-    assert_eq!(out.errors.len(), 2, "{out:?}");
-    assert!(
-        out.errors[0].contains("a folder cannot have a second name"),
-        "{out:?}"
-    );
+    // A folder has no second name: it is made again, for the names of
+    // the files in it.
+    assert_eq!(out.done, 2, "{out:?}");
+    assert_eq!(out.errors.len(), 1, "{out:?}");
+    assert!(out.errors[0].contains("gone.txt"), "{out:?}");
     assert!(into.join("a.txt").is_file());
-    assert!(!into.join("docs").exists());
+    assert!(into.join("docs").is_dir());
+    assert!(!into.join("docs").is_symlink());
 }
 
 #[cfg(unix)]

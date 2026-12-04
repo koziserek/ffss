@@ -116,6 +116,11 @@ pub enum Cmd {
     CopyToOther,
     /// Move it there.
     MoveToOther,
+    /// Ask which panes what is selected is copied to, as copies or as
+    /// links, and what happens to the names that are there.
+    CopyTo,
+    /// The same for a move.
+    MoveTo,
     /// Run what the cursor is on, a program, in a Terminal pane.
     Run,
     /// What is known about what the cursor is on, and who may use it.
@@ -323,6 +328,8 @@ impl Command for Cmd {
             Cmd::Edit,
             Cmd::CopyToOther,
             Cmd::MoveToOther,
+            Cmd::CopyTo,
+            Cmd::MoveTo,
             Cmd::Run,
             Cmd::Properties,
             Cmd::Pack,
@@ -495,6 +502,8 @@ impl Command for Cmd {
             Cmd::Edit => "edit".into(),
             Cmd::CopyToOther => "copy.to_other_pane".into(),
             Cmd::MoveToOther => "move.to_other_pane".into(),
+            Cmd::CopyTo => "copy.to".into(),
+            Cmd::MoveTo => "move.to".into(),
             Cmd::Run => "run".into(),
             Cmd::Properties => "properties".into(),
             Cmd::OpenAsFolder => "open_as_folder".into(),
@@ -659,6 +668,14 @@ impl Command for Cmd {
             }
             Cmd::MoveToOther => {
                 "Move the selected files to the folder of the other Files pane".into()
+            }
+            Cmd::CopyTo => {
+                "Copy to…: choose the panes, copies or links, and what happens to names \
+                 that are there"
+                    .into()
+            }
+            Cmd::MoveTo => {
+                "Move to…: choose the panes, and what happens to names that are there".into()
             }
             Cmd::Run => "Run in a terminal".into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
@@ -938,6 +955,8 @@ impl Command for Cmd {
             Cmd::Reload => "Reload",
             Cmd::ToggleHidden => "Hidden",
             Cmd::Copy | Cmd::CopyToOther => "Copy",
+            Cmd::CopyTo => "Copy to",
+            Cmd::MoveTo => "Move to",
             Cmd::Cut => "Cut",
             Cmd::Paste => "Paste",
             Cmd::MoveToOther => "Move",
@@ -1067,6 +1086,8 @@ impl Cmd {
             Cmd::Edit => Action::Edit,
             Cmd::CopyToOther => Action::ToOtherPane { moving: false },
             Cmd::MoveToOther => Action::ToOtherPane { moving: true },
+            Cmd::CopyTo => Action::AskCopyTo { moving: false },
+            Cmd::MoveTo => Action::AskCopyTo { moving: true },
             Cmd::Run => Action::RunPicked,
             Cmd::Properties => Action::AskProperties,
             Cmd::OpenAsFolder => Action::OpenAsFolder,

@@ -583,6 +583,26 @@ be pasted in any other, also in another workspace or window.
   makes a copy or a move wait until the ones before it are done, which
   is faster on a disk that turns or over a slow connection. What waits
   is listed, and can be started at once or taken off the list.
+- **Copy to…** and **Move to…** (Edit menu; give them keys under
+  *Keyboard shortcuts*) ask first. Tick the Files panes whose folders
+  the selected files go to: the pane used before this one is ticked,
+  the other panes of the workspace are listed, and those of other
+  workspaces, of the drawers and of other windows are in a fold, as
+  are the bookmarks. One more folder can be typed. Then say what is
+  made there: copies, hard links or links, or that the files are moved.
+  A move into several folders copies into each but the last and moves
+  into that one once every copy is there; if a copy fails, the files
+  stay. Say what happens to names that are already there: ask (the
+  question above, once for each folder, before anything is copied),
+  skip, overwrite, overwrite older, or keep both. **One by one** does
+  the folders one after the other, and waits for the copies that run.
+  The plain copy to the other pane (F5 in the Commander keys) stays as
+  it is. The dialogue opens as it was left, but for the panes.
+- **A report** of such a copy says how much went into each folder and
+  how long it took, which names were already there and what happened
+  to each, and what went wrong. It is shown at the end, or written to
+  a text file in the folder copied from or in each folder copied to,
+  or only when a name was there or something went wrong.
 - **Verify copies** (in the Tasks pane or the Edit menu) makes each
   copy reach the disk, reads it again from there and compares it with
   the file, byte for byte, before it gets its name. A copy that differs
@@ -722,11 +742,14 @@ be pasted in any other, also in another workspace or window.
   on.
 - **A hard link.** Edit > Paste as a hard link gives the file a second
   name. Both names are the same file: it is there for as long as one of
-  them is. A folder cannot have one, and both names have to be on the
-  same disk. See "Files with more than one name".
-- A link takes the name of what it leads to, or `notes (2).txt` where
-  that name is taken. Nothing is replaced. Ctrl+Z moves the link to the
-  trash.
+  them is. Both names have to be on the same disk. A folder cannot have
+  one: a hard link to a folder is a new folder like it, with a hard
+  link to each file in it, so the files take their room once. See
+  "Files with more than one name".
+- A pasted link takes the name of what it leads to, or `notes (2).txt`
+  where that name is taken. Nothing is replaced. Ctrl+Z takes the link
+  away. Edit > Copy to… makes links too, into several folders at once,
+  and there a link can take the place of a file that has its name.
 - **Dates.** The Properties (Alt+Enter) show when a file was changed
   and when it was read, and each can be typed over, as
   `2026-11-29 08:15:00`, without the seconds, or as the day alone.

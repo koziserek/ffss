@@ -149,7 +149,9 @@ often and how lately), `flat.rs` (the files of many folders as one
 listing, each named by its path from the folder that holds them: of a
 folder and all below it, or what a search found), `checksum.rs` (checksums of files, made and
 checked against a list), `rename.rs` (new names
-for many files by a rule, or one to a line), `usercmd.rs` (the
+for many files by a rule, or one to a line), `report.rs` (what a copy
+into one or several folders did, as a text: how much went where, the
+names that were there and what happened to each, what went wrong), `usercmd.rs` (the
 user's own commands: a line for the shell with marks for the files, and
 running it).
 
@@ -225,6 +227,10 @@ links, an XML tree),
 `usercmds.rs` (the window of the user's own commands, and their names
 for the command search), `compare.rs` (the Compare pane: two folders made the same, two files
 line by line),
+`copyto.rs` (Copy to… and Move to…: the dialogue that asks which panes
+what is selected goes to, as copies or links, and what happens to names
+that are there; the tasks of one such copy held together until the last
+is over, and the window of its report),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
 `metadata.rs` (the Metadata pane: the notes of the file under the

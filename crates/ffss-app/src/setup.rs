@@ -189,6 +189,8 @@ struct Settings {
     swipe_history: Option<bool>,
     queue_copies: Option<bool>,
     verify_copies: Option<bool>,
+    /// What the Copy to dialogue was set to.
+    copy_to: Option<crate::copyto::Choices>,
     kept_files: Option<Limits>,
     keep_terminal_text: Option<bool>,
     close_done_terminals: Option<bool>,
@@ -487,6 +489,7 @@ impl FfssApp {
             swipe_history: Some(state.swipe_history),
             queue_copies: Some(state.queue),
             verify_copies: Some(state.verify),
+            copy_to: state.copy_choices.clone(),
             kept_files: Some(state.kept_limits),
             keep_terminal_text: Some(state.keep_terminal_text),
             close_done_terminals: Some(state.close_done_terminals),
@@ -648,6 +651,9 @@ impl FfssApp {
                 set(&mut state.swipe_history, settings.swipe_history);
                 set(&mut state.queue, settings.queue_copies);
                 set(&mut state.verify, settings.verify_copies);
+                if let Some(choices) = settings.copy_to {
+                    state.copy_choices = Some(choices);
+                }
                 set(&mut state.keep_terminal_text, settings.keep_terminal_text);
                 set(
                     &mut state.close_done_terminals,

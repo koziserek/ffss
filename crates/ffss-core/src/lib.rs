@@ -55,6 +55,7 @@ pub mod places;
 pub mod preview;
 pub mod remote;
 pub mod rename;
+pub mod report;
 pub mod run;
 pub mod shells;
 pub mod sidecar;

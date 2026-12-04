@@ -89,6 +89,13 @@ impl From<Clash> for How {
 }
 
 impl How {
+    /// Nothing is replaced: what arrives under a name that is there
+    /// gets another name. What a link made before links could replace
+    /// anything did.
+    pub fn keeping_both() -> How {
+        Clash::KeepBoth.into()
+    }
+
     /// What happens to `name` when it is already there.
     pub fn of(&self, name: &str) -> Clash {
         (self.each.iter())
@@ -175,11 +182,17 @@ pub enum Job {
     /// has. A link leads to the path of what it is a link to, and is
     /// left leading nowhere when that goes. A hard link is a second name
     /// of the same file, on the same disk: the file is there for as
-    /// long as one of its names is.
+    /// long as one of its names is. A folder cannot have one: a hard
+    /// link to a folder is a new folder with a hard link to each file
+    /// in it. `how` says what happens to a name
+    /// that is already there: a file or a link may be replaced by the
+    /// link, a folder never is.
     Link {
         from: Vec<PathBuf>,
         to: PathBuf,
         hard: bool,
+        #[serde(default = "How::keeping_both")]
+        how: How,
     },
     /// When it was changed and when it was read last. One that is None
     /// stays as it is.
@@ -256,7 +269,7 @@ impl Job {
             Job::Untrash(paths) => format!("Take {} out of the trash", items(paths)),
             Job::Permissions { path, .. } => format!("Change who may use {}", name_of(path)),
             Job::Pack { from, to } => format!("Pack {} into {}", items(from), name_of(to)),
-            Job::Link { from, to, hard } => format!(
+            Job::Link { from, to, hard, .. } => format!(
                 "Make a {} to {} in {}",
                 if *hard { "hard link" } else { "link" },
                 items(from),
@@ -620,7 +633,12 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
             Ok(()) => out.done = 1,
             Err(e) => out.errors.push(e),
         },
-        Job::Link { from, to, hard } => link(from, to, *hard, progress, out),
+        Job::Link {
+            from,
+            to,
+            hard,
+            how,
+        } => link(from, to, *hard, how, progress, out),
         Job::Dates {
             path,
             modified,
@@ -1170,58 +1188,297 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<u32> {
 }
 
 /// Makes a link in the folder `to` to each of `from`. What is made can
-/// be undone by moving it to the trash, which leaves what it leads to.
-fn link(from: &[PathBuf], to: &Path, hard: bool, progress: &Progress, out: &mut Outcome) {
+/// be undone: a link that replaced nothing by moving it to the trash,
+/// which leaves what it leads to, and one that replaced a file by
+/// putting the kept file back.
+fn link(
+    from: &[PathBuf],
+    to: &Path,
+    hard: bool,
+    how: &How,
+    progress: &Progress,
+    out: &mut Outcome,
+) {
+    let keeper = Keeper::new();
     for source in from {
         if progress.stopped() {
             out.stopped = true;
             break;
         }
         progress.set_now(source);
-        match link_one(source, to, hard) {
-            Ok(made) => {
+        match link_one(source, to, hard, how, &keeper, progress, &mut out.errors) {
+            Ok(Linked::Stopped) => {
+                out.stopped = true;
+                break;
+            }
+            Ok(Linked::Made(made)) => {
                 out.made.push(made);
                 out.done += 1;
             }
+            Ok(Linked::Skipped) => out.skipped += 1,
             Err(e) => out
                 .errors
                 .push(format!("Could not make a link to {}: {e}", name_of(source))),
         }
         progress.items.fetch_add(1, Relaxed);
     }
-    if !out.made.is_empty() {
-        out.undo = Some(Job::Trash(out.made.clone()));
-    }
+    // The files in folders that stayed, since the file that would have
+    // had its name was not newer.
+    out.skipped += progress.left.swap(0, Relaxed) as usize;
+    out.undo = keeper.undo().or_else(|| {
+        (!how.replaces() && !out.made.is_empty()).then(|| Job::Trash(out.made.clone()))
+    });
 }
 
-/// A link to `source` in the folder `to`, under the name of `source`, or
-/// under one like it when that is taken: nothing is replaced.
-fn link_one(source: &Path, to: &Path, hard: bool) -> Result<PathBuf, String> {
+/// What became of one thing a link was asked for.
+enum Linked {
+    Made(PathBuf),
+    /// Its name was there, and was left alone.
+    Skipped,
+    /// The job was asked to stop while a folder was gone through.
+    Stopped,
+}
+
+/// A link to `source` in the folder `to`, under the name of `source`.
+/// When that name is taken, `how` says what happens: the link gets a
+/// name like it, or stays unmade, or takes the place of the file or the
+/// link that is there. A folder that is there is never replaced.
+///
+/// A folder cannot have a second name. A hard link to one is a new
+/// folder like it, with a hard link to each file in it and in the
+/// folders below ([`link_folder`]): what goes wrong with one of those
+/// is added to `errors`, and the rest is still made.
+fn link_one(
+    source: &Path,
+    to: &Path,
+    hard: bool,
+    how: &How,
+    keeper: &Keeper,
+    progress: &Progress,
+    errors: &mut Vec<String>,
+) -> Result<Linked, String> {
     let raw = source
         .file_name()
         .ok_or("it has no name to be found under")?;
+    let name = raw.to_string_lossy().into_owned();
     let meta = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
-    let dest = match fs::symlink_metadata(to.join(raw)) {
-        Ok(_) => to.join(free_name(to, &raw.to_string_lossy())),
-        Err(_) => to.join(raw),
+    let folder = hard && meta.is_dir();
+    if folder && to.starts_with(source) {
+        return Err("a folder cannot go into itself".into());
+    }
+    if folder && !same_disk(&meta, to) {
+        return Err(
+            "all names of a file are on one disk, and that folder is on another. Make a link \
+             to it instead"
+                .into(),
+        );
+    }
+    let mut dest = to.join(raw);
+    let mut replaces = false;
+    // What happens to the files of a folder whose names are in the
+    // folder that is there. None while the folder is a new one.
+    let mut inside = None;
+    if let Ok(there) = fs::symlink_metadata(&dest) {
+        // A link beside what it leads to is a second one by another name.
+        let here = source.parent() == Some(to);
+        match if here { Clash::KeepBoth } else { how.of(&name) } {
+            Clash::Skip => return Ok(Linked::Skipped),
+            Clash::KeepBoth => dest = to.join(free_name(to, &name)),
+            // A folder is put into the folder there, as a copy is.
+            clash @ (Clash::Replace | Clash::Newer) if folder && there.is_dir() => {
+                inside = Some(clash)
+            }
+            Clash::Replace | Clash::Newer if folder => {
+                return Err(format!(
+                    "{name} is a file there and a folder here, so it was left alone"
+                ));
+            }
+            clash @ (Clash::Replace | Clash::Newer) => {
+                if there.is_dir() {
+                    return Err(format!(
+                        "{name} is a folder there, and a link does not take the place of a \
+                         folder, so it was left alone"
+                    ));
+                }
+                let is_newer = newer(meta.modified().ok(), there.modified().ok());
+                if clash == Clash::Newer && !is_newer {
+                    return Ok(Linked::Skipped);
+                }
+                replaces = true;
+            }
+        }
+    }
+    if folder {
+        let whole = link_folder(source, &dest, inside, false, keeper, progress, errors)
+            .map_err(|e| e.to_string())?;
+        return Ok(match whole {
+            true => Linked::Made(dest),
+            false => Linked::Stopped,
+        });
+    }
+    if !replaces {
+        make_link(source, &dest, hard, meta.is_dir())?;
+        keeper.made(&dest);
+        return Ok(Linked::Made(dest));
+    }
+    replace_by_link(source, &dest, hard, keeper).map(|()| Linked::Made(dest))
+}
+
+/// Whether the folder `to` is on the disk of what `meta` is of, as far
+/// as the system says: a hard link is a name on the disk of its file.
+#[cfg(unix)]
+fn same_disk(meta: &fs::Metadata, to: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    fs::metadata(to).map_or(true, |there| there.dev() == meta.dev())
+}
+
+/// Not asked on other systems: there each file says it when its link
+/// is made.
+#[cfg(not(unix))]
+fn same_disk(_meta: &fs::Metadata, _to: &Path) -> bool {
+    true
+}
+
+/// Makes the folder `dest` like the folder `source`: a folder for each
+/// folder in it, and a hard link to each file, so that the files are
+/// there under both and take their room once. A link in it is made
+/// again as the link it is.
+///
+/// `inside` says what happens to a file whose name is in `dest`, which
+/// was there before: it is replaced by the link, or only when it is
+/// older. None for a `dest` that is new; `in_new` says that a folder
+/// above it is, which was noted as a whole for the undoing. What goes
+/// wrong with one file is added to `errors`. Returns false when the job
+/// was asked to stop.
+fn link_folder(
+    source: &Path,
+    dest: &Path,
+    inside: Option<Clash>,
+    in_new: bool,
+    keeper: &Keeper,
+    progress: &Progress,
+    errors: &mut Vec<String>,
+) -> io::Result<bool> {
+    let new = match fs::create_dir(dest) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && inside.is_some() => false,
+        Err(e) => return Err(e),
     };
+    if new && !in_new {
+        keeper.made(dest);
+    }
+    let noted = new || in_new;
+    for entry in fs::read_dir(source)? {
+        if progress.stopped() {
+            return Ok(false);
+        }
+        let entry = entry?;
+        let (from, to) = (entry.path(), dest.join(entry.file_name()));
+        progress.set_now(&from);
+        // Asked of the folder that is open, and never follows a link.
+        let meta = entry.metadata()?;
+        if meta.is_dir() {
+            match link_folder(&from, &to, inside, noted, keeper, progress, errors) {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                Err(e) => errors.push(format!("Could not make the folder {}: {e}", name_of(&from))),
+            }
+            continue;
+        }
+        let there = match new {
+            true => None,
+            false => fs::symlink_metadata(&to).ok(),
+        };
+        let made = match (there, inside) {
+            (None, _) => fs::hard_link(&from, &to)
+                .map(|()| {
+                    if !noted {
+                        keeper.made(&to);
+                    }
+                })
+                .map_err(|e| e.to_string()),
+            (Some(there), _) if there.is_dir() => Err(format!(
+                "{} is a folder there and a file here, so it was left alone",
+                name_of(&from)
+            )),
+            (Some(there), Some(Clash::Newer))
+                if !newer(meta.modified().ok(), there.modified().ok()) =>
+            {
+                progress.left.fetch_add(1, Relaxed);
+                Ok(())
+            }
+            (Some(_), _) => replace_by_link(&from, &to, true, keeper),
+        };
+        if let Err(e) = made {
+            errors.push(format!("Could not make a link to {}: {e}", name_of(&from)));
+        }
+    }
+    Ok(true)
+}
+
+/// Puts a link to `source` in the place of the file or the link `dest`.
+fn replace_by_link(source: &Path, dest: &Path, hard: bool, keeper: &Keeper) -> Result<(), String> {
+    // It is a name of that file already.
+    if hard && same_file(source, dest) {
+        return Ok(());
+    }
+    let folder = fs::metadata(source).is_ok_and(|meta| meta.is_dir());
+    // As a copy: the link is made whole under a hidden name beside the
+    // file, and takes its name over.
+    let part = part_name(dest);
+    make_link(source, &part, hard, folder)?;
+    let kept = keeper.keep(dest);
+    match fs::rename(&part, dest) {
+        Ok(()) => {
+            // Two names of one file: the system says the rename is done
+            // and leaves both.
+            let _ = fs::remove_file(&part);
+            if let Some(kept) = kept {
+                keeper.replaced(kept);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            if let Some(kept) = kept {
+                keeper.give_back(kept);
+            }
+            let _ = fs::remove_file(&part);
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Whether the two paths are names of one file, as far as the system
+/// says.
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_a: &Path, _b: &Path) -> bool {
+    false
+}
+
+/// Makes the link `dest` to `source`: one that leads to it, or a hard
+/// link.
+fn make_link(source: &Path, dest: &Path, hard: bool, folder: bool) -> Result<(), String> {
     if !hard {
-        return soft_link(source, &dest, meta.is_dir())
-            .map(|()| dest)
-            .map_err(|e| match e.raw_os_error() {
-                // Windows keeps links for administrators.
-                Some(1314) if cfg!(windows) => format!(
-                    "{e}. Windows lets a user make links only when Developer Mode is on in \
-                     its settings"
-                ),
-                _ => e.to_string(),
-            });
+        return soft_link(source, dest, folder).map_err(|e| match e.raw_os_error() {
+            // Windows keeps links for administrators.
+            Some(1314) if cfg!(windows) => format!(
+                "{e}. Windows lets a user make links only when Developer Mode is on in \
+                 its settings"
+            ),
+            _ => e.to_string(),
+        });
     }
-    if meta.is_dir() {
-        return Err("a folder cannot have a second name. Make a link to it instead".into());
-    }
-    match fs::hard_link(source, &dest) {
-        Ok(()) => Ok(dest),
+    match fs::hard_link(source, dest) {
+        Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => Err(
             "all names of a file are on one disk, and that folder is on another. Make a link \
              to it instead"
@@ -2770,6 +3027,7 @@ mod tests {
             from: vec![at.join("a.txt"), at.join("docs")],
             to: at.join("to"),
             hard: false,
+            how: How::keeping_both(),
         };
         assert_eq!(job.title(), "Make a link to 2 items in to");
         let out = done(job.clone());
@@ -2781,13 +3039,18 @@ mod tests {
             at.join("a.txt")
         );
         assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
-        assert_eq!(out.undo, Some(Job::Trash(out.made.clone())));
+        // Undone, the links are gone and what they led to is not.
+        done(out.undo.clone().expect("an undo"));
+        assert!(fs::symlink_metadata(at.join("to/a.txt")).is_err());
+        assert!(fs::symlink_metadata(at.join("to/docs")).is_err());
+        assert_eq!(text(at.join("docs/letter.txt")), "Dear Anna");
         // Beside what it leads to, and where its name is taken, it gets
         // a name of its own: nothing is replaced.
         let out = done(Job::Link {
             from: vec![at.join("a.txt")],
             to: at.to_owned(),
             hard: false,
+            how: How::keeping_both(),
         });
         assert_eq!(out.made, [at.join("a (2).txt")]);
         assert_eq!(text(at.join("a (2).txt")), "alpha");
@@ -2797,11 +3060,90 @@ mod tests {
             from: vec![at.join("gone")],
             to: at.join("to"),
             hard: false,
+            how: How::keeping_both(),
         });
         assert!(
             out.errors[0].starts_with("Could not make a link to gone: "),
             "{out:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_does_to_a_name_that_is_there_what_it_is_told() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "old").unwrap();
+        fs::create_dir(at.join("to/b.txt")).unwrap();
+        let link = |hard: bool, clash: Clash| {
+            done(Job::Link {
+                from: vec![at.join("a.txt"), at.join("b.txt")],
+                to: at.join("to"),
+                hard,
+                how: clash.into(),
+            })
+        };
+        // Skipped, both stay as they are.
+        let out = link(false, Clash::Skip);
+        assert_eq!((out.done, out.skipped), (0, 2), "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "old");
+        // Only newer: the file there is as new, so it stays.
+        let out = link(true, Clash::Newer);
+        assert_eq!(out.done, 0, "{out:?}");
+        assert_eq!(text(at.join("to/a.txt")), "old");
+        // Replaced: the link takes the place of the file, and nothing
+        // is left under a hidden name. A folder is never replaced.
+        let out = link(false, Clash::Replace);
+        assert_eq!(out.made, [at.join("to/a.txt")], "{out:?}");
+        assert_eq!(
+            fs::read_link(at.join("to/a.txt")).unwrap(),
+            at.join("a.txt")
+        );
+        assert!(at.join("to/b.txt").is_dir());
+        assert!(out.errors[0].contains("b.txt is a folder there"), "{out:?}");
+        let names = |dir: &Path| fs::read_dir(dir).unwrap().count();
+        assert_eq!(names(&at.join("to")), 2);
+        // A hard link over the link, and over itself once more: one
+        // file, two names, and no third.
+        for _ in 0..2 {
+            let out = link(true, Clash::Replace);
+            assert_eq!(out.made, [at.join("to/a.txt")], "{out:?}");
+            assert!(
+                !fs::symlink_metadata(at.join("to/a.txt"))
+                    .unwrap()
+                    .is_symlink()
+            );
+            let meta = fs::metadata(at.join("a.txt")).unwrap();
+            assert_eq!(crate::hardlinks::count(&at.join("a.txt"), &meta), 2);
+            assert_eq!(names(&at.join("to")), 2);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_a_link_replaced_comes_back_when_it_is_undone() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("to/a.txt"), "old").unwrap();
+        let keeper = Keeper::with(crate::kept::Root::At(at.join("kept")));
+        let how = Clash::Replace.into();
+        let (progress, mut errors) = (Progress::default(), Vec::new());
+        let (from, to) = (at.join("a.txt"), at.join("to"));
+        let made = link_one(&from, &to, false, &how, &keeper, &progress, &mut errors);
+        assert!(matches!(made, Ok(Linked::Made(path)) if path == at.join("to/a.txt")));
+        assert!(
+            fs::symlink_metadata(at.join("to/a.txt"))
+                .unwrap()
+                .is_symlink()
+        );
+        done(keeper.undo().expect("an undo"));
+        assert!(
+            !fs::symlink_metadata(at.join("to/a.txt"))
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(text(at.join("to/a.txt")), "old");
+        assert_eq!(text(at.join("a.txt")), "alpha");
     }
 
     #[test]
@@ -2812,22 +3154,21 @@ mod tests {
             from: vec![at.join("a.txt"), at.join("docs")],
             to: at.join("to"),
             hard: true,
+            how: How::keeping_both(),
         };
         assert_eq!(job.title(), "Make a hard link to 2 items in to");
         let out = done(job.clone());
-        // A folder has one name only.
-        assert_eq!(out.made, [at.join("to/a.txt")]);
-        assert_eq!(
-            out.errors,
-            [
-                "Could not make a link to docs: a folder cannot have a second name. Make a link \
-              to it instead"
-            ]
-        );
-        assert!(
-            out.summary(&job)
-                .starts_with("Made a link to 1 of 2 items in to; ")
-        );
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(out.made, [at.join("to/a.txt"), at.join("to/docs")]);
+        // A folder has one name only: it is a new folder, and each file
+        // in it is a second name of the file here.
+        assert!(!at.join("to/docs").is_symlink());
+        for file in ["docs/letter.txt", "docs/tax/2026.csv"] {
+            let meta = fs::metadata(at.join(file)).unwrap();
+            assert_eq!(crate::hardlinks::count(&at.join(file), &meta), 2, "{file}");
+        }
+        fs::write(at.join("to/docs/tax/2026.csv"), "4,5,6").unwrap();
+        assert_eq!(text(at.join("docs/tax/2026.csv")), "4,5,6");
         // What is written under one name is read under the other, and
         // the file stays when the first name goes.
         fs::write(at.join("to/a.txt"), "changed").unwrap();
@@ -2836,6 +3177,71 @@ mod tests {
         assert_eq!(crate::hardlinks::count(&at.join("a.txt"), &meta), 2);
         fs::remove_file(at.join("a.txt")).unwrap();
         assert_eq!(text(at.join("to/a.txt")), "changed");
+    }
+
+    #[test]
+    fn a_link_job_kept_before_links_could_replace_still_reads() {
+        // As a history kept by an earlier version has it.
+        let kept = r#"{"Link":{"from":["/a/x"],"to":"/b","hard":true}}"#;
+        let job: Job = serde_json::from_str(kept).unwrap();
+        let Job::Link { how, hard, .. } = job else {
+            panic!("not a link");
+        };
+        assert!(hard);
+        assert_eq!(how, How::keeping_both());
+    }
+
+    #[test]
+    fn a_hard_linked_folder_goes_into_the_folder_that_is_there() {
+        let dir = sample();
+        let at = dir.path();
+        fs::create_dir_all(at.join("to/docs/tax")).unwrap();
+        fs::write(at.join("to/docs/letter.txt"), "old letter").unwrap();
+        fs::write(at.join("to/docs/own.txt"), "its own").unwrap();
+        let link = |clash: Clash| {
+            done(Job::Link {
+                from: vec![at.join("docs")],
+                to: at.join("to"),
+                hard: true,
+                how: clash.into(),
+            })
+        };
+        let names = |path: &str| {
+            let meta = fs::metadata(at.join(path)).unwrap();
+            crate::hardlinks::count(&at.join(path), &meta)
+        };
+        // Skipped, nothing of it is made.
+        let out = link(Clash::Skip);
+        assert_eq!((out.done, out.skipped), (0, 1), "{out:?}");
+        assert!(!at.join("to/docs/tax/2026.csv").exists());
+        // Only newer: the file that is there is as new and stays, and
+        // the one that is not there is made.
+        let out = link(Clash::Newer);
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!((out.done, out.skipped), (1, 1), "{out:?}");
+        assert_eq!(text(at.join("to/docs/letter.txt")), "old letter");
+        assert_eq!(names("docs/tax/2026.csv"), 2);
+        // Replaced: the file there gives way, and what else is in the
+        // folder stays.
+        let out = link(Clash::Replace);
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("to/docs/letter.txt")), "Dear Anna");
+        assert_eq!(names("docs/letter.txt"), 2);
+        assert_eq!(text(at.join("to/docs/own.txt")), "its own");
+        // Under another name beside it, and never into itself.
+        let out = link(Clash::KeepBoth);
+        assert_eq!(out.made, [at.join("to/docs (2)")], "{out:?}");
+        assert_eq!(names("docs/letter.txt"), 3);
+        let out = done(Job::Link {
+            from: vec![at.join("docs")],
+            to: at.join("docs/tax"),
+            hard: true,
+            how: How::keeping_both(),
+        });
+        assert!(
+            out.errors[0].contains("a folder cannot go into itself"),
+            "{out:?}"
+        );
     }
 
     #[test]

@@ -15,6 +15,10 @@
 //! tells what is changed there from elsewhere.
 //! So does what is done to files: each copy, move or delete is a
 //! [`Task`] on a thread of its own, and the Tasks pane shows how far it is.
+//! A copy into several folders that the Copy to dialogue asked for is a
+//! task for each folder, held together as a batch until the last is over
+//! and then reported (`copyto`). A question about names that are there
+//! waits for the one that is open, so that each folder gets its own.
 //! The other names of a file with hard links are looked for on a thread
 //! too, while the menu that lists them is open ([`OtherNames`]).
 //! So are the trash and the room of a disk: neither is asked of the
@@ -269,6 +273,15 @@ pub enum Action {
     PasteLink {
         hard: bool,
     },
+    /// Open the dialogue that asks where what is selected is copied to,
+    /// and how, or with `moving` where it is moved to: see `copyto`.
+    AskCopyTo {
+        moving: bool,
+    },
+    /// Copy as the dialogue was set to.
+    CopyTo(crate::copyto::Order),
+    /// Carry out a job that is one folder of such a copy.
+    StartPlanned(Job, crate::copyto::Plan),
     /// Bring the Trash pane on screen.
     ShowTrash,
     /// Bring the Space pane on screen: what takes the room in a folder.
@@ -547,6 +560,11 @@ pub struct Task {
     /// Whether it has not started yet: it waits for the copies before
     /// it to end.
     pub waiting: bool,
+    /// The copy to several folders that it is one folder of, if it is:
+    /// see `copyto::Batch`.
+    pub batch: Option<u64>,
+    /// When it started.
+    pub launched: Option<Instant>,
 }
 
 impl Task {
@@ -686,7 +704,12 @@ enum Arrived {
         moving: bool,
         clashes: Vec<String>,
         sides: Vec<Sides>,
+        /// What goes with it when it is one folder of a copy that the
+        /// Copy to dialogue asked for.
+        plan: Option<crate::copyto::Plan>,
     },
+    /// A folder that a copy into several was to go into is not there.
+    NoFolder(u64, PathBuf),
 }
 
 /// The tables of the names of the user's files (`ffss_core::index`):
@@ -1633,6 +1656,16 @@ pub struct AppState {
     pub outside: Option<Outside>,
     /// A question that is open, about a name or about deleting.
     pub dialog: Option<Dialog>,
+    /// The questions that wait for the one that is open to be answered.
+    asks: VecDeque<Dialog>,
+    /// What the Copy to dialogue was set to when it was last used. None
+    /// until then: it starts from how copies are set to be done.
+    pub copy_choices: Option<crate::copyto::Choices>,
+    /// The copies into several folders whose tasks are not all over.
+    pub batches: Vec<crate::copyto::Batch>,
+    next_batch: u64,
+    /// The reports of such copies that are shown, each in a window.
+    pub reports: Vec<crate::copyto::Shown>,
     /// Something a task made: the cursor of the Files pane that shows its
     /// folder goes there.
     pub arrived: Option<PathBuf>,
@@ -1898,6 +1931,11 @@ impl Default for AppState {
             air: None,
             outside: None,
             dialog: None,
+            asks: VecDeque::new(),
+            copy_choices: None,
+            batches: Vec::new(),
+            next_batch: 1,
+            reports: Vec::new(),
             arrived: None,
             modal: false,
             other_names: None,
@@ -1981,6 +2019,10 @@ impl AppState {
     /// before the panes are drawn.
     pub fn poll(&mut self) {
         self.folders.end_frame();
+        // The next question that waited for the one before it.
+        if self.dialog.is_none() {
+            self.dialog = self.asks.pop_front();
+        }
         self.ask_passwords();
         // The start of a file no Preview pane asked for is kept a while,
         // the few shown last, and those read ahead; the page of a
@@ -2263,19 +2305,41 @@ impl AppState {
                 Arrived::Opened(Err(e)) => self.error(e),
                 Arrived::Opened(Ok(Some(unpacked))) => self.watch_unpacked(unpacked),
                 Arrived::Run(path) => self.request(Action::Run(path)),
+                Arrived::NoFolder(batch, to) => {
+                    self.error(format!(
+                        "There is no folder {}: nothing went there",
+                        to.display()
+                    ));
+                    self.leave_planned(batch, &to);
+                }
                 Arrived::Checked {
                     from,
                     to,
                     moving,
                     clashes,
                     sides,
-                } => match clashes.is_empty() {
-                    true => {
-                        let how = self.how(Clash::Skip);
-                        self.start(transfer_job(from, to, moving, how));
+                    plan,
+                } => {
+                    // What the dialogue said happens to them, where it
+                    // did not say to ask.
+                    let set = plan.as_ref().and_then(|plan| plan.conflict.clash());
+                    if let Some(plan) = &plan {
+                        self.note_met(plan.batch, &to, &clashes, &sides);
                     }
-                    false => {
-                        self.dialog = Some(Dialog::Clash {
+                    match (plan, clashes.is_empty(), set) {
+                        (Some(plan), true, _) | (Some(plan), _, Some(_)) => {
+                            let how = How {
+                                verify: plan.verify,
+                                ..set.unwrap_or_default().into()
+                            };
+                            let job = plan.job(from, to, how);
+                            self.start_planned(job, &plan);
+                        }
+                        (None, true, _) => {
+                            let how = self.how(Clash::Skip);
+                            self.start(transfer_job(from, to, moving, how));
+                        }
+                        (plan, ..) => self.ask(Dialog::Clash {
                             from,
                             to,
                             moving,
@@ -2284,9 +2348,10 @@ impl AppState {
                             sides,
                             choosing: false,
                             into: false,
-                        })
+                            plan,
+                        }),
                     }
-                },
+                }
                 Arrived::Preview(path, read, sharp) => {
                     // Another page may be wanted by now.
                     let page = match &read {
@@ -2381,6 +2446,15 @@ impl AppState {
             let _ = tx.send(Arrived::Unlocked(archive, went));
             wake.call();
         });
+    }
+
+    /// The folder `dir` as it was read, if it was: nothing is read for
+    /// the asking.
+    pub fn folder_read(&self, dir: &Path) -> Option<&Arc<Listing>> {
+        match self.folders.read.get(dir) {
+            Some(Folder::Ready(listing)) => Some(listing),
+            _ => None,
+        }
     }
 
     /// The folder `dir`, as far as it was read.
@@ -3043,14 +3117,25 @@ impl AppState {
     pub fn start_paused(&mut self, job: Job) {
         let progress = Progress::default();
         progress.pause.store(true, Relaxed);
-        self.list_task(job, false, progress);
+        self.list_task(job, false, progress, None, None);
     }
 
     fn start_as(&mut self, job: Job, admin: bool) {
-        self.list_task(job, admin, Progress::default());
+        self.list_task(job, admin, Progress::default(), None, None);
     }
 
-    fn list_task(&mut self, job: Job, admin: bool, progress: Progress) {
+    /// Lists `job` as a task and starts it. `queue` says whether it
+    /// waits for the copies before it, where the one who asks says so
+    /// and not the setting; `batch` names the copy to several folders
+    /// that it is one folder of.
+    fn list_task(
+        &mut self,
+        job: Job,
+        admin: bool,
+        progress: Progress,
+        queue: Option<bool>,
+        batch: Option<u64>,
+    ) -> u64 {
         let id = self.next_task;
         self.next_task += 1;
         let mut task = Task {
@@ -3061,13 +3146,16 @@ impl AppState {
             admin,
             again: None,
             waiting: false,
+            batch,
+            launched: None,
         };
-        task.waiting = self.queue && task.copies() && self.copying();
+        task.waiting = queue.unwrap_or(self.queue) && task.copies() && self.copying();
         let waits = task.waiting;
         self.tasks.push(task);
         if !waits {
             self.launch(id);
         }
+        id
     }
 
     /// Whether a copy or a move runs.
@@ -3081,6 +3169,7 @@ impl AppState {
             return;
         };
         task.waiting = false;
+        task.launched = Some(Instant::now());
         let (job, progress, admin) = (task.job.clone(), task.progress.clone(), task.admin);
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
@@ -3539,9 +3628,228 @@ impl AppState {
                 moving,
                 clashes,
                 sides,
+                plan: None,
             });
             wake.call();
         });
+    }
+
+    /// Opens the question `dialog`, or keeps it until the one that is
+    /// open is answered: a copy into several folders may have one for
+    /// each.
+    fn ask(&mut self, dialog: Dialog) {
+        match self.dialog {
+            None => self.dialog = Some(dialog),
+            Some(_) => self.asks.push_back(dialog),
+        }
+    }
+
+    /// Copies what the Copy to dialogue was set to copy: each folder is
+    /// a task of its own, started once the names that are there were
+    /// looked for and, where the order says so, asked about. The tasks
+    /// are held together as a batch, which is reported when all of them
+    /// are over.
+    pub fn copy_to(&mut self, order: crate::copyto::Order) {
+        use crate::copyto::{Batch, Plan};
+        self.copy_choices = Some(order.choices.clone());
+        let id = self.next_batch;
+        self.next_batch += 1;
+        let plan = Plan {
+            batch: id,
+            deed: order.choices.deed,
+            conflict: order.choices.conflict,
+            one_by_one: order.choices.one_by_one,
+            verify: order.choices.verify,
+            move_to: match order.choices.deed {
+                ffss_core::report::Deed::Move => order.to.last().cloned(),
+                _ => None,
+            },
+        };
+        self.batches.push(Batch::new(id, &order));
+        for to in order.to {
+            let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+            let (from, plan) = (order.from.clone(), plan.clone());
+            diagnostics::count_background();
+            std::thread::spawn(move || {
+                // A path that was typed may lead nowhere.
+                let there = match remote::is_folder(&to) {
+                    Some(there) => there,
+                    None => to.is_dir() || ffss_core::archive::is_folder(&to),
+                };
+                if !there {
+                    let _ = tx.send(Arrived::NoFolder(plan.batch, to));
+                    return wake.call();
+                }
+                let clashes = ops::clashes(&from, &to);
+                let sides = sides_of(&from, &to, &clashes);
+                let _ = tx.send(Arrived::Checked {
+                    from,
+                    moving: plan.moves(&to),
+                    to,
+                    clashes,
+                    sides,
+                    plan: Some(plan),
+                });
+                wake.call();
+            });
+        }
+    }
+
+    /// Notes the names that are already in the folder `to` of a batch,
+    /// for its report. What happens to each is noted when its task
+    /// starts.
+    fn note_met(&mut self, batch: u64, to: &Path, names: &[String], sides: &[Sides]) {
+        let leg = (self.batches.iter_mut())
+            .find(|b| b.id == batch)
+            .and_then(|b| b.asked(to));
+        if let Some(leg) = leg {
+            leg.met = crate::copyto::met(names, sides, &How::default());
+        }
+    }
+
+    /// Starts `job`, which is one folder of the batch that `plan` names.
+    pub fn start_planned(&mut self, job: Job, plan: &crate::copyto::Plan) {
+        use crate::copyto::Stage;
+        let (to, how) = match &job {
+            Job::Copy { to, how, .. } | Job::Move { to, how, .. } | Job::Link { to, how, .. } => {
+                (to.clone(), how.clone())
+            }
+            _ => return self.start(job),
+        };
+        let leg = (self.batches.iter_mut())
+            .find(|b| b.id == plan.batch)
+            .and_then(|b| b.asked(&to));
+        let Some(leg) = leg else {
+            return self.start(job);
+        };
+        for met in &mut leg.met {
+            met.chose = how.of(&met.name);
+        }
+        // The files are moved once the copies into the other folders
+        // are there.
+        if matches!(job, Job::Move { .. }) {
+            leg.stage = Stage::Held(job);
+            return self.report_batches();
+        }
+        let queue = Some(plan.one_by_one);
+        let id = self.list_task(job, false, Progress::default(), queue, Some(plan.batch));
+        if let Some(leg) = (self.batches.iter_mut())
+            .find(|b| b.id == plan.batch)
+            .and_then(|b| b.asked(&to))
+        {
+            leg.stage = Stage::Task(id);
+        }
+    }
+
+    /// Starts the move of each batch whose copies are all there, and
+    /// says of one whose copies are not that its files stay.
+    fn release_moves(&mut self) {
+        let mut go = Vec::new();
+        for batch in &mut self.batches {
+            if let Some(released) = batch.release() {
+                go.push((batch.id, batch.choices.one_by_one, released));
+            }
+        }
+        for (batch, one_by_one, released) in go {
+            match released {
+                Ok(job) => {
+                    let to = match &job {
+                        Job::Move { to, .. } => to.clone(),
+                        _ => continue,
+                    };
+                    let queue = Some(one_by_one);
+                    let id = self.list_task(job, false, Progress::default(), queue, Some(batch));
+                    if let Some(leg) = (self.batches.iter_mut())
+                        .find(|b| b.id == batch)
+                        .and_then(|b| b.asked(&to))
+                    {
+                        leg.stage = crate::copyto::Stage::Task(id);
+                    }
+                }
+                Err(job) => self.error(format!(
+                    "Not done: {}. A copy before it did not do all it was asked, so the \
+                     files stay where they are",
+                    job.title()
+                )),
+            }
+        }
+    }
+
+    /// Notes that the folder `to` of a batch is not copied to: the
+    /// question about the names that are there was closed.
+    pub fn leave_planned(&mut self, batch: u64, to: &Path) {
+        let leg = (self.batches.iter_mut())
+            .find(|b| b.id == batch)
+            .and_then(|b| b.asked(to));
+        if let Some(leg) = leg {
+            leg.stage = crate::copyto::Stage::Over(None, 0, Duration::ZERO);
+        }
+        self.report_batches();
+    }
+
+    /// Notes how the task `id` of a batch ended. Without an outcome it
+    /// was taken off the list before it started.
+    fn leg_over(&mut self, id: u64, outcome: Option<Outcome>) {
+        let Some(task) = self.tasks.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let bytes = task.progress.bytes.load(Relaxed);
+        let took = task.launched.map_or(Duration::ZERO, |at| at.elapsed());
+        let leg = (self.batches.iter_mut())
+            .filter(|b| Some(b.id) == task.batch)
+            .find_map(|b| b.of_task(id));
+        if let Some(leg) = leg {
+            leg.stage = crate::copyto::Stage::Over(outcome, bytes, took);
+        }
+    }
+
+    /// Reports each batch that is over: its report is shown in a window
+    /// and written to files, as the dialogue was set to. The files are
+    /// written beside the window.
+    fn report_batches(&mut self) {
+        self.release_moves();
+        let (over, on): (Vec<_>, Vec<_>) = std::mem::take(&mut self.batches)
+            .into_iter()
+            .partition(|batch| batch.is_over());
+        self.batches = on;
+        for batch in over.into_iter().filter(|batch| batch.did_something()) {
+            let report = batch.report();
+            let choices = &batch.choices;
+            if choices.report_only_notable && report.is_plain() {
+                continue;
+            }
+            if choices.show_report {
+                self.reports.push(crate::copyto::Shown {
+                    id: batch.id,
+                    title: format!("{} report", report.deed.verb()),
+                    text: report.text(),
+                });
+            }
+            let mut dirs = Vec::new();
+            if choices.report_at_origin
+                && let Some(origin) = batch.from.first().and_then(|path| places::parent(path))
+            {
+                dirs.push(origin);
+            }
+            if choices.report_at_targets {
+                dirs.extend(batch.legs.iter().map(|leg| leg.to.clone()));
+            }
+            if dirs.is_empty() {
+                continue;
+            }
+            let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+            diagnostics::count_background();
+            std::thread::spawn(move || {
+                for dir in dirs {
+                    let said = match report.write(&dir) {
+                        Ok(path) => (format!("The report is in {}", path.display()), false),
+                        Err(e) => (e, true),
+                    };
+                    let _ = tx.send(Arrived::Said(said.0, said.1));
+                }
+                wake.call();
+            });
+        }
     }
 
     /// Takes in how a task ended: says it, and shows the folders as they
@@ -3573,6 +3881,9 @@ impl AppState {
             });
         }
         self.tasks[at].again = again;
+        if self.tasks[at].batch.is_some() {
+            self.leg_over(id, Some(outcome.clone()));
+        }
         let mut said = outcome.summary(&self.tasks[at].job);
         // The history takes in what was done. A task that undid a step
         // of it or did one again moves the step; any other task that
@@ -3634,6 +3945,7 @@ impl AppState {
                 !go
             });
         }
+        self.report_batches();
         // The next copy that waited for this one.
         self.start_next();
         // And the next step on a way through the history.
@@ -3653,8 +3965,10 @@ impl AppState {
     pub fn stop_task(&mut self, id: u64) {
         match self.tasks.iter().position(|t| t.id == id) {
             Some(at) if self.tasks[at].waiting => {
+                self.leg_over(id, None);
                 let task = self.tasks.remove(at);
                 self.info(format!("Not started: {}", task.job.title()));
+                self.report_batches();
             }
             Some(at) => self.tasks[at].progress.stop.store(true, Relaxed),
             None => {}
@@ -4188,6 +4502,8 @@ mod tests {
             admin: false,
             again: None,
             waiting: false,
+            batch: None,
+            launched: None,
         };
         state.tasks.push(task(1));
         state.finished(1, refused(), Some(job.clone()));
