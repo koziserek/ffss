@@ -450,7 +450,7 @@ impl FfssApp {
     /// Draws the app with the chosen theme and font.
     pub fn apply_look(&self, ctx: &egui::Context) {
         theme::apply(ctx, self.themes.current());
-        fonts::apply(ctx, self.font);
+        fonts::apply_with_terminal(ctx, self.font);
     }
 
     /// Restores the last session from eframe's storage, if there is one.
@@ -2332,7 +2332,7 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 });
                 if changed {
                     theme::apply(ui.ctx(), self.themes.current());
-                    fonts::apply(ui.ctx(), self.font);
+                    fonts::apply_with_terminal(ui.ctx(), self.font);
                 }
             });
             ui.menu_button("Help", |ui| {

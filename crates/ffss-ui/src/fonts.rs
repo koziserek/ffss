@@ -98,15 +98,37 @@ impl FontChoice {
 }
 
 /// Installs `choice` as the font of every text style.
+///
+/// An app with a Terminal pane calls [`apply_with_terminal`] in place of
+/// this. What the pane's family takes (the Nerd Font symbols, which are
+/// most of the fonts' size, and a look through the system's fonts for
+/// its colour emoji) is then no part of an app that has no such pane.
 pub fn apply(ctx: &egui::Context, choice: FontChoice) {
-    let choice = choice.sanitized();
+    install(ctx, choice, None);
+}
+
+/// [`apply`], and the family of the Terminal pane with it
+/// ([`terminal_font`]).
+pub fn apply_with_terminal(ctx: &egui::Context, choice: FontChoice) {
     // Once for the context: the providers are kept through a change of
     // the fonts, and asked after the system's (added by eframe first).
-    let id = egui::Id::unique("ui::terminal_emoji");
+    let id = terminal_id();
     if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
         ctx.data_mut(|d| d.insert_temp(id, true));
         ctx.add_font_provider(Arc::new(TerminalEmoji::new()));
     }
+    install(ctx, choice, Some(add_terminal_family));
+}
+
+/// Where a context keeps that it has the family of the Terminal pane.
+fn terminal_id() -> egui::Id {
+    egui::Id::unique("ui::terminal_emoji")
+}
+
+/// What [`apply`] and [`apply_with_terminal`] do: `more` adds families
+/// of its own to the fonts before they are set.
+fn install(ctx: &egui::Context, choice: FontChoice, more: Option<fn(&mut FontDefinitions)>) {
+    let choice = choice.sanitized();
     ctx.data_mut(|d| d.insert_temp(choice_id(), choice));
     let defaults = egui::Style::default();
     let mut defs = FontDefinitions::default();
@@ -138,7 +160,9 @@ pub fn apply(ctx: &egui::Context, choice: FontChoice) {
                 }
                 _ => {}
             }
-            add_terminal_family(&mut defs);
+            if let Some(more) = more {
+                more(&mut defs);
+            }
             ctx.set_fonts(defs);
             ctx.set_glyph_rasterizers(Vec::new());
             ctx.all_styles_mut(|s| {
@@ -169,7 +193,9 @@ pub fn apply(ctx: &egui::Context, choice: FontChoice) {
                     .or_default()
                     .insert(0, "Terminus".into());
             }
-            add_terminal_family(&mut defs);
+            if let Some(more) = more {
+                more(&mut defs);
+            }
             ctx.set_fonts(defs);
             ctx.set_glyph_rasterizers(vec![bitmap_rasterizer()]);
             let size = f32::from(px);
@@ -200,12 +226,13 @@ fn terminal_family() -> FontFamily {
 }
 
 /// The font of the Terminal pane, as large as the monospace text style.
-/// The monospace font itself until [`apply`] made the pane's family.
+/// The monospace font itself until [`apply_with_terminal`] made the
+/// pane's family.
 pub fn terminal_font(ctx: &egui::Context, style: &egui::Style) -> egui::FontId {
     let mono = TextStyle::Monospace.resolve(style);
-    match ctx.data(|d| d.get_temp::<FontChoice>(choice_id())) {
-        Some(_) => egui::FontId::new(mono.size, terminal_family()),
-        None => mono,
+    match ctx.data(|d| d.get_temp::<bool>(terminal_id())) {
+        Some(true) => egui::FontId::new(mono.size, terminal_family()),
+        _ => mono,
     }
 }
 
@@ -502,8 +529,13 @@ mod tests {
             FontChoice::Iosevka,
             FontChoice::Plex,
         ] {
-            let ctx = with(choice);
+            let ctx = egui::Context::default();
+            apply_with_terminal(&ctx, choice);
+            ctx.run_ui(Default::default(), |_| {})
+                .textures_delta
+                .clear();
             let font = terminal_font(&ctx, &ctx.global_style());
+            assert_eq!(font.family, terminal_family());
             assert_eq!(
                 font.size,
                 TextStyle::Monospace.resolve(&ctx.global_style()).size
@@ -512,6 +544,21 @@ mod tests {
                 ctx.fonts_mut(|f| f.has_glyphs(&font, "a\u{F07B}\u{E0B4}")),
                 "{choice:?}"
             );
+        }
+    }
+
+    #[test]
+    fn an_app_without_a_terminal_has_no_family_for_one() {
+        for choice in [FontChoice::Default, FontChoice::Terminus(16)] {
+            let ctx = with(choice);
+            let style = ctx.global_style();
+            // Its font would be the monospace one, were it asked for.
+            assert_eq!(
+                terminal_font(&ctx, &style),
+                TextStyle::Monospace.resolve(&style)
+            );
+            let symbols = egui::FontId::monospace(14.0);
+            assert!(!ctx.fonts_mut(|f| f.has_glyphs(&symbols, "\u{F07B}")));
         }
     }
 
