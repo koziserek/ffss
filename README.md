@@ -11,6 +11,32 @@ the mouse, the colours, the font and the programs that open your files.
 What you see the first time it starts is one way to begin. None of it
 is how it has to stay.
 
+Three things it does that a file manager seldom does:
+
+- **A search that knows every name already**, in the way of `locate`,
+  `plocate` and Everything. ffss reads the names of all your files
+  beside the window and keeps them in memory, so a search lists what
+  it finds as you type: by a part of a name, a pattern, a regular
+  expression, size, date and kind, with the best fit first and names
+  that are nearly right after it. What was found goes into a Files
+  pane to be copied, renamed or deleted as one. See
+  [The names of all your files](#the-names-of-all-your-files).
+- **Looking through photos and choosing among them**, after Geeqie. A
+  photo and its raw file are one row, a key gives it stars or rejects
+  it, and the cursor can go on to the next. The stars are kept in the
+  XMP file beside the photo, where Lightroom, darktable and digiKam
+  read them. Two Preview panes show two photos at the same zoom and
+  place, and the Metadata pane says how a photo was taken and takes a
+  title and keywords. See [Pictures](#pictures),
+  [Files of the same name as one row](#files-of-the-same-name-as-one-row),
+  [Tags and stars](#tags-and-stars) and
+  [The Metadata pane](#the-metadata-pane).
+- **A picture of what takes the space**, after Filelight. A folder is
+  drawn as rings, each folder and file as wide as its share, with
+  boxes in boxes and a list with bars as the other two ways. The sizes
+  come from the names that are in memory, so there is nothing to wait
+  for. See [What takes the space](#what-takes-the-space).
+
 ## Make it yours
 
 - **Any layout.** A pane can become any other kind from its header, be
