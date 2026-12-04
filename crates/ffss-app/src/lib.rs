@@ -2495,6 +2495,11 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                 ui.menu_button("Files panes", |ui| {
                     menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
                     menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");
+                    // The same tick as the one the column headings offer.
+                    let keys = s.keymap.text(Cmd::ParentRow);
+                    if widgets::menu_tick(ui, s.parent_row, "Show \"..\" at the top", keys) {
+                        s.request(Cmd::ParentRow.action());
+                    }
                     ui.separator();
                     menu_item(
                         ui,
@@ -3026,6 +3031,8 @@ impl eframe::App for FfssApp {
         // window passes on, before the mouse's shortcuts look at it.
         #[cfg(target_os = "android")]
         {
+            // A finger first, while the window's events are all fingers.
+            ffss_ui::touch::take_into(ctx, raw_input);
             ffss_ui::pen::take_into(ctx, raw_input);
             ffss_ui::bars::keep_out(ctx, raw_input);
         }

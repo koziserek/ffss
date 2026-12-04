@@ -110,7 +110,7 @@ way to its edge of the window to close it.
 
 | Pane | What it shows |
 | --- | --- |
-| Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, drag a heading to put its column at another place, and right-click the headings to hide a column or show it again. Folders are listed before the files; View > Files panes > Folders first in this pane puts them among the files for one pane, and Folders first in all panes for every pane that was not told for itself. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
+| Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, drag a heading to put its column at another place, and right-click the headings to hide a column or show it again. Folders are listed before the files; View > Files panes > Folders first in this pane puts them among the files for one pane, and Folders first in all panes for every pane that was not told for itself. View > Files panes > Show ".." at the top starts every Files pane with a `..` row that goes up to the folder it is in; the headings' right-click menu has the same tick. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor: code in the colours of its language, a Markdown file as a page, an XML file as a tree, other text as it is, a picture, a page of a PDF file, or its first bytes. The folder or archive under the cursor as a list. |
 | Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |
@@ -1549,7 +1549,8 @@ flakes are not turned on.
 
 ffss also runs on an Android tablet (Android 11 or newer), as the same
 interface as on a desktop: it is made for a tablet with a mouse, a
-keyboard or a pen, not for fingers or a phone.
+keyboard or a pen, not for a phone. A finger scrolls, taps and
+holds (below), but nothing else is made for fingers.
 
 ```sh
 android/build.sh                     # dist/android/ffss-<version>.apk
@@ -1567,6 +1568,12 @@ tablet's storage. What is different there:
   nothing can be clicked, and stays one size whatever the zoom.
 - A pen's hover works, its first side button is the right button, its
   second the middle one, and its third opens the search over commands.
+- A finger slid over a list, a page or a picture scrolls it, and a
+  flick goes on for a while. A tap clicks and two taps open. To drag a
+  file, a pane's edge or a column, hold the finger still for half a
+  second and then move it; held and lifted without moving, it opens the
+  menu of what is under it, as the right button does. A pen and a mouse
+  still drag at once.
 - The keyboard on the screen shows and hides with a tap of three
   fingers; ffss never brings it up by itself.
 - Android has no trash: Delete asks, then deletes for good. Files that
