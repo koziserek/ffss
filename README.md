@@ -1309,6 +1309,9 @@ Each release on GitHub has:
   installing.
 - `ffss-<version>-macos-arm64.tar.xz`: `ffss.app`, for Apple silicon
   (see Making a release for what macOS asks the first time).
+- `ffss-<version>-android-arm64.apk`: for an Android tablet (see On an
+  Android tablet). Each release is signed with the same key, so it
+  installs over the one before.
 
 The package for the Microsoft Store is made by the MSIX workflow for each
 tag; `packaging/msix/STORE.md` says how it gets into the Store.
@@ -1390,7 +1393,8 @@ nix develop .#android --command android/build.sh   # the same, with Nix
 ```
 
 The script says what it needs (the Android SDK and NDK, Gradle). Each
-pull request's check also builds the APK and keeps it with the run.
+release has the APK, and each pull request's check also builds one and
+keeps it with the run.
 Install it with `adb install` or by opening the file on the tablet; ffss
 asks for access to all files on its first start, and home is the
 tablet's storage. What is different there:
@@ -1413,7 +1417,7 @@ one, sets the next version, and builds `dist/release`:
 ```sh
 ./release-nix.sh --dry-run           # only says what it would merge and release
 ./release-nix.sh                     # merges, sets the version, builds the Linux archive
-./release-nix.sh --publish           # also Windows, macOS and the Flatpak, the tag and the release
+./release-nix.sh --publish           # also Windows, macOS, the Flatpak and Android, the tag and the release
 ./release-nix.sh --help              # everything it does, and the other options
 ```
 
@@ -1434,6 +1438,12 @@ system (on NixOS: `services.flatpak.enable = true`).
 ./release-flatpak.sh --install       # builds the Flatpak and installs it for you, to try it
 ./release-flatpak.sh --flathub DIR   # what Flathub takes for this release
 ```
+
+`--publish` also signs the Android package with a key of your own, so
+that a tablet installs each release over the one before. Make it once
+with `android/key.sh` (it goes to `~/.config/ffss/android.keystore`) and
+keep a copy: a package signed with another key installs only after ffss
+is taken off the tablet, with its settings.
 
 [packaging/flatpak/FLATHUB.md](packaging/flatpak/FLATHUB.md) says how to
 put ffss on Flathub as well, and why it asks for what it asks.

@@ -419,7 +419,7 @@ only `main.rs` does: a test says its own folder. A job looks
 The README says how to make a release. What a change may have to touch:
 
 - `release-nix.sh` merges, checks, sets the version and builds the Linux,
-  Windows and macOS files, all from the flake's shells on Linux. It adds
+  Windows, macOS and Android files, all from the flake's shells on Linux. It adds
   a `<release>` to `crates/ffss-app/assets/linux/*.metainfo.xml` when it
   sets the version; do not set versions by hand.
 - `release-flatpak.sh` and `packaging/flatpak` make the Flatpak. A new
@@ -434,8 +434,9 @@ The README says how to make a release. What a change may have to touch:
   wrote.
 - macOS's `Info.plist` and Windows's `ffss.rc` are in
   `crates/ffss-app/assets`.
-- `android/build.sh` makes the Android package, and `android/key.sh` the
-  key that signs it; `android/` also holds the Java activity, which passes
+- `android/build.sh` makes the Android package, which `release-nix.sh
+  --publish` adds to each release, and `android/key.sh` the key that
+  signs it; `android/` also holds the Java activity, which passes
   on the pen, the edges of the screen and the three-finger tap for the
   keyboard on the screen.
 
