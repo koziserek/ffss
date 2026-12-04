@@ -435,8 +435,17 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
                 ops::name_of(path)
             ));
         }
-        // The trash and the disks are of this machine only.
-        Job::Untrash(_) | Job::PutBack(_) | Job::Purge(_) | Job::EmptyTrash | Job::Eject(_) => {
+        // The trash and the disks are of this machine only, and
+        // stars are only given on the disk (`tags::rate` says so).
+        Job::Untrash(_)
+        | Job::PutBack(_)
+        | Job::Purge(_)
+        | Job::EmptyTrash
+        | Job::Eject(_)
+        | Job::Rate(_)
+        | Job::RateBy { .. }
+        | Job::Note(_)
+        | Job::SyncNotes(_) => {
             return None;
         }
     }

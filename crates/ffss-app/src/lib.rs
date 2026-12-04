@@ -33,6 +33,7 @@ pub mod history;
 pub mod instance;
 pub mod kinds;
 pub mod licences;
+pub mod metadata;
 pub mod panes;
 pub mod picture;
 pub mod restore;
@@ -253,6 +254,15 @@ struct Saved {
     /// Whether Files panes list folders before the files.
     #[serde(default = "yes")]
     folders_first: bool,
+    /// The endings that lead a folded row of a Files pane.
+    #[serde(default = "ffss_core::folded::usual_lead")]
+    fold_lead: Vec<String>,
+    /// Whether the cursor goes on after stars were given with a key.
+    #[serde(default)]
+    rate_advance: bool,
+    /// How new notes files beside photos are made.
+    #[serde(default)]
+    notes_way: ffss_core::sidecar::Way,
     /// Whether Files panes start their list with `..`.
     #[serde(default)]
     parent_row: bool,
@@ -491,6 +501,10 @@ impl FfssApp {
             state.vim = s.vim;
             state.go_when_alone = s.go_when_alone;
             state.folders_first = s.folders_first;
+            state.fold_lead = s.fold_lead;
+            state.rate_advance = s.rate_advance;
+            state.notes_way = s.notes_way;
+            ffss_core::sidecar::set_way(s.notes_way);
             state.parent_row = s.parent_row;
             state.names.all = s.search_all;
             state.searches = s.searches;
@@ -1436,6 +1450,57 @@ impl FfssApp {
                     });
                 }
             }
+            Action::ToggleFold => {
+                let tile = self.files_pane();
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    files.fold = !files.fold;
+                    files.unfolded.clear();
+                    self.state.info(match files.fold {
+                        true => {
+                            "This pane lists files of the same name as one row: what is done \
+                             to the row is done to all of them"
+                        }
+                        false => "This pane lists every file by itself",
+                    });
+                }
+            }
+            Action::ToggleUnfold => self.in_files(
+                |f| {
+                    f.unfold = f.fold;
+                    f.fold
+                },
+                "This pane folds no files: turn that on in View > Files panes first",
+            ),
+            Action::AskFoldLead => {
+                let tile = self.files_pane();
+                let own = match self.desk.pane_mut(tile) {
+                    Some(Pane::Files(files)) => files.lead.clone(),
+                    _ => None,
+                };
+                let lead = own.unwrap_or_else(|| self.state.fold_lead.clone());
+                self.state.dialog = Some(Dialog::fold_lead(&lead));
+            }
+            Action::SetFoldLead { lead, usual } => {
+                let said = lead.join(", ");
+                if usual {
+                    self.state.fold_lead = lead;
+                    self.state.info(format!(
+                        "In panes that never said, a folded row is led by: {said}"
+                    ));
+                } else {
+                    let same = lead == self.state.fold_lead;
+                    self.in_files(
+                        |f| {
+                            // A pane that does as is usual goes by it again.
+                            f.lead = (!same).then_some(lead);
+                            true
+                        },
+                        "",
+                    );
+                    self.state
+                        .info(format!("In this pane a folded row is led by: {said}"));
+                }
+            }
             Action::ToggleFoldersFirstUsual => {
                 self.state.folders_first = !self.state.folders_first;
                 self.state.info(match self.state.folders_first {
@@ -1578,6 +1643,92 @@ impl FfssApp {
             Action::ToggleKeepTerminalText => self.state.toggle_keep_terminal_text(),
             Action::ToggleCloseDoneTerminals => self.state.toggle_close_done_terminals(),
             Action::ClearTasks => self.state.clear_tasks(),
+            Action::Rate(rate) => {
+                let paths = self.state.targets.clone();
+                let tile = self.files_pane();
+                if self.state.rate_advance
+                    && !paths.is_empty()
+                    && let Some(Pane::Files(files)) = self.desk.pane_mut(tile)
+                {
+                    // A selection stays where it is: it is given its
+                    // stars as one.
+                    files.advance = files.selected.is_empty();
+                }
+                self.state.rate(paths, rate)
+            }
+            Action::ToggleRateAdvance => {
+                self.state.rate_advance = !self.state.rate_advance;
+                self.state.info(match self.state.rate_advance {
+                    true => "The cursor goes to the next file after stars were given with a key",
+                    false => "The cursor stays where it is after stars were given",
+                });
+            }
+            Action::ToggleNotesName => {
+                use ffss_core::sidecar::Style;
+                let mut way = self.state.notes_way;
+                way.style = match way.style {
+                    Style::Short => Style::Full,
+                    Style::Full => Style::Short,
+                };
+                self.state.notes_way = way;
+                ffss_core::sidecar::set_way(way);
+                self.state.info(match way.style {
+                    Style::Short => {
+                        "A new notes file is named without the ending of its photo: IMG.xmp, \
+                         as Lightroom reads it"
+                    }
+                    Style::Full => {
+                        "A new notes file is named with the whole name of its photo: \
+                         IMG.CR2.xmp, as darktable writes it"
+                    }
+                });
+            }
+            Action::ToggleNotesBoth => {
+                let mut way = self.state.notes_way;
+                way.both = !way.both;
+                self.state.notes_way = way;
+                ffss_core::sidecar::set_way(way);
+                self.state.info(match way.both {
+                    true => "A photo that is given stars gets notes files under both names",
+                    false => "A photo that is given stars gets one notes file",
+                });
+            }
+            Action::SyncNotes => {
+                let paths = self.state.targets.clone();
+                match paths.is_empty() {
+                    true => {
+                        (self.state).info("Nothing is selected to bring the notes files of in sync")
+                    }
+                    false => self.state.start(Job::SyncNotes(paths)),
+                }
+            }
+            Action::Only(by) => {
+                let tile = self.files_pane();
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    files.only = by;
+                    if by.is_none() {
+                        self.state
+                            .info("This pane lists everything again, whatever its stars");
+                    }
+                }
+            }
+            Action::RateFiles(mut paths, grade) => {
+                // The file under the cursor of a list that folds stands
+                // for the files folded with it.
+                let picked = self.state.picked.as_ref().map(|(path, _)| path);
+                if paths.first() == picked && paths.len() == 1 {
+                    paths.extend(self.state.picked_with.iter().cloned());
+                }
+                self.state.rate(paths, state::Rate::To(grade))
+            }
+            Action::NoteFiles(mut paths, fields) => {
+                let picked = self.state.picked.as_ref().map(|(path, _)| path);
+                if paths.first() == picked && paths.len() == 1 {
+                    paths.extend(self.state.picked_with.iter().cloned());
+                }
+                let notes = paths.into_iter().map(|path| (path, fields.clone()));
+                self.state.start(Job::Note(notes.collect()));
+            }
             Action::Start(job) => self.state.start(job),
             Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),
             Action::AsAdmin(job) => self.state.start_as_admin(job),
@@ -1586,9 +1737,16 @@ impl FfssApp {
                 let new = || Pane::Trash(Default::default());
                 (self.desk).show_pane(&mut self.state.shell, is, new);
             }
-            Action::ShowSpace => {
-                let is = |p: &Pane| matches!(p, Pane::Space(_)).then_some(0);
-                let new = || Pane::Space(Default::default());
+            Action::ShowSpace | Action::ShowMetadata => {
+                let space = matches!(action, Action::ShowSpace);
+                let is = |p: &Pane| match (p, space) {
+                    (Pane::Space(_), true) | (Pane::Metadata(_), false) => Some(0),
+                    _ => None,
+                };
+                let new = || match space {
+                    true => Pane::Space(Default::default()),
+                    false => Pane::Metadata(Default::default()),
+                };
                 // A new one is a tab beside the Preview pane, which goes
                 // by a Files pane as it does: as a tab of the Files pane
                 // it would hide the folder it draws.
@@ -1750,10 +1908,10 @@ impl FfssApp {
                 paths => self.state.dialog = Some(Dialog::Delete(paths)),
             },
             Action::AskRename => match self.state.picked.clone() {
-                _ if self.state.targets.len() > 1 && self.state.active_archive.is_some() => self
+                _ if self.state.target_rows > 1 && self.state.active_archive.is_some() => self
                     .state
                     .info("In an archive, rename one at a time: select only one"),
-                _ if self.state.targets.len() > 1 => {
+                _ if self.state.target_rows > 1 => {
                     let paths = self.state.targets.clone();
                     // When each was changed, as the list read it.
                     let listing = match self.state.active_dir.clone() {
@@ -1775,7 +1933,10 @@ impl FfssApp {
                         .collect();
                     self.state.dialog = Some(Dialog::rename_many(paths, dates));
                 }
-                Some((path, _)) => self.state.dialog = Some(Dialog::rename(path)),
+                Some((path, _)) => {
+                    let with = self.state.picked_with.clone();
+                    self.state.dialog = Some(Dialog::rename(path, with))
+                }
                 None => self.state.info("The cursor is on nothing to rename"),
             },
             Action::AskNewFile => match self.state.active_dir.clone() {
@@ -2110,6 +2271,7 @@ impl FfssApp {
                     s.request(Action::ToggleCloseDoneTerminals);
                 }
                 menu_item(ui, s, Cmd::Properties, "Properties…");
+                menu_item(ui, s, Cmd::ShowMetadata, "Metadata");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
                 menu_item(
                     ui,
@@ -2198,7 +2360,60 @@ impl FfssApp {
                     );
                     menu_item(ui, s, Cmd::KeepSelection, "Keep the selection");
                     menu_item(ui, s, Cmd::Select(Select::Kept), "Select what was kept");
+                    if tags::usual() {
+                        ui.separator();
+                        let rejected = Cmd::Select(Select::Rejected);
+                        menu_item(ui, s, rejected, "Select what is rejected");
+                        for stars in 1..=5 {
+                            let label = format!("Select {} or more", "★".repeat(stars));
+                            menu_item(ui, s, Cmd::Select(Select::Stars(stars as u8)), label);
+                        }
+                    }
                 });
+                if tags::usual() {
+                    ui.menu_button("Stars", |ui| {
+                        for stars in (0..=5).rev() {
+                            let label = match stars {
+                                0 => "No stars".to_owned(),
+                                stars => "★".repeat(stars),
+                            };
+                            let to = state::Rate::To(ffss_core::tags::Grade::stars(stars as u8));
+                            menu_item(ui, s, Cmd::Rate(to), label);
+                        }
+                        let reject = state::Rate::To(ffss_core::tags::Grade::Rejected);
+                        menu_item(ui, s, Cmd::Rate(reject), "Rejected");
+                        ui.separator();
+                        menu_item(ui, s, Cmd::Rate(state::Rate::More), "One star more");
+                        menu_item(ui, s, Cmd::Rate(state::Rate::Less), "One star less");
+                        ui.separator();
+                        menu_item(
+                            ui,
+                            s,
+                            Cmd::RateAdvance,
+                            "Go to the next file after giving stars",
+                        );
+                        ui.menu_button("List only", |ui| {
+                            let rejected = Cmd::Only(Some(Select::Rejected));
+                            menu_item(ui, s, rejected, "What is rejected");
+                            for stars in 1..=5 {
+                                let label = format!("{} or more", "★".repeat(stars));
+                                let by = Cmd::Only(Some(Select::Stars(stars as u8)));
+                                menu_item(ui, s, by, label);
+                            }
+                            menu_item(ui, s, Cmd::Only(None), "Everything again");
+                        });
+                        ui.menu_button("Notes files beside photos", |ui| {
+                            menu_item(ui, s, Cmd::SyncNotes, "Bring in sync");
+                            menu_item(
+                                ui,
+                                s,
+                                Cmd::NotesName,
+                                "Name new ones IMG.xmp, or IMG.CR2.xmp",
+                            );
+                            menu_item(ui, s, Cmd::NotesBoth, "Make new ones under both names");
+                        });
+                    });
+                }
                 ui.separator();
                 menu_item(ui, s, Cmd::OpenSearch, "Search commands…");
                 ui.separator();
@@ -2285,6 +2500,16 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                     if widgets::menu_tick(ui, s.parent_row, "Show \"..\" at the top", keys) {
                         s.request(Cmd::ParentRow.action());
                     }
+                    ui.separator();
+                    menu_item(
+                        ui,
+                        s,
+                        Cmd::ToggleFold,
+                        "Fold files of the same name in this pane",
+                    );
+                    menu_item(ui, s, Cmd::Unfold, "Open or fold the row under the cursor");
+                    menu_item(ui, s, Cmd::FoldLead, "Endings that lead a folded row…");
+                    ui.separator();
                     ui.menu_button("Columns of new Files panes", |ui| {
                         new_columns_menu(ui, s);
                     });
@@ -3104,6 +3329,9 @@ impl eframe::App for FfssApp {
             vim: self.state.vim,
             go_when_alone: self.state.go_when_alone,
             folders_first: self.state.folders_first,
+            fold_lead: self.state.fold_lead.clone(),
+            rate_advance: self.state.rate_advance,
+            notes_way: self.state.notes_way,
             parent_row: self.state.parent_row,
             search_all: self.state.names.all,
             searches: self.state.searches.clone(),

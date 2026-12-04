@@ -17,7 +17,8 @@ use ffss_ui::windows::MoveTo;
 
 use crate::panes::PaneKind;
 use crate::picture::{Turn, Zoom};
-use crate::state::{Action, Select};
+use crate::state::{Action, Rate, Select};
+use ffss_core::tags::Grade;
 
 /// A command that can be given keyboard shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +48,12 @@ pub enum Cmd {
     ToggleFoldersFirst,
     /// The same for every Files pane that never said for itself.
     FoldersFirstUsual,
+    /// List files of one name as one row in this pane, or not.
+    ToggleFold,
+    /// Open the folded row under the cursor, or fold it again.
+    Unfold,
+    /// Say which endings lead a folded row.
+    FoldLead,
     /// A row named `..` at the top of every Files pane, which goes up.
     ParentRow,
     /// New Files panes start with the columns of this one.
@@ -67,6 +74,9 @@ pub enum Cmd {
     EmptyTrash,
     /// Bring the Space pane on screen: what takes the room in the folder.
     ShowSpace,
+    /// Bring the Metadata pane on screen: the notes of a file, and what
+    /// a photo or a piece of music says of itself.
+    ShowMetadata,
     /// Make the disk the folder is on ready to be taken out.
     Eject,
     /// Move what is selected to the trash.
@@ -118,6 +128,18 @@ pub enum Cmd {
     /// Type the password of an archive that is locked with one.
     Unlock,
     Select(Select),
+    /// Change the stars of what is selected, or reject it.
+    Rate(Rate),
+    /// Go to the next row after stars were given with a key, or stay.
+    RateAdvance,
+    /// List only what has these stars, or everything again.
+    Only(Option<Select>),
+    /// Name new notes files `IMG.xmp`, or `IMG.CR2.xmp`.
+    NotesName,
+    /// Make new notes files under both names, or under one.
+    NotesBoth,
+    /// Bring the notes files of what is selected in sync.
+    SyncNotes,
     /// Select the names that match a pattern, such as `*.jpg`, after
     /// asking for it.
     SelectPattern,
@@ -275,6 +297,9 @@ impl Command for Cmd {
             Cmd::ToggleTags,
             Cmd::ToggleFoldersFirst,
             Cmd::FoldersFirstUsual,
+            Cmd::ToggleFold,
+            Cmd::Unfold,
+            Cmd::FoldLead,
             Cmd::ParentRow,
             Cmd::ColumnsForNewPanes,
             Cmd::Copy,
@@ -308,6 +333,7 @@ impl Command for Cmd {
             Cmd::ShowTrash,
             Cmd::EmptyTrash,
             Cmd::ShowSpace,
+            Cmd::ShowMetadata,
             Cmd::Eject,
             Cmd::CompareFolders,
             Cmd::CompareFiles,
@@ -319,6 +345,32 @@ impl Command for Cmd {
             Cmd::Select(Select::SameEnding),
             Cmd::KeepSelection,
             Cmd::Select(Select::Kept),
+            Cmd::Select(Select::Rejected),
+            Cmd::Select(Select::Stars(1)),
+            Cmd::Select(Select::Stars(2)),
+            Cmd::Select(Select::Stars(3)),
+            Cmd::Select(Select::Stars(4)),
+            Cmd::Select(Select::Stars(5)),
+            Cmd::Rate(Rate::To(Grade::stars(0))),
+            Cmd::Rate(Rate::To(Grade::stars(1))),
+            Cmd::Rate(Rate::To(Grade::stars(2))),
+            Cmd::Rate(Rate::To(Grade::stars(3))),
+            Cmd::Rate(Rate::To(Grade::stars(4))),
+            Cmd::Rate(Rate::To(Grade::stars(5))),
+            Cmd::Rate(Rate::To(Grade::Rejected)),
+            Cmd::Rate(Rate::More),
+            Cmd::Rate(Rate::Less),
+            Cmd::RateAdvance,
+            Cmd::Only(None),
+            Cmd::Only(Some(Select::Rejected)),
+            Cmd::Only(Some(Select::Stars(1))),
+            Cmd::Only(Some(Select::Stars(2))),
+            Cmd::Only(Some(Select::Stars(3))),
+            Cmd::Only(Some(Select::Stars(4))),
+            Cmd::Only(Some(Select::Stars(5))),
+            Cmd::NotesName,
+            Cmd::NotesBoth,
+            Cmd::SyncNotes,
             Cmd::SelectPattern,
             Cmd::DeselectPattern,
             Cmd::Filter,
@@ -409,6 +461,9 @@ impl Command for Cmd {
             Cmd::ToggleTags => "show_tags".into(),
             Cmd::ToggleFoldersFirst => "folders_first".into(),
             Cmd::FoldersFirstUsual => "folders_first.usual".into(),
+            Cmd::ToggleFold => "fold".into(),
+            Cmd::Unfold => "fold.open".into(),
+            Cmd::FoldLead => "fold.lead".into(),
             Cmd::ParentRow => "parent_row".into(),
             Cmd::ColumnsForNewPanes => "columns_for_new_panes".into(),
             Cmd::ShowMessages => "show_messages".into(),
@@ -420,6 +475,7 @@ impl Command for Cmd {
             Cmd::ShowTrash => "show_trash".into(),
             Cmd::EmptyTrash => "empty_trash".into(),
             Cmd::ShowSpace => "show_space".into(),
+            Cmd::ShowMetadata => "show_metadata".into(),
             Cmd::Eject => "eject".into(),
             Cmd::Trash => "trash".into(),
             Cmd::Delete => "delete".into(),
@@ -449,6 +505,19 @@ impl Command for Cmd {
             Cmd::Select(Select::Invert) => "select.invert".into(),
             Cmd::Select(Select::SameEnding) => "select.same_ending".into(),
             Cmd::Select(Select::Kept) => "select.kept".into(),
+            Cmd::Select(Select::Rejected) => "select.rejected".into(),
+            Cmd::Select(Select::Stars(stars)) => format!("select.stars_{stars}"),
+            Cmd::Rate(Rate::To(Grade::Rejected)) => "stars.reject".into(),
+            Cmd::Rate(Rate::To(grade)) => format!("stars.{}", grade.whole()),
+            Cmd::Rate(Rate::More) => "stars.more".into(),
+            Cmd::Rate(Rate::Less) => "stars.less".into(),
+            Cmd::RateAdvance => "stars.advance".into(),
+            Cmd::Only(Some(Select::Stars(stars))) => format!("only.stars_{stars}"),
+            Cmd::Only(Some(_)) => "only.rejected".into(),
+            Cmd::Only(None) => "only.all".into(),
+            Cmd::NotesName => "notes.name".into(),
+            Cmd::NotesBoth => "notes.both".into(),
+            Cmd::SyncNotes => "notes.sync".into(),
             Cmd::KeepSelection => "select.keep".into(),
             Cmd::Jump => "go.jump".into(),
             Cmd::FlatView => "view.flat".into(),
@@ -542,6 +611,11 @@ impl Command for Cmd {
                 "Folders first in all panes that do not say for themselves, or among the files"
                     .into()
             }
+            Cmd::ToggleFold => {
+                "Fold files of the same name into one row in this pane, or list each".into()
+            }
+            Cmd::Unfold => "Fold: open the row under the cursor, or fold it again".into(),
+            Cmd::FoldLead => "Fold: which endings lead a row…".into(),
             Cmd::ParentRow => {
                 "Show \"..\" at the top of Files panes, to go up to the folder they are in, or not"
                     .into()
@@ -558,6 +632,9 @@ impl Command for Cmd {
             Cmd::ShowTrash => "Show the trash: put things back, or delete them for good".into(),
             Cmd::EmptyTrash => "Empty the trash…".into(),
             Cmd::ShowSpace => "Show what takes the space in this folder".into(),
+            Cmd::ShowMetadata => {
+                "Show the metadata of the file: its notes, and what a photo or music says".into()
+            }
             Cmd::Eject => "Eject the disk this folder is on".into(),
             Cmd::Trash => "Move the selected files to the trash".into(),
             Cmd::Delete => "Delete the selected files for good…".into(),
@@ -595,6 +672,35 @@ impl Command for Cmd {
                 "Select the files whose name ends as the one under the cursor".into()
             }
             Cmd::Select(Select::Kept) => "Select again what was kept".into(),
+            Cmd::Select(Select::Rejected) => "Select what is rejected".into(),
+            Cmd::Select(Select::Stars(1)) => "Select what has a star or more".into(),
+            Cmd::Select(Select::Stars(5)) => "Select what has 5 stars".into(),
+            Cmd::Select(Select::Stars(stars)) => {
+                format!("Select what has {stars} stars or more")
+            }
+            Cmd::Rate(Rate::To(Grade::Rejected)) => "Stars: reject the selected files".into(),
+            Cmd::Rate(Rate::To(grade)) => match grade.whole() {
+                0 => "Stars: take them from the selected files".into(),
+                1 => "Stars: give the selected files 1 star".into(),
+                stars => format!("Stars: give the selected files {stars} stars"),
+            },
+            Cmd::Rate(Rate::More) => "Stars: one more for the selected files".into(),
+            Cmd::Rate(Rate::Less) => "Stars: one less for the selected files".into(),
+            Cmd::RateAdvance => {
+                "Stars: go to the next file after giving them with a key, or stay".into()
+            }
+            Cmd::Only(Some(Select::Stars(1))) => "List only what has a star or more".into(),
+            Cmd::Only(Some(Select::Stars(5))) => "List only what has 5 stars".into(),
+            Cmd::Only(Some(Select::Stars(stars))) => {
+                format!("List only what has {stars} stars or more")
+            }
+            Cmd::Only(Some(_)) => "List only what is rejected".into(),
+            Cmd::Only(None) => "List everything again, whatever its stars".into(),
+            Cmd::NotesName => {
+                "Notes files: name new ones IMG.xmp, or with the whole name, IMG.CR2.xmp".into()
+            }
+            Cmd::NotesBoth => "Notes files: make new ones under both names, or under one".into(),
+            Cmd::SyncNotes => "Notes files: bring those of the selected files in sync".into(),
             Cmd::KeepSelection => "Keep the selection, to select it again later".into(),
             Cmd::Jump => "Jump to a folder you go to often, by a few letters…".into(),
             Cmd::FlatView => "Flat view: the files of every folder below this one".into(),
@@ -756,6 +862,14 @@ impl Command for Cmd {
             // the other arrows show and hide the drawers.
             Cmd::LeaveTerminal => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowUp)],
             Cmd::Select(Select::All) => vec![ks(cmd, Key::A)],
+            // The numbers that the programs for photos give stars
+            // with, and their X for a photo that is not wanted: here
+            // with Ctrl and Alt, since a number alone is typed to jump
+            // to a name.
+            Cmd::Rate(Rate::To(Grade::Rejected)) => vec![ks(cmd | alt, Key::X)],
+            Cmd::Rate(Rate::To(grade)) => (Key::from_name(&grade.whole().to_string()).into_iter())
+                .map(|key| ks(cmd | alt, key))
+                .collect(),
             // The + and - of the number pad, as in the file managers
             // with two panes. On the other keys + is Shift and =.
             Cmd::SelectPattern => vec![ks(Modifiers::NONE, Key::Plus)],
@@ -919,6 +1033,9 @@ impl Cmd {
             Cmd::ToggleTags => Action::ToggleTags,
             Cmd::ToggleFoldersFirst => Action::ToggleFoldersFirst,
             Cmd::FoldersFirstUsual => Action::ToggleFoldersFirstUsual,
+            Cmd::ToggleFold => Action::ToggleFold,
+            Cmd::Unfold => Action::ToggleUnfold,
+            Cmd::FoldLead => Action::AskFoldLead,
             Cmd::ParentRow => Action::ToggleParentRow,
             Cmd::ColumnsForNewPanes => Action::ColumnsForNewPanes,
             Cmd::ShowMessages => Action::ShowMessages,
@@ -930,6 +1047,7 @@ impl Cmd {
             Cmd::ShowTrash => Action::ShowTrash,
             Cmd::EmptyTrash => Action::AskEmptyTrash,
             Cmd::ShowSpace => Action::ShowSpace,
+            Cmd::ShowMetadata => Action::ShowMetadata,
             Cmd::Eject => Action::EjectHere,
             Cmd::Trash => Action::Trash,
             Cmd::Delete => Action::AskDelete,
@@ -955,6 +1073,12 @@ impl Cmd {
             Cmd::Pack => Action::AskPack,
             Cmd::Unlock => Action::AskUnlock,
             Cmd::Select(change) => Action::Select(change),
+            Cmd::Rate(rate) => Action::Rate(rate),
+            Cmd::RateAdvance => Action::ToggleRateAdvance,
+            Cmd::Only(by) => Action::Only(by),
+            Cmd::NotesName => Action::ToggleNotesName,
+            Cmd::NotesBoth => Action::ToggleNotesBoth,
+            Cmd::SyncNotes => Action::SyncNotes,
             Cmd::SelectPattern => Action::AskSelect { add: true },
             Cmd::DeselectPattern => Action::AskSelect { add: false },
             Cmd::Filter => Action::AskFilter,

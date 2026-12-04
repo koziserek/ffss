@@ -43,10 +43,15 @@ impl std::fmt::Debug for Secret {
 pub enum Dialog {
     Rename {
         path: PathBuf,
+        /// The other files of its row, in a list that folds files of
+        /// one name: they are renamed with it, each keeping its ending.
+        with: Vec<PathBuf>,
         name: String,
         /// Not drawn yet: its text box takes the keys when it is.
         fresh: bool,
     },
+    /// Which endings lead a folded row, as typed.
+    FoldLead { text: String, fresh: bool },
     NewFolder {
         dir: PathBuf,
         name: String,
@@ -233,13 +238,22 @@ impl Edits {
 }
 
 impl Dialog {
-    pub fn rename(path: PathBuf) -> Dialog {
+    pub fn rename(path: PathBuf, with: Vec<PathBuf>) -> Dialog {
         let name = (path.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         Dialog::Rename {
             path,
+            with,
             name,
+            fresh: true,
+        }
+    }
+
+    /// Asks which endings lead a folded row, starting from `lead`.
+    pub fn fold_lead(lead: &[String]) -> Dialog {
+        Dialog::FoldLead {
+            text: lead.join(", "),
             fresh: true,
         }
     }
@@ -400,6 +414,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     };
     let title = match &dialog {
         Dialog::Rename { .. } => "Rename",
+        Dialog::FoldLead { .. } => "Endings that lead a folded row",
         Dialog::NewFolder { .. } => "New folder",
         Dialog::NewFile { .. } => "New file",
         Dialog::RenameMany { .. } => "Rename many",
@@ -431,18 +446,25 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         .show(ctx, |ui| {
             ui.set_max_width(420.0);
             answer = match &mut dialog {
-                Dialog::Rename { path, name, fresh } => {
+                Dialog::Rename {
+                    path,
+                    with,
+                    name,
+                    fresh,
+                } => {
                     let old = folder_name(path);
-                    ui.label(format!("New name for {old}:"));
+                    ui.label(match with.len() {
+                        0 => format!("New name for {old}:"),
+                        1 => format!("New name for {old} and the file folded with it:"),
+                        n => format!("New name for {old} and the {n} files folded with it:"),
+                    });
                     let unchanged = *name == old;
                     match name_box(ui, name, fresh, "Rename", !unchanged) {
-                        Answer::Do(_) => Answer::Do(Action::Start(Job::Rename {
-                            path: path.clone(),
-                            name: name.clone(),
-                        })),
+                        Answer::Do(_) => Answer::Do(Action::Start(renaming(path, with, name))),
                         other => other,
                     }
                 }
+                Dialog::FoldLead { text, fresh } => fold_lead(ui, text, fresh),
                 Dialog::NewFolder { dir, name, fresh } => {
                     ui.label(format!("Name of the new folder in {}:", folder_name(dir)));
                     match name_box(ui, name, fresh, "Make folder", true) {
@@ -691,6 +713,68 @@ fn unlock(ui: &mut Ui, archive: &Path, wrong: bool, text: &mut String, fresh: &m
 /// The text box for a name, what is wrong with the name if something is,
 /// and the buttons. `Do` carries nothing of its own: the caller knows
 /// what the name is for.
+/// The job that renames `path` to `name`, and with it the other files
+/// of its folded row, each keeping its own ending.
+fn renaming(path: &Path, with: &[PathBuf], name: &str) -> Job {
+    let old = folder_name(path);
+    let others: Vec<(PathBuf, String)> = (with.iter())
+        .filter_map(|other| {
+            let new = ffss_core::folded::renamed(&old, name, &folder_name(other))?;
+            Some((other.clone(), new))
+        })
+        .collect();
+    match others.is_empty() {
+        true => Job::Rename {
+            path: path.to_owned(),
+            name: name.to_owned(),
+        },
+        false => {
+            let mut names = vec![(path.to_owned(), name.to_owned())];
+            names.extend(others);
+            Job::RenameMany(names)
+        }
+    }
+}
+
+/// The box for the endings that lead a folded row, and the two ways to
+/// set them: for the pane, or for every pane that never said.
+fn fold_lead(ui: &mut Ui, text: &mut String, fresh: &mut bool) -> Answer {
+    ui.label(
+        "Files of the same name are one row, which shows the first of these endings that \
+         one of them has. Where none has one, the largest file leads.",
+    );
+    let r = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Endings"));
+    if std::mem::take(fresh) {
+        r.request_focus();
+    }
+    let lead = ffss_core::folded::lead_of(text);
+    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    let mut answer = Answer::Open;
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui.button("For this pane").clicked() || entered {
+            answer = Answer::Do(Action::SetFoldLead {
+                lead: lead.clone(),
+                usual: false,
+            });
+        }
+        if ui.button("For all panes that never said").clicked() {
+            answer = Answer::Do(Action::SetFoldLead {
+                lead: lead.clone(),
+                usual: true,
+            });
+        }
+        if ui.button("The usual ones").clicked() {
+            *text = ffss_core::folded::usual_lead().join(", ");
+        }
+        if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
 fn name_box(ui: &mut Ui, name: &mut String, fresh: &mut bool, go: &str, changed: bool) -> Answer {
     let id = ui.scope_id().with("name");
     let r = ui.add(
