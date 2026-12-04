@@ -110,7 +110,7 @@ way to its edge of the window to close it.
 
 | Pane | What it shows |
 | --- | --- |
-| Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, drag a heading to put its column at another place, and right-click the headings to hide a column or show it again. Folders are listed before the files; View > Files panes > Folders first in this pane puts them among the files for one pane, and Folders first in all panes for every pane that was not told for itself. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
+| Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, drag a heading to put its column at another place, and right-click the headings to hide a column or show it again. Folders are listed before the files; View > Files panes > Folders first in this pane puts them among the files for one pane, and Folders first in all panes for every pane that was not told for itself. View > Files panes > Show ".." at the top starts every Files pane with a `..` row that goes up to the folder it is in; the headings' right-click menu has the same tick. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor: code in the colours of its language, a Markdown file as a page, an XML file as a tree, other text as it is, a picture, a page of a PDF file, or its first bytes. The folder or archive under the cursor as a list. |
 | Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |
@@ -121,9 +121,10 @@ way to its edge of the window to close it.
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 | Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
 | Compare | The folders of two Files panes held against each other, to make them the same; or two files, line by line. |
+| Metadata | What is noted about the file under the cursor, to change: its stars, title, description, keywords and label. And what the file says of itself: a photo of how it was taken, a piece of music of what it is. |
 
-With several Files panes open, the Parent, Preview, Places and Space
-panes go by the one that was used last. The 🔗 button in the header of each locks
+With several Files panes open, the Parent, Preview, Places, Space and
+Metadata panes go by the one that was used last. The 🔗 button in the header of each locks
 it to one Files pane instead, so that each of two Files panes can have a
 Preview of its own; the button then shows 🔒 and the name of that pane.
 The lock is kept with the layout. When the Files pane is closed, the pane
@@ -255,6 +256,7 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Ctrl+Z | Undo the last change to files; again for the one before it |
 | Ctrl+Shift+Z, Ctrl+Y | Redo what was undone |
 | Alt+Enter | Properties: size, dates, owner, and who may read, write and run it |
+| Ctrl+Alt+0 to Ctrl+Alt+5, Ctrl+Alt+X | Give no stars to five stars, or reject (see Tags and stars) |
 | Delete | Move to the trash |
 | Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
@@ -756,21 +758,183 @@ be pasted in any other, also in another workspace or window.
   the group a file belongs to, each by name or by number. Giving a file
   to another user is for the administrator: see below.
 
+## Files of the same name as one row
+
+A camera writes a photo as `IMG_1234.JPG` and its raw file as
+`IMG_1234.CR2`, and a program for photos adds its notes as
+`IMG_1234.xmp`. View > Files panes > Fold files of the same name in
+this pane lists such files as one row:
+
+- **The row** is one of the files, the leading one, with its size, its
+  date and its preview. `+2` after the name says that two more files
+  are folded with it, and the pointer over the name tells which.
+- **What is done to the row is done to all its files**: copy, move,
+  trash, delete (the question names each file first), drag, pack,
+  checksums, your own commands, and stars. Rename asks for one name and
+  gives it to all of them, each with its own ending.
+- **Which files are one row**: those whose names are the same up to
+  the last dot. A file named after another file with one more ending
+  belongs to it, so `IMG_1234.CR2.xmp` is folded with the rest. It
+  works for any files, not only photos: `report.tex` and `report.pdf`
+  are one row too. Folders are never folded, and neither is a file
+  without an ending.
+- **The leading file** is the first of a list of endings that one of
+  the files has: `jpg, jpeg, heic, heif, jxl, avif, png, tif, tiff,
+  dng` to start with, so the picture leads and not the raw file. Where
+  no file has an ending of the list, the largest leads. View > Files
+  panes > Endings that lead a folded row changes the list, for the
+  pane or for every pane that never said: put `cr2` first and the raw
+  file leads.
+- **To get at one file** of a row, open the row: View > Files panes >
+  Open or fold the row under the cursor, also in the right-click menu.
+  Its files are then listed each by itself, until the same command
+  folds them again or you go to another folder.
+- **A filter** keeps a row when it keeps any of its files.
+
+Folding is off until you turn it on, and each pane says for itself.
+All three are commands (F3, "Fold…") that can be given keys. Only a
+Files pane folds: the Search, the Compare and the Trash pane list
+every file.
+
 ## Tags and stars
 
-On Linux and macOS the list of a Files pane has a column for the tags
-and stars that other programs gave a file: Dolphin and the other
-programs of Linux desktops, and Finder on a Mac, whose tags keep their
-colour as a dot. The pointer over the column tells them in full, with
+The list of a Files pane has a column for the tags and stars that
+other programs gave a file: Dolphin and the other programs of Linux
+desktops, Finder on a Mac, whose tags keep their colour as a dot, and
+on every system the programs for photos, which keep the stars of a
+photo in a notes file beside it (see Notes files beside photos). The pointer over the column tells them in full, with
 the comment of the file, and so do the Properties (Alt+Enter). View >
 Show tags and stars takes the column away from a pane and brings it
 back. A pane too narrow to keep room for the names leaves it out by
 itself.
 
 ffss reads them from the disk for the rows that are shown, and shows
-them. It does not change them yet, and a search does not look at them.
-A file in an archive or on a server has none here, and Windows keeps
-none.
+them. A search does not look at them. A file in an archive or on a
+server has none here. Windows keeps none on a file itself, so there
+only the notes files beside photos say something.
+
+### Giving stars
+
+Stars are given to what is selected, or to what the cursor is on:
+
+| Keys | Do |
+| --- | --- |
+| Ctrl+Alt+1 to Ctrl+Alt+5 | Give that many stars |
+| Ctrl+Alt+0 | Take the stars away |
+| Ctrl+Alt+X | Reject it: looked at and not wanted |
+
+Edit > Stars and the right-click menu of a file have the same, and
+Edit > Stars has One star more and One star less. All of them are
+commands (F3, "Stars: …"), so Edit > Keyboard shortcuts gives them the
+keys you like. A file that is rejected loses its stars, and one that
+gets stars is rejected no more. Undo takes a change of stars back.
+
+The header of the Preview pane shows the stars of the file it shows,
+after its name: ✖ and five stars. A click on a star gives that many, a
+click on the last star it has takes them away, and ✖ rejects the file
+or takes that back.
+
+Edit > More ways to select has Select what is rejected and Select ★★★
+or more for each number of stars: to move the rejected photos to the
+trash in one go, or to copy the best ones somewhere.
+
+The stars are written the way the system writes them, so Dolphin and
+Finder show them too: on Linux as the number `user.baloo.rating`, on a
+Mac as `kMDItemStarRating`. No system has a number for a rejected file,
+so that is the tag `Rejected` (red on a Mac), which ffss gives and
+takes away; your other tags and the comment are left as they are. A
+disk that keeps no such notes, as the card of a camera (exFAT) and
+most USB sticks, and Windows, keep the stars of a photo all the same,
+in its notes file; another file takes no stars there, and ffss says
+so.
+
+### Notes files beside photos
+
+A photo, a raw file of a camera or a film that is given stars gets a
+notes file beside it: `IMG_4121.xmp` beside `IMG_4121.CR2`. That is the
+XMP file that Lightroom, Bridge, Capture One, darktable and digiKam
+read and write, so the stars you give here are there when you open the
+folder in one of them, and theirs are shown here. Rejected is the
+rating -1 in it, as they write it. ffss never writes into a photo
+itself.
+
+- **The notes file counts.** Where a file has one, its stars are the
+  ones shown, on every system and every disk; what the system keeps on
+  the file says the same again for the programs that read no notes
+  files. A file of any kind that has a notes file beside it keeps its
+  stars there; a file that is no photo gets none made, and keeps its
+  stars only where the system keeps them.
+- **Two names are in use**, and both are read: `IMG_4121.xmp`, which
+  Lightroom looks for, and `IMG_4121.CR2.xmp`, which darktable writes.
+  A new notes file gets the first name. "Notes files: name new ones
+  IMG.xmp, or with the whole name" (F3, or Edit > Stars > Notes files
+  beside photos) changes that, and "Notes files: make new ones under
+  both names" makes both.
+- **Two notes files of one photo are kept in sync.** What you change
+  is written to each one that is there. When another program changed
+  one of them, the one changed last counts, and the row shows `≠`
+  before its stars: nothing is written just because you looked. "Notes
+  files: bring those of the selected files in sync" makes them say the
+  same; that is not undone by Undo.
+- **Only the notes are changed.** Of a notes file ffss changes the
+  stars, and from the Metadata pane the label, the title, the
+  description and the keywords, each where it stands. All that another
+  program keeps there, as the steps of an edit, stays byte for byte.
+- A JPEG and a raw file of one name share `IMG_4121.xmp`, so they have
+  the same stars. A pane that folds files of the same name lists the
+  notes file in the row of its photo, and moves, copies and deletes it
+  with it; without folding it is a file like any other, and Select ★★★
+  or more selects it with its photo.
+- darktable reads a notes file when it imports a photo, and afterwards
+  only with its setting "look for updated XMP files on startup".
+  Lightroom reads `IMG.xmp` beside a raw file, not beside a JPEG.
+
+### Going through a shoot
+
+- "Stars: go to the next file after giving them with a key" (Edit >
+  Stars) moves the cursor on after each grade, so a folder is gone
+  through with one key for each photo. A selection stays where it is.
+- Edit > Stars > List only shows only what is rejected, or what has ★★★
+  or more, for each number of stars, in the pane you are in. The line
+  under the list says so, and a click there lists everything again. A
+  file that loses its stars leaves the list. It is a look at one
+  folder: it is not saved with the pane.
+
+## The Metadata pane
+
+File > Metadata opens a pane for the file the cursor of the Files pane
+is on. It goes by the Files pane last used, or by the one it is locked
+to, as the Preview pane does, so it can stand beside the list and the
+picture while you go through a folder.
+
+- **Stars**: ✖ and five stars, to click as in the Preview pane.
+- **Title, Description, Keywords and Label** are boxes to type into.
+  What you typed is written when you leave the box or press Enter, as
+  a task that Undo takes back. Keywords have commas between them. A
+  label is a colour as the programs for photos name it (Red, Yellow,
+  Green, Blue, Purple), or a word of your own. They are kept in the
+  notes file beside a photo (see Notes files beside photos), which is
+  made when the photo has none; so only a photo, a raw file or a film,
+  or a file that has a notes file already, has these boxes.
+- **Kept in** names the notes files of the file. When two of them say
+  different things, the pane says which one is shown, and **Bring in
+  sync** makes them say the same.
+- **The photo says** when it was taken, the camera and the lens, the
+  focal length, the aperture, the exposure, the ISO, the flash, how
+  many pixels it has, where it was taken, by whom, and the program
+  that wrote it: its Exif, from JPEG, TIFF, HEIC, AVIF, PNG and WebP
+  pictures and from the raw files of most cameras.
+- **The music says** its title, artist, album, track, date, genre,
+  composer and comment, how long it plays, and its bitrate, sample
+  rate and channels: from MP3, FLAC, Ogg, Opus, M4A, WAV, AIFF, APE,
+  WavPack and Musepack files.
+- **In its row** lists the other files of a row that is folded, with their sizes (see
+  Files of the same name as one row): stars and notes given in the
+  pane are given to them too.
+
+What a file says of itself is only read. ffss changes nothing in a
+photo or in a piece of music: the tags of music cannot be changed
+here yet. A file on a server has no metadata here.
 
 ## What takes the space
 
@@ -1408,7 +1572,8 @@ flakes are not turned on.
 
 ffss also runs on an Android tablet (Android 11 or newer), as the same
 interface as on a desktop: it is made for a tablet with a mouse, a
-keyboard or a pen, not for fingers or a phone.
+keyboard or a pen, not for a phone. A finger scrolls, taps and
+holds (below), but nothing else is made for fingers.
 
 ```sh
 android/build.sh                     # dist/android/ffss-<version>.apk
@@ -1426,6 +1591,12 @@ tablet's storage. What is different there:
   nothing can be clicked, and stays one size whatever the zoom.
 - A pen's hover works, its first side button is the right button, its
   second the middle one, and its third opens the search over commands.
+- A finger slid over a list, a page or a picture scrolls it, and a
+  flick goes on for a while. A tap clicks and two taps open. To drag a
+  file, a pane's edge or a column, hold the finger still for half a
+  second and then move it; held and lifted without moving, it opens the
+  menu of what is under it, as the right button does. A pen and a mouse
+  still drag at once.
 - The keyboard on the screen shows and hides with a tap of three
   fingers; ffss never brings it up by itself.
 - Android has no trash: Delete asks, then deletes for good. Files that

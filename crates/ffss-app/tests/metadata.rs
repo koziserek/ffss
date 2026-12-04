@@ -1,0 +1,212 @@
+//! The Metadata pane: the notes of the file under the cursor are typed
+//! there and kept in the notes file beside a photo, a piece of music
+//! says what it is, and two notes files that say different things are
+//! brought in sync with a button.
+
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use egui::Key;
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use ffss_app::FfssApp;
+use ffss_app::commands::Cmd;
+use ffss_app::panes::{Pane, PaneKind};
+use ffss_core::tags;
+use ffss_core::xmp::{self, Field};
+use ffss_ui::pane::Pane as _;
+
+fn harness(dir: &Path) -> Harness<'static, FfssApp> {
+    let dir = dir.to_owned();
+    let mut h = Harness::builder()
+        .with_size([1280.0, 800.0])
+        .build_eframe(move |cc| {
+            cc.egui_ctx.set_visuals(ffss_ui::theme::dark());
+            FfssApp::new(&dir)
+        });
+    h.run_steps(3);
+    h
+}
+
+fn wait_shown(h: &mut Harness<'static, FfssApp>, text: &str, shown: bool) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        if h.query_all_by_label_contains(text).next().is_some() == shown {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!(
+        "{text:?} was never {}",
+        if shown { "shown" } else { "gone" }
+    );
+}
+
+fn wait_until(h: &mut Harness<'static, FfssApp>, what: &str, done: impl Fn() -> bool) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        if done() {
+            h.run_steps(3);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never happened: {what}");
+}
+
+/// Types `text` into the box called `name` and leaves it with Enter.
+fn fill(h: &mut Harness<'static, FfssApp>, name: &str, text: &str) {
+    let field = h.get_by_role_and_label(Role::TextInput, name);
+    field.focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, name)
+        .type_text(text);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+}
+
+/// A second of silence as a WAV file.
+fn wav(path: &Path) {
+    let (rate, samples) = (8000u32, 8000u32);
+    let mut bytes = Vec::new();
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + samples * 2).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16u32.to_le_bytes());
+    bytes.extend(1u16.to_le_bytes());
+    bytes.extend(1u16.to_le_bytes());
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend((rate * 2).to_le_bytes());
+    bytes.extend(2u16.to_le_bytes());
+    bytes.extend(16u16.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend((samples * 2).to_le_bytes());
+    bytes.resize(bytes.len() + (samples * 2) as usize, 0);
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn the_notes_of_a_photo_are_typed_and_music_says_what_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("a.jpg"), "no picture").unwrap();
+    std::fs::write(at.join("b.txt"), "text").unwrap();
+    wav(&at.join("c.wav"));
+    let mut h = harness(&at);
+    wait_shown(&mut h, "c.wav", true);
+    h.state_mut().run(Cmd::ShowMetadata.action());
+    h.run_steps(3);
+    let kinds: Vec<PaneKind> = (h.state().desk.trees())
+        .flat_map(|tree| tree.tiles.tiles())
+        .filter_map(|tile| match tile {
+            egui_tiles::Tile::Pane(pane) => Some(pane.kind()),
+            _ => None,
+        })
+        .collect();
+    assert!(kinds.contains(&PaneKind::Metadata));
+    assert_eq!(Pane::new(PaneKind::Metadata).default_title(), "Metadata");
+
+    // The photo: its notes are typed, and kept in a notes file.
+    h.key_press(Key::Home);
+    wait_shown(&mut h, "Keywords", true);
+    wait_shown(&mut h, "The file says nothing of itself", true);
+    let notes = || tags::of(&at.join("a.jpg")).notes.map(|seen| seen.notes);
+    fill(&mut h, "Title", "Dawn");
+    wait_until(&mut h, "a title", || {
+        notes().is_some_and(|notes| notes.title.as_deref() == Some("Dawn"))
+    });
+    wait_shown(&mut h, "Changed the notes of 1 item", true);
+    wait_shown(&mut h, "Kept in a.xmp", true);
+    fill(&mut h, "Keywords", "sea; sky");
+    wait_until(&mut h, "keywords", || {
+        notes().is_some_and(|notes| notes.keywords == ["sea", "sky"])
+    });
+    // The box says them as they are kept.
+    h.run_steps(6);
+    let shown = h.get_by_role_and_label(Role::TextInput, "Keywords");
+    assert_eq!(shown.value().as_deref(), Some("sea, sky"));
+    // Its stars, as in the Preview pane: the fifth of the pane's own.
+    let stars: Vec<_> = h.query_all_by_label("★").collect();
+    stars.last().unwrap().click();
+    wait_until(&mut h, "five stars", || {
+        notes().is_some_and(|notes| notes.rating == Some(5))
+    });
+    // Undo takes the stars back, and then the keywords.
+    h.state_mut().run(ffss_app::state::Action::Undo);
+    wait_until(&mut h, "no stars", || {
+        notes().is_some_and(|notes| notes.rating == Some(0))
+    });
+    h.state_mut().run(ffss_app::state::Action::Undo);
+    wait_until(&mut h, "no keywords", || {
+        notes().is_some_and(|notes| notes.keywords.is_empty())
+    });
+
+    // The music says what it is; it keeps no title of ffss.
+    h.key_press(Key::End);
+    wait_shown(&mut h, "The music says", true);
+    wait_shown(&mut h, "0:01", true);
+    wait_shown(&mut h, "1, mono", true);
+    wait_shown(&mut h, "This file is no photo", true);
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, "Title")
+            .is_none()
+    );
+}
+
+#[test]
+fn two_notes_files_are_brought_in_sync_from_the_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("IMG_1.CR2"), "raw").unwrap();
+    let with = |stars| xmp::set(&xmp::empty(), &Field::Rating(stars)).unwrap();
+    let (short, full) = (at.join("IMG_1.xmp"), at.join("IMG_1.CR2.xmp"));
+    std::fs::write(&short, with(2)).unwrap();
+    std::fs::write(&full, with(4)).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(60);
+    let file = std::fs::File::options().write(true).open(&short).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    let mut h = harness(&at);
+    wait_shown(&mut h, "IMG_1.CR2.xmp", true);
+    h.state_mut().run(Cmd::ShowMetadata.action());
+    h.key_press(Key::Home);
+    wait_shown(&mut h, "Kept in IMG_1.CR2.xmp and IMG_1.xmp", true);
+    wait_shown(&mut h, "The two say different things", true);
+    h.get_by_label("Bring in sync").click();
+    wait_shown(&mut h, "The two say different things", false);
+    let stars = |file: &Path| {
+        xmp::read(&std::fs::read_to_string(file).unwrap())
+            .unwrap()
+            .rating
+    };
+    assert_eq!((stars(&short), stars(&full)), (Some(4), Some(4)));
+}
+
+#[test]
+fn the_files_of_a_folded_row_are_named_and_get_the_notes_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("IMG_1.jpg"), "no picture").unwrap();
+    std::fs::write(at.join("IMG_1.CR2"), "raw file").unwrap();
+    let mut h = harness(&at);
+    wait_shown(&mut h, "IMG_1.jpg", true);
+    h.state_mut().run(Cmd::ToggleFold.action());
+    h.state_mut().run(Cmd::ShowMetadata.action());
+    h.key_press(Key::Home);
+    wait_shown(&mut h, "In its row", true);
+    wait_shown(&mut h, "IMG_1.CR2", true);
+    wait_shown(&mut h, "8 B", true);
+    fill(&mut h, "Title", "Dawn");
+    wait_shown(&mut h, "Changed the notes of 2 items", true);
+    // The two share one notes file.
+    let title = |name: &str| {
+        tags::of(&at.join(name))
+            .notes
+            .and_then(|seen| seen.notes.title)
+    };
+    assert_eq!(title("IMG_1.CR2").as_deref(), Some("Dawn"));
+    assert_eq!(title("IMG_1.jpg").as_deref(), Some("Dawn"));
+    assert!(at.join("IMG_1.xmp").is_file());
+}

@@ -52,6 +52,7 @@ use ffss_core::ops::{self, Clash, How, Job, Outcome, Progress};
 use ffss_core::places::Place;
 use ffss_core::preview::Preview;
 use ffss_core::remote::{self, Answers, Ask as RemoteAsk, Need, Server};
+use ffss_core::tags::Grade;
 use ffss_core::{Listing, hardlinks, list, places, preview};
 use ffss_ui::desk::Reach;
 use ffss_ui::diagnostics::{self, Diagnostics};
@@ -125,6 +126,19 @@ pub enum Action {
     /// What a Files pane does that never said: folders first, or among
     /// the files.
     ToggleFoldersFirstUsual,
+    /// List files of one name as one row in the Files pane, or each
+    /// by itself again.
+    ToggleFold,
+    /// Open the folded row the cursor is on, or fold it again.
+    ToggleUnfold,
+    /// Ask which endings lead a folded row.
+    AskFoldLead,
+    /// These endings lead a folded row: in the Files pane, or with
+    /// `usual` in every pane that never said.
+    SetFoldLead {
+        lead: Vec<String>,
+        usual: bool,
+    },
     /// Show a row named `..` at the top of the Files panes, or not.
     ToggleParentRow,
     /// New Files panes are to start with the columns of the Files pane.
@@ -214,6 +228,25 @@ pub enum Action {
     AskProperties,
     /// Change what is selected in the Files pane.
     Select(Select),
+    /// Change the stars of what is selected in the Files pane.
+    Rate(Rate),
+    /// Give these files this grade: asked of a pane that shows them.
+    RateFiles(Vec<PathBuf>, Grade),
+    /// Give these files these notes: asked of the Metadata pane.
+    NoteFiles(Vec<PathBuf>, Vec<ffss_core::xmp::Field>),
+    /// Bring the Metadata pane on screen.
+    ShowMetadata,
+    /// Whether the cursor goes to the next row after stars were given
+    /// with a key.
+    ToggleRateAdvance,
+    /// Whether a new notes file is named `IMG.xmp` or `IMG.CR2.xmp`.
+    ToggleNotesName,
+    /// Whether a new notes file is made under both names.
+    ToggleNotesBoth,
+    /// Bring the notes files of what is selected in sync.
+    SyncNotes,
+    /// List only what has these stars in the Files pane, or all again.
+    Only(Option<Select>),
     /// Ask for a pattern, such as `*.jpg`: the names that match it are
     /// selected with `add`, and taken out of the selection without.
     AskSelect {
@@ -487,6 +520,21 @@ pub enum Select {
     /// What was kept with [`Action::KeepSelection`] and is in this
     /// folder, as the selection.
     Kept,
+    /// What is rejected, as the selection.
+    Rejected,
+    /// What has this many stars or more, as the selection.
+    Stars(u8),
+}
+
+/// A change to the stars of files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rate {
+    /// This grade: a number of stars, or rejected.
+    To(Grade),
+    /// A star more than each has, up to five, and a star less. A
+    /// rejected file counts as one without stars.
+    More,
+    Less,
 }
 
 /// The files noted with Copy or Cut, for Paste.
@@ -1427,6 +1475,21 @@ pub struct AppState {
     /// Whether a Files pane lists folders before the files, unless the
     /// pane says otherwise for itself.
     pub folders_first: bool,
+    /// The endings that lead a folded row of a Files pane, the first
+    /// one first, unless the pane says otherwise for itself.
+    pub fold_lead: Vec<String>,
+    /// Whether the cursor of a Files pane goes to the next row after
+    /// stars were given with a key to the file it is on.
+    pub rate_advance: bool,
+    /// How new notes files are made (`ffss_core::sidecar`).
+    pub notes_way: ffss_core::sidecar::Way,
+    /// The other files of the folded row the cursor of the Files pane
+    /// is on: what a rename of that row renames with it.
+    pub picked_with: Vec<PathBuf>,
+    /// How long each of them is, where the list says.
+    pub picked_with_sizes: Vec<Option<u64>>,
+    /// How many rows of the Files pane `targets` are the files of.
+    pub target_rows: usize,
     /// Whether a Files pane starts its list with a row named `..`, the
     /// folder this one is in, as the file managers with two panes do.
     /// Off until the user asks for it.
@@ -1624,6 +1687,8 @@ pub struct AppState {
     pub names: Names,
     /// The tags and stars of the files that are shown: see `tags`.
     pub tags: crate::tags::Read,
+    /// What photos and music say of themselves: see `metadata`.
+    pub facts: crate::metadata::Read,
     /// Set to put the keys into the text box of the Search pane.
     pub search_asked: bool,
     /// The user's own commands: see `ffss_core::usercmd`.
@@ -1776,6 +1841,12 @@ impl Default for AppState {
             close_done_terminals: false,
             go_when_alone: false,
             folders_first: true,
+            fold_lead: ffss_core::folded::usual_lead(),
+            rate_advance: false,
+            notes_way: Default::default(),
+            picked_with: Vec::new(),
+            picked_with_sizes: Vec::new(),
+            target_rows: 0,
             parent_row: false,
             swipe_history: false,
             search_reach: Reach::default(),
@@ -1873,6 +1944,7 @@ impl Default for AppState {
             actions_row: true,
             names: Names::default(),
             tags: Default::default(),
+            facts: Default::default(),
             search_asked: false,
             user_commands: Vec::new(),
             kept_selection: Vec::new(),
@@ -2981,7 +3053,22 @@ impl AppState {
         });
     }
 
-    /// Opens `path` with `program`, which is then offered first.
+    /// Changes the stars of `paths` as `rate` says, as a task that can
+    /// be undone.
+    pub fn rate(&mut self, paths: Vec<PathBuf>, rate: Rate) {
+        let Some(first) = paths.first() else {
+            return self.info("Nothing is selected to give stars to");
+        };
+        if let Err(why) = crate::tags::can_rate(first) {
+            return self.info(why);
+        }
+        self.start(match rate {
+            Rate::To(grade) => Job::Rate(paths.into_iter().map(|path| (path, grade)).collect()),
+            Rate::More => Job::RateBy { paths, more: true },
+            Rate::Less => Job::RateBy { paths, more: false },
+        });
+    }
+
     /// Keeps `pattern` among those Select by pattern offers next time,
     /// as the first of them.
     pub fn note_pattern(&mut self, pattern: &str) {
@@ -2991,6 +3078,7 @@ impl AppState {
         self.patterns.truncate(PATTERNS_KEPT);
     }
 
+    /// Opens `path` with `program`, which is then offered first.
     pub fn open_with(&mut self, path: &Path, program: String, always: bool) {
         // A program of this machine cannot reach a file on a server.
         if remote::is_inside(path) {
@@ -3837,6 +3925,10 @@ impl AppState {
                 | Job::Permissions { .. }
                 | Job::Dates { .. }
                 | Job::Owner { .. }
+                | Job::Rate(_)
+                | Job::RateBy { .. }
+                | Job::Note(_)
+                | Job::SyncNotes(_)
                 | Job::Eject(_)
         );
         if quick && outcome.is_clean() {
@@ -3896,6 +3988,7 @@ impl AppState {
     /// Reads the folders on screen, the places and the preview again.
     pub fn reload(&mut self) {
         self.folders.reload(&self.wake);
+        self.tags.again();
         self.flat_round += 1;
         self.read_names_again();
         // Looked for again, and the old list shown until then.

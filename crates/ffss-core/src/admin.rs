@@ -63,7 +63,11 @@ fn paths(job: &Job) -> Vec<&Path> {
             paths.push(to);
             paths
         }
-        Job::Trash(paths) | Job::Delete(paths) | Job::Untrash(paths) => all(paths),
+        Job::Trash(paths)
+        | Job::Delete(paths)
+        | Job::Untrash(paths)
+        | Job::RateBy { paths, .. }
+        | Job::SyncNotes(paths) => all(paths),
         Job::Rename { path, .. }
         | Job::Permissions { path, .. }
         | Job::Dates { path, .. }
@@ -71,6 +75,8 @@ fn paths(job: &Job) -> Vec<&Path> {
         | Job::Eject(path) => vec![path],
         Job::NewFolder { dir, .. } | Job::NewFile { dir, .. } => vec![dir],
         Job::RenameMany(names) => names.iter().map(|(path, _)| path.as_path()).collect(),
+        Job::Rate(grades) => grades.iter().map(|(path, _)| path.as_path()).collect(),
+        Job::Note(notes) => notes.iter().map(|(path, _)| path.as_path()).collect(),
         Job::Restore(paths) => (paths.iter())
             .flat_map(|(now, back)| [now.as_path(), back.as_path()])
             .collect(),
