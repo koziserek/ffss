@@ -64,6 +64,9 @@
 #   ./release-nix.sh --version 1.0.0  instead of the next minor version
 #   ./release-nix.sh --publish        all release files, the tag and the release
 #
+# Only one run at a time works in a checkout: a second one stops at once
+# while the first is still going.
+#
 # It needs `gh auth login` done once. Everything else comes from the flake:
 # its `release` shell for this script, its `windows`, `macos` and
 # `android` shells for those builds, and the shell of ./check-nix.sh for the checks.
@@ -133,6 +136,32 @@ main() {
       echo "Could not comment on #$1; pass the reason on yourself." >&2
     fi
   }
+
+  # One run at a time in this checkout: a second one empties dist/release
+  # (step 4) under the first, which then fails on files that are gone, or
+  # worse, publishes a half-built set. A directory, not flock: the build
+  # tools (Gradle's daemon) would inherit a locked file descriptor and hold
+  # the lock after the run. A lock left by a run that was killed is taken
+  # over, since its process is gone.
+  local lock owner
+  lock=$(git rev-parse --git-path release-nix.lock)
+  if (( ! dry )); then
+    if ! mkdir "$lock" 2>/dev/null; then
+      owner=$(cat "$lock/pid" 2>/dev/null || true)
+      if [[ -n "$owner" ]] && kill -0 "$owner" 2>/dev/null; then
+        echo "Another ./release-nix.sh (process $owner) is running in this checkout. Let it finish, or stop it, then run this again." >&2
+        exit 1
+      fi
+      echo "Taking over the lock of an earlier run that is no longer running${owner:+ (process $owner)}."
+      rm -rf "$lock"
+      mkdir "$lock"
+    fi
+    echo $$ > "$lock/pid"
+    # The path is put into the trap now: it runs after main has returned,
+    # when its local variables are gone.
+    # shellcheck disable=SC2064
+    trap "rm -rf $(printf %q "$lock")" EXIT
+  fi
 
   # ---- 1. Housekeeping
   say "Housekeeping"
