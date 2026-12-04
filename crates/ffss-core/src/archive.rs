@@ -876,39 +876,6 @@ pub fn fetch(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Puts the file `from` of the disk into an archive, at the path `to`
-/// that leads into it: `out.zip/2026/a.csv`. A file that is there is
-/// replaced. An archive that is not there yet is made first, of the kind
-/// its name says, when the folder it would lie in is there. For a
-/// program that writes a file itself and wants it in an archive, where a
-/// copy has a folder to copy into.
-pub fn put(from: &Path, to: &Path) -> Result<(), String> {
-    let failed = |e: String| format!("Could not write {}: {e}", to.display());
-    if inside(to)?.is_none() {
-        // The first name on the way that is not on the disk: the archive
-        // that has to be made.
-        let missing = (to.ancestors().skip(1))
-            .take_while(|a| fs::symlink_metadata(a).is_err())
-            .last();
-        let named = |file: &Path| {
-            let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
-            Format::of_name(&name.unwrap_or_default()).is_some()
-        };
-        match missing {
-            Some(file) if named(file) => create(file).map_err(failed)?,
-            _ => return Err(failed("it does not lead into an archive".into())),
-        }
-    }
-    let Some((archive, inner)) = inside(to)? else {
-        return Err(failed("it does not lead into an archive".into()));
-    };
-    let edit = Edit {
-        add: vec![(from.to_owned(), inner)],
-        ..Default::default()
-    };
-    change(&archive, &edit, &Progress::default()).map(|_| ())
-}
-
 /// One thing to unpack: `inner` of the archive, a file or a folder with
 /// all that is in it, to arrive as `to` on the disk.
 pub(crate) struct Unpack {

@@ -1507,33 +1507,3 @@ fn setuid_and_setgid_do_not_come_out_of_an_archive() {
     // An archive that says no permissions at all leaves the usual ones.
     assert_eq!(mode_of(&out.join("none")), as_made(at, 0o666));
 }
-
-#[test]
-fn a_file_is_put_into_an_archive_by_its_path() {
-    let dir = work();
-    let from = dir.path().join("rows.csv");
-    for name in ["out.zip", "out.7z", "out.tar.gz"] {
-        // The archive is made when it is not there yet.
-        let archive = dir.path().join(name);
-        fs::write(&from, "a;b\n1;2\n").unwrap();
-        put(&from, &archive.join("2026/rows.csv")).unwrap();
-        assert_eq!(names(&archive), ["2026"], "{name}");
-        assert_eq!(text(&archive.join("2026/rows.csv")), "a;b\n1;2\n", "{name}");
-        // A second file comes beside, and one that is there is replaced.
-        put(&from, &archive.join("2026/more.csv")).unwrap();
-        fs::write(&from, "a;b\n3;4\n").unwrap();
-        put(&from, &archive.join("2026/rows.csv")).unwrap();
-        assert_eq!(names(&archive.join("2026")), ["more.csv", "rows.csv"]);
-        assert_eq!(text(&archive.join("2026/rows.csv")), "a;b\n3;4\n", "{name}");
-        assert_eq!(text(&archive.join("2026/more.csv")), "a;b\n1;2\n", "{name}");
-    }
-    // A path that leads into nothing that can be made says so.
-    let said = put(&from, &dir.path().join("plain/rows.csv")).unwrap_err();
-    assert!(said.contains("rows.csv"), "{said}");
-    let said = put(&from, &dir.path().join("no folder/out.zip/rows.csv")).unwrap_err();
-    assert!(said.contains("does not lead into an archive"), "{said}");
-    // An archive that can only be read is left as it is.
-    let rar = dir.path().join("sample.rar");
-    fs::copy(sample("sample.rar"), &rar).unwrap();
-    assert!(put(&from, &rar.join("rows.csv")).is_err());
-}
