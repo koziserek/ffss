@@ -421,6 +421,12 @@ program that asks for the mouse gets it: hold Shift to select there.
 When the shell ends, the pane keeps what it wrote, and Enter starts a
 new one.
 
+Ticked **Close when done** in its header, a Terminal pane closes by
+itself when its program, or its shell after `exit`, ends with no error.
+One that ends with an error code, or is stopped by a signal such as
+Ctrl+C, stays open with what it wrote. File > Close terminals when done
+ticks it for every terminal that was not ticked or unticked by itself.
+
 When ffss closes and opens again, each terminal comes back in the folder
 its shell was in (on Linux, also in the Flatpak), with the last lines it
 showed above the new shell, dim. A program that was running, such as

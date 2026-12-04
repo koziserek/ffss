@@ -14,6 +14,13 @@
 //! have it, and so does everything in the menus. Ctrl+Shift+C copies
 //! what is selected and Ctrl+Shift+V pastes. A click on another pane
 //! gives the keys back.
+//!
+//! A pane can close by itself when its program or its shell ends: the
+//! tick in its bar says so for the pane, and File > Close terminals when
+//! done for every pane that was not ticked or unticked by itself. Only an
+//! end with no error closes it. A program that failed, or was stopped by
+//! a signal, leaves its pane open with the code, so that what it wrote
+//! can be read.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -28,7 +35,8 @@ use ffss_core::shells::{self, Doing, Shell};
 use ffss_term::keys::{Button, Key, Mods, Motion};
 use ffss_term::{Cell, Color, CursorShape, Palette, Said, Screen, Select, Session, Size, Start};
 use ffss_ui::drawers::Edge;
-use ffss_ui::shell::Head;
+use ffss_ui::layout::PaneOp;
+use ffss_ui::shell::{Ask, Head};
 use ffss_ui::theme;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +71,11 @@ pub struct TerminalPane {
     /// next run: see [`Terminals::keep_for_next_run`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<String>,
+    /// Whether the pane closes when its command ends with no error, as
+    /// the user ticked it in the pane. None follows
+    /// [`AppState::close_done_terminals`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_when_done: Option<bool>,
 }
 
 impl TerminalPane {
@@ -91,6 +104,19 @@ impl TerminalPane {
             line: Some(line),
             ..TerminalPane::default()
         }
+    }
+
+    /// Whether the pane closes when its command ends with no error: its
+    /// own tick, or else what `usual` says for every pane.
+    pub fn closes_when_done(&self, usual: bool) -> bool {
+        self.close_when_done.unwrap_or(usual)
+    }
+
+    /// Whether a command that ended with `code` closes the pane: only one
+    /// that said it went well. With no code it was stopped by a signal,
+    /// or could not be read, and what it wrote stays to be read.
+    pub fn closes_on(&self, usual: bool, code: Option<i32>) -> bool {
+        self.closes_when_done(usual) && code == Some(0)
     }
 
     /// Whether the pane runs a program in place of a shell.
@@ -461,6 +487,16 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
             let said = format!("{line} was running when ffss closed.");
             bar.add(egui::Label::new(RichText::new(said).weak()).truncate());
         } else {
+            let mut on = pane.closes_when_done(state.close_done_terminals);
+            let hover = "Close this pane when its command ends with no error. \
+                         One that fails stays open, so that what it wrote can be read";
+            if bar
+                .checkbox(&mut on, "Close when done")
+                .on_hover_text(hover)
+                .changed()
+            {
+                pane.close_when_done = Some(on);
+            }
             bar.add(egui::Label::new(RichText::new(title).strong()).truncate());
         }
     }
@@ -547,7 +583,27 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
         live.take_keys = true;
     }
     live.seen = frame;
+    let ended_before = live.ended;
     again |= grid_ui(ui, rect, size, (font, cell), pane.id, &mut live, state);
+    // A command that ended well closes the pane, with its session, when
+    // the pane says so. The pane goes in the next frame; its session no
+    // longer lives.
+    let ended_now = live.ended.filter(|_| ended_before.is_none());
+    if let Some(code) = ended_now
+        && pane.closes_on(state.close_done_terminals, code)
+    {
+        let what = pane
+            .program_name()
+            .unwrap_or_else(|| "The shell".to_owned());
+        state.info(format!("{what} ended, and its terminal closed"));
+        let op = PaneOp::Close;
+        state.shell.ask(Ask::Pane {
+            op,
+            tile: Some(tile),
+        });
+        ui.ctx().request_repaint();
+        return;
+    }
     match again {
         // The pane starts a new shell when it is drawn next.
         true => ui.ctx().request_repaint(),
@@ -1320,5 +1376,25 @@ mod tests {
             serde_json::to_string(&TerminalPane::default()).unwrap(),
             "{}"
         );
+    }
+
+    #[test]
+    fn a_pane_closes_on_an_end_with_no_error_by_its_tick_or_the_usual() {
+        let mut pane = TerminalPane::at("/home/anna".into());
+        // It follows the option for every pane until it is ticked.
+        assert!(pane.closes_on(true, Some(0)));
+        assert!(!pane.closes_on(false, Some(0)));
+        // A failure, or a stop by a signal, leaves it open.
+        assert!(!pane.closes_on(true, Some(1)));
+        assert!(!pane.closes_on(true, None));
+        // Its own tick wins either way, and is kept for the next run.
+        pane.close_when_done = Some(true);
+        assert!(pane.closes_on(false, Some(0)));
+        let json = serde_json::to_string(&pane).unwrap();
+        assert_eq!(json, r#"{"dir":"/home/anna","close_when_done":true}"#);
+        let back: TerminalPane = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, pane);
+        pane.close_when_done = Some(false);
+        assert!(!pane.closes_on(true, Some(0)));
     }
 }

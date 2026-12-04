@@ -2070,6 +2070,64 @@ fn a_shell_script_that_is_not_marked_as_a_program_is_run_by_sh() {
     wait_for(&mut h, "photos is not a file that can be run");
 }
 
+/// How many Terminal panes there are.
+#[cfg(unix)]
+fn terminal_panes(h: &Harness<'static, FfssApp>) -> usize {
+    use ffss_app::panes::Pane;
+    (h.state().desk.trees())
+        .flat_map(|tree| tree.tiles.tiles())
+        .filter(|tile| matches!(tile, egui_tiles::Tile::Pane(Pane::Terminal(_))))
+        .count()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_closes_when_its_command_ends_well_and_stays_when_it_fails() {
+    let dir = sample();
+    let good = dir.path().join("good.sh");
+    std::fs::write(&good, "echo good\n").unwrap();
+    let bad = dir.path().join("bad.sh");
+    std::fs::write(&bad, "echo bad; exit 3\n").unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "good.sh");
+    assert_eq!(terminal_panes(&h), 0);
+
+    // With the option on for every terminal, one that ends well goes.
+    h.state_mut().run(Action::ToggleCloseDoneTerminals);
+    assert!(h.state().state.close_done_terminals);
+    h.state_mut().run(Action::Run(good));
+    wait_for(&mut h, "good.sh ended, and its terminal closed");
+    wait_until(&mut h, "the terminal closed", || true);
+    assert_eq!(terminal_panes(&h), 0);
+    assert!(h.state().state.terminals.is_empty());
+
+    // One that fails stays, with what it wrote.
+    h.state_mut().run(Action::Run(bad));
+    wait_for(&mut h, "bad.sh ended with code 3.");
+    wait_for_terminal(&mut h, "bad");
+    assert_eq!(terminal_panes(&h), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_tick_of_a_terminal_closes_it_when_the_option_is_off() {
+    let dir = sample();
+    // It waits for a file, so that the tick is set while it runs.
+    let wait = dir.path().join("wait.sh");
+    std::fs::write(&wait, "while [ ! -e go ]; do sleep 0.05; done\n").unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "wait.sh");
+    assert!(!h.state().state.close_done_terminals);
+    h.state_mut().run(Action::Run(wait));
+    wait_for(&mut h, "Close when done");
+    h.get_by_label("Close when done").click();
+    h.run_steps(2);
+    std::fs::write(dir.path().join("go"), "").unwrap();
+    wait_for(&mut h, "wait.sh ended, and its terminal closed");
+    wait_until(&mut h, "the terminal closed", || true);
+    assert_eq!(terminal_panes(&h), 0);
+}
+
 #[test]
 fn many_selected_files_are_renamed_at_once_and_undone() {
     let dir = sample();

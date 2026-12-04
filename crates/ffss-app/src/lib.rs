@@ -95,6 +95,11 @@ pub const KEEP_TERMINAL_HINT: &str = "When ffss closes, the last lines each term
      kept in a file only you can read, and shown again, dim, above the new shell the next time. \
      Each terminal also starts again in the folder its shell was in";
 
+/// What Close terminals when done says when pointed at.
+pub const CLOSE_DONE_HINT: &str = "A Terminal pane closes by itself when its program, or the \
+     shell typed exit in, ends with no error. One that ends with an error stays, so that what it \
+     wrote can be read. Each terminal has a tick of its own that overrides this one";
+
 fn yes() -> bool {
     true
 }
@@ -272,6 +277,9 @@ struct Saved {
     /// Whether what the terminals show is kept for the next run.
     #[serde(default = "yes")]
     keep_terminal_text: bool,
+    /// Whether Terminal panes close when their command ends well.
+    #[serde(default)]
+    close_done_terminals: bool,
     /// How much room the files kept for Undo may take on a disk.
     #[serde(default)]
     kept_limits: ffss_core::kept::Limits,
@@ -488,6 +496,7 @@ impl FfssApp {
             state.queue = s.queue;
             state.verify = s.verify;
             state.keep_terminal_text = s.keep_terminal_text;
+            state.close_done_terminals = s.close_done_terminals;
             state.kept_limits = s.kept_limits;
             state.keep_history = s.keep_history;
             state.history_days = s.history_days;
@@ -1555,6 +1564,7 @@ impl FfssApp {
             Action::ToggleQueue => self.state.toggle_queue(),
             Action::ToggleVerify => self.state.toggle_verify(),
             Action::ToggleKeepTerminalText => self.state.toggle_keep_terminal_text(),
+            Action::ToggleCloseDoneTerminals => self.state.toggle_close_done_terminals(),
             Action::ClearTasks => self.state.clear_tasks(),
             Action::Start(job) => self.state.start(job),
             Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),
@@ -2079,6 +2089,13 @@ impl FfssApp {
                     .on_hover_text(KEEP_TERMINAL_HINT);
                 if r.changed() {
                     s.request(Action::ToggleKeepTerminalText);
+                }
+                let mut on = s.close_done_terminals;
+                let r = ui
+                    .checkbox(&mut on, "Close terminals when done")
+                    .on_hover_text(CLOSE_DONE_HINT);
+                if r.changed() {
+                    s.request(Action::ToggleCloseDoneTerminals);
                 }
                 menu_item(ui, s, Cmd::Properties, "Properties…");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
@@ -3066,6 +3083,7 @@ impl eframe::App for FfssApp {
             queue: self.state.queue,
             verify: self.state.verify,
             keep_terminal_text: self.state.keep_terminal_text,
+            close_done_terminals: self.state.close_done_terminals,
             kept_limits: self.state.kept_limits,
             keep_history: self.state.keep_history,
             history_days: self.state.history_days,

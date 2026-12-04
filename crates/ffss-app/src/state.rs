@@ -312,6 +312,9 @@ pub enum Action {
     /// Whether what the terminals show is kept for the next run: on, or
     /// off again.
     ToggleKeepTerminalText,
+    /// Whether a Terminal pane closes when its command ends well, unless
+    /// the pane says otherwise for itself: on, or off again.
+    ToggleCloseDoneTerminals,
     /// Take the finished tasks off the list.
     ClearTasks,
     /// Turn the vim keys of the Files pane on, or off again.
@@ -1387,6 +1390,10 @@ pub struct AppState {
     /// Whether what the terminals show is kept when ffss closes, and
     /// shown again in the next run.
     pub keep_terminal_text: bool,
+    /// Whether a Terminal pane closes when its program or its shell ends
+    /// with no error, unless the pane says otherwise for itself. Off until
+    /// the user asks for it.
+    pub close_done_terminals: bool,
     /// Whether typing in the list of bookmarks goes at once to the one
     /// it leaves. Off until the user asks for it: Enter is waited for.
     pub go_when_alone: bool,
@@ -1726,6 +1733,7 @@ impl Default for AppState {
             queue: false,
             verify: false,
             keep_terminal_text: true,
+            close_done_terminals: false,
             go_when_alone: false,
             folders_first: true,
             parent_row: false,
@@ -3134,6 +3142,16 @@ impl AppState {
         self.info(match self.keep_terminal_text {
             true => "What the terminals show is kept when ffss closes, and shown again",
             false => "What the terminals show is not kept when ffss closes",
+        });
+    }
+
+    /// Whether Terminal panes close when their command ends well: on, or
+    /// off again. A pane ticked or unticked by itself keeps its own.
+    pub fn toggle_close_done_terminals(&mut self) {
+        self.close_done_terminals = !self.close_done_terminals;
+        self.info(match self.close_done_terminals {
+            true => "A terminal closes when its command ends with no error",
+            false => "A terminal stays open when its command ends",
         });
     }
 
