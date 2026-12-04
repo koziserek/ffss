@@ -1,0 +1,7 @@
+[Flatpak Repo]
+Title=ffss
+Url=https://koziserek.github.io/ffss/repo
+Homepage=https://github.com/koziserek/ffss
+Comment=ffss, a file manager made of panes
+DefaultBranch=stable
+GPGKey=mDMEawtPTxYJKwYBBAHaRw8BAQdAXnV3qokhFcsDxoiX4d3SDZRSV3GQgleQhhXngMgcbGO0F2Zmc3MgRmxhdHBhayByZXBvc2l0b3J5iJAEExYKADgWIQSS/gvP7ach2FNr/D+ETAuRFWUpGgUCawtPTwIbAwULCQgHAgYVCgkICwIEFgIDAQIeAQIXgAAKCRCETAuRFWUpGsSkAQCXHsNoFMF96cyUcz3CYlPJpf61dBkPzazKgTerh7F6ygD/e5aM6+MCiaSUZuKsWnyM2dS6sRs2M+icMmpx22GjhAo=

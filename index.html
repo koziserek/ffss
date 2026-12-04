@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ffss as a Flatpak</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+  pre { padding: .75rem 1rem; border: 1px solid #8884; border-radius: 6px; overflow-x: auto; }
+  img { max-width: 100%; }
+  @media (prefers-color-scheme: dark) { body { background: #16181c; color: #e6e6e6; } a { color: #8ab4f8; } }
+</style>
+<h1>ffss as a Flatpak</h1>
+<p>This is the Flatpak repository of <a href="https://github.com/koziserek/ffss">ffss</a>, a file manager made of panes. It holds version 0.28.0. To install it, for Linux on x86_64:</p>
+<pre>flatpak install --user https://koziserek.github.io/ffss/ffss.flatpakref</pre>
+<p>Later versions then come with <code>flatpak update</code>, or from your software centre with its other updates. The runtime comes from Flathub.</p>
+<p>The Flatpak sees all of your files, and runs the shell of a Terminal pane and the programs you open files with on your system, as ffss installed any other way does.</p>
+</html>
