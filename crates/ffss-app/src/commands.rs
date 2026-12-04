@@ -155,6 +155,8 @@ pub enum Cmd {
     LeaveTerminal,
     /// Whether what the terminals show is kept for the next run.
     KeepTerminalText,
+    /// Whether Terminal panes close when their command ends well.
+    CloseDoneTerminals,
     NewWorkspace,
     /// A workspace without any pane.
     NewEmptyWorkspace,
@@ -317,6 +319,7 @@ impl Command for Cmd {
             Cmd::TerminalHere,
             Cmd::LeaveTerminal,
             Cmd::KeepTerminalText,
+            Cmd::CloseDoneTerminals,
             Cmd::ShowTasks,
             Cmd::PauseTasks,
             Cmd::QueueCopies,
@@ -450,6 +453,7 @@ impl Command for Cmd {
             Cmd::TerminalHere => "terminal_here".into(),
             Cmd::LeaveTerminal => "leave_terminal".into(),
             Cmd::KeepTerminalText => "terminal.keep_text".into(),
+            Cmd::CloseDoneTerminals => "terminal.close_when_done".into(),
             Cmd::Bookmark => "bookmark".into(),
             Cmd::Bookmarks => "go.bookmark".into(),
             Cmd::GoWhenAlone => "go.bookmark.when_alone".into(),
@@ -595,6 +599,9 @@ impl Command for Cmd {
             Cmd::LeaveTerminal => "Leave the terminal: the keys go back to the Files pane".into(),
             Cmd::KeepTerminalText => {
                 "Keep what the terminals show when ffss closes, on or off".into()
+            }
+            Cmd::CloseDoneTerminals => {
+                "Close a terminal when its command ends with no error, on or off".into()
             }
             Cmd::Bookmark => "Add this folder to the bookmarks, or take it out".into(),
             Cmd::Bookmarks => {
@@ -939,6 +946,7 @@ impl Cmd {
             Cmd::TerminalHere => Action::TerminalHere,
             Cmd::LeaveTerminal => Action::LeaveTerminal,
             Cmd::KeepTerminalText => Action::ToggleKeepTerminalText,
+            Cmd::CloseDoneTerminals => Action::ToggleCloseDoneTerminals,
             Cmd::Bookmark => Action::ToggleBookmark,
             Cmd::Bookmarks => Action::OpenBookmarks,
             Cmd::GoWhenAlone => Action::ToggleGoWhenAlone,

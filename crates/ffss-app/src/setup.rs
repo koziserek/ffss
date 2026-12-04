@@ -181,6 +181,7 @@ struct Settings {
     verify_copies: Option<bool>,
     kept_files: Option<Limits>,
     keep_terminal_text: Option<bool>,
+    close_done_terminals: Option<bool>,
     user_commands: Option<Vec<ffss_core::usercmd::UserCommand>>,
 }
 
@@ -195,6 +196,7 @@ impl Settings {
             self.queue_copies,
             self.verify_copies,
             self.keep_terminal_text,
+            self.close_done_terminals,
         ];
         switches.iter().flatten().count()
             + usize::from(self.kept_files.is_some())
@@ -469,6 +471,7 @@ impl FfssApp {
             verify_copies: Some(state.verify),
             kept_files: Some(state.kept_limits),
             keep_terminal_text: Some(state.keep_terminal_text),
+            close_done_terminals: Some(state.close_done_terminals),
             user_commands: Some(state.user_commands.clone()),
         };
         let types = FileTypes {
@@ -616,6 +619,10 @@ impl FfssApp {
                 set(&mut state.queue, settings.queue_copies);
                 set(&mut state.verify, settings.verify_copies);
                 set(&mut state.keep_terminal_text, settings.keep_terminal_text);
+                set(
+                    &mut state.close_done_terminals,
+                    settings.close_done_terminals,
+                );
                 if let Some(commands) = settings.user_commands {
                     crate::usercmds::set_names(&commands);
                     state.user_commands = commands;
