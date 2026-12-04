@@ -6118,9 +6118,19 @@ fn move_to_copies_into_every_folder_but_the_last_and_moves_into_that() {
     wait_for(&mut h, "Moved 1 item to photos");
     h.run_steps(5);
     assert!(!shown(&h, "Move report"));
-    // Copy to opens set to copy again, and with the rest as it was.
-    h.key_press(Key::End);
-    h.run_steps(2);
+    // Copy to opens set to copy again, and with the rest as it was. The
+    // folder is read again after the move, a little later: the cursor
+    // is put on a file once the one that went is no longer listed.
+    for _ in 0..200 {
+        h.key_press(Key::End);
+        h.run_steps(3);
+        let on = h.state().state.targets.clone();
+        if !on.is_empty() && on.iter().all(|path| path.exists()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.state().state.targets, [at.join("budget.csv")]);
     h.state_mut().run(Action::AskCopyTo { moving: false });
     wait_for(&mut h, "To the folders of these panes");
     match &h.state().state.dialog {
