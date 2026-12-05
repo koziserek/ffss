@@ -146,10 +146,12 @@ impl Notes {
                 (entry.name.clone(), noted)
             })
             .collect();
-        // Each tag under the way it is first written, counted whatever
-        // the case of its letters.
+        // Each tag under the way the first file by name writes it,
+        // counted whatever the case of its letters.
         let mut counted: BTreeMap<String, (String, usize)> = BTreeMap::new();
-        for noted in of.values().filter(|noted| !noted.notes) {
+        let mut files: Vec<(&String, &Noted)> = of.iter().filter(|(_, n)| !n.notes).collect();
+        files.sort_unstable_by_key(|(name, _)| *name);
+        for (_, noted) in files {
             for tag in &noted.tags {
                 let had = counted.entry(tag.to_lowercase());
                 had.or_insert_with(|| (tag.clone(), 0)).1 += 1;
