@@ -437,7 +437,7 @@ pub fn bar(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &AppState, fo
         if found.reading && (pane.only.is_some() || pane.tag.is_some()) {
             ui.spinner();
         }
-        let r = ui.button("Clear");
+        let r = ui.button("Clear filter");
         let r = r.on_hover_text(hint(
             "Take the filter away and close its bar",
             Cmd::ClearFilter,

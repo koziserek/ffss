@@ -96,9 +96,9 @@ fn stars_go_into_a_notes_file_and_a_pane_lists_only_what_has_them() {
     h.state_mut().run(Action::Only(Some(Select::Rejected)));
     wait_shown(&mut h, "IMG_2.CR2", false);
     wait_shown(&mut h, "IMG_3.CR2", true);
-    // Clear on the bar of the filter lists everything again.
+    // Clear filter on the bar lists everything again.
     wait_shown(&mut h, "Stars: Rejected", true);
-    h.get_by_label("Clear").click();
+    h.get_by_label("Clear filter").click();
     wait_shown(&mut h, "IMG_1.CR2", true);
     h.state_mut().run(Action::Only(Some(Select::Stars(1))));
     wait_shown(&mut h, "IMG_3.CR2", false);

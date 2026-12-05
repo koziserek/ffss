@@ -810,7 +810,7 @@ filter asks for those. Stars and tags are read for every file of the
 folder once you ask for them, beside the window: a large folder may
 take a moment, and the line under the bar says so meanwhile.
 
-Clear, or the 🔍 again, takes the filter away and closes the bar; Esc
+Clear filter, or the 🔍 again, takes the filter away and closes the bar; Esc
 in an empty box closes it too. Going to another folder takes the text
 away, while the stars and the tag go on being asked for. Every part is
 a command (F3, "Filter" and "List only") that can be given keys.
@@ -955,7 +955,7 @@ itself.
 - Edit > Stars > List only shows only what is rejected, or what has ★★★
   or more, for each number of stars, in the pane you are in. It is the
   stars of the quick filter (see Quick filter), whose bar shows it and
-  whose Clear lists everything again. A file that loses its stars
+  whose Clear filter lists everything again. A file that loses its stars
   leaves the list. It is not saved with the pane.
 
 ## The Metadata pane

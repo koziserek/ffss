@@ -94,8 +94,8 @@ fn the_text_matches_loosely_and_exactly_and_clear_takes_it_away() {
     wait_shown(&mut h, "beach 2024.jpg", true);
     assert_eq!(files_pane(&h).exact, Some(false));
 
-    // Clear takes the text away and closes the bar.
-    h.get_by_label("Clear").click();
+    // Clear filter takes the text away and closes the bar.
+    h.get_by_label("Clear filter").click();
     wait_shown(&mut h, "notes.txt", true);
     assert!(shown(&h, "bread.txt"));
     assert_eq!(files_pane(&h).filter, "");
