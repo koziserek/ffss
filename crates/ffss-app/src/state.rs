@@ -260,6 +260,15 @@ pub enum Action {
     },
     /// Open the box of the Files pane's filter, to type into.
     AskFilter,
+    /// Make the filter of the Files pane match exactly, or loosely.
+    ToggleFilterExact,
+    /// Make the filter of the Files panes that never said match exactly,
+    /// or loosely.
+    ToggleFilterExactUsual,
+    /// Take away the Files pane's quick filter: its text, stars and tag.
+    ClearFilter,
+    /// List only what has this tag in the Files pane, or all again.
+    OnlyTag(Option<crate::quick::TagIs>),
     /// Carry out a job on files, in the background.
     Start(Job),
     /// Carry out each of these jobs.
@@ -1494,6 +1503,10 @@ pub struct AppState {
     /// folder this one is in, as the file managers with two panes do.
     /// Off until the user asks for it.
     pub parent_row: bool,
+    /// Whether the filter of a Files pane that never said matches what
+    /// is typed exactly, as a part of a name or a pattern. Off, as it
+    /// starts: loosely, the letters in order (`Pattern::fuzzy`).
+    pub filter_exact: bool,
     /// What two fingers moved sideways do in a Files pane. Off, they go
     /// up and down the folders, and with Ctrl held (⌘ on a Mac) back and
     /// forward. On, it is the other way round.
@@ -1522,6 +1535,9 @@ pub struct AppState {
     /// Parent pane shows the folder this one is in, the same way.
     pub active_dir: Option<PathBuf>,
     pub active_hidden: bool,
+    /// Whether the filter of that pane says it matches exactly, or
+    /// loosely; none where it does not say.
+    pub active_filter_exact: Option<bool>,
     /// Set while that folder is in an archive: what the archive is in,
     /// and whether it can be changed.
     pub active_archive: Option<ffss_core::archive::Within>,
@@ -1848,6 +1864,7 @@ impl Default for AppState {
             picked_with_sizes: Vec::new(),
             target_rows: 0,
             parent_row: false,
+            filter_exact: false,
             swipe_history: false,
             search_reach: Reach::default(),
             new_columns: NewColumns::default(),
@@ -1876,6 +1893,7 @@ impl Default for AppState {
             active_seen: 0,
             active_dir: None,
             active_hidden: false,
+            active_filter_exact: None,
             active_archive: None,
             unpacked: Vec::new(),
             picked: None,

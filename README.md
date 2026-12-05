@@ -287,7 +287,7 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Shift+Delete | Delete for good, after asking |
 | F5 | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
-| Ctrl+I | Filter: list only the names that contain a text or match a pattern |
+| Ctrl+I | Quick filter: list only the names that match a text, the files with some stars or a tag |
 | F3 | Search the commands and places |
 | Ctrl+F | Search the names of all your files; once more, in all disks or in your home folder |
 | Ctrl+S | Go to a workspace or a pane |
@@ -388,7 +388,7 @@ In a pattern `*` stands for any run of characters and `?` for one, and
 the case of letters does not count: `*.jpg` is every name that ends in
 `.jpg`. A text without them is looked for anywhere in a name. Put `;`
 between several patterns to match any of them, as in `*.jpg;*.png`. The
-filter of a list takes the same patterns.
+quick filter of a list takes the same patterns (see Quick filter).
 
 Three more are in Edit > More ways to select, with Select by pattern.
 Select the same ending adds every file whose name ends as the one under
@@ -520,7 +520,7 @@ cursor here; the star in a Files pane still adds a bookmark.
 | `g-` `g+` | The change made before this one and the one after it, on any branch |
 | `/` | Find a name. Enter stays on it, Esc goes back |
 | `n`, `N` | The next name that was found, and the one before |
-| `f` | List only the names that contain a text |
+| `f` | Open the quick filter, to list only the names that match a text |
 | `.`, `zh` | Show or hide hidden files |
 | `:` | Search the commands and places |
 | Esc | Drop a number or a `g` that waits, then select nothing |
@@ -784,6 +784,37 @@ be pasted in any other, also in another workspace or window.
   the group a file belongs to, each by name or by number. Giving a file
   to another user is for the administrator: see below.
 
+## Quick filter
+
+Ctrl+I, or the 🔍 in the header of a Files pane, opens a bar over the
+list that narrows it down by three things at once:
+
+- **A text.** It matches loosely as it starts: a name is kept when it
+  has the letters typed in their order, with anything between them,
+  and a letter with a mark counts as the plain one. `bch24` keeps
+  `beach 2024.jpg`, and `zolw` keeps `Żółw.png`. The button beside the
+  box says Fuzzy; a click makes it Exact, where the text is looked for
+  as a part of a name. A text with `*` or `?` is a pattern either way
+  (see Keys). View > Quick filter > Match exactly in all panes makes
+  Exact what every pane that never said starts with.
+- **Stars.** ★ or more up to ★★★★★, or only what is rejected.
+- **A tag.** With a tag, without a tag, or one tag: the list offers
+  the tags the files of the folder have, each with how many files have
+  it. A tag is one that Dolphin, Finder or another program noted on
+  the file, or the label or a keyword in the notes file beside a photo.
+  The notes file has the tags written in it, so it is listed beside its
+  photo.
+
+Folders have neither stars nor tags, so they are not listed while the
+filter asks for those. Stars and tags are read for every file of the
+folder once you ask for them, beside the window: a large folder may
+take a moment, and the line under the bar says so meanwhile.
+
+Clear, or the 🔍 again, takes the filter away and closes the bar; Esc
+in an empty box closes it too. Going to another folder takes the text
+away, while the stars and the tag go on being asked for. Every part is
+a command (F3, "Filter" and "List only") that can be given keys.
+
 ## Files of the same name as one row
 
 A camera writes a photo as `IMG_1234.JPG` and its raw file as
@@ -815,7 +846,8 @@ this pane lists such files as one row:
   Open or fold the row under the cursor, also in the right-click menu.
   Its files are then listed each by itself, until the same command
   folds them again or you go to another folder.
-- **A filter** keeps a row when it keeps any of its files.
+- **A filter** keeps a row when it keeps any of its files: a photo
+  with ★★★ keeps its raw file beside it.
 
 Folding is off until you turn it on, and each pane says for itself.
 All three are commands (F3, "Fold…") that can be given keys. Only a
@@ -921,10 +953,10 @@ itself.
   Stars) moves the cursor on after each grade, so a folder is gone
   through with one key for each photo. A selection stays where it is.
 - Edit > Stars > List only shows only what is rejected, or what has ★★★
-  or more, for each number of stars, in the pane you are in. The line
-  under the list says so, and a click there lists everything again. A
-  file that loses its stars leaves the list. It is a look at one
-  folder: it is not saved with the pane.
+  or more, for each number of stars, in the pane you are in. It is the
+  stars of the quick filter (see Quick filter), whose bar shows it and
+  whose Clear lists everything again. A file that loses its stars
+  leaves the list. It is not saved with the pane.
 
 ## The Metadata pane
 
