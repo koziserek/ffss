@@ -1013,6 +1013,12 @@ fn os_name(bytes: &[u8]) -> std::ffi::OsString {
 /// Adds `name` in lower case to `lower`, in exactly as many bytes: a
 /// letter whose lower case is longer or shorter stays as it is, so that
 /// a place in one block is the same place in the other.
+/// `text` in lower case and without the marks on its letters, as a
+/// search holds names against what is typed (see `index/fold.rs`).
+pub fn plain(text: &str) -> String {
+    String::from_utf8_lossy(&fold::folded(text)).into_owned()
+}
+
 fn push_lower(name: &[u8], lower: &mut Vec<u8>) {
     if name.is_ascii() {
         lower.extend(name.iter().map(u8::to_ascii_lowercase));
