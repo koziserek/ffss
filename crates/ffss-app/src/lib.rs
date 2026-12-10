@@ -2244,6 +2244,7 @@ impl FfssApp {
                 Some((path, _)) => self.state.properties(path),
                 None => self.state.info("The cursor is on nothing to show"),
             },
+            Action::PropertiesOf(path) => self.state.properties(path),
             Action::AskGoTo => {
                 let from = self.state.active_dir.clone().unwrap_or_else(places::start);
                 self.state.dialog = Some(Dialog::go_to(from));
