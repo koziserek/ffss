@@ -3475,7 +3475,9 @@ impl AppState {
             Said::Partly => {
                 if !std::mem::replace(&mut self.names.said_partly, true) {
                     self.info(format!(
-                        "Not every folder under {} is watched for changes: the system lets                          only so many be watched. A new file in the others is found some                          seconds later. A higher fs.inotify.max_user_watches lets all be watched",
+                        "Not every folder under {} is watched for changes: the system lets only so \
+                         many be watched. A new file in the others is found some seconds later. \
+                         A higher fs.inotify.max_user_watches lets all be watched",
                         root.display()
                     ));
                 }
