@@ -240,9 +240,16 @@ pub struct PreviewPane {
 pub struct FilesPane {
     /// The folder listed.
     pub dir: PathBuf,
-    /// Text a name must contain to be listed.
+    /// The text of the quick filter: what a name must have to be
+    /// listed (see `quick.rs`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filter: String,
+    /// Whether the filter matches its text exactly, as a part of a name
+    /// or a pattern, where the user said so for this pane; else
+    /// loosely, its letters in order. A pane that never said goes by
+    /// what is usual (`AppState::filter_exact`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact: Option<bool>,
     #[serde(default)]
     pub sort: Sort,
     /// Whether folders are listed before the files, where the user said
@@ -284,6 +291,16 @@ pub struct FilesPane {
     /// listed: `Select::Rejected` or `Select::Stars`.
     #[serde(skip)]
     pub only: Option<crate::state::Select>,
+    /// Only what has a tag, none, or this one, is listed.
+    #[serde(skip)]
+    pub tag: Option<crate::quick::TagIs>,
+    /// The bar of the quick filter is open, whether or not it filters.
+    #[serde(skip)]
+    pub quick: bool,
+    /// The tags of every file of the folder are wanted, to pick one of
+    /// them for the filter: the list of tags was opened.
+    #[serde(skip)]
+    pub want_tags: bool,
     /// Which of the size and the date have a column, and how wide the
     /// user made the columns. Saved only where the user changed them.
     #[serde(default, skip_serializing_if = "Columns::is_usual")]
@@ -510,6 +527,10 @@ impl FilesPane {
             unfold: false,
             advance: false,
             only: None,
+            tag: None,
+            quick: false,
+            want_tags: false,
+            exact: None,
             columns: Columns::default(),
             back: Vec::new(),
             forward: Vec::new(),
@@ -532,6 +553,37 @@ impl FilesPane {
         Sort {
             mixed: !self.folders_first.unwrap_or(folders_first),
             ..self.sort
+        }
+    }
+
+    /// Whether the quick filter leaves anything out: it has a text,
+    /// stars or a tag.
+    pub fn filtered(&self) -> bool {
+        !self.filter.trim().is_empty() || self.only.is_some() || self.tag.is_some()
+    }
+
+    /// Takes the quick filter away, and closes its bar.
+    pub fn clear_filter(&mut self) {
+        self.filter.clear();
+        self.only = None;
+        self.tag = None;
+        self.quick = false;
+        self.want_tags = false;
+    }
+
+    /// Whether the filter matches exactly, where `usual` is what panes
+    /// that never said do.
+    pub fn filter_exact(&self, usual: bool) -> bool {
+        self.exact.unwrap_or(usual)
+    }
+
+    /// What names are held against: the text of the filter, matched
+    /// exactly or loosely.
+    pub fn pattern(&self, usual_exact: bool) -> ffss_core::pattern::Pattern {
+        use ffss_core::pattern::Pattern;
+        match self.filter_exact(usual_exact) {
+            true => Pattern::new(&self.filter),
+            false => Pattern::fuzzy(&self.filter),
         }
     }
 
@@ -612,7 +664,10 @@ impl FilesPane {
     /// that was left.
     fn arrive(&mut self, cursor: Option<String>) {
         self.flat = None;
+        // The text is about the names of the folder that was left; the
+        // stars and the tag go on being asked for.
         self.filter.clear();
+        self.quick = false;
         self.reveal = cursor.is_some();
         self.cursor = cursor;
         // What was selected is in the folder that was left.

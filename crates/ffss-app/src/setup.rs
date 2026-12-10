@@ -177,6 +177,9 @@ struct Settings {
     /// both names.
     notes_files: Option<ffss_core::sidecar::Way>,
     parent_row: Option<bool>,
+    /// Whether the filter of a Files pane matches exactly where the
+    /// pane does not say, or loosely.
+    filter_exact: Option<bool>,
     search_all_disks: Option<bool>,
     /// How far the Search names shortcut looks for a Search pane.
     search_shortcut: Option<Reach>,
@@ -205,6 +208,7 @@ impl Settings {
             self.folders_first,
             self.advance_after_stars,
             self.parent_row,
+            self.filter_exact,
             self.search_all_disks,
             self.swipe_history,
             self.queue_copies,
@@ -482,6 +486,7 @@ impl FfssApp {
             advance_after_stars: Some(state.rate_advance),
             notes_files: Some(state.notes_way),
             parent_row: Some(state.parent_row),
+            filter_exact: Some(state.filter_exact),
             search_all_disks: Some(state.names.all),
             search_shortcut: Some(state.search_reach),
             search_passes_over: Some(state.searches.skip.clone()),
@@ -638,6 +643,7 @@ impl FfssApp {
                     ffss_core::sidecar::set_way(way);
                 }
                 set(&mut state.parent_row, settings.parent_row);
+                set(&mut state.filter_exact, settings.filter_exact);
                 set(&mut state.names.all, settings.search_all_disks);
                 if let Some(reach) = settings.search_shortcut {
                     state.search_reach = reach;
@@ -1187,6 +1193,7 @@ mod tests {
         app.state.fold_lead = vec!["cr2".to_owned(), "jpg".to_owned()];
         app.state.rate_advance = true;
         app.state.parent_row = true;
+        app.state.filter_exact = true;
         app.state.kept_limits = Limits {
             gigabytes: Some(2),
             percent: None,
@@ -1225,6 +1232,7 @@ mod tests {
         assert_eq!(to.state.fold_lead, ["cr2", "jpg"]);
         assert!(to.state.rate_advance);
         assert!(to.state.parent_row);
+        assert!(to.state.filter_exact);
         assert_eq!(to.state.new_columns, from.state.new_columns);
         assert_eq!(to.themes.current(), from.themes.current());
         assert!(to.state.vim && to.state.verify);

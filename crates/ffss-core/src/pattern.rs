@@ -12,6 +12,13 @@
 //! matches when it matches one of them: `*.jpg;*.png`. A name cannot
 //! hold a `;` and be asked for this way; that is rare enough.
 //!
+//! A filter can also match loosely ([`Pattern::fuzzy`]): then a text
+//! without `*` or `?` keeps a name that has its letters in the same
+//! order, with anything between them, and a letter with a mark counts
+//! as the plain one. `bch24` keeps `beach 2024.jpg`, and `zolw` keeps
+//! `Żółw.png`. Spaces in such a text do not count. A part with `*` or
+//! `?` is a shape either way.
+//!
 //! Written here from that description, as the patterns of a shell and of
 //! other file managers are known to behave.
 
@@ -22,6 +29,9 @@ enum Part {
     Contains(String),
     /// With one of them: the whole name has this shape, in lower case.
     Shape(Vec<char>),
+    /// Without them, matched loosely: the name has these letters in
+    /// this order, in lower case and without marks.
+    Letters(Vec<char>),
 }
 
 /// What a name has to be like. See the module.
@@ -34,14 +44,30 @@ impl Pattern {
     /// The pattern that `text` says. Spaces around each part of it do
     /// not count, and neither does a part that is empty.
     pub fn new(text: &str) -> Pattern {
+        Pattern::with(text, false)
+    }
+
+    /// The pattern that `text` says, where a part without `*` or `?`
+    /// keeps the names that have its letters in order (see the module).
+    pub fn fuzzy(text: &str) -> Pattern {
+        Pattern::with(text, true)
+    }
+
+    fn with(text: &str, fuzzy: bool) -> Pattern {
         let parts = text
             .split(';')
             .map(|part| part.trim().to_lowercase())
             .filter(|part| !part.is_empty())
-            .map(|part| match part.contains(['*', '?']) {
-                true => Part::Shape(part.chars().collect()),
-                false => Part::Contains(part),
+            .map(|part| match (part.contains(['*', '?']), fuzzy) {
+                (true, _) => Part::Shape(part.chars().collect()),
+                (false, false) => Part::Contains(part),
+                (false, true) => Part::Letters(
+                    (crate::index::plain(&part).chars())
+                        .filter(|c| !c.is_whitespace())
+                        .collect(),
+                ),
             })
+            .filter(|part| !matches!(part, Part::Letters(letters) if letters.is_empty()))
             .collect();
         Pattern { parts }
     }
@@ -59,7 +85,13 @@ impl Pattern {
         let name = name.to_lowercase();
         // The characters of the name, only when a shape asks for them.
         let mut chars: Option<Vec<char>> = None;
+        // The name without marks, only when letters are looked for.
+        let mut plain: Option<String> = None;
         self.parts.iter().any(|part| match part {
+            Part::Letters(letters) => {
+                let plain = plain.get_or_insert_with(|| crate::index::plain(&name));
+                in_order(plain, letters)
+            }
             Part::Contains(text) => name.contains(text.as_str()),
             Part::Shape(shape) => {
                 let chars = chars.get_or_insert_with(|| name.chars().collect());
@@ -67,6 +99,18 @@ impl Pattern {
             }
         })
     }
+}
+
+/// Whether `name` has the `letters` in their order, with anything
+/// between them.
+fn in_order(name: &str, letters: &[char]) -> bool {
+    let mut left = letters.iter().peekable();
+    for c in name.chars() {
+        if left.peek() == Some(&&c) {
+            left.next();
+        }
+    }
+    left.peek().is_none()
 }
 
 /// Whether all of `name` has the `shape`.
@@ -167,6 +211,34 @@ mod tests {
             assert!(pattern.matches("notes.txt"));
         }
         assert!(!Pattern::new("*").is_empty());
+    }
+
+    #[test]
+    fn a_fuzzy_text_keeps_the_names_that_have_its_letters_in_order() {
+        let fuzzy = |text: &str, name: &str| Pattern::fuzzy(text).matches(name);
+        assert!(fuzzy("bch24", "beach 2024.jpg"));
+        assert!(fuzzy("beach", "Beach.jpg"));
+        assert!(fuzzy("bea ch", "beach.jpg"));
+        assert!(!fuzzy("hcaeb", "beach.jpg"));
+        assert!(!fuzzy("beachx", "beach.jpg"));
+        // A letter with a mark is the plain one, typed either way.
+        assert!(fuzzy("zolw", "Żółw.png"));
+        assert!(fuzzy("żółw", "zolw.png"));
+        // A shape is a shape, and one part of several is enough.
+        assert!(fuzzy("*.jpg", "beach.jpg"));
+        assert!(!fuzzy("*.jpg", "beach.jpeg"));
+        assert!(fuzzy("*.png;bch", "beach.jpg"));
+        // What the exact filter keeps, the fuzzy one keeps too.
+        assert!(Pattern::new("ach 2").matches("beach 2024.jpg"));
+        assert!(fuzzy("ach 2", "beach 2024.jpg"));
+        assert!(!matches("bch24", "beach 2024.jpg"));
+    }
+
+    #[test]
+    fn a_fuzzy_text_of_spaces_says_nothing() {
+        assert!(Pattern::fuzzy("   ").is_empty());
+        assert!(Pattern::fuzzy(" ; ").is_empty());
+        assert_ne!(Pattern::fuzzy("ab"), Pattern::new("ab"));
     }
 
     #[test]
