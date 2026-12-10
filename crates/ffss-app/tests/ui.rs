@@ -6232,26 +6232,43 @@ fn copy_to_asks_before_it_copies_to_a_disk_without_the_room() {
     let to = vec![at.join("photos"), at.join("photos2"), at.join("letters")];
     h.state_mut().state.copy_to(order(to));
     wait_for(&mut h, "Not enough room");
+    // Each folder is looked at on a thread of its own: either may ask
+    // first.
+    let asked = |h: &Harness<'static, FfssApp>| match &h.state().state.dialog {
+        Some(ffss_app::dialogs::Dialog::NoRoom(_, checked)) => Some(checked.to.clone()),
+        _ => None,
+    };
+    let first = asked(&h).unwrap();
+    let name = first.file_name().unwrap().to_string_lossy().into_owned();
     assert!(shown(
         &h,
-        "The disk of photos has 5 B free, and this needs 18 B."
+        &format!("The disk of {name} has 5 B free, and this needs 18 B.")
     ));
     assert!(shown(
         &h,
         "That is for the 2 folders on that disk that are copied to, together."
     ));
-    h.get_by_label("Not to photos").click();
-    wait_for(&mut h, "Not to photos2");
+    h.get_by_label(&format!("Not to {name}")).click();
+    let mut second = None;
+    for _ in 0..300 {
+        h.run_steps(3);
+        second = asked(&h).filter(|to| *to != first);
+        if second.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let second = second.expect("the other folder is asked about");
     h.get_by_label("Copy all the same").click();
     wait_for(&mut h, "Copy report");
-    assert!(!at.join("photos/notes.txt").exists());
-    assert!(at.join("photos2/notes.txt").exists());
+    assert!(!first.join("notes.txt").exists());
+    assert!(second.join("notes.txt").exists());
     assert!(at.join("letters/notes.txt").exists());
-    assert!(shown(&h, &format!("To {}", at.join("photos").display())));
+    assert!(shown(&h, &format!("To {}", first.display())));
     assert!(shown(&h, "Not started."));
     // Links take no room, and no question is asked.
     h.get_by_label("Close the report").click();
-    let mut links = order(vec![at.join("photos")]);
+    let mut links = order(vec![first.clone()]);
     links.choices.deed = ffss_core::report::Deed::Link;
     h.state_mut().state.copy_to(links);
     wait_for(&mut h, "Link report");
