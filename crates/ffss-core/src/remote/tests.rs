@@ -742,3 +742,46 @@ fn what_cannot_be_deleted_on_a_server_is_named() {
     assert_eq!(out.done, 0, "{out:?}");
     assert!(!out.errors.is_empty(), "{out:?}");
 }
+
+#[test]
+fn a_name_filter_reaches_into_the_folders_of_a_server() {
+    let f = fixture("filtered");
+    fs::write(f.served.join("docs/deep/d.md"), "delta").unwrap();
+    let only = |text: &str| ops::How {
+        only: text.to_owned(),
+        ..Clash::Skip.into()
+    };
+    // From the server.
+    let progress = Progress::default();
+    let job = Job::Copy {
+        from: vec![f.far.join("docs"), f.far.join("a.txt")],
+        to: f.disk.clone(),
+        how: only("*.md"),
+    };
+    let out = ops::run(&job, &progress);
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!((out.done, out.left_out), (1, 1));
+    assert_eq!(text(f.disk.join("docs/deep/d.md")), "delta");
+    assert!(!f.disk.join("docs/b.txt").exists());
+    assert_eq!(progress.bytes_total.load(Relaxed), 5);
+    // A folder with nothing that matches is not made.
+    let out = done(Job::Copy {
+        from: vec![f.far.join("docs")],
+        to: f.disk.join("docs"),
+        how: only("*.png"),
+    });
+    assert_eq!((out.done, out.left_out), (0, 1), "{out:?}");
+    assert!(!f.disk.join("docs/docs").exists());
+    // Moved on the server: what does not match stays.
+    fs::create_dir(f.served.join("home/in")).unwrap();
+    let out = done(Job::Move {
+        from: vec![f.far.join("docs")],
+        to: f.far.join("home/in"),
+        how: only("c.txt"),
+    });
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(text(f.served.join("home/in/docs/deep/c.txt")), "gamma");
+    assert!(!f.served.join("docs/deep/c.txt").exists());
+    assert_eq!(text(f.served.join("docs/deep/d.md")), "delta");
+    assert_eq!(text(f.served.join("docs/b.txt")), "beta");
+}

@@ -719,6 +719,7 @@ impl FfssApp {
                 );
                 targets.push(copyto::Target {
                     no_links: in_archive || ffss_core::remote::is_inside(&files.dir),
+                    archive: in_archive,
                     dir: files.dir.clone(),
                     label,
                     group: group.clone(),
@@ -769,6 +770,9 @@ impl FfssApp {
             }
             targets.push(copyto::Target {
                 no_links: ffss_core::remote::is_inside(dir),
+                // Not asked of the disk here: a copy with a name filter
+                // into an archive says so when it runs.
+                archive: false,
                 dir: dir.clone(),
                 label: panes::folder_name(dir),
                 group: None,
@@ -804,9 +808,14 @@ impl FfssApp {
             (false, Deed::Move) => Deed::Copy,
             (false, deed) => deed,
         };
-        self.state.dialog = Some(Dialog::CopyTo(copyto::CopyTo::new(
-            from, origin, targets, choices,
-        )));
+        // A name filter does not reach into an archive.
+        let in_archive = matches!(
+            self.state.folder_read(&origin),
+            Some(listing) if listing.archive.is_some()
+        );
+        let mut dialog = copyto::CopyTo::new(from, origin, targets, choices);
+        dialog.in_archive = in_archive;
+        self.state.dialog = Some(Dialog::CopyTo(dialog));
     }
 
     /// The folder of the other Files pane: see [`Self::other_files_pane`].
@@ -1907,6 +1916,7 @@ impl FfssApp {
             }
             Action::Start(job) => self.state.start(job),
             Action::StartPlanned(job, plan) => self.state.start_planned(job, &plan),
+            Action::Checked(checked) => self.state.checked(*checked),
             Action::CopyTo(order) => self.state.copy_to(order),
             Action::AskCopyTo { moving } => self.ask_copy_to(moving),
             Action::StartAll(jobs) => jobs.into_iter().for_each(|job| self.state.start(job)),

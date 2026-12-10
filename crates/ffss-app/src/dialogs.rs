@@ -180,6 +180,9 @@ pub enum Dialog {
     },
     /// Where is what is selected copied to, and how? See `copyto`.
     CopyTo(crate::copyto::CopyTo),
+    /// The disk of a folder that the Copy to dialogue copies to has less
+    /// room than the copy needs: is it copied there all the same?
+    NoRoom(ffss_core::disks::Short, Box<crate::state::Checked>),
 }
 
 /// The dates and the owner of a file as the Properties have them in
@@ -439,6 +442,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::PutBack { to, .. } if remote::is_inside(to) => "Changed on this computer",
         Dialog::PutBack { .. } => "Changed outside the archive",
         Dialog::CopyTo(_) => "Copy or move to",
+        Dialog::NoRoom(..) => "Not enough room",
         Dialog::Clash {
             plan: Some(plan), ..
         } if plan.deed.links() => "Link: names already there",
@@ -607,6 +611,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         false => clash(ui, &about, choosing, into),
                     }
                 }
+                Dialog::NoRoom(short, checked) => no_room(ui, short, checked),
                 Dialog::CopyTo(copy_to) => match crate::copyto::ui(ui, copy_to) {
                     crate::copyto::Said::Open => Answer::Open,
                     crate::copyto::Said::Cancel => Answer::Cancel,
@@ -627,6 +632,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 plan: Some(plan),
                 ..
             } => state.leave_planned(plan.batch, &to),
+            Dialog::NoRoom(_, checked) => {
+                if let Some(plan) = &checked.plan {
+                    state.leave_planned(plan.batch, &checked.to)
+                }
+            }
             _ => {}
         },
         Answer::Do(action) => state.request(action),
@@ -1534,6 +1544,47 @@ fn sign_in(
             });
         }
     }
+    answer
+}
+
+/// The question about a folder whose disk is short of room.
+fn no_room(
+    ui: &mut Ui,
+    short: &ffss_core::disks::Short,
+    checked: &crate::state::Checked,
+) -> Answer {
+    use ffss_core::size::human;
+    let name = folder_name(&checked.to);
+    let verb = match &checked.plan {
+        Some(plan) if plan.moves(&checked.to) => "Move",
+        _ => "Copy",
+    };
+    ui.label(format!(
+        "The disk of {name} has {} free, and this needs {}.",
+        human(short.free),
+        human(short.needs)
+    ));
+    if short.folders > 1 {
+        ui.weak(format!(
+            "That is for the {} folders on that disk that are copied to, together.",
+            short.folders
+        ));
+    }
+    ui.add_space(4.0);
+    ui.weak(
+        "Copied all the same, it stops when the disk is full, and what was copied by \
+         then stays there. Make room first, or copy less.",
+    );
+    ui.add_space(4.0);
+    let mut answer = Answer::Open;
+    ui.horizontal(|ui| {
+        if ui.button(format!("{verb} all the same")).clicked() {
+            answer = Answer::Do(Action::Checked(Box::new(checked.clone())));
+        }
+        if ui.button(format!("Not to {name}")).clicked() {
+            answer = Answer::Cancel;
+        }
+    });
     answer
 }
 

@@ -65,6 +65,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::kept::Keeper;
+use crate::only::Only;
 use crate::ops::{Progress, name_of, newer, part_numbered};
 
 /// How much of a file is copied at first before the job says how far it
@@ -111,6 +112,9 @@ pub(crate) struct Copier<'a> {
     /// Keeps each file that a copy replaces, and notes what is made,
     /// when the job can be undone that way.
     keeper: Option<&'a Keeper>,
+    /// The name filter: only the files it takes are copied, and the
+    /// folders that hold one.
+    pub(crate) only: Option<&'a Only>,
 }
 
 /// How one file or folder of a job is copied.
@@ -138,7 +142,14 @@ impl<'a> Copier<'a> {
             names: Mutex::new(HashMap::new()),
             left: Mutex::new(Vec::new()),
             keeper: None,
+            only: None,
         }
+    }
+
+    /// As it is, but only what `only` takes is copied.
+    pub(crate) fn only(mut self, only: Option<&'a Only>) -> Copier<'a> {
+        self.only = only;
+        self
     }
 
     /// As it is, but each file that a copy replaces is kept by
@@ -327,7 +338,13 @@ impl Walk<'_> {
             let (from, to) = (entry.path(), dest.join(entry.file_name()));
             // Asked of the folder that is open, and never follows a link.
             let meta = entry.metadata()?;
-            if meta.is_dir() && !meta.is_symlink() {
+            let folder = meta.is_dir() && !meta.is_symlink();
+            if let Some(only) = self.copying.only
+                && !only.takes(&from, folder)
+            {
+                continue;
+            }
+            if folder {
                 if !self.folder(&from, &to, meta, fresh)? {
                     return Ok(false);
                 }

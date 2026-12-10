@@ -6158,10 +6158,103 @@ fn files_stay_where_they_are_when_a_copy_before_the_move_fails() {
         from: vec![at.join("notes.txt")],
         to: vec![at.join("nowhere"), at.join("letters")],
         choices,
+        only: String::new(),
     });
     wait_for(&mut h, "Not done: Move notes.txt to letters");
     assert!(at.join("notes.txt").exists());
     assert!(!at.join("letters/notes.txt").exists());
+}
+
+#[test]
+fn copy_to_with_a_name_filter_copies_only_the_files_that_match() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::write(at.join("letters/list.csv"), "a,b\n").unwrap();
+    std::fs::create_dir(at.join("letters/old")).unwrap();
+    std::fs::write(at.join("letters/old/to-ben.txt"), "Dear Ben,\n").unwrap();
+    let mut h = three_files_panes(&at);
+    h.state_mut().state.targets = vec![at.join("letters"), at.join("budget.csv")];
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    wait_for(&mut h, "Only names like:");
+    if let Some(ffss_app::dialogs::Dialog::CopyTo(dialog)) = &mut h.state_mut().state.dialog {
+        dialog.only = "*.csv".to_owned();
+    }
+    h.run_steps(2);
+    h.get_by_label("Copy").click();
+    wait_for(&mut h, "Copy report");
+    assert!(shown(&h, "Only the files whose names match *.csv."));
+    assert!(shown(&h, "2 items copied"));
+    let copied = at.join("photos/letters");
+    assert_eq!(text(copied.join("list.csv")), "a,b\n");
+    assert!(at.join("photos/budget.csv").exists());
+    assert!(!copied.join("to-anna.txt").exists());
+    assert!(!copied.join("old").exists());
+    // The filter is not kept for the next time.
+    h.get_by_label("Close the report").click();
+    h.run_steps(2);
+    h.state_mut().run(Action::AskCopyTo { moving: false });
+    wait_for(&mut h, "Only names like:");
+    match &h.state().state.dialog {
+        Some(ffss_app::dialogs::Dialog::CopyTo(dialog)) => assert!(dialog.only.is_empty()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A disk of a few bytes, for each folder whose name starts with
+/// `photos`; the room of the others is not known.
+fn small_disk(dir: &Path) -> Option<(String, ffss_core::disks::Space)> {
+    let name = dir.file_name()?.to_string_lossy();
+    name.starts_with("photos").then(|| {
+        let space = ffss_core::disks::Space {
+            total: 100,
+            free: 5,
+        };
+        ("small".to_owned(), space)
+    })
+}
+
+#[test]
+fn copy_to_asks_before_it_copies_to_a_disk_without_the_room() {
+    use ffss_app::copyto::{Choices, Order};
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::create_dir(at.join("photos2")).unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.disk_room = small_disk;
+    let order = |to: Vec<PathBuf>| Order {
+        from: vec![at.join("notes.txt")],
+        to,
+        choices: Choices::default(),
+        only: String::new(),
+    };
+    // 9 bytes into two folders of a disk with 5 free.
+    let to = vec![at.join("photos"), at.join("photos2"), at.join("letters")];
+    h.state_mut().state.copy_to(order(to));
+    wait_for(&mut h, "Not enough room");
+    assert!(shown(
+        &h,
+        "The disk of photos has 5 B free, and this needs 18 B."
+    ));
+    assert!(shown(
+        &h,
+        "That is for the 2 folders on that disk that are copied to, together."
+    ));
+    h.get_by_label("Not to photos").click();
+    wait_for(&mut h, "Not to photos2");
+    h.get_by_label("Copy all the same").click();
+    wait_for(&mut h, "Copy report");
+    assert!(!at.join("photos/notes.txt").exists());
+    assert!(at.join("photos2/notes.txt").exists());
+    assert!(at.join("letters/notes.txt").exists());
+    assert!(shown(&h, &format!("To {}", at.join("photos").display())));
+    assert!(shown(&h, "Not started."));
+    // Links take no room, and no question is asked.
+    h.get_by_label("Close the report").click();
+    let mut links = order(vec![at.join("photos")]);
+    links.choices.deed = ffss_core::report::Deed::Link;
+    h.state_mut().state.copy_to(links);
+    wait_for(&mut h, "Link report");
 }
 
 #[test]
@@ -6210,6 +6303,7 @@ fn copy_to_hard_links_a_folder_as_a_folder_of_hard_links() {
         from: vec![at.join("letters")],
         to: vec![at.join("photos")],
         choices,
+        only: String::new(),
     });
     wait_for(&mut h, "Hard link report");
     assert!(shown(&h, "1 item hard linked"));

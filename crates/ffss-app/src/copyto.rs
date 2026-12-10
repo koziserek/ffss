@@ -2,7 +2,13 @@
 //! Files panes the selected files go to, whether copies, hard links or
 //! links are made of them, whether the folders are done one by one, what
 //! happens to names that are already there, and whether a report of it
-//! all is shown at the end or written to a file.
+//! all is shown at the end or written to a file. A name filter, such as
+//! `*.jpg`, copies only the files whose names match, also those in
+//! folders (`ffss_core::only`); it is typed each time, and not kept.
+//!
+//! Before anything is copied, the room of each disk copied to is held
+//! against what goes there (`ffss_core::disks::short`): where it is less,
+//! the user is asked whether that folder is copied to all the same.
 //!
 //! The plain copy to the other pane stays as it is: this is a command of
 //! its own, for the user who gives it a key.
@@ -140,6 +146,9 @@ pub struct Plan {
     /// The folder the files are moved into, when they are moved: the
     /// last of the order. The others get a copy.
     pub move_to: Option<PathBuf>,
+    /// The name filter: only the files whose names match go. Empty, all
+    /// do.
+    pub only: String,
 }
 
 impl Plan {
@@ -150,6 +159,10 @@ impl Plan {
 
     /// The job that makes of `from` in `to` what the plan says.
     pub fn job(&self, from: Vec<PathBuf>, to: PathBuf, how: How) -> Job {
+        let how = How {
+            only: self.only.clone(),
+            ..how
+        };
         match self.deed {
             Deed::Move if self.moves(&to) => Job::Move { from, to, how },
             Deed::Copy | Deed::Move => Job::Copy { from, to, how },
@@ -178,6 +191,25 @@ pub struct Target {
     /// Whether the folder is in an archive or on a server, where no
     /// link can be made.
     pub no_links: bool,
+    /// Whether the folder is in an archive, where a name filter does
+    /// not reach.
+    pub archive: bool,
+}
+
+impl Target {
+    /// Why nothing can go to it as the dialogue is set, if it cannot.
+    fn refused(&self, links: bool, filtered: bool) -> Option<&'static str> {
+        if links && self.no_links {
+            return Some(
+                "A link can only be made in a folder on a disk of this computer: this one \
+                 is in an archive or on a server",
+            );
+        }
+        if filtered && self.archive {
+            return Some("A name filter does not reach into an archive: this folder is in one");
+        }
+        None
+    }
 }
 
 /// The dialogue as it is open.
@@ -194,6 +226,11 @@ pub struct CopyTo {
     /// The path of one more folder, as it is typed.
     pub typed: String,
     pub choices: Choices,
+    /// The name filter, as it is typed: `*.jpg;*.png`.
+    pub only: String,
+    /// Whether the files are in an archive, where a name filter does
+    /// not reach.
+    pub in_archive: bool,
 }
 
 impl CopyTo {
@@ -213,14 +250,22 @@ impl CopyTo {
             bookmarks_unfolded: false,
             typed: String::new(),
             choices,
+            only: String::new(),
+            in_archive: false,
         }
+    }
+
+    /// Whether only the files whose names match are copied.
+    fn filtered(&self) -> bool {
+        !self.only.trim().is_empty() && !self.in_archive
     }
 
     /// The folders that are ticked and can take what is to be made, and
     /// the one that is typed, in the order they are listed.
     fn chosen(&self) -> Vec<PathBuf> {
+        let (links, filtered) = (self.choices.deed.links(), self.filtered());
         let mut chosen: Vec<PathBuf> = (self.targets.iter())
-            .filter(|t| t.ticked && !(t.no_links && self.choices.deed.links()))
+            .filter(|t| t.ticked && t.refused(links, filtered).is_none())
             .map(|t| t.dir.clone())
             .collect();
         if !self.typed.trim().is_empty() {
@@ -239,6 +284,8 @@ pub struct Order {
     pub from: Vec<PathBuf>,
     pub to: Vec<PathBuf>,
     pub choices: Choices,
+    /// The name filter: only the files whose names match go.
+    pub only: String,
 }
 
 /// What the user did with the dialogue in this frame.
@@ -249,17 +296,14 @@ pub enum Said {
 }
 
 /// One row of the list of folders.
-fn target_row(ui: &mut Ui, target: &mut Target, links: bool) {
-    let refused = links && target.no_links;
+fn target_row(ui: &mut Ui, target: &mut Target, links: bool, filtered: bool) {
+    let refused = target.refused(links, filtered);
     ui.horizontal(|ui| {
-        ui.add_enabled_ui(!refused, |ui| {
-            let mut ticked = target.ticked && !refused;
+        ui.add_enabled_ui(refused.is_none(), |ui| {
+            let mut ticked = target.ticked && refused.is_none();
             let tick = ui
                 .checkbox(&mut ticked, &target.label)
-                .on_disabled_hover_text(
-                    "A link can only be made in a folder on a disk of this computer: this one is \
-                 in an archive or on a server",
-                );
+                .on_disabled_hover_text(refused.unwrap_or_default());
             if tick.changed() {
                 target.ticked = ticked;
             }
@@ -278,7 +322,7 @@ pub fn ui(ui: &mut Ui, dialog: &mut CopyTo) -> Said {
     });
     ui.add_space(6.0);
 
-    let links = dialog.choices.deed.links();
+    let (links, filtered) = (dialog.choices.deed.links(), dialog.filtered());
     ui.label(RichText::new("To the folders of these panes").strong());
     let near = |t: &Target| t.group.is_none() && !t.bookmark;
     let far = |t: &Target| t.group.is_some() && !t.bookmark;
@@ -286,7 +330,7 @@ pub fn ui(ui: &mut Ui, dialog: &mut CopyTo) -> Said {
         ui.weak("No other Files pane here shows another folder.");
     }
     for target in dialog.targets.iter_mut().filter(|t| near(t)) {
-        target_row(ui, target, links);
+        target_row(ui, target, links, filtered);
     }
     let bookmarks = dialog.targets.iter().filter(|t| t.bookmark).count();
     let far = dialog.targets.iter().filter(|t| far(t)).count();
@@ -314,7 +358,7 @@ pub fn ui(ui: &mut Ui, dialog: &mut CopyTo) -> Said {
                         ui.weak(group.as_deref().unwrap_or_default());
                     }
                     ui.indent(("copy-to", target.dir.clone()), |ui| {
-                        target_row(ui, target, links)
+                        target_row(ui, target, links, filtered)
                     });
                 }
             });
@@ -342,7 +386,7 @@ pub fn ui(ui: &mut Ui, dialog: &mut CopyTo) -> Said {
             .show(ui, |ui| {
                 for target in dialog.targets.iter_mut().filter(|t| t.bookmark) {
                     ui.indent(("copy-to-bookmark", target.dir.clone()), |ui| {
-                        target_row(ui, target, links)
+                        target_row(ui, target, links, filtered)
                     });
                 }
             });
@@ -357,6 +401,23 @@ pub fn ui(ui: &mut Ui, dialog: &mut CopyTo) -> Said {
         .on_hover_text(
             "The path of one more folder to copy to. One that does not start at the root \
              starts in the folder the files are in; ~ is your home folder",
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("Only names like:");
+        ui.add_enabled(
+            !dialog.in_archive,
+            egui::TextEdit::singleline(&mut dialog.only)
+                .hint_text("*.jpg;*.png, or empty for all")
+                .desired_width(f32::INFINITY),
+        )
+        .on_hover_text(
+            "Only the files whose names match go, also those in folders, and a folder only \
+             when it holds one. * is any run of letters, ? is one; a text without either is \
+             looked for anywhere in the name. Several go with ; between them",
+        )
+        .on_disabled_hover_text(
+            "A name filter does not reach into an archive, and these files are in one",
         );
     });
     ui.add_space(6.0);
@@ -454,6 +515,10 @@ pub fn ui(ui: &mut Ui, dialog: &mut CopyTo) -> Said {
                 from: dialog.from.clone(),
                 to: to.clone(),
                 choices: dialog.choices.clone(),
+                only: match dialog.filtered() {
+                    true => dialog.only.trim().to_owned(),
+                    false => String::new(),
+                },
             });
         }
         if ui.button("Cancel").clicked() {
@@ -494,6 +559,8 @@ pub struct Batch {
     pub id: u64,
     pub from: Vec<PathBuf>,
     pub choices: Choices,
+    /// The name filter it was given.
+    pub only: String,
     /// The folder the files are moved into, when they are moved.
     pub move_to: Option<PathBuf>,
     pub started: SystemTime,
@@ -507,6 +574,7 @@ impl Batch {
             id,
             from: order.from.clone(),
             choices: order.choices.clone(),
+            only: order.only.clone(),
             move_to: match order.choices.deed {
                 Deed::Move => order.to.last().cloned(),
                 _ => None,
@@ -600,6 +668,7 @@ impl Batch {
             started: self.started,
             took: self.begun.elapsed(),
             verified: self.choices.verify,
+            only: self.only.clone(),
         }
     }
 }
@@ -696,6 +765,7 @@ mod tests {
             from: vec!["/a/one.txt".into()],
             to: vec!["/b".into(), "/c".into()],
             choices: Choices::default(),
+            only: String::new(),
         }
     }
 
@@ -788,6 +858,7 @@ mod tests {
             one_by_one: false,
             verify: false,
             move_to: Some("/c".into()),
+            only: "*.jpg".into(),
         };
         let job = |deed| plan(deed).job(vec!["/a/x".into()], "/b".into(), Clash::Skip.into());
         assert!(matches!(job(Deed::Copy), Job::Copy { .. }));
@@ -797,5 +868,10 @@ mod tests {
         assert!(matches!(job(Deed::Move), Job::Copy { .. }));
         let last = plan(Deed::Move).job(vec!["/a/x".into()], "/c".into(), Clash::Skip.into());
         assert!(matches!(last, Job::Move { .. }));
+        // The name filter goes with each job.
+        let Job::Copy { how, .. } = job(Deed::Copy) else {
+            unreachable!()
+        };
+        assert_eq!(how.only, "*.jpg");
     }
 }

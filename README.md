@@ -622,11 +622,21 @@ be pasted in any other, also in another workspace or window.
   question above, once for each folder, before anything is copied),
   skip, overwrite, overwrite older, or keep both. **One by one** does
   the folders one after the other, and waits for the copies that run.
+  **Only names like** takes a name filter, such as `*.jpg;*.png`: only
+  the files whose names match go, also those in folders, and a folder is
+  made there only when it holds one. Moved, what does not match stays
+  where it is. The filter is typed each time; it does not reach into an
+  archive.
+  Before anything is copied, the room of each disk copied to is held
+  against what goes there, into all its folders together. Where it is
+  less, you are asked whether that folder is copied to all the same.
+  Links, and a move on one disk, need no room.
   The plain copy to the other pane (F5 in the Commander keys) stays as
-  it is. The dialogue opens as it was left, but for the panes.
+  it is. The dialogue opens as it was left, but for the panes and the
+  name filter.
 - **A report** of such a copy says how much went into each folder and
   how long it took, which names were already there and what happened
-  to each, and what went wrong. It is shown at the end, or written to
+  to each, the name filter and what it left out, and what went wrong. It is shown at the end, or written to
   a text file in the folder copied from or in each folder copied to,
   or only when a name was there or something went wrong.
 - **Verify copies** (in the Tasks pane or the Edit menu) makes each

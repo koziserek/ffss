@@ -127,6 +127,9 @@ pub struct Report {
     pub took: Duration,
     /// Whether the copies were read again and held against their files.
     pub verified: bool,
+    /// The name filter, such as `*.jpg`, when only the files whose names
+    /// match were copied.
+    pub only: String,
 }
 
 /// `14 s`, `2 min 5 s`, `1 h 3 min`.
@@ -178,7 +181,7 @@ impl Report {
         self.parts.iter().all(|part| {
             part.met.is_empty()
                 && (part.outcome.as_ref()).is_some_and(|out| {
-                    out.is_clean() && out.skipped == 0 && out.done == self.from.len()
+                    out.is_clean() && out.skipped == 0 && out.done + out.left_out == self.from.len()
                 })
         })
     }
@@ -214,6 +217,12 @@ impl Report {
         if self.verified && !self.deed.links() {
             line(0, "Each copy was read again and compared with its file.");
         }
+        if !self.only.trim().is_empty() {
+            line(
+                0,
+                &format!("Only the files whose names match {}.", self.only.trim()),
+            );
+        }
         for part in &self.parts {
             line(0, "");
             line(0, &format!("To {}", part.to.display()));
@@ -221,7 +230,7 @@ impl Report {
                 line(2, "Not started.");
                 continue;
             };
-            let asked = self.from.len();
+            let asked = self.from.len().saturating_sub(out.left_out);
             let done = match out.done == asked {
                 true => format!("{} {}", items(asked), part.deed.done()),
                 false => format!("{} of {} {}", out.done, items(asked), part.deed.done()),
@@ -235,6 +244,15 @@ impl Report {
             );
             if out.skipped > 0 {
                 line(2, &format!("{} already there and left alone", out.skipped));
+            }
+            if out.left_out > 0 {
+                line(
+                    2,
+                    &format!(
+                        "{} left out: no name in them matches the filter",
+                        items(out.left_out)
+                    ),
+                );
             }
             if out.stopped {
                 line(2, "Stopped before the end.");
@@ -373,6 +391,7 @@ mod tests {
             started: at(1_800_000_000),
             took: Duration::from_secs(125),
             verified: true,
+            only: String::new(),
         }
     }
 
@@ -408,6 +427,28 @@ mod tests {
         });
         assert!(report.is_plain());
         assert!(report.text().contains("  2 items copied: 3.0 MB"));
+    }
+
+    #[test]
+    fn a_report_says_the_name_filter_and_what_it_left_out() {
+        let mut report = sample();
+        report.parts.truncate(1);
+        report.parts[0].met.clear();
+        report.only = "*.jpg".into();
+        report.parts[0].outcome = Some(Outcome {
+            done: 1,
+            left_out: 1,
+            ..Outcome::default()
+        });
+        assert!(report.is_plain());
+        let text = report.text();
+        for said in [
+            "Only the files whose names match *.jpg.\n",
+            "  1 item copied: 3.0 MB",
+            "  1 item left out: no name in them matches the filter\n",
+        ] {
+            assert!(text.contains(said), "{said:?} is not in:\n{text}");
+        }
     }
 
     #[test]

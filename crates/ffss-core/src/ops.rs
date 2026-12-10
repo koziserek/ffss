@@ -31,6 +31,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::kept::Keeper;
+use crate::only::Only;
 use crate::tags::Grade;
 use crate::{archive, copy, trashed};
 
@@ -77,6 +78,11 @@ pub struct How {
     /// old bytes are not kept: the job cannot be undone.
     #[serde(default)]
     pub into: bool,
+    /// A name filter, such as `*.jpg`: only the files whose names match
+    /// are copied, moved or linked, also those in folders, and a folder
+    /// only when it holds one (see [`crate::only`]). Empty, all are.
+    #[serde(default)]
+    pub only: String,
 }
 
 impl From<Clash> for How {
@@ -412,6 +418,10 @@ pub struct Outcome {
     pub done: usize,
     /// How many were left because their name was there already.
     pub skipped: usize,
+    /// How many of the things asked for were left out, since no name
+    /// in them matches the name filter (`How::only`).
+    #[serde(default)]
+    pub left_out: usize,
     /// What went wrong, one line for each.
     pub errors: Vec<String>,
     /// Whether it was stopped before the end.
@@ -425,7 +435,8 @@ pub struct Outcome {
 impl Outcome {
     /// The outcome in a sentence, for the status line.
     pub fn summary(&self, job: &Job) -> String {
-        let asked = job.count();
+        // What the name filter left out was not asked for.
+        let asked = job.count().saturating_sub(self.left_out);
         let mut said = match (job, self.done == asked) {
             (Job::Rename { name, .. }, true) => format!("Renamed to {name}"),
             (Job::NewFolder { name, .. }, true) => format!("Made the folder {name}"),
@@ -496,6 +507,9 @@ impl Outcome {
         }
         if self.skipped > 0 {
             add(format!("{} already there and left alone", self.skipped));
+        }
+        if self.left_out > 0 {
+            add(format!("{} left out by the name filter", self.left_out));
         }
         match self.errors.as_slice() {
             [] => {}
@@ -1079,7 +1093,7 @@ fn restore_each(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Out
                         into: false,
                     };
                     match copy::Copier::new(progress, false).tree(now, back, ask) {
-                        Ok(true) => take_away(now, back, &[]),
+                        Ok(true) => take_away(now, back, &[], None),
                         Ok(false) => {
                             out.stopped = true;
                             return;
@@ -1200,13 +1214,20 @@ fn link(
     out: &mut Outcome,
 ) {
     let keeper = Keeper::new();
+    let only = Only::new(&how.only, from);
     for source in from {
         if progress.stopped() {
             out.stopped = true;
             break;
         }
         progress.set_now(source);
-        match link_one(source, to, hard, how, &keeper, progress, &mut out.errors) {
+        let ask = LinkAsk {
+            hard,
+            how,
+            only: only.as_ref(),
+        };
+        match link_one(source, to, ask, &keeper, progress, &mut out.errors) {
+            Ok(Linked::LeftOut) => out.left_out += 1,
             Ok(Linked::Stopped) => {
                 out.stopped = true;
                 break;
@@ -1237,6 +1258,17 @@ enum Linked {
     Skipped,
     /// The job was asked to stop while a folder was gone through.
     Stopped,
+    /// Nothing in it matches the name filter.
+    LeftOut,
+}
+
+/// What links a job makes.
+#[derive(Clone, Copy)]
+struct LinkAsk<'a> {
+    hard: bool,
+    how: &'a How,
+    /// The name filter: only what it takes gets a link.
+    only: Option<&'a Only>,
 }
 
 /// A link to `source` in the folder `to`, under the name of `source`.
@@ -1251,22 +1283,27 @@ enum Linked {
 fn link_one(
     source: &Path,
     to: &Path,
-    hard: bool,
-    how: &How,
+    ask: LinkAsk<'_>,
     keeper: &Keeper,
     progress: &Progress,
     errors: &mut Vec<String>,
 ) -> Result<Linked, String> {
+    let LinkAsk { hard, how, only } = ask;
     let raw = source
         .file_name()
         .ok_or("it has no name to be found under")?;
     let name = raw.to_string_lossy().into_owned();
     let meta = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
-    let folder = hard && meta.is_dir();
+    if only.is_some_and(|only| !only.takes(source, meta.is_dir())) {
+        return Ok(Linked::LeftOut);
+    }
+    // A link to a folder leads to all of it: with a name filter, a
+    // folder like it is made, with a link to each file that is taken.
+    let folder = (hard || only.is_some()) && meta.is_dir();
     if folder && to.starts_with(source) {
         return Err("a folder cannot go into itself".into());
     }
-    if folder && !same_disk(&meta, to) {
+    if folder && hard && !same_disk(&meta, to) {
         return Err(
             "all names of a file are on one disk, and that folder is on another. Make a link \
              to it instead"
@@ -1309,7 +1346,7 @@ fn link_one(
         }
     }
     if folder {
-        let whole = link_folder(source, &dest, inside, false, keeper, progress, errors)
+        let whole = link_folder(source, &dest, inside, false, ask, keeper, progress, errors)
             .map_err(|e| e.to_string())?;
         return Ok(match whole {
             true => Linked::Made(dest),
@@ -1342,7 +1379,10 @@ fn same_disk(_meta: &fs::Metadata, _to: &Path) -> bool {
 /// Makes the folder `dest` like the folder `source`: a folder for each
 /// folder in it, and a hard link to each file, so that the files are
 /// there under both and take their room once. A link in it is made
-/// again as the link it is.
+/// again as the link it is. With a name filter (`ask.only`), only the
+/// files it takes get a link, and only the folders that hold one are
+/// made; then a link that is not hard is made to each file, since a
+/// link to the folder would lead to all of it.
 ///
 /// `inside` says what happens to a file whose name is in `dest`, which
 /// was there before: it is replaced by the link, or only when it is
@@ -1350,11 +1390,13 @@ fn same_disk(_meta: &fs::Metadata, _to: &Path) -> bool {
 /// above it is, which was noted as a whole for the undoing. What goes
 /// wrong with one file is added to `errors`. Returns false when the job
 /// was asked to stop.
+#[allow(clippy::too_many_arguments)]
 fn link_folder(
     source: &Path,
     dest: &Path,
     inside: Option<Clash>,
     in_new: bool,
+    ask: LinkAsk<'_>,
     keeper: &Keeper,
     progress: &Progress,
     errors: &mut Vec<String>,
@@ -1377,8 +1419,13 @@ fn link_folder(
         progress.set_now(&from);
         // Asked of the folder that is open, and never follows a link.
         let meta = entry.metadata()?;
+        if let Some(only) = ask.only
+            && !only.takes(&from, meta.is_dir())
+        {
+            continue;
+        }
         if meta.is_dir() {
-            match link_folder(&from, &to, inside, noted, keeper, progress, errors) {
+            match link_folder(&from, &to, inside, noted, ask, keeper, progress, errors) {
                 Ok(true) => {}
                 Ok(false) => return Ok(false),
                 Err(e) => errors.push(format!("Could not make the folder {}: {e}", name_of(&from))),
@@ -1390,13 +1437,11 @@ fn link_folder(
             false => fs::symlink_metadata(&to).ok(),
         };
         let made = match (there, inside) {
-            (None, _) => fs::hard_link(&from, &to)
-                .map(|()| {
-                    if !noted {
-                        keeper.made(&to);
-                    }
-                })
-                .map_err(|e| e.to_string()),
+            (None, _) => make_link(&from, &to, ask.hard, false).map(|()| {
+                if !noted {
+                    keeper.made(&to);
+                }
+            }),
             (Some(there), _) if there.is_dir() => Err(format!(
                 "{} is a folder there and a file here, so it was left alone",
                 name_of(&from)
@@ -1407,7 +1452,7 @@ fn link_folder(
                 progress.left.fetch_add(1, Relaxed);
                 Ok(())
             }
-            (Some(_), _) => replace_by_link(&from, &to, true, keeper),
+            (Some(_), _) => replace_by_link(&from, &to, ask.hard, keeper),
         };
         if let Err(e) = made {
             errors.push(format!("Could not make a link to {}: {e}", name_of(&from)));
@@ -1619,20 +1664,20 @@ fn set_owner(
 /// Adds the bytes of the files under `path` to what there is to copy,
 /// as far as they can be read, and as they are found: the copy does not
 /// wait for the count.
-fn count_under(path: &Path, progress: &Progress) {
+fn count_under(path: &Path, progress: &Progress, only: Option<&Only>) {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return;
     };
-    if meta.is_file() {
+    if meta.is_file() && only.is_none_or(|only| only.takes_file(path)) {
         progress.bytes_total.fetch_add(meta.len(), Relaxed);
     } else if meta.is_dir() {
-        count_in(path, progress);
+        count_in(path, progress, only);
     }
 }
 
 /// As [`count_under`], for what is in the folder `dir`. Each entry is
 /// asked of the folder that is open, which is the cheapest way.
-fn count_in(dir: &Path, progress: &Progress) {
+fn count_in(dir: &Path, progress: &Progress, only: Option<&Only>) {
     let Ok(inside) = fs::read_dir(dir) else {
         return;
     };
@@ -1644,8 +1689,9 @@ fn count_in(dir: &Path, progress: &Progress) {
             continue;
         };
         if kind.is_dir() {
-            count_in(&entry.path(), progress);
+            count_in(&entry.path(), progress, only);
         } else if kind.is_file()
+            && only.is_none_or(|only| only.takes_name(&entry.file_name().to_string_lossy()))
             && let Ok(meta) = entry.metadata()
         {
             progress.bytes_total.fetch_add(meta.len(), Relaxed);
@@ -1682,11 +1728,13 @@ fn transfer_keeping(
     progress.checking.store(how.verify, Relaxed);
     // One for the whole job: two names of one file stay two names of
     // one file, wherever among what is copied they are.
-    let copier = copy::Copier::new(progress, how.verify).keeping(keeper);
+    let only = Only::new(&how.only, from);
+    let copier = (copy::Copier::new(progress, how.verify).keeping(keeper)).only(only.as_ref());
     // The bytes are counted while the first of them are copied already.
     let went = std::thread::scope(|scope| {
         if !moving {
-            scope.spawn(|| from.iter().for_each(|path| count_under(path, progress)));
+            let only = only.as_ref();
+            scope.spawn(move || (from.iter()).for_each(|path| count_under(path, progress, only)));
         }
         let mut went = Vec::new();
         for source in from {
@@ -1702,6 +1750,7 @@ fn transfer_keeping(
                     out.done += 1;
                 }
                 Ok(Moved::Skipped) => out.skipped += 1,
+                Ok(Moved::LeftOut) => out.left_out += 1,
                 Ok(Moved::Stopped) => {
                     out.stopped = true;
                     return went;
@@ -1735,6 +1784,8 @@ fn transfer_keeping(
 enum Moved {
     Done(PathBuf),
     Skipped,
+    /// Nothing in it matches the name filter.
+    LeftOut,
     Stopped,
 }
 
@@ -1750,6 +1801,12 @@ fn transfer_one(
     let raw = source.file_name().ok_or("it has no name to arrive under")?;
     let name = raw.to_string_lossy().into_owned();
     let meta = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
+    let only = copier.only;
+    if only.is_some_and(|only| !only.takes(source, meta.is_dir())) {
+        return Ok(Moved::LeftOut);
+    }
+    // A folder of which only some files go: it is never moved whole.
+    let picking = only.is_some() && meta.is_dir();
     if meta.is_dir() && to.starts_with(source) {
         return Err("a folder cannot go into itself".into());
     }
@@ -1799,13 +1856,20 @@ fn transfer_one(
     // What is written into a file is copied, also on one disk: a rename
     // would put another file under the name.
     if moving && !into {
-        let renamed = match merge {
+        let renamed = match merge || picking {
             // Each name is moved into the folder that is there. What
             // that replaces is not kept, and the folders it takes away
             // here are not noted: it cannot be undone.
-            true => {
-                move_into(source, &dest, only_newer, how.into, progress).inspect(|_| keeper.lose())
-            }
+            true => (if merge { Ok(()) } else { fs::create_dir(&dest) })
+                .and_then(|()| {
+                    let ask = Into {
+                        only_newer,
+                        into: how.into,
+                        only,
+                    };
+                    move_into(source, &dest, ask, progress)
+                })
+                .inspect(|_| keeper.lose()),
             false => {
                 let kept = if replaces { keeper.keep(&dest) } else { None };
                 match fs::rename(source, &dest) {
@@ -1835,7 +1899,7 @@ fn transfer_one(
     }
     if moving {
         // A move that turned out to be a copy has bytes to count.
-        count_under(source, progress);
+        count_under(source, progress, only);
     }
     let ask = copy::Ask {
         flush_each: moving && !copy::FLUSHES_DISK,
@@ -1850,8 +1914,8 @@ fn transfer_one(
         return Ok(Moved::Stopped);
     }
     if moving {
-        take_away(source, &dest, &left)?;
-        match merge {
+        take_away(source, &dest, &left, only)?;
+        match merge || picking {
             // As above: what a folder was filled with cannot go back.
             true => keeper.lose(),
             false => keeper.made_is_moved(source, &dest),
@@ -1865,28 +1929,38 @@ fn transfer_one(
 /// the file gone here and not yet written there.
 ///
 /// The files of `left` were not copied, and stay, with the folders they
-/// are in.
-fn take_away(source: &Path, dest: &Path, left: &[PathBuf]) -> Result<(), String> {
+/// are in. So do the files that `only` does not take.
+fn take_away(
+    source: &Path,
+    dest: &Path,
+    left: &[PathBuf],
+    only: Option<&Only>,
+) -> Result<(), String> {
     copy::flush_disk(dest).map_err(|e| {
         format!("it was copied, but it is not sure that the copy is on the disk, so it stays here too: {e}")
     })?;
-    let gone = match left {
-        [] => remove(source),
-        left => remove_but(source, &left.iter().map(PathBuf::as_path).collect()).map(|_| ()),
+    let left: std::collections::HashSet<&Path> = left.iter().map(PathBuf::as_path).collect();
+    let keep = |path: &Path| left.contains(path) || only.is_some_and(|only| !only.takes_file(path));
+    let folder = fs::symlink_metadata(source).is_ok_and(|meta| meta.is_dir());
+    let gone = match (left.is_empty() && only.is_none()) || !folder {
+        true => remove(source),
+        false => remove_but(source, &keep).map(|_| ()),
     };
     gone.map_err(|e| format!("it was copied, but not taken away here: {e}"))
 }
 
-/// Takes away the folder `dir` with all that is in it but the files of
-/// `keep`, and the folders those are in. Whether `dir` itself is gone.
-fn remove_but(dir: &Path, keep: &std::collections::HashSet<&Path>) -> io::Result<bool> {
+/// Takes away the folder `dir` with all that is in it but the files
+/// that `keep` says stay, and the folders those are in. Whether `dir`
+/// itself is gone.
+fn remove_but(dir: &Path, keep: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
     let mut empty = true;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if keep.contains(path.as_path()) {
+        let is_dir = entry.file_type()?.is_dir();
+        if !is_dir && keep(&path) {
             empty = false;
-        } else if entry.file_type()?.is_dir() {
+        } else if is_dir {
             empty &= remove_but(&path, keep)?;
         } else {
             fs::remove_file(&path)?;
@@ -1898,21 +1972,33 @@ fn remove_but(dir: &Path, keep: &std::collections::HashSet<&Path>) -> io::Result
     Ok(empty)
 }
 
+/// How [`move_into`] moves the names of a folder.
+#[derive(Clone, Copy)]
+struct Into<'a> {
+    /// Whether a file there is only replaced when it is older.
+    only_newer: bool,
+    /// Whether a file there that has other names is written into.
+    into: bool,
+    /// The name filter: what it does not take stays here.
+    only: Option<&'a Only>,
+}
+
 /// Moves what is in the folder `source` into the folder `dest` on the
 /// same disk, one name at a time, so that nothing is copied: a name that
 /// is not in `dest` is renamed into it, a folder that is there too is
 /// filled the same way, and a file there is replaced: with `only_newer`,
 /// only when it is older, and else the file here stays here. With
 /// `into`, a file there that has other names is written into and stays
-/// the file it is. `source` is taken away when it is empty. False when
-/// it was asked to stop.
-fn move_into(
-    source: &Path,
-    dest: &Path,
-    only_newer: bool,
-    into: bool,
-    progress: &Progress,
-) -> io::Result<bool> {
+/// the file it is. With a name filter, a file it does not take stays
+/// here, and a folder goes whole only when it holds no such file.
+/// `source` is taken away when it is empty. False when it was asked to
+/// stop.
+fn move_into(source: &Path, dest: &Path, ask: Into<'_>, progress: &Progress) -> io::Result<bool> {
+    let Into {
+        only_newer,
+        into,
+        only,
+    } = ask;
     let mut stays = false;
     for entry in fs::read_dir(source)? {
         if progress.stopped() {
@@ -1923,9 +2009,23 @@ fn move_into(
         let to = dest.join(entry.file_name());
         progress.set_now(&from);
         let is_dir = entry.file_type()?.is_dir();
+        if let Some(only) = only
+            && !only.takes(&from, is_dir)
+        {
+            stays = true;
+            continue;
+        }
+        // A folder that holds a file the filter does not take is gone
+        // into, and not moved whole.
+        if is_dir
+            && only.is_some_and(|only| only.leaves(&from))
+            && fs::symlink_metadata(&to).is_err()
+        {
+            fs::create_dir(&to)?;
+        }
         match fs::symlink_metadata(&to) {
             Ok(there) if there.is_dir() && is_dir => {
-                if !move_into(&from, &to, only_newer, into, progress)? {
+                if !move_into(&from, &to, ask, progress)? {
                     return Ok(false);
                 }
                 // It is still here when something in it stayed.
@@ -2025,6 +2125,108 @@ mod tests {
 
     fn done(job: Job) -> Outcome {
         run(&job, &Progress::default())
+    }
+
+    fn only(text: &str) -> How {
+        How {
+            only: text.to_owned(),
+            ..Clash::Skip.into()
+        }
+    }
+
+    #[test]
+    fn a_copy_with_a_name_filter_takes_only_the_files_that_match() {
+        let dir = sample();
+        let at = dir.path();
+        fs::create_dir(at.join("docs/empty")).unwrap();
+        let from = vec![at.join("a.txt"), at.join("docs"), at.join("b.txt")];
+        let progress = Progress::default();
+        let job = Job::Copy {
+            from: from.clone(),
+            to: at.join("to"),
+            how: only("*.csv;a*"),
+        };
+        let out = run(&job, &progress);
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!((out.done, out.left_out), (2, 1));
+        assert_eq!(text(at.join("to/a.txt")), "alpha");
+        assert_eq!(text(at.join("to/docs/tax/2026.csv")), "1,2,3");
+        assert!(!at.join("to/b.txt").exists());
+        assert!(!at.join("to/docs/letter.txt").exists());
+        // A folder that holds nothing that matches is not made.
+        assert!(!at.join("to/docs/empty").exists());
+        assert_eq!(progress.bytes_total.load(Relaxed), 10);
+        assert!(out.summary(&job).contains("1 left out by the name filter"));
+        // Nothing matches at all.
+        let out = done(Job::Copy {
+            from: from.clone(),
+            to: at.join("to"),
+            how: only("*.png"),
+        });
+        assert_eq!((out.done, out.left_out), (0, 3));
+    }
+
+    #[test]
+    fn a_move_with_a_name_filter_leaves_what_does_not_match() {
+        let dir = sample();
+        let at = dir.path();
+        let out = done(Job::Move {
+            from: vec![at.join("docs"), at.join("a.txt")],
+            to: at.join("to"),
+            how: only("*.csv"),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!((out.done, out.left_out), (1, 1));
+        assert_eq!(text(at.join("to/docs/tax/2026.csv")), "1,2,3");
+        assert!(!at.join("docs/tax").exists());
+        assert_eq!(text(at.join("docs/letter.txt")), "Dear Anna");
+        assert!(!at.join("to/docs/letter.txt").exists());
+        assert_eq!(text(at.join("a.txt")), "alpha");
+        // All that is left matches: it goes, and so does the folder.
+        fs::create_dir(at.join("to/again")).unwrap();
+        let out = done(Job::Move {
+            from: vec![at.join("docs")],
+            to: at.join("to/again"),
+            how: only("*.txt"),
+        });
+        assert!(out.is_clean(), "{out:?}");
+        assert!(!at.join("docs").exists());
+        assert_eq!(text(at.join("to/again/docs/letter.txt")), "Dear Anna");
+    }
+
+    #[test]
+    fn what_a_move_left_is_kept_when_the_rest_is_taken_away() {
+        let dir = sample();
+        let at = dir.path();
+        let only = Only::new("*.txt", &[at.join("docs")]).unwrap();
+        take_away(&at.join("docs"), &at.join("to"), &[], Some(&only)).unwrap();
+        assert!(!at.join("docs/letter.txt").exists());
+        assert_eq!(text(at.join("docs/tax/2026.csv")), "1,2,3");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_with_a_name_filter_are_made_to_the_files_that_match() {
+        let dir = sample();
+        let at = dir.path();
+        for hard in [false, true] {
+            let to = at.join(format!("to/{hard}"));
+            fs::create_dir(&to).unwrap();
+            let out = done(Job::Link {
+                from: vec![at.join("docs"), at.join("b.txt")],
+                to: to.clone(),
+                hard,
+                how: only("*.csv"),
+            });
+            assert!(out.is_clean(), "{out:?}");
+            assert_eq!((out.done, out.left_out), (1, 1));
+            let made = to.join("docs/tax/2026.csv");
+            assert_eq!(text(&made), "1,2,3");
+            let link = fs::symlink_metadata(&made).unwrap().is_symlink();
+            assert_eq!(link, !hard);
+            assert!(!to.join("docs").is_symlink());
+            assert!(!to.join("docs/letter.txt").exists());
+        }
     }
 
     #[test]
@@ -2189,6 +2391,7 @@ mod tests {
             &at.join("docs"),
             &at.join("to"),
             std::slice::from_ref(&keep),
+            None,
         )
         .unwrap();
         assert_eq!(text(&keep), "1,2,3");
@@ -2196,7 +2399,7 @@ mod tests {
         assert!(!at.join("docs/empty").exists());
         // With nothing left, all of it goes.
         fs::remove_file(&keep).unwrap();
-        take_away(&at.join("docs"), &at.join("to"), &[]).unwrap();
+        take_away(&at.join("docs"), &at.join("to"), &[], None).unwrap();
         assert!(!at.join("docs").exists());
     }
 
@@ -2216,6 +2419,7 @@ mod tests {
             ],
             verify: false,
             into: false,
+            only: String::new(),
         };
         assert_eq!(how.of("a.txt"), Clash::Replace);
         assert_eq!(how.of("c.txt"), Clash::Skip);
@@ -2286,6 +2490,7 @@ mod tests {
                 each: Vec::new(),
                 verify: true,
                 into: false,
+                only: String::new(),
             },
         };
         let out = run(&job, &progress);
@@ -3129,7 +3334,12 @@ mod tests {
         let how = Clash::Replace.into();
         let (progress, mut errors) = (Progress::default(), Vec::new());
         let (from, to) = (at.join("a.txt"), at.join("to"));
-        let made = link_one(&from, &to, false, &how, &keeper, &progress, &mut errors);
+        let ask = LinkAsk {
+            hard: false,
+            how: &how,
+            only: None,
+        };
+        let made = link_one(&from, &to, ask, &keeper, &progress, &mut errors);
         assert!(matches!(made, Ok(Linked::Made(path)) if path == at.join("to/a.txt")));
         assert!(
             fs::symlink_metadata(at.join("to/a.txt"))
