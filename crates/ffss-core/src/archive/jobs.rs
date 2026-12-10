@@ -298,6 +298,15 @@ fn transfer(
         (None, Some(_)) => from.iter().map(|_| None).collect(),
         (None, None) => return None,
     };
+    // An archive is read by other code, which knows no name filter.
+    if !how.only.is_empty() {
+        out.errors.push(
+            "A name filter does not reach into an archive. Copy without one, or unpack \
+             the archive first"
+                .into(),
+        );
+        return Some(());
+    }
     match dest {
         None => out_of(from, found, to, how, moving, progress, out),
         Some((archive, inner)) => {

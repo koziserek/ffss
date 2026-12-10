@@ -1,5 +1,5 @@
-//! The disks of a machine: how much room one has left, and making one
-//! ready to be taken out.
+//! The disks of a machine: how much room one has left, whether a copy
+//! fits on the disks it goes to, and making one ready to be taken out.
 //!
 //! A disk is ejected by the program the system has for that, so that
 //! what was written to it is on it and nothing has it open any more:
@@ -83,6 +83,83 @@ pub fn space(path: &Path) -> Option<Space> {
     let asked =
         unsafe { GetDiskFreeSpaceExW(name.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
     (asked != 0 && total > 0).then_some(Space { total, free })
+}
+
+/// Which disk the folder `path` is on, as a text that is the same for
+/// two folders of one disk. None for a folder on a server or in an
+/// archive, and where the system does not say.
+#[cfg(unix)]
+pub fn disk_of(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt as _;
+    if crate::remote::is_inside(path) {
+        return None;
+    }
+    std::fs::metadata(path)
+        .ok()
+        .map(|meta| meta.dev().to_string())
+}
+
+/// Which disk the folder `path` is on: its drive, as `C:`, or its
+/// share, as `\\nas\photos`.
+#[cfg(not(unix))]
+pub fn disk_of(path: &Path) -> Option<String> {
+    if crate::remote::is_inside(path) || !path.is_dir() {
+        return None;
+    }
+    match path.components().next()? {
+        std::path::Component::Prefix(prefix) => {
+            Some(prefix.as_os_str().to_string_lossy().to_uppercase())
+        }
+        _ => None,
+    }
+}
+
+/// A disk that has less room than a copy needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Short {
+    /// The bytes that go to the disk, into all the folders of it that
+    /// are copied to.
+    pub needs: u64,
+    /// The bytes this user can still write to it.
+    pub free: u64,
+    /// How many of the folders copied to are on it.
+    pub folders: usize,
+}
+
+/// Whether the disks that a copy goes to have the room for it. Each of
+/// `asks` is a folder and the bytes that go into it; what goes into
+/// several folders of one disk is added up. Said for each folder, in
+/// the order of `asks`: None where there is room, or where how much
+/// there is is not known, as on a server. `room` says the disk of a
+/// folder and its room: [`disk_of`] and [`space`], which a test
+/// replaces.
+pub fn short(
+    asks: &[(std::path::PathBuf, u64)],
+    room: impl Fn(&Path) -> Option<(String, Space)>,
+) -> Vec<Option<Short>> {
+    let rooms: Vec<_> = asks.iter().map(|(dir, _)| room(dir)).collect();
+    (rooms.iter())
+        .map(|room| {
+            let (disk, space) = room.as_ref()?;
+            let on_it = (asks.iter().zip(&rooms))
+                .filter(|(_, other)| other.as_ref().is_some_and(|(d, _)| d == disk));
+            let (needs, folders) = on_it
+                .filter(|((_, bytes), _)| *bytes > 0)
+                .fold((0u64, 0), |(needs, n), ((_, bytes), _)| {
+                    (needs.saturating_add(*bytes), n + 1)
+                });
+            (needs > space.free).then_some(Short {
+                needs,
+                free: space.free,
+                folders,
+            })
+        })
+        .collect()
+}
+
+/// The disk of `path` and its room, as the system says them.
+pub fn room_of(path: &Path) -> Option<(String, Space)> {
+    Some((disk_of(path)?, space(path)?))
 }
 
 /// How a disk is let go on Linux: the programs to ask, one after the
@@ -327,6 +404,35 @@ fn let_go(_path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_goes_to_folders_of_one_disk_is_added_up() {
+        let room = |path: &Path| {
+            let (disk, free) = match path.to_str()? {
+                "/a" | "/b" => ("1", 100),
+                "/c" => ("2", 1000),
+                _ => return None,
+            };
+            Some((disk.to_owned(), Space { total: 2000, free }))
+        };
+        let asks = [
+            ("/a".into(), 60),
+            ("/b".into(), 60),
+            ("/c".into(), 60),
+            ("/far".into(), 60),
+        ];
+        let short_of_room = short(&asks, room);
+        let on_one = Some(Short {
+            needs: 120,
+            free: 100,
+            folders: 2,
+        });
+        assert_eq!(short_of_room, [on_one, on_one, None, None]);
+        // A move on one disk needs no room.
+        let asks = [("/a".into(), 60), ("/b".into(), 0)];
+        assert_eq!(short(&asks, room), [None, None]);
+        assert!(disk_of(Path::new(env!("CARGO_MANIFEST_DIR"))).is_some());
+    }
 
     const MOUNTS: &str = "\
 proc /proc proc rw 0 0

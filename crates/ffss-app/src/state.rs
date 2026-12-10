@@ -296,6 +296,9 @@ pub enum Action {
     CopyTo(crate::copyto::Order),
     /// Carry out a job that is one folder of such a copy.
     StartPlanned(Job, crate::copyto::Plan),
+    /// Go on with a copy whose names that are there were looked for,
+    /// once its disk was found short of room and the user said to.
+    Checked(Box<Checked>),
     /// Bring the Trash pane on screen.
     ShowTrash,
     /// Bring the Space pane on screen: what takes the room in a folder.
@@ -712,18 +715,27 @@ enum Arrived {
     History(Option<History>),
     /// The names that are already in `to`, found before a copy or move,
     /// each with what is known of the two that have it.
-    Checked {
-        from: Vec<PathBuf>,
-        to: PathBuf,
-        moving: bool,
-        clashes: Vec<String>,
-        sides: Vec<Sides>,
-        /// What goes with it when it is one folder of a copy that the
-        /// Copy to dialogue asked for.
-        plan: Option<crate::copyto::Plan>,
-    },
+    Checked(Checked),
     /// A folder that a copy into several was to go into is not there.
     NoFolder(u64, PathBuf),
+    /// The disk of a folder that a copy into several goes into has less
+    /// room than the copy needs. The rest is as `Checked`.
+    NoRoom(ffss_core::disks::Short, Box<Checked>),
+}
+
+/// A copy or a move whose names that are already there were looked for:
+/// what is asked next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    pub from: Vec<PathBuf>,
+    pub to: PathBuf,
+    pub moving: bool,
+    /// The names that are there.
+    pub clashes: Vec<String>,
+    pub sides: Vec<Sides>,
+    /// What goes with it when it is one folder of a copy that the Copy
+    /// to dialogue asked for.
+    pub plan: Option<crate::copyto::Plan>,
 }
 
 /// The tables of the names of the user's files (`ffss_core::index`):
@@ -1684,6 +1696,10 @@ pub struct AppState {
     pub copy_choices: Option<crate::copyto::Choices>,
     /// The copies into several folders whose tasks are not all over.
     pub batches: Vec<crate::copyto::Batch>,
+    /// Which disk a folder is on and how much room it has: what a copy
+    /// that the Copy to dialogue asked for is held against. A test
+    /// gives a disk of its own.
+    pub disk_room: fn(&Path) -> Option<(String, Space)>,
     next_batch: u64,
     /// The reports of such copies that are shown, each in a window.
     pub reports: Vec<crate::copyto::Shown>,
@@ -1957,6 +1973,7 @@ impl Default for AppState {
             asks: VecDeque::new(),
             copy_choices: None,
             batches: Vec::new(),
+            disk_room: ffss_core::disks::room_of,
             next_batch: 1,
             reports: Vec::new(),
             arrived: None,
@@ -2335,46 +2352,10 @@ impl AppState {
                     ));
                     self.leave_planned(batch, &to);
                 }
-                Arrived::Checked {
-                    from,
-                    to,
-                    moving,
-                    clashes,
-                    sides,
-                    plan,
-                } => {
-                    // What the dialogue said happens to them, where it
-                    // did not say to ask.
-                    let set = plan.as_ref().and_then(|plan| plan.conflict.clash());
-                    if let Some(plan) = &plan {
-                        self.note_met(plan.batch, &to, &clashes, &sides);
-                    }
-                    match (plan, clashes.is_empty(), set) {
-                        (Some(plan), true, _) | (Some(plan), _, Some(_)) => {
-                            let how = How {
-                                verify: plan.verify,
-                                ..set.unwrap_or_default().into()
-                            };
-                            let job = plan.job(from, to, how);
-                            self.start_planned(job, &plan);
-                        }
-                        (None, true, _) => {
-                            let how = self.how(Clash::Skip);
-                            self.start(transfer_job(from, to, moving, how));
-                        }
-                        (plan, ..) => self.ask(Dialog::Clash {
-                            from,
-                            to,
-                            moving,
-                            each: clashes.iter().map(|_| Clash::Skip).collect(),
-                            names: clashes,
-                            sides,
-                            choosing: false,
-                            into: false,
-                            plan,
-                        }),
-                    }
-                }
+                Arrived::Checked(checked) => self.checked(checked),
+                // The disk is short of room: the user says whether to
+                // copy there all the same.
+                Arrived::NoRoom(short, checked) => self.ask(Dialog::NoRoom(short, checked)),
                 Arrived::Preview(path, read, sharp) => {
                     // Another page may be wanted by now.
                     let page = match &read {
@@ -3647,14 +3628,14 @@ impl AppState {
         std::thread::spawn(move || {
             let clashes = ops::clashes(&from, &to);
             let sides = sides_of(&from, &to, &clashes);
-            let _ = tx.send(Arrived::Checked {
+            let _ = tx.send(Arrived::Checked(Checked {
                 from,
                 to,
                 moving,
                 clashes,
                 sides,
                 plan: None,
-            });
+            }));
             wake.call();
         });
     }
@@ -3689,34 +3670,94 @@ impl AppState {
                 ffss_core::report::Deed::Move => order.to.last().cloned(),
                 _ => None,
             },
+            only: order.only.trim().to_owned(),
         };
         self.batches.push(Batch::new(id, &order));
-        for to in order.to {
-            let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
-            let (from, plan) = (order.from.clone(), plan.clone());
-            diagnostics::count_background();
-            std::thread::spawn(move || {
-                // A path that was typed may lead nowhere.
-                let there = match remote::is_folder(&to) {
-                    Some(there) => there,
-                    None => to.is_dir() || ffss_core::archive::is_folder(&to),
-                };
-                if !there {
-                    let _ = tx.send(Arrived::NoFolder(plan.batch, to));
-                    return wake.call();
-                }
-                let clashes = ops::clashes(&from, &to);
-                let sides = sides_of(&from, &to, &clashes);
-                let _ = tx.send(Arrived::Checked {
-                    from,
-                    moving: plan.moves(&to),
-                    to,
-                    clashes,
-                    sides,
-                    plan: Some(plan),
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        let disk_room = self.disk_room;
+        diagnostics::count_background();
+        // First what it needs of each disk, which goes through all of
+        // it, then each folder on a thread of its own: a server may be
+        // slow to answer.
+        std::thread::spawn(move || {
+            let from = order.from;
+            // The names the filter takes: only those are asked about.
+            let picked = ffss_core::only::picked(&from, &plan.only);
+            let short = room_for(&from, &order.to, &plan, disk_room);
+            for (to, short) in order.to.into_iter().zip(short) {
+                let (tx, wake) = (tx.clone(), wake.clone());
+                let (from, picked, plan) = (from.clone(), picked.clone(), plan.clone());
+                std::thread::spawn(move || {
+                    // A path that was typed may lead nowhere.
+                    let there = match remote::is_folder(&to) {
+                        Some(there) => there,
+                        None => to.is_dir() || ffss_core::archive::is_folder(&to),
+                    };
+                    if !there {
+                        let _ = tx.send(Arrived::NoFolder(plan.batch, to));
+                        return wake.call();
+                    }
+                    let clashes = ops::clashes(&picked, &to);
+                    let sides = sides_of(&picked, &to, &clashes);
+                    let checked = Checked {
+                        from,
+                        moving: plan.moves(&to),
+                        to,
+                        clashes,
+                        sides,
+                        plan: Some(plan),
+                    };
+                    let _ = tx.send(match short {
+                        Some(short) => Arrived::NoRoom(short, Box::new(checked)),
+                        None => Arrived::Checked(checked),
+                    });
+                    wake.call();
                 });
-                wake.call();
-            });
+            }
+        });
+    }
+
+    /// Starts a copy or a move whose names that are there were looked
+    /// for, or asks about those names first.
+    pub fn checked(&mut self, checked: Checked) {
+        let Checked {
+            from,
+            to,
+            moving,
+            clashes,
+            sides,
+            plan,
+        } = checked;
+        // What the dialogue said happens to them, where it did not say
+        // to ask.
+        let set = plan.as_ref().and_then(|plan| plan.conflict.clash());
+        if let Some(plan) = &plan {
+            self.note_met(plan.batch, &to, &clashes, &sides);
+        }
+        match (plan, clashes.is_empty(), set) {
+            (Some(plan), true, _) | (Some(plan), _, Some(_)) => {
+                let how = How {
+                    verify: plan.verify,
+                    ..set.unwrap_or_default().into()
+                };
+                let job = plan.job(from, to, how);
+                self.start_planned(job, &plan);
+            }
+            (None, true, _) => {
+                let how = self.how(Clash::Skip);
+                self.start(transfer_job(from, to, moving, how));
+            }
+            (plan, ..) => self.ask(Dialog::Clash {
+                from,
+                to,
+                moving,
+                each: clashes.iter().map(|_| Clash::Skip).collect(),
+                names: clashes,
+                sides,
+                choosing: false,
+                into: false,
+                plan,
+            }),
         }
     }
 
@@ -4098,6 +4139,34 @@ const SIDES_ASKED: usize = 500;
 
 /// What is known of the two that have each of `names`: the one of
 /// `from`, and the one in `to`.
+/// Whether the disk of each folder of a copy that the Copy to dialogue
+/// asked for has the room for what goes there. Links need none, and
+/// neither does a move on one disk.
+fn room_for(
+    from: &[PathBuf],
+    to: &[PathBuf],
+    plan: &crate::copyto::Plan,
+    disk_room: fn(&Path) -> Option<(String, Space)>,
+) -> Vec<Option<ffss_core::disks::Short>> {
+    use ffss_core::disks;
+    if plan.deed.links() {
+        return vec![None; to.len()];
+    }
+    let bytes = ffss_core::only::bytes(from, &plan.only);
+    let disk = |dir: &Path| disk_room(dir).map(|(disk, _)| disk);
+    let origin = (from.first())
+        .and_then(|path| ffss_core::places::parent(path))
+        .and_then(|dir| disk(&dir));
+    let asks: Vec<(PathBuf, u64)> = (to.iter())
+        .map(|dir| {
+            let on_one = origin.is_some() && disk(dir) == origin;
+            let needs = if plan.moves(dir) && on_one { 0 } else { bytes };
+            (dir.clone(), needs)
+        })
+        .collect();
+    disks::short(&asks, disk_room)
+}
+
 fn sides_of(from: &[PathBuf], to: &Path, names: &[String]) -> Vec<Sides> {
     let side = |path: &Path| match ffss_core::info::of(path) {
         Ok(info) => Side {

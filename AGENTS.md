@@ -75,7 +75,8 @@ say above each block why it is sound, in a comment that starts with
 
 In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `pattern.rs` (a pattern such as `*.jpg` that names are held against, for
-the filter of a list and for selecting),
+the filter of a list and for selecting), `only.rs` (what a copy with a
+name filter takes: the files that match, and the folders that hold one),
 `places.rs` (home, its folders, the disks, the parts of a path),
 `preview.rs` (the start of a file as text, a picture, or bytes; in
 `preview/`, `decode.rs` tells the kinds of picture apart and reads them,
@@ -116,8 +117,8 @@ can be undone, and taken away when a later run starts), `history.rs` (the change
 run as a tree of steps: which job is next on the way to a step, for
 Undo, Redo and going to another branch), `journal.rs` (that tree kept in
 a file for the next run, when the user wants it), `trashed.rs` (what is in the trash,
-and taking things out of it), `disks.rs` (the room of a disk, and
-ejecting one), `admin.rs` (a job done as the administrator, by a second
+and taking things out of it), `disks.rs` (the room of a disk, whether a
+copy fits on the disks it goes to, and ejecting one), `admin.rs` (a job done as the administrator, by a second
 ffss that the system starts after asking for the password), `copy.rs`
 (the bytes of a copy: the fastest way each
 system has to copy a file, the workers that copy the files of a folder,
@@ -229,8 +230,9 @@ for the command search), `compare.rs` (the Compare pane: two folders made the sa
 line by line),
 `copyto.rs` (Copy to… and Move to…: the dialogue that asks which panes
 what is selected goes to, as copies or links, and what happens to names
-that are there; the tasks of one such copy held together until the last
-is over, and the window of its report),
+that are there, which names go, and whether each disk has the room;
+the tasks of one such copy held together until the last is over, and
+the window of its report),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
 `metadata.rs` (the Metadata pane: the tags and notes of the file

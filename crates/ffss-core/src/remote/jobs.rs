@@ -21,6 +21,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use super::{Backend, Meta, Server, at, backend, join, real, said};
 use crate::list::Kind;
 use crate::ops::{self, Clash, How, Job, Outcome, Progress};
+use crate::pattern::Pattern;
 
 /// A place for a file or a folder: on the disk, or on a server.
 #[derive(Clone)]
@@ -557,6 +558,7 @@ fn restore(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome)
             let ask = Ask {
                 only_newer: false,
                 verify: false,
+                only: None,
             };
             if !copy_tree(&from, &meta, &back, ask, progress).map_err(|e| said(&e))? {
                 return Ok(false);
@@ -628,10 +630,13 @@ fn bytes_on_disk(path: &Path, progress: &Progress) -> u64 {
 }
 
 /// The bytes of the files at and under `spot`, as far as they can be
-/// read.
-fn bytes_under(spot: &Spot, progress: &Progress) -> u64 {
+/// read. With a name filter, of the files it takes.
+fn bytes_under(spot: &Spot, progress: &Progress, only: Option<&Pattern>) -> u64 {
     if progress.stopped() {
         return 0;
+    }
+    if let Some(only) = only {
+        return bytes_taken(spot, progress, only);
     }
     match spot {
         Spot::Disk(path) => bytes_on_disk(path, progress),
@@ -644,7 +649,7 @@ fn bytes_under(spot: &Spot, progress: &Progress) -> u64 {
                     .into_iter()
                     .filter(|(name, _)| name != "." && name != "..")
                     .map(|(name, meta)| match meta.kind {
-                        Kind::Folder => bytes_under(&spot.join(&name), progress),
+                        Kind::Folder => bytes_under(&spot.join(&name), progress, None),
                         Kind::File => meta.size,
                         Kind::Other => 0,
                     })
@@ -654,6 +659,50 @@ fn bytes_under(spot: &Spot, progress: &Progress) -> u64 {
             _ => 0,
         },
     }
+}
+
+/// As [`bytes_under`], of the files whose names `only` takes.
+fn bytes_taken(spot: &Spot, progress: &Progress, only: &Pattern) -> u64 {
+    if progress.stopped() {
+        return 0;
+    }
+    let Ok(Some(meta)) = spot.meta() else {
+        return 0;
+    };
+    match meta.kind {
+        Kind::Folder if !meta.link => (spot.names().unwrap_or_default().iter())
+            .map(|name| bytes_taken(&spot.join(name), progress, only))
+            .sum(),
+        Kind::File if !meta.link && only.matches(&spot.name()) => meta.size,
+        _ => 0,
+    }
+}
+
+/// Takes away the files and the links under the folder `spot` that
+/// `only` takes, after they were copied, and each folder that is empty
+/// then. What it does not take stays. False when it was asked to stop.
+fn remove_taken(spot: &Spot, only: &Pattern, progress: &Progress) -> io::Result<bool> {
+    for name in spot.names()? {
+        if progress.stopped() {
+            return Ok(false);
+        }
+        let child = spot.join(&name);
+        progress.set_now(child.path());
+        let Some(meta) = child.meta()? else {
+            continue;
+        };
+        if meta.kind == Kind::Folder && !meta.link {
+            if !remove_taken(&child, only, progress)? {
+                return Ok(false);
+            }
+        } else if only.matches(&name) {
+            child.remove_file()?;
+        }
+    }
+    if spot.names()?.is_empty() {
+        return spot.remove(progress);
+    }
+    Ok(true)
 }
 
 /// Copies or moves each of `from` into the folder `to`, and says where
@@ -698,6 +747,7 @@ fn transfer(
                 out.done += 1;
             }
             Ok(Moved::Skipped) => out.skipped += 1,
+            Ok(Moved::LeftOut) => out.left_out += 1,
             Ok(Moved::Stopped) => {
                 out.stopped = true;
                 return moved;
@@ -717,6 +767,8 @@ fn transfer(
 enum Moved {
     Done(PathBuf),
     Skipped,
+    /// Nothing in it matches the name filter.
+    LeftOut,
     Stopped,
 }
 
@@ -743,6 +795,13 @@ fn transfer_one(
     let from = Spot::of(source)?;
     let meta = (from.meta().map_err(|e| said(&e))?).ok_or("it is not there any more")?;
     let folder = meta.kind == Kind::Folder;
+    let only = Some(Pattern::new(&how.only)).filter(|only| !only.is_empty());
+    let only = only.as_ref();
+    if only.is_some_and(|only| !(folder && !meta.link) && !only.matches(&name)) {
+        return Ok(Moved::LeftOut);
+    }
+    // A folder of which only some files go: it is never moved whole.
+    let picking = only.is_some() && folder && !meta.link;
     if folder && to.is_under(&from) {
         return Err("a folder cannot go into itself".into());
     }
@@ -787,7 +846,7 @@ fn transfer_one(
     }
     // On one server a move is a rename, as on one disk. A file that is
     // in the way is taken out of it first, which the user said to do.
-    if moving && !merge && from.same_store(&dest) {
+    if moving && !merge && !picking && from.same_store(&dest) {
         if let (true, Spot::Far { backend, inner, .. }, Spot::Far { inner: over, .. }) =
             (dest.exists(), &from, &dest)
         {
@@ -799,14 +858,20 @@ fn transfer_one(
     }
     progress
         .bytes_total
-        .fetch_add(bytes_under(&from, progress), Relaxed);
+        .fetch_add(bytes_under(&from, progress, only), Relaxed);
     let ask = Ask {
         only_newer,
         verify: how.verify,
+        only,
     };
     let left = progress.left.load(Relaxed);
+    let new = !dest.exists();
     if !copy_tree(&from, &meta, &dest, ask, progress).map_err(|e| said(&e))? {
         return Ok(Moved::Stopped);
+    }
+    // A new folder that nothing went into was taken away again.
+    if picking && new && !dest.exists() {
+        return Ok(Moved::LeftOut);
     }
     if moving && progress.left.load(Relaxed) > left {
         // What was not copied must not be taken away with the rest.
@@ -817,7 +882,10 @@ fn transfer_one(
         );
     }
     if moving {
-        let gone = from.remove(progress);
+        let gone = match only {
+            Some(only) if picking => remove_taken(&from, only, progress),
+            _ => from.remove(progress),
+        };
         match gone {
             Ok(true) => {}
             Ok(false) => return Ok(Moved::Stopped),
@@ -844,6 +912,13 @@ fn copy_tree(
 ) -> io::Result<bool> {
     if progress.stopped() {
         return Ok(false);
+    }
+    // A file or a link that the name filter does not take stays.
+    if let Some(only) = ask.only
+        && (meta.kind != Kind::Folder || meta.link)
+        && !only.matches(&from.name())
+    {
+        return Ok(true);
     }
     // A file or a link only takes the place of one that is older, when
     // that was asked for.
@@ -872,13 +947,13 @@ fn copy_tree(
         }
         dest.link(&target)?;
     } else if meta.kind == Kind::Folder {
-        match dest.make_folder() {
-            Ok(()) => {}
+        let made = match dest.make_folder() {
+            Ok(()) => true,
             Err(e) => match dest.meta() {
-                Ok(Some(there)) if there.kind == Kind::Folder => {}
+                Ok(Some(there)) if there.kind == Kind::Folder => false,
                 _ => return Err(e),
             },
-        }
+        };
         for name in from.names()? {
             let child = from.join(&name);
             progress.set_now(child.path());
@@ -888,6 +963,10 @@ fn copy_tree(
             if !copy_tree(&child, &meta, &dest.join(&name), ask, progress)? {
                 return Ok(false);
             }
+        }
+        // With a name filter, a folder is only made where a file went.
+        if ask.only.is_some() && made && dest.names()?.is_empty() {
+            return dest.remove(progress);
         }
         // Last, so that a folder that may not be written to can be
         // filled, and is as old as the one it was copied from.
@@ -904,11 +983,13 @@ fn copy_tree(
 
 /// How one file or folder of a job is copied.
 #[derive(Debug, Clone, Copy)]
-struct Ask {
+struct Ask<'a> {
     /// Whether a file only takes the place of one that is older.
     only_newer: bool,
     /// Whether each copy is read again and held against its file.
     verify: bool,
+    /// The name filter: only the files and links it takes are copied.
+    only: Option<&'a Pattern>,
 }
 
 /// How much of a file is copied before the job says how far it is and
