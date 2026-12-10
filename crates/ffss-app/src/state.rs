@@ -234,6 +234,11 @@ pub enum Action {
     RateFiles(Vec<PathBuf>, Grade),
     /// Give these files these notes: asked of the Metadata pane.
     NoteFiles(Vec<PathBuf>, Vec<ffss_core::xmp::Field>),
+    /// Give these files these tags and no others: asked of the
+    /// Metadata pane.
+    TagFiles(Vec<PathBuf>, Vec<String>),
+    /// Ask for a tag to give what is selected, or to take off it.
+    AskTag,
     /// Bring the Metadata pane on screen.
     ShowMetadata,
     /// Whether the cursor goes to the next row after stars were given
@@ -3929,6 +3934,8 @@ impl AppState {
                 | Job::RateBy { .. }
                 | Job::Note(_)
                 | Job::SyncNotes(_)
+                | Job::Tag(_)
+                | Job::TagBy { .. }
                 | Job::Eject(_)
         );
         if quick && outcome.is_clean() {

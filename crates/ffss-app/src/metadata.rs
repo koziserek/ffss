@@ -2,11 +2,15 @@
 //! Files pane is on, and what the file says of itself.
 //!
 //! - Its stars, to give as in the Preview pane.
-//! - Its label, title, description and keywords, to change. They are
-//!   kept in the notes file beside a photo (`ffss_core::sidecar`), so
-//!   only a photo, or a file that has a notes file, has them. A change
-//!   is written when the box is left or Enter is pressed, as a task
-//!   that Undo takes back.
+//! - Its tags, to change, for any file on a disk that keeps them
+//!   (`ffss_core::tags::retag`). A photo's keywords are its tags: they
+//!   are one box, written to both.
+//! - Its label, title and description, to change. They are kept in the
+//!   notes file beside a photo (`ffss_core::sidecar`), so only a photo,
+//!   or a file that has a notes file, has them.
+//!
+//!   A change is written when its box is left or Enter is pressed, as
+//!   a task that Undo takes back.
 //! - Which notes files it has, and a button that brings two of them in
 //!   sync when they say different things.
 //! - What a photo says of how it was taken, and a piece of music of
@@ -27,7 +31,7 @@ use std::time::SystemTime;
 use egui::RichText;
 use ffss_core::list::Kind as EntryKind;
 use ffss_core::meta::{self, Facts};
-use ffss_core::tags::Grade;
+use ffss_core::tags::{self as given, Grade};
 use ffss_core::xmp::{Field, Notes};
 use ffss_ui::shell::Head;
 use serde::{Deserialize, Serialize};
@@ -52,35 +56,36 @@ struct Edit {
     /// What the notes files said when the boxes were filled, with what
     /// was written since.
     loaded: Notes,
+    /// The tags the file had when the box was filled, with what was
+    /// written since.
+    loaded_tags: Vec<String>,
     label: String,
     title: String,
     description: String,
-    keywords: String,
+    tags: String,
     /// Whether one of the boxes has the keys: they are not filled
     /// again under the hands of whoever types.
     typing: bool,
 }
 
 impl Edit {
-    fn fill(&mut self, path: &Path, notes: &Notes) {
+    fn fill(&mut self, path: &Path, notes: &Notes, tags: &[String]) {
         *self = Edit {
             path: Some(path.to_owned()),
             loaded: notes.clone(),
+            loaded_tags: tags.to_vec(),
             label: notes.label.clone().unwrap_or_default(),
             title: notes.title.clone().unwrap_or_default(),
             description: notes.description.clone().unwrap_or_default(),
-            keywords: notes.keywords.join(", "),
+            tags: tags.join(", "),
             typing: false,
         };
     }
 }
 
-/// The keywords of a text with commas or semicolons between them.
-fn keywords(text: &str) -> Vec<String> {
-    (text.split([',', ';']).map(str::trim))
-        .filter(|keyword| !keyword.is_empty())
-        .map(str::to_owned)
-        .collect()
+/// The tags of a text with commas or semicolons between them.
+pub fn tags_of(text: &str) -> Vec<String> {
+    given::cleaned(text.split(';'))
 }
 
 /// When a file was changed and how long it is: what it says of itself
@@ -146,8 +151,8 @@ fn reader(known: Arc<Mutex<Known>>) -> Sender<(PathBuf, Stamp, Wake)> {
 pub const NO_FILE: &str = "The cursor of the Files pane is on no file";
 
 /// What it says of a file that keeps no notes.
-pub const NO_NOTES: &str = "A title and keywords are kept in the notes file beside a photo. \
-                            This file is no photo and has no notes file";
+pub const NO_NOTES: &str = "A title and a description are kept in the notes file beside a \
+                            photo. This file is no photo and has no notes file";
 
 pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
     crate::panes::link_button(head.bar(), &mut pane.link, state);
@@ -172,11 +177,17 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
     // The boxes say what the notes files say, but for what is being
     // typed.
     let now = notes.clone().unwrap_or_default();
+    let tags_now = given
+        .as_ref()
+        .map(|given| given.given())
+        .unwrap_or_default();
     let edit = &mut pane.edit;
     let other = edit.path.as_deref() != Some(path.as_path());
-    if other || (!edit.typing && given.is_some() && !edit.loaded.same(&now)) {
-        edit.fill(&path, &now);
+    let differ = !edit.loaded.same(&now) || edit.loaded_tags != tags_now;
+    if other || (!edit.typing && given.is_some() && differ) {
+        edit.fill(&path, &now, &tags_now);
     }
+    let mut typing = false;
     // The files of its row, where the pane it goes by folds them.
     let with: Vec<PathBuf> = match state.picked.as_ref().map(|(picked, _)| picked) == Some(&path) {
         true => state.picked_with.clone(),
@@ -195,8 +206,34 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                     asked.push(Action::RateFiles(vec![path.clone()], grade));
                 }
             });
+            match given::can_tag(&path) {
+                Ok(()) => {
+                    egui::Grid::new("metadata-tags")
+                        .num_columns(2)
+                        .show(ui, |ui| {
+                            let label = ui.weak("Tags");
+                            let across = ui.available_width().max(80.0);
+                            let r = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut edit.tags)
+                                        .hint_text("With commas between them")
+                                        .desired_width(across),
+                                )
+                                .labelled_by(label.id);
+                            typing |= r.has_focus();
+                            let tags = tags_of(&edit.tags);
+                            if r.lost_focus() && tags != edit.loaded_tags {
+                                edit.loaded_tags = tags.clone();
+                                asked.push(Action::TagFiles(vec![path.clone()], tags));
+                            }
+                            ui.end_row();
+                        });
+                }
+                Err(why) => {
+                    ui.weak(why);
+                }
+            }
             if seen.is_some() || ffss_core::sidecar::kept_for(&path) {
-                let mut typing = false;
                 let mut wrote: Vec<Field> = Vec::new();
                 egui::Grid::new("metadata-notes")
                     .num_columns(2)
@@ -231,14 +268,6 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                         });
                         row(
                             ui,
-                            "Keywords",
-                            "With commas between them",
-                            &mut edit.keywords,
-                            1,
-                            &|text| Field::Keywords(keywords(text)),
-                        );
-                        row(
-                            ui,
                             "Label",
                             "A colour, as Red, or a word of your own",
                             &mut edit.label,
@@ -246,7 +275,6 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                             &|text| Field::Label(text.to_owned()),
                         );
                     });
-                edit.typing = typing;
                 // Only what says something else than the notes files.
                 wrote.retain(|field| !edit.loaded.clone().with(field).same(&edit.loaded));
                 if !wrote.is_empty() {
@@ -254,7 +282,6 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                     asked.push(Action::NoteFiles(vec![path.clone()], wrote));
                 }
             } else {
-                edit.typing = false;
                 ui.weak(NO_NOTES);
             }
             if let Some(seen) = &seen {
@@ -325,6 +352,7 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                 ui.weak("Stars and notes that are given here are given to these too");
             }
         });
+    pane.edit.typing = typing;
     for action in asked {
         state.request(action);
     }
@@ -335,8 +363,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keywords_are_parted_by_commas_and_the_boxes_filled_from_the_notes() {
-        assert_eq!(keywords(" sea, sky;;  dawn ,"), ["sea", "sky", "dawn"]);
+    fn tags_are_parted_by_commas_and_the_boxes_filled_from_the_notes() {
+        assert_eq!(tags_of(" sea, sky;;  dawn ,Sea"), ["sea", "sky", "dawn"]);
         let notes = Notes {
             rating: Some(3),
             label: Some("Red".to_owned()),
@@ -348,16 +376,16 @@ mod tests {
             typing: true,
             ..Default::default()
         };
-        edit.fill(Path::new("/a/b.jpg"), &notes);
+        edit.fill(Path::new("/a/b.jpg"), &notes, &notes.keywords);
         assert_eq!(
-            (edit.title.as_str(), edit.keywords.as_str()),
+            (edit.title.as_str(), edit.tags.as_str()),
             ("Dawn", "sea, sky")
         );
         assert_eq!(
             (edit.label.as_str(), edit.description.as_str()),
             ("Red", "")
         );
-        assert!(!edit.typing && edit.loaded == notes);
+        assert!(!edit.typing && edit.loaded == notes && edit.loaded_tags == notes.keywords);
     }
 
     #[test]
