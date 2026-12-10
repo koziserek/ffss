@@ -153,6 +153,17 @@ pub enum Cmd {
     /// Open the box of the filter: list only the names that match what
     /// is typed there.
     Filter,
+    /// Make the filter of this Files pane match loosely, or exactly.
+    FilterExact,
+    /// Make the filter of new Files panes, and of those that never said,
+    /// match exactly, or loosely.
+    FilterExactUsual,
+    /// Take away the whole quick filter of this Files pane: its text,
+    /// stars and tag.
+    ClearFilter,
+    /// List only what has a tag (`Some(true)`), only what has none
+    /// (`Some(false)`), or everything again, whatever its tags.
+    OnlyTag(Option<bool>),
     /// Keep this folder among the bookmarks, or take it out.
     Bookmark,
     /// The list of the bookmarks, each with a number, to go to one; and
@@ -381,6 +392,12 @@ impl Command for Cmd {
             Cmd::SelectPattern,
             Cmd::DeselectPattern,
             Cmd::Filter,
+            Cmd::FilterExact,
+            Cmd::FilterExactUsual,
+            Cmd::ClearFilter,
+            Cmd::OnlyTag(Some(true)),
+            Cmd::OnlyTag(Some(false)),
+            Cmd::OnlyTag(None),
             Cmd::TerminalHere,
             Cmd::LeaveTerminal,
             Cmd::KeepTerminalText,
@@ -533,6 +550,12 @@ impl Command for Cmd {
             Cmd::SelectPattern => "select.pattern".into(),
             Cmd::DeselectPattern => "select.pattern.out".into(),
             Cmd::Filter => "filter".into(),
+            Cmd::FilterExact => "filter.exact".into(),
+            Cmd::FilterExactUsual => "filter.exact_usual".into(),
+            Cmd::ClearFilter => "filter.clear".into(),
+            Cmd::OnlyTag(Some(true)) => "only.tagged".into(),
+            Cmd::OnlyTag(Some(false)) => "only.untagged".into(),
+            Cmd::OnlyTag(None) => "only.any_tags".into(),
             Cmd::ShowTasks => "show_tasks".into(),
             Cmd::PauseTasks => "tasks.pause".into(),
             Cmd::QueueCopies => "tasks.queue".into(),
@@ -724,6 +747,18 @@ impl Command for Cmd {
             Cmd::SelectPattern => "Select by pattern, as in *.jpg…".into(),
             Cmd::DeselectPattern => "Deselect by pattern, as in *.jpg…".into(),
             Cmd::Filter => "Filter: list only the names that match a text or a pattern".into(),
+            Cmd::FilterExact => {
+                "Filter: match the text exactly in this pane, or loosely, its letters in order"
+                    .into()
+            }
+            Cmd::FilterExactUsual => {
+                "Filter: match exactly in all panes that do not say for themselves, or loosely"
+                    .into()
+            }
+            Cmd::ClearFilter => "Filter: take it away, with its stars and tag".into(),
+            Cmd::OnlyTag(Some(true)) => "List only what has a tag".into(),
+            Cmd::OnlyTag(Some(false)) => "List only what has no tag".into(),
+            Cmd::OnlyTag(None) => "List everything again, whatever its tags".into(),
             Cmd::ShowTasks => "Show the tasks: what is copied, moved or deleted".into(),
             Cmd::PauseTasks => "Tasks: pause all that run, or let them go on".into(),
             Cmd::QueueCopies => {
@@ -1103,6 +1138,13 @@ impl Cmd {
             Cmd::SelectPattern => Action::AskSelect { add: true },
             Cmd::DeselectPattern => Action::AskSelect { add: false },
             Cmd::Filter => Action::AskFilter,
+            Cmd::FilterExact => Action::ToggleFilterExact,
+            Cmd::FilterExactUsual => Action::ToggleFilterExactUsual,
+            Cmd::ClearFilter => Action::ClearFilter,
+            Cmd::OnlyTag(tag) => Action::OnlyTag(tag.map(|has| match has {
+                true => crate::quick::TagIs::Any,
+                false => crate::quick::TagIs::None,
+            })),
             Cmd::ShowTasks => Action::ShowTasks,
             Cmd::PauseTasks => Action::PauseTasks,
             Cmd::QueueCopies => Action::ToggleQueue,
