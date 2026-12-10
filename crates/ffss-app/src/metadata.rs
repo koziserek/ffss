@@ -1,5 +1,5 @@
-//! The Metadata pane: what is noted about the file the cursor of a
-//! Files pane is on, and what the file says of itself.
+//! The Metadata pane: what is noted about the file or folder the
+//! cursor of a Files pane is on, and what the file says of itself.
 //!
 //! - Its stars, to give as in the Preview pane.
 //! - Its tags, to change, for any file on a disk that keeps them
@@ -18,6 +18,12 @@
 //!   window, once for each state of the file ([`Read`]).
 //! - The other files of its row with how long each is, in a pane that
 //!   folds files of the same name.
+//! - What it is, how large, its dates, who may use it and who it
+//!   belongs to, as the Properties show them (`ffss_core::info`): read
+//!   only, read beside the window with what the file says of itself,
+//!   and a button that opens the Properties to change them. They are
+//!   not changed here: the pane follows the cursor, and a box that
+//!   changes who may use a file is not to be typed into by mistake.
 //!
 //! It goes by a Files pane as the Preview pane does: the one last
 //! used, or the one it is locked to.
@@ -29,6 +35,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use egui::RichText;
+use ffss_core::info::Info;
 use ffss_core::list::Kind as EntryKind;
 use ffss_core::meta::{self, Facts};
 use ffss_core::tags::{self as given, Grade};
@@ -92,16 +99,27 @@ pub fn tags_of(text: &str) -> Vec<String> {
 /// is read again when either is another.
 pub type Stamp = (Option<SystemTime>, Option<u64>);
 
-/// What files say of themselves, read beside the window.
+/// What files say of themselves, and what is known about them, read
+/// beside the window.
 #[derive(Default)]
 pub struct Read {
     known: Arc<Mutex<Known>>,
     ask: OnceLock<Sender<(PathBuf, Stamp, Wake)>>,
 }
 
+/// What was read of one file or folder.
+#[derive(Debug, Clone)]
+pub struct Said {
+    /// What the file says of itself, if it is a photo or music that
+    /// says something.
+    pub facts: Option<Arc<Facts>>,
+    /// What is known about it, as for its Properties.
+    pub info: Arc<Result<Info, String>>,
+}
+
 #[derive(Default)]
 struct Known {
-    said: HashMap<PathBuf, (Stamp, Option<Arc<Facts>>)>,
+    said: HashMap<PathBuf, (Stamp, Said)>,
     asked: HashSet<(PathBuf, Stamp)>,
 }
 
@@ -109,9 +127,10 @@ struct Known {
 const KEPT: usize = 256;
 
 impl Read {
-    /// What the file at `path` says of itself, as far as it was read:
-    /// None while it is, and `wake` is called when it was.
-    pub fn of(&self, path: &Path, stamp: Stamp, wake: &Wake) -> Option<Option<Arc<Facts>>> {
+    /// What the file at `path` says of itself and what is known about
+    /// it, as far as it was read: None while it is, and `wake` is
+    /// called when it was.
+    pub fn of(&self, path: &Path, stamp: Stamp, wake: &Wake) -> Option<Said> {
         let mut known = self.known.lock().ok()?;
         if let Some((of, said)) = known.said.get(path)
             && *of == stamp
@@ -135,7 +154,10 @@ fn reader(known: Arc<Mutex<Known>>) -> Sender<(PathBuf, Stamp, Wake)> {
     ffss_ui::diagnostics::count_background();
     std::thread::spawn(move || {
         for (path, stamp, wake) in rx {
-            let said = meta::of(&path).map(Arc::new);
+            let said = Said {
+                facts: meta::of(&path).map(Arc::new),
+                info: Arc::new(ffss_core::info::of(&path)),
+            };
             let Ok(mut known) = known.lock() else {
                 return;
             };
@@ -148,7 +170,7 @@ fn reader(known: Arc<Mutex<Known>>) -> Sender<(PathBuf, Stamp, Wake)> {
 }
 
 /// What the pane says where the cursor is on no file.
-pub const NO_FILE: &str = "The cursor of the Files pane is on no file";
+pub const NO_FILE: &str = "The cursor of the Files pane is on no file or folder";
 
 /// What it says of a file that keeps no notes.
 pub const NO_NOTES: &str = "A title and a description are kept in the notes file beside a \
@@ -157,7 +179,7 @@ pub const NO_NOTES: &str = "A title and a description are kept in the notes file
 pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
     crate::panes::link_button(head.bar(), &mut pane.link, state);
     let shows = state.shown_to(pane.link);
-    let picked = (shows.picked).filter(|(_, entry)| entry.kind == EntryKind::File);
+    let picked = (shows.picked).filter(|(_, entry)| entry.kind != EntryKind::Other);
     if let Some((_, entry)) = &picked {
         head.bar().label(RichText::new(&entry.name).strong());
     }
@@ -172,6 +194,8 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
     }
     let given = state.tags.at(&path, &state.wake);
     let said = (state.facts).of(&path, (entry.modified, entry.size), &state.wake);
+    let folder = entry.kind == EntryKind::Folder;
+    let in_archive = ffss_core::archive::is_inside(&path);
     let seen = given.as_ref().and_then(|given| given.notes.clone());
     let notes = seen.as_ref().map(|seen| seen.notes.clone());
     // The boxes say what the notes files say, but for what is being
@@ -233,7 +257,9 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                     ui.weak(why);
                 }
             }
-            if seen.is_some() || ffss_core::sidecar::kept_for(&path) {
+            if folder {
+                // A folder keeps no notes file: nothing to say why.
+            } else if seen.is_some() || ffss_core::sidecar::kept_for(&path) {
                 let mut wrote: Vec<Field> = Vec::new();
                 egui::Grid::new("metadata-notes")
                     .num_columns(2)
@@ -306,7 +332,7 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                     });
                 }
             }
-            match &said {
+            match said.as_ref().map(|said| &said.facts) {
                 Some(Some(facts)) => {
                     ui.separator();
                     ui.strong(match facts.kind {
@@ -328,10 +354,11 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                     ui.weak("The file says nothing of itself");
                 }
                 Some(None) => {}
-                None => {
+                None if meta::kind_of(&path).is_some() => {
                     ui.separator();
                     ui.weak("Reading…");
                 }
+                None => {}
             }
             if !with.is_empty() {
                 ui.separator();
@@ -351,11 +378,104 @@ pub fn ui(mut head: Head<'_>, pane: &mut MetadataPane, state: &mut AppState) {
                     });
                 ui.weak("Stars and notes that are given here are given to these too");
             }
+            if !in_archive {
+                ui.separator();
+                about(
+                    ui,
+                    folder,
+                    said.as_ref().map(|said| &*said.info),
+                    &mut asked,
+                    &path,
+                );
+            }
         });
     pane.edit.typing = typing;
     for action in asked {
         state.request(action);
     }
+}
+
+/// What is known about the file or folder at `path`, as its Properties
+/// show it, with a button that opens them. `info` is None while it is
+/// read.
+fn about(
+    ui: &mut egui::Ui,
+    folder: bool,
+    info: Option<&Result<Info, String>>,
+    asked: &mut Vec<Action>,
+    path: &Path,
+) {
+    ui.horizontal(|ui| {
+        ui.strong(if folder { "The folder" } else { "The file" });
+        if ui.small_button("Properties…").clicked() {
+            asked.push(Action::PropertiesOf(path.to_owned()));
+        }
+    });
+    let info = match info {
+        None => {
+            ui.weak("Reading…");
+            return;
+        }
+        Some(Err(e)) => {
+            ui.weak(e);
+            return;
+        }
+        Some(Ok(info)) => info,
+    };
+    egui::Grid::new("metadata-about")
+        .num_columns(2)
+        .show(ui, |ui| {
+            for (what, text) in lines(info) {
+                ui.weak(what);
+                ui.add(egui::Label::new(text).wrap());
+                ui.end_row();
+            }
+        });
+}
+
+/// What is known about a file or folder, a line for each thing: what
+/// it is, and the text of it.
+pub fn lines(info: &Info) -> Vec<(&'static str, String)> {
+    use ffss_core::info::{mode_text, when_text};
+    let when = |time: Option<SystemTime>| time.map(when_text);
+    let mut lines = vec![("Kind", info.kind.to_owned())];
+    if let Some(target) = &info.target {
+        lines.push(("Leads to", target.display().to_string()));
+    }
+    if let Some(bytes) = info.size {
+        let exact = ffss_core::size::thousands(bytes);
+        let size = format!("{} ({exact} bytes)", ffss_core::size::human(bytes));
+        lines.push(("Size", size));
+    }
+    if let Some(n) = info.inside {
+        lines.push((
+            "Holds",
+            match n {
+                1 => "1 item".to_owned(),
+                n => format!("{} items", ffss_core::size::thousands(n as u64)),
+            },
+        ));
+    }
+    let dates = [
+        ("Changed", when(info.modified)),
+        ("Made", when(info.created)),
+        ("Read", when(info.accessed)),
+    ];
+    lines.extend(
+        dates
+            .into_iter()
+            .filter_map(|(what, text)| Some((what, text?))),
+    );
+    let who = match cfg!(unix) {
+        true => mode_text(info.mode),
+        false if info.mode & 0o200 == 0 => "Read-only".to_owned(),
+        false => "Not read-only".to_owned(),
+    };
+    lines.push(("Who may use it", who));
+    if let (Some(owner), Some(group)) = (&info.owner, &info.group) {
+        lines.push(("Belongs to", format!("{owner}, group {group}")));
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -389,6 +509,28 @@ mod tests {
     }
 
     #[test]
+    fn what_is_known_about_a_file_is_said_a_line_for_each_thing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "text").unwrap();
+        let info = ffss_core::info::of(&path).unwrap();
+        let lines = lines(&info);
+        let said = |what: &str| {
+            (lines.iter())
+                .find(|(is, _)| *is == what)
+                .map(|(_, text)| text.clone())
+        };
+        assert_eq!(said("Kind").as_deref(), Some("File"));
+        assert_eq!(said("Size").as_deref(), Some("4 B (4 bytes)"));
+        assert!(said("Changed").is_some() && said("Who may use it").is_some());
+        assert_eq!(said("Holds"), None);
+        let info = ffss_core::info::of(dir.path()).unwrap();
+        let lines = super::lines(&info);
+        assert!(lines.contains(&("Holds", "1 item".to_owned())));
+        assert!(!lines.iter().any(|(what, _)| *what == "Size"));
+    }
+
+    #[test]
     fn what_a_file_says_is_read_once_for_each_state_of_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");
@@ -399,10 +541,12 @@ mod tests {
             let _ = tx.send(());
         });
         let stamp: Stamp = (None, Some(4));
-        assert_eq!(read.of(&path, stamp, &wake), None);
+        assert!(read.of(&path, stamp, &wake).is_none());
         rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        assert_eq!(read.of(&path, stamp, &wake), Some(None));
+        let said = read.of(&path, stamp, &wake).unwrap();
+        assert!(said.facts.is_none());
+        assert_eq!(said.info.as_ref().as_ref().unwrap().size, Some(4));
         // Another length: asked again.
-        assert_eq!(read.of(&path, (None, Some(5)), &wake), None);
+        assert!(read.of(&path, (None, Some(5)), &wake).is_none());
     }
 }

@@ -233,8 +233,8 @@ that are there; the tasks of one such copy held together until the last
 is over, and the window of its report),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
-`metadata.rs` (the Metadata pane: the tags and notes of the file
-under the cursor to type, and what a photo or music says of itself, read beside
+`metadata.rs` (the Metadata pane: the tags and notes of the file or
+folder under the cursor to type, what its Properties say, and what a photo or music says of itself, read beside
 the window),
 `restore.rs` (the state kept between runs read part by part, so that a
 part that cannot be read does not take the others with it, and a copy

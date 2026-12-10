@@ -147,7 +147,7 @@ way to its edge of the window to close it.
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 | Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
 | Compare | The folders of two Files panes held against each other, to make them the same; or two files, line by line. |
-| Metadata | What is noted about the file under the cursor, to change: its stars and tags, and of a photo its title, description and label. And what the file says of itself: a photo of how it was taken, a piece of music of what it is. |
+| Metadata | What is noted about the file or folder under the cursor, to change: its stars and tags, and of a photo its title, description and label. Its size, dates and who may use it, as the Properties show them. And what the file says of itself: a photo of how it was taken, a piece of music of what it is. |
 
 With several Files panes open, the Parent, Preview, Places, Space and
 Metadata panes go by the one that was used last. The 🔗 button in the header of each locks
@@ -991,8 +991,8 @@ itself.
 
 ## The Metadata pane
 
-File > Metadata opens a pane for the file the cursor of the Files pane
-is on. It goes by the Files pane last used, or by the one it is locked
+File > Metadata opens a pane for the file or folder the cursor of the
+Files pane is on. It goes by the Files pane last used, or by the one it is locked
 to, as the Preview pane does, so it can stand beside the list and the
 picture while you go through a folder.
 
@@ -1024,6 +1024,14 @@ as a task that Undo takes back.
 - **In its row** lists the other files of a row that is folded, with their sizes (see
   Files of the same name as one row): stars and notes given in the
   pane are given to them too.
+- **The file** or **The folder** says what the Properties say: its
+  kind, size or how many items it holds, when it was changed, made and
+  read, who may use it and who it belongs to, and where a link leads.
+  They are only shown here, since the pane follows the cursor:
+  **Properties…** opens the Properties to change them.
+
+A folder has its stars, its tags and what is known about it; a title,
+a description and a label are for files.
 
 What a file says of itself is only read. ffss changes nothing in a
 photo or in a piece of music: the tags of music cannot be changed
