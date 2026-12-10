@@ -1,8 +1,14 @@
 //! The tags, the stars and the comment of a file, as other programs
-//! gave them to it, and the giving of stars to one ([`rate`]). The tags
-//! and the comment are not changed here, but for one tag: a file that
-//! is rejected has the tag `Rejected`, since no system has a number of
-//! stars for that.
+//! gave them to it, the giving of stars to one ([`rate`]) and of tags
+//! ([`retag`]). The comment is not changed here. A file that is
+//! rejected has the tag `Rejected`, since no system has a number of
+//! stars for that: it goes with the stars, not with the other tags.
+//!
+//! **The tags of a photo are its keywords.** A photo, or a file with a
+//! notes file beside it, keeps keywords there (`sidecar.rs`), and the
+//! user sees one list: the system's tags and the keywords together
+//! ([`Tags::given`]). What is given is written to both, so that a
+//! program that reads only one of them finds them too.
 //!
 //! They are not in the file but noted on it by the disk, as extended
 //! attributes. On Linux the desktops agreed on plain text:
@@ -170,6 +176,15 @@ impl Tags {
         text
     }
 
+    /// The tags the user gave the file: the system's and the keywords
+    /// of its notes files, each name once whatever its case, and not
+    /// the one that says it is rejected, which goes with the stars.
+    pub fn given(&self) -> Vec<String> {
+        let keywords = (self.notes.iter()).flat_map(|seen| seen.notes.keywords.iter());
+        let names = (self.tags.iter().map(|tag| &tag.name)).chain(keywords);
+        cleaned(names.map(String::as_str))
+    }
+
     /// Whether the file has the tag that says it is rejected.
     pub fn rejected(&self) -> bool {
         self.tags.iter().any(|tag| is_rejected(&tag.name))
@@ -312,8 +327,99 @@ pub fn note(path: &Path, fields: &[crate::xmp::Field]) -> Result<Vec<crate::xmp:
     Ok(before)
 }
 
+/// Tags as given: each trimmed and once whatever its case, the first
+/// of the same name kept, none empty, and not the one that says a file
+/// is rejected. A comma parts two tags: Linux keeps them so.
+pub fn cleaned<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for name in names.flat_map(|name| name.split(',')).map(str::trim) {
+        let had = |was: &String| was.to_lowercase() == name.to_lowercase();
+        if !name.is_empty() && !is_rejected(name) && !kept.iter().any(had) {
+            kept.push(name.to_owned());
+        }
+    }
+    kept
+}
+
+/// The tags of a list with `names` added, or taken away whatever
+/// their case.
+pub fn with_tags(given: &[String], names: &[String], add: bool) -> Vec<String> {
+    let named =
+        |was: &String| (names.iter()).any(|name| name.trim().to_lowercase() == was.to_lowercase());
+    let mut tags: Vec<String> = (given.iter())
+        .filter(|was| add || !named(was))
+        .cloned()
+        .collect();
+    if add {
+        tags.extend(names.iter().cloned());
+    }
+    cleaned(tags.iter().map(String::as_str))
+}
+
+/// Why the thing at `path` cannot be given tags, when it cannot. On a
+/// system that keeps no tags on files, only a photo can: in the notes
+/// file beside it.
+pub fn can_tag(path: &Path) -> Result<(), &'static str> {
+    if crate::remote::is_inside(path) {
+        return Err("A file on a server keeps no tags");
+    }
+    let photo = || crate::sidecar::kept_for(path) || !crate::sidecar::beside(path).is_empty();
+    match cfg!(any(target_os = "linux", target_os = "macos")) || photo() {
+        true => Ok(()),
+        false => Err("Windows keeps no tags on files: only a photo has them, in its notes file"),
+    }
+}
+
+/// Gives the thing at `path` the tags `names` and no others, and says
+/// what it had before (as [`Tags::given`]). Whether it is rejected
+/// stays as it is.
+///
+/// The tags go into what the system keeps on the file, and for a
+/// photo, or a file with a notes file, into the keywords there too.
+/// One of the two is enough: the disk of a camera keeps nothing on a
+/// file, and a text gets no notes file.
+pub fn retag(path: &Path, names: &[String]) -> Result<Vec<String>, String> {
+    if crate::remote::is_inside(path) {
+        return Err("a file on a server keeps no tags".to_owned());
+    }
+    let had = of(path);
+    let before = had.given();
+    let names = cleaned(names.iter().map(String::as_str));
+    if names == before {
+        // Nothing to change: not even on a disk that keeps no tags.
+        return Ok(before);
+    }
+    // A photo without notes gets a notes file for its tags, not for
+    // none.
+    let noted = match had.notes.is_some() || !names.is_empty() {
+        true => crate::sidecar::write(path, &[crate::xmp::Field::Keywords(names.clone())])?,
+        false => None,
+    };
+    match (noted, write_tags(path, &names)) {
+        (Some(_), _) | (None, Ok(())) => Ok(before),
+        (None, Err(e)) => Err(e),
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn write_tags(path: &Path, names: &[String]) -> Result<(), String> {
+    write_changes(path, To::Tags(names), "tags").map(|_| ())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn write_tags(_path: &Path, _names: &[String]) -> Result<(), String> {
+    Err("this system keeps no tags on files".to_owned())
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn write(path: &Path, grade: Grade) -> Result<Grade, String> {
+    write_changes(path, To::Grade(grade), "stars")
+}
+
+/// Notes on the file at `path` what `to` asks, and says the grade it
+/// had. `what` says what the disk keeps none of, when it keeps none.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn write_changes(path: &Path, to: To, what: &str) -> Result<Grade, String> {
     use crate::copy::attributes;
     std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     let names = attributes::noted(path);
@@ -323,10 +429,10 @@ fn write(path: &Path, grade: Grade) -> Result<Grade, String> {
     };
     let names = || names.iter().map(|name| name.to_bytes());
     let before = from(names(), value).grade();
-    for (name, noted) in changes(names(), value, grade, cfg!(target_os = "macos")) {
+    for (name, noted) in changes(names(), value, to, cfg!(target_os = "macos")) {
         let name = std::ffi::CString::new(name).map_err(|e| e.to_string())?;
         attributes::change(path, &name, noted.as_deref()).map_err(|e| match e.kind() {
-            std::io::ErrorKind::Unsupported => "the disk keeps no stars on files".to_owned(),
+            std::io::ErrorKind::Unsupported => format!("the disk keeps no {what} on files"),
             _ => e.to_string(),
         })?;
     }
@@ -338,12 +444,27 @@ fn write(_path: &Path, _grade: Grade) -> Result<Grade, String> {
     Err("this system keeps no stars on files".to_owned())
 }
 
-/// What has to be noted on a file for it to have `grade`: each name
-/// with what is noted under it from now on, or with nothing where the
-/// note goes. `names` and `value` say what is noted on it now, as for
-/// [`from`]. The stars and the tags of this system are written, those
-/// of a Mac with `mac`, and the other system's where the file has them.
-/// A note that is as it has to be is not named.
+/// What a change of the notes on a file is to: a grade, or these tags
+/// and no others.
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(any(test, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
+enum To<'a> {
+    Grade(Grade),
+    Tags(&'a [String]),
+}
+
+/// What has to be noted on a file for it to have what `to` says: each
+/// name with what is noted under it from now on, or with nothing where
+/// the note goes. `names` and `value` say what is noted on it now, as
+/// for [`from`]. The stars and the tags of this system are written,
+/// those of a Mac with `mac`, and the other system's where the file
+/// has them. A note that is as it has to be is not named.
+///
+/// A grade leaves the other tags as they are, and tags leave the stars
+/// and whether the file is rejected; a tag of a Mac keeps its colour.
 #[cfg_attr(
     not(any(test, target_os = "linux", target_os = "macos")),
     allow(dead_code)
@@ -351,12 +472,17 @@ fn write(_path: &Path, _grade: Grade) -> Result<Grade, String> {
 fn changes<'a>(
     names: impl Iterator<Item = &'a [u8]>,
     value: impl Fn(&[u8]) -> Option<Vec<u8>>,
-    grade: Grade,
+    to: To,
     mac: bool,
 ) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-    let (halves, rejected) = match grade {
-        Grade::Rejected => (0, true),
-        Grade::Stars(halves) => (halves.min(10), false),
+    let (halves, rejected) = match to {
+        To::Grade(Grade::Rejected) => (0, Some(true)),
+        To::Grade(Grade::Stars(halves)) => (halves.min(10), Some(false)),
+        To::Tags(_) => (0, None),
+    };
+    let names_to = match to {
+        To::Tags(names) => Some(names),
+        To::Grade(_) => None,
     };
     let mut all: Vec<&[u8]> = names.filter(|name| about(name).is_some()).collect();
     let own: [&[u8]; 2] = match mac {
@@ -375,14 +501,23 @@ fn changes<'a>(
     for name in all {
         let now = value(name);
         let then = match about(name) {
+            Some(About::Rating | About::MacRating) if names_to.is_some() => continue,
             Some(About::Rating) => (halves > 0).then(|| halves.to_string().into_bytes()),
             Some(About::MacRating) => (halves > 0).then(|| plist::number(halves)),
             Some(About::Tags) => {
                 let text = String::from_utf8_lossy(now.as_deref().unwrap_or_default()).into_owned();
-                let mut tags: Vec<&str> = (text.split(',').map(str::trim))
-                    .filter(|tag| !tag.is_empty() && !is_rejected(tag))
+                let had: Vec<&str> = (text.split(',').map(str::trim))
+                    .filter(|tag| !tag.is_empty())
                     .collect();
-                if rejected {
+                let mut tags: Vec<&str> = match names_to {
+                    Some(names) => names.iter().map(String::as_str).collect(),
+                    None => had
+                        .iter()
+                        .copied()
+                        .filter(|tag| !is_rejected(tag))
+                        .collect(),
+                };
+                if rejected.unwrap_or_else(|| had.iter().any(|tag| is_rejected(tag))) {
                     tags.push(REJECTED);
                 }
                 (!tags.is_empty()).then(|| tags.join(",").into_bytes())
@@ -394,13 +529,32 @@ fn changes<'a>(
                     Some(_) => continue,
                     None => Vec::new(),
                 };
-                tags.retain(|tag| match tag {
+                let is_rejection = |tag: &plist::Value| match tag {
                     plist::Value::Text(tag) => {
-                        !mac_tag(tag).is_some_and(|tag| is_rejected(&tag.name))
+                        mac_tag(tag).is_some_and(|tag| is_rejected(&tag.name))
                     }
                     _ => false,
-                });
-                if rejected {
+                };
+                let was_rejected = tags.iter().any(is_rejection);
+                if let Some(names) = names_to {
+                    // Each tag as the file had it, with its colour, or
+                    // new and without one.
+                    let as_had = |name: &String| {
+                        let same = |tag: &&plist::Value| match tag {
+                            plist::Value::Text(text) => {
+                                mac_tag(text).is_some_and(|tag| tag.name == *name)
+                            }
+                            _ => false,
+                        };
+                        (tags.iter().find(same).cloned())
+                            .unwrap_or_else(|| plist::Value::Text(name.clone()))
+                    };
+                    let kept: Vec<plist::Value> = names.iter().map(as_had).collect();
+                    tags = kept;
+                } else {
+                    tags.retain(|tag| matches!(tag, plist::Value::Text(_)) && !is_rejection(tag));
+                }
+                if rejected.unwrap_or(was_rejected) {
                     // Red, as Finder numbers it.
                     tags.push(plist::Value::Text(format!("{REJECTED}\n6")));
                 }
@@ -993,13 +1147,19 @@ mod tests {
     /// The notes that `notes` become when a file with them is given
     /// `grade` on Linux, or on a Mac with `mac`.
     fn graded(notes: &[(&str, Vec<u8>)], grade: Grade, mac: bool) -> Vec<(String, Vec<u8>)> {
+        changed_to(notes, To::Grade(grade), mac)
+    }
+
+    /// The notes that `notes` become when a file with them is changed
+    /// to `to`.
+    fn changed_to(notes: &[(&str, Vec<u8>)], to: To, mac: bool) -> Vec<(String, Vec<u8>)> {
         let changed = changes(
             notes.iter().map(|(name, _)| name.as_bytes()),
             |name| {
                 let found = notes.iter().find(|(has, _)| has.as_bytes() == name);
                 found.map(|(_, value)| value.clone())
             },
-            grade,
+            to,
             mac,
         );
         let mut after: Vec<(String, Vec<u8>)> = (notes.iter())
@@ -1058,7 +1218,7 @@ mod tests {
         let none = changes(
             ["user.baloo.rating".as_bytes()].into_iter(),
             |_| Some(b"6".to_vec()),
-            Grade::stars(3),
+            To::Grade(Grade::stars(3)),
             false,
         );
         assert_eq!(none, []);
@@ -1101,7 +1261,7 @@ mod tests {
         let none = changes(
             ["com.apple.metadata:kMDItemStarRating".as_bytes()].into_iter(),
             |_| Some(mac_one(&real)),
-            Grade::stars(4),
+            To::Grade(Grade::stars(4)),
             true,
         );
         assert_eq!(none, []);
@@ -1131,6 +1291,85 @@ mod tests {
         let broken = [("com.apple.metadata:_kMDItemUserTags", b"what".to_vec())];
         let after = graded(&broken, Grade::Rejected, true);
         assert!(after.contains(&(broken[0].0.to_owned(), b"what".to_vec())));
+    }
+
+    #[test]
+    fn tags_are_given_and_the_stars_and_rejection_stay() {
+        let names =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+        // A file without notes gets the tags of this system.
+        let after = changed_to(&[], To::Tags(&names(&["sea", "sky"])), false);
+        assert_eq!(after, [("user.xdg.tags".to_owned(), b"sea,sky".to_vec())]);
+        // The stars stay, and so does Rejected.
+        let notes = [
+            ("user.xdg.tags", b"old, Rejected".to_vec()),
+            ("user.baloo.rating", b"6".to_vec()),
+        ];
+        let after = changed_to(&notes, To::Tags(&names(&["new"])), false);
+        let found = said_by(&after);
+        assert_eq!((found.names().as_str(), found.rating), ("new, Rejected", 6));
+        // No tags takes the note away.
+        let notes = [("user.xdg.tags", b"old".to_vec())];
+        assert_eq!(changed_to(&notes, To::Tags(&[]), false), []);
+        // The same tags are not written again.
+        assert_eq!(
+            changes(
+                ["user.xdg.tags".as_bytes()].into_iter(),
+                |_| Some(b"a,b".to_vec()),
+                To::Tags(&names(&["a", "b"])),
+                false
+            ),
+            []
+        );
+        // On a Mac a tag that stays keeps its colour, and the notes of
+        // Linux on the same file say the same.
+        let notes = [
+            (
+                "com.apple.metadata:_kMDItemUserTags",
+                mac_list(&["garden\n2", "Rejected\n6"]),
+            ),
+            ("user.xdg.tags", b"garden,Rejected".to_vec()),
+        ];
+        let after = changed_to(&notes, To::Tags(&names(&["garden", "Café"])), true);
+        let found = said_by(&after);
+        assert_eq!(
+            found.tags,
+            [
+                tag("garden", Some(Color::Green)),
+                tag("Café", None),
+                tag("Rejected", Some(Color::Red)),
+            ]
+        );
+        let linux = after
+            .iter()
+            .find(|(name, _)| name == "user.xdg.tags")
+            .unwrap();
+        assert_eq!(linux.1, "garden,Café,Rejected".as_bytes());
+    }
+
+    #[test]
+    fn tags_are_cleaned_and_added_and_taken_away_whatever_their_case() {
+        let given = cleaned([" sea", "Sky, sea ", "", "rejected", "sky", "dawn"].into_iter());
+        assert_eq!(given, ["sea", "Sky", "dawn"]);
+        let one = |name: &str| vec![name.to_owned()];
+        assert_eq!(with_tags(&given, &one("SKY"), false), ["sea", "dawn"]);
+        assert_eq!(with_tags(&given, &one("sea"), true), ["sea", "Sky", "dawn"]);
+        let two = vec![" new ".to_owned(), "dawn".to_owned()];
+        assert_eq!(with_tags(&given, &two, true), ["sea", "Sky", "dawn", "new"]);
+        assert_eq!(with_tags(&given, &two, false), ["sea", "Sky"]);
+        // The keywords of a photo are among its tags.
+        let tags = Tags {
+            tags: vec![tag("sea", None), tag("Rejected", Some(Color::Red))],
+            notes: Some(Box::new(crate::sidecar::Seen {
+                notes: crate::xmp::Notes {
+                    keywords: vec!["Sea".to_owned(), "boat".to_owned()],
+                    ..Default::default()
+                },
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert_eq!(tags.given(), ["sea", "boat"]);
     }
 
     #[test]

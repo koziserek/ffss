@@ -224,6 +224,16 @@ pub enum Job {
     /// The notes files of each of these files say the same from now
     /// on: what the one changed last says.
     SyncNotes(Vec<PathBuf>),
+    /// Each file or folder gets the tags beside it and no others (see
+    /// [`crate::tags::retag`]).
+    Tag(Vec<(PathBuf, Vec<String>)>),
+    /// Each file or folder gets the tags `tags` as well, or loses
+    /// them. What it has is asked when the job runs.
+    TagBy {
+        paths: Vec<PathBuf>,
+        tags: Vec<String>,
+        add: bool,
+    },
     /// These things of the trash, back to where each was.
     PutBack(Vec<trashed::Item>),
     /// These things of the trash, gone for good.
@@ -293,6 +303,20 @@ impl Job {
                 format!("Change the notes of {}", items(&paths))
             }
             Job::SyncNotes(paths) => format!("Bring the notes files of {} in sync", items(paths)),
+            Job::Tag(tags) => {
+                let paths: Vec<_> = tags.iter().map(|(path, _)| path.clone()).collect();
+                format!("Change the tags of {}", items(&paths))
+            }
+            Job::TagBy {
+                paths,
+                tags,
+                add: true,
+            } => format!("Tag {}: {}", items(paths), tags.join(", ")),
+            Job::TagBy {
+                paths,
+                tags,
+                add: false,
+            } => format!("Take {} off {}", tags.join(", "), items(paths)),
             Job::PutBack(found) => format!("Take {} out of the trash", trashed::items(found)),
             Job::Purge(found) => format!("Delete {} from the trash", trashed::items(found)),
             Job::EmptyTrash => "Empty the trash".to_owned(),
@@ -310,8 +334,11 @@ impl Job {
             Job::Trash(paths) | Job::Delete(paths) | Job::Untrash(paths) => paths.len(),
             Job::RenameMany(names) => names.len(),
             Job::Rate(grades) => grades.len(),
-            Job::RateBy { paths, .. } | Job::SyncNotes(paths) => paths.len(),
+            Job::RateBy { paths, .. } | Job::SyncNotes(paths) | Job::TagBy { paths, .. } => {
+                paths.len()
+            }
             Job::Note(notes) => notes.len(),
+            Job::Tag(tags) => tags.len(),
             Job::Restore(paths) => paths.len(),
             Job::PutBack(found) | Job::Purge(found) => found.len(),
             Job::Rename { .. }
@@ -472,6 +499,11 @@ impl Outcome {
                     Job::RateBy { more: false, .. } => ("Took a star from", String::new()),
                     Job::Note(_) => ("Changed the notes of", String::new()),
                     Job::SyncNotes(_) => ("Brought the notes files of", " in sync".to_owned()),
+                    Job::Tag(_) => ("Changed the tags of", String::new()),
+                    Job::TagBy { tags, add, .. } => (
+                        if *add { "Tagged" } else { "Took tags off" },
+                        format!(": {}", tags.join(", ")),
+                    ),
                     Job::Restore(_) => ("Put back", String::new()),
                     Job::Untrash(_) | Job::PutBack(_) => ("Took", " out of the trash".to_owned()),
                     Job::Purge(_) => ("Deleted", " from the trash".to_owned()),
@@ -728,6 +760,21 @@ pub(crate) fn run_into(job: &Job, progress: &Progress, out: &mut Outcome) {
                 progress.items.fetch_add(1, Relaxed);
             }
         }
+        Job::Tag(tags) => tag(tags, progress, out),
+        Job::TagBy {
+            paths,
+            tags: names,
+            add,
+        } => {
+            // What each has is asked here, beside the window.
+            let tags: Vec<_> = (paths.iter())
+                .map(|path| {
+                    let had = crate::tags::of(path).given();
+                    (path.clone(), crate::tags::with_tags(&had, names, *add))
+                })
+                .collect();
+            tag(&tags, progress, out)
+        }
         Job::Restore(paths) => restore(paths, progress, out),
         Job::NewFile { dir, name } => match new_file(dir, name) {
             Ok(made) => {
@@ -824,6 +871,35 @@ fn rate(grades: &[(PathBuf, Grade)], progress: &Progress, out: &mut Outcome) {
     }
     if !before.is_empty() {
         out.undo = Some(Job::Rate(before));
+    }
+}
+
+/// Gives each file or folder its tags until asked to stop. What undoes
+/// it gives each that was changed the tags it had.
+fn tag(tags: &[(PathBuf, Vec<String>)], progress: &Progress, out: &mut Outcome) {
+    let mut before = Vec::new();
+    for (path, names) in tags {
+        if progress.stopped() {
+            out.stopped = true;
+            break;
+        }
+        progress.set_now(path);
+        match crate::tags::retag(path, names) {
+            Ok(was) => {
+                out.done += 1;
+                if was != *names {
+                    before.push((path.clone(), was));
+                }
+            }
+            Err(e) => out.errors.push(format!(
+                "Could not change the tags of {}: {e}",
+                name_of(path)
+            )),
+        }
+        progress.items.fetch_add(1, Relaxed);
+    }
+    if !before.is_empty() {
+        out.undo = Some(Job::Tag(before));
     }
 }
 

@@ -67,6 +67,7 @@ fn paths(job: &Job) -> Vec<&Path> {
         | Job::Delete(paths)
         | Job::Untrash(paths)
         | Job::RateBy { paths, .. }
+        | Job::TagBy { paths, .. }
         | Job::SyncNotes(paths) => all(paths),
         Job::Rename { path, .. }
         | Job::Permissions { path, .. }
@@ -77,6 +78,7 @@ fn paths(job: &Job) -> Vec<&Path> {
         Job::RenameMany(names) => names.iter().map(|(path, _)| path.as_path()).collect(),
         Job::Rate(grades) => grades.iter().map(|(path, _)| path.as_path()).collect(),
         Job::Note(notes) => notes.iter().map(|(path, _)| path.as_path()).collect(),
+        Job::Tag(tags) => tags.iter().map(|(path, _)| path.as_path()).collect(),
         Job::Restore(paths) => (paths.iter())
             .flat_map(|(now, back)| [now.as_path(), back.as_path()])
             .collect(),

@@ -7,8 +7,9 @@
 //! names by, and the Properties of a file are here as well: they show
 //! what is known about it, and change who may use it, its dates, and who
 //! it belongs to. So are the questions before something leaves the trash
-//! for good, and the one that offers to do as the administrator what the
-//! system refused this user.
+//! for good, the one that offers to do as the administrator what the
+//! system refused this user, and the one that gives what is selected a
+//! tag or takes one off.
 //!
 //! One is open at a time and has the keys while it is. Enter answers a
 //! question about a name, Esc closes any of them without doing anything.
@@ -129,6 +130,13 @@ pub enum Dialog {
     Select {
         pattern: String,
         add: bool,
+        fresh: bool,
+    },
+    /// Which tag to give these, or to take off them? It stays open for
+    /// another.
+    Tag {
+        paths: Vec<PathBuf>,
+        text: String,
         fresh: bool,
     },
     /// Delete these for good?
@@ -383,6 +391,15 @@ impl Dialog {
         }
     }
 
+    /// Asks for a tag to give `paths`, or one to take off them.
+    pub fn tag(paths: Vec<PathBuf>) -> Dialog {
+        Dialog::Tag {
+            paths,
+            text: String::new(),
+            fresh: true,
+        }
+    }
+
     pub fn new_file(dir: PathBuf) -> Dialog {
         let name = ops::free_name(&dir, "New file.txt");
         Dialog::NewFile {
@@ -411,6 +428,8 @@ enum Answer {
     Open,
     Cancel,
     Do(Action),
+    /// Do it, and stay open.
+    Keep(Action),
 }
 
 /// Draws the open question, and carries out its answer.
@@ -430,6 +449,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::SignIn { .. } => "Sign in",
         Dialog::Select { add: true, .. } => "Select by pattern",
         Dialog::Select { add: false, .. } => "Deselect by pattern",
+        Dialog::Tag { .. } => "Tags",
         Dialog::Delete(_) | Dialog::Purge(_) => "Delete for good",
         Dialog::EmptyTrash => "Empty the trash",
         Dialog::Kept { .. } => "Kept files and history",
@@ -444,6 +464,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         } if plan.deed.links() => "Link: names already there",
         Dialog::Clash { moving: false, .. } => "Copy: names already there",
         Dialog::Clash { moving: true, .. } => "Move: names already there",
+    };
+    // The tags these have, as far as they were read, and of how many.
+    let had = match &dialog {
+        Dialog::Tag { paths, .. } => tags_among(paths, |path| state.tags.at(path, &state.wake)),
+        _ => Vec::new(),
     };
     let mut open = true;
     let mut answer = Answer::Open;
@@ -534,6 +559,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     add,
                     fresh,
                 } => select(ui, pattern, *add, fresh, &state.patterns),
+                Dialog::Tag { paths, text, fresh } => tag(ui, paths, text, fresh, &had),
                 Dialog::Delete(paths) => delete(ui, paths, state.active_archive.is_some()),
                 Dialog::Pack {
                     dir,
@@ -630,7 +656,109 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             _ => {}
         },
         Answer::Do(action) => state.request(action),
+        Answer::Keep(action) => {
+            state.dialog = Some(dialog);
+            state.request(action);
+        }
     }
+}
+
+/// The tags that `paths` have, each with how many of them have it, in
+/// the order they come. `of` gives what is known of one, if anything.
+fn tags_among(
+    paths: &[PathBuf],
+    of: impl Fn(&Path) -> Option<std::sync::Arc<ffss_core::tags::Tags>>,
+) -> Vec<(String, usize)> {
+    let mut had: Vec<(String, usize)> = Vec::new();
+    for tags in paths.iter().filter_map(|path| of(path)) {
+        for name in tags.given() {
+            let same = |(was, _): &&mut (String, usize)| was.to_lowercase() == name.to_lowercase();
+            match had.iter_mut().find(same) {
+                Some((_, count)) => *count += 1,
+                None => had.push((name, 1)),
+            }
+        }
+    }
+    had
+}
+
+/// Asks for a tag to give `paths`, and offers to take off each of the
+/// tags `had` that they have.
+fn tag(
+    ui: &mut Ui,
+    paths: &[PathBuf],
+    text: &mut String,
+    fresh: &mut bool,
+    had: &[(String, usize)],
+) -> Answer {
+    let mut answer = Answer::Open;
+    let by = |tags: Vec<String>, add: bool| {
+        Answer::Keep(Action::Start(Job::TagBy {
+            paths: paths.to_vec(),
+            tags,
+            add,
+        }))
+    };
+    ui.label(match paths {
+        [one] => format!("The tags of {}:", folder_name(one)),
+        many => format!("The tags of these {} items:", many.len()),
+    });
+    match had.is_empty() {
+        true => {
+            ui.weak("None");
+        }
+        false => {
+            egui::Grid::new("tags-had").num_columns(3).show(ui, |ui| {
+                for (name, count) in had {
+                    ui.label(name);
+                    match paths.len() {
+                        1 => ui.label(""),
+                        all if *count == all => ui.weak("all"),
+                        all => ui.weak(format!("{count} of {all}")),
+                    };
+                    let r = ui.button("Take off");
+                    let named = format!("Take off {name}");
+                    r.widget_info(move || {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, &named)
+                    });
+                    if r.clicked() {
+                        answer = by(vec![name.clone()], false);
+                    }
+                    ui.end_row();
+                }
+            });
+        }
+    }
+    ui.add_space(6.0);
+    ui.label("Give a tag:");
+    let r = ui.add(
+        egui::TextEdit::singleline(text)
+            .hint_text("A word of your own")
+            .desired_width(f32::INFINITY),
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "New tag"));
+    if std::mem::take(fresh) {
+        r.request_focus();
+    }
+    let names = ffss_core::tags::cleaned(std::iter::once(text.as_str()));
+    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let ok = !names.is_empty();
+        if ui.add_enabled(ok, egui::Button::new("Give")).clicked() || (entered && ok) {
+            // Two parted by a comma are two tags.
+            answer = by(names.clone(), true);
+            text.clear();
+            *fresh = true;
+        }
+        if ui.button("Close").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    if ffss_core::tags::REJECTED.eq_ignore_ascii_case(text.trim()) {
+        ui.weak("Rejected goes with the stars: Edit > Stars and tags > Rejected");
+    }
+    answer
 }
 
 /// The ending of `name` that says which kind of archive it is, if it is

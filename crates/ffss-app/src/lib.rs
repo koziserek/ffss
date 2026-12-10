@@ -1947,6 +1947,14 @@ impl FfssApp {
                 let notes = paths.into_iter().map(|path| (path, fields.clone()));
                 self.state.start(Job::Note(notes.collect()));
             }
+            Action::TagFiles(mut paths, tags) => {
+                let picked = self.state.picked.as_ref().map(|(path, _)| path);
+                if paths.first() == picked && paths.len() == 1 {
+                    paths.extend(self.state.picked_with.iter().cloned());
+                }
+                let tags = paths.into_iter().map(|path| (path, tags.clone()));
+                self.state.start(Job::Tag(tags.collect()));
+            }
             Action::Start(job) => self.state.start(job),
             Action::StartPlanned(job, plan) => self.state.start_planned(job, &plan),
             Action::CopyTo(order) => self.state.copy_to(order),
@@ -2012,6 +2020,14 @@ impl FfssApp {
             // A question that is open is answered first: the keys of
             // these commands mean nothing while it is.
             _ if self.state.dialog.is_some() => {}
+            Action::AskTag => {
+                let paths = self.state.targets.clone();
+                match paths.first().map(|first| ffss_core::tags::can_tag(first)) {
+                    None => self.state.info("Nothing is selected to tag"),
+                    Some(Err(why)) => self.state.info(why),
+                    Some(Ok(())) => self.state.dialog = Some(Dialog::tag(paths)),
+                }
+            }
             Action::AskSelect { add } => match self.state.active_dir {
                 Some(_) => {
                     let under = self.state.picked.as_ref().map(|(_, entry)| entry);
@@ -2603,7 +2619,11 @@ impl FfssApp {
                     }
                 });
                 if tags::usual() {
-                    ui.menu_button("Stars", |ui| {
+                    // Tags are here, not in a line of their own: the
+                    // Edit menu is as long as a small window is tall.
+                    ui.menu_button("Stars and tags", |ui| {
+                        menu_item(ui, s, Cmd::Tag, "Tags…");
+                        ui.separator();
                         for stars in (0..=5).rev() {
                             let label = match stars {
                                 0 => "No stars".to_owned(),

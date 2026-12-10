@@ -1,7 +1,8 @@
 //! The Metadata pane: the notes of the file under the cursor are typed
-//! there and kept in the notes file beside a photo, a piece of music
-//! says what it is, and two notes files that say different things are
-//! brought in sync with a button.
+//! there and kept in the notes file beside a photo, the tags of any
+//! file too, a piece of music says what it is, and two notes files that
+//! say different things are brought in sync with a button. Edit > Tags…
+//! gives what is selected a tag, or takes one off.
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -110,7 +111,7 @@ fn the_notes_of_a_photo_are_typed_and_music_says_what_it_is() {
 
     // The photo: its notes are typed, and kept in a notes file.
     h.key_press(Key::Home);
-    wait_shown(&mut h, "Keywords", true);
+    wait_shown(&mut h, "Tags", true);
     wait_shown(&mut h, "The file says nothing of itself", true);
     let notes = || tags::of(&at.join("a.jpg")).notes.map(|seen| seen.notes);
     fill(&mut h, "Title", "Dawn");
@@ -119,13 +120,14 @@ fn the_notes_of_a_photo_are_typed_and_music_says_what_it_is() {
     });
     wait_shown(&mut h, "Changed the notes of 1 item", true);
     wait_shown(&mut h, "Kept in a.xmp", true);
-    fill(&mut h, "Keywords", "sea; sky");
+    // Its tags are its keywords.
+    fill(&mut h, "Tags", "sea; sky");
     wait_until(&mut h, "keywords", || {
         notes().is_some_and(|notes| notes.keywords == ["sea", "sky"])
     });
     // The box says them as they are kept.
     h.run_steps(6);
-    let shown = h.get_by_role_and_label(Role::TextInput, "Keywords");
+    let shown = h.get_by_role_and_label(Role::TextInput, "Tags");
     assert_eq!(shown.value().as_deref(), Some("sea, sky"));
     // Its stars, as in the Preview pane: the fifth of the pane's own.
     let stars: Vec<_> = h.query_all_by_label("★").collect();
@@ -142,6 +144,33 @@ fn the_notes_of_a_photo_are_typed_and_music_says_what_it_is() {
     wait_until(&mut h, "no keywords", || {
         notes().is_some_and(|notes| notes.keywords.is_empty())
     });
+
+    // A text has tags too, where the disk keeps them, but no title.
+    let text = at.join("b.txt");
+    for _ in 0..4 {
+        let on = h
+            .state()
+            .state
+            .picked
+            .as_ref()
+            .map(|(path, _)| path.clone());
+        if on.as_deref() == Some(text.as_path()) {
+            break;
+        }
+        h.key_press(Key::ArrowDown);
+        h.run_steps(3);
+    }
+    wait_shown(&mut h, "This file is no photo", true);
+    match tags::can_tag(&text) {
+        Ok(()) => {
+            fill(&mut h, "Tags", "work, draft");
+            wait_until(&mut h, "tags of a text, or a word why not", || {
+                tags::of(&text).given() == ["work", "draft"] || h_said_no_tags(&text)
+            });
+        }
+        // Windows keeps no tags on a text, and says so.
+        Err(why) => wait_shown(&mut h, why, true),
+    }
 
     // The music says what it is; it keeps no title of ffss.
     h.key_press(Key::End);
@@ -209,4 +238,62 @@ fn the_files_of_a_folded_row_are_named_and_get_the_notes_too() {
     assert_eq!(title("IMG_1.CR2").as_deref(), Some("Dawn"));
     assert_eq!(title("IMG_1.jpg").as_deref(), Some("Dawn"));
     assert!(at.join("IMG_1.xmp").is_file());
+}
+
+/// Whether the disk of `path` keeps no tags, so that none can be given
+/// to a text there.
+fn h_said_no_tags(path: &Path) -> bool {
+    !cfg!(any(target_os = "linux", target_os = "macos"))
+        || ffss_core::tags::retag(path, &["probe".to_owned()]).is_err()
+}
+
+#[test]
+fn edit_tags_gives_the_selection_a_tag_and_takes_one_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().to_owned();
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(at.join(name), "text").unwrap();
+    }
+    if h_said_no_tags(&at.join("c.txt")) {
+        return;
+    }
+    let _ = ffss_core::tags::retag(&at.join("c.txt"), &[]);
+    let mut h = harness(&at);
+    wait_shown(&mut h, "c.txt", true);
+    h.key_press(Key::Home);
+    h.state_mut()
+        .run(Cmd::Select(ffss_app::state::Select::All).action());
+    h.run_steps(3);
+    h.state_mut().run(Cmd::Tag.action());
+    wait_shown(&mut h, "The tags of these 3 items", true);
+    wait_shown(&mut h, "None", true);
+    h.get_by_role_and_label(Role::TextInput, "New tag").focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "New tag")
+        .type_text("trip, Work");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    let given = |name: &str| tags::of(&at.join(name)).given();
+    wait_until(&mut h, "two tags on each", || {
+        ["a.txt", "b.txt", "c.txt"]
+            .iter()
+            .all(|name| given(name) == ["trip", "Work"])
+    });
+    // The question stays open, and lists what they have.
+    wait_shown(&mut h, "Take off trip", true);
+    h.get_by_label("Take off trip").click();
+    wait_until(&mut h, "one tag on each", || {
+        ["a.txt", "b.txt", "c.txt"]
+            .iter()
+            .all(|name| given(name) == ["Work"])
+    });
+    wait_shown(&mut h, "Take off trip", false);
+    // Undo gives it back.
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().state.dialog.is_none());
+    h.state_mut().run(ffss_app::state::Action::Undo);
+    wait_until(&mut h, "the tag back", || {
+        given("b.txt") == ["trip", "Work"]
+    });
 }

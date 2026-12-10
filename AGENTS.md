@@ -102,7 +102,7 @@ the system),
 `hardlinks.rs` (how many names a file has, and where the others are),
 `tags.rs` (the tags, the stars and the comment that other programs
 noted on a file, read from its extended attributes, and giving it
-stars), `xmp.rs` and `sidecar.rs` (the notes file beside a photo, as
+stars and tags; a photo's tags are its keywords as well), `xmp.rs` and `sidecar.rs` (the notes file beside a photo, as
 `IMG.xmp`: the stars, the label, the title, the description and the
 keywords in it, changed where they stand with every other byte kept,
 and two notes files of one photo kept in sync), `folded.rs` (the files
@@ -233,8 +233,8 @@ that are there; the tasks of one such copy held together until the last
 is over, and the window of its report),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
-`metadata.rs` (the Metadata pane: the notes of the file under the
-cursor to type, and what a photo or music says of itself, read beside
+`metadata.rs` (the Metadata pane: the tags and notes of the file
+under the cursor to type, and what a photo or music says of itself, read beside
 the window),
 `restore.rs` (the state kept between runs read part by part, so that a
 part that cannot be read does not take the others with it, and a copy

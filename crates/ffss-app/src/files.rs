@@ -1405,6 +1405,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                             }
                             item(ui, "Rejected", Cmd::Rate(Rate::To(Grade::Rejected)));
                         });
+                        item(ui, "Tags…", Cmd::Tag);
                     }
                     if !entry.is_folder() {
                         item(ui, "Checksums…", Cmd::Checksums);

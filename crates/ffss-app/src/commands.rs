@@ -145,6 +145,8 @@ pub enum Cmd {
     NotesBoth,
     /// Bring the notes files of what is selected in sync.
     SyncNotes,
+    /// Give what is selected a tag, or take one off, after asking.
+    Tag,
     /// Select the names that match a pattern, such as `*.jpg`, after
     /// asking for it.
     SelectPattern,
@@ -389,6 +391,7 @@ impl Command for Cmd {
             Cmd::NotesName,
             Cmd::NotesBoth,
             Cmd::SyncNotes,
+            Cmd::Tag,
             Cmd::SelectPattern,
             Cmd::DeselectPattern,
             Cmd::Filter,
@@ -544,6 +547,7 @@ impl Command for Cmd {
             Cmd::NotesName => "notes.name".into(),
             Cmd::NotesBoth => "notes.both".into(),
             Cmd::SyncNotes => "notes.sync".into(),
+            Cmd::Tag => "tags.give".into(),
             Cmd::KeepSelection => "select.keep".into(),
             Cmd::Jump => "go.jump".into(),
             Cmd::FlatView => "view.flat".into(),
@@ -741,6 +745,7 @@ impl Command for Cmd {
             }
             Cmd::NotesBoth => "Notes files: make new ones under both names, or under one".into(),
             Cmd::SyncNotes => "Notes files: bring those of the selected files in sync".into(),
+            Cmd::Tag => "Tags: give the selected items a tag, or take one off…".into(),
             Cmd::KeepSelection => "Keep the selection, to select it again later".into(),
             Cmd::Jump => "Jump to a folder you go to often, by a few letters…".into(),
             Cmd::FlatView => "Flat view: the files of every folder below this one".into(),
@@ -1135,6 +1140,7 @@ impl Cmd {
             Cmd::NotesName => Action::ToggleNotesName,
             Cmd::NotesBoth => Action::ToggleNotesBoth,
             Cmd::SyncNotes => Action::SyncNotes,
+            Cmd::Tag => Action::AskTag,
             Cmd::SelectPattern => Action::AskSelect { add: true },
             Cmd::DeselectPattern => Action::AskSelect { add: false },
             Cmd::Filter => Action::AskFilter,

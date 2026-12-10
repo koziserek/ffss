@@ -584,3 +584,82 @@ fn the_stars_of_a_photo_go_into_the_notes_file_beside_it() {
     assert!(!tags::of(&photo).notes.unwrap().differ);
     assert!(fs::read_to_string(&notes).unwrap().contains("Rating=\"4\""));
 }
+
+#[test]
+fn tags_are_given_to_files_and_folders_and_taken_back() {
+    use ffss_core::tags::{self, Grade};
+    let dir = work();
+    let a = dir.path().join("a.txt");
+    let folder = dir.path().join("trips");
+    fs::create_dir(&folder).unwrap();
+    let names = |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+    let job = Job::Tag(vec![
+        (a.clone(), names(&["work", "draft"])),
+        (folder.clone(), names(&["travel"])),
+    ]);
+    assert_eq!(job.title(), "Change the tags of 2 items");
+    let out = done(&job);
+    if !out.is_clean() {
+        // A disk or a system that keeps no tags says so of each.
+        assert_eq!((out.done, out.errors.len()), (0, 2), "{out:?}");
+        assert!(out.errors[0].starts_with("Could not change the tags of a.txt"));
+        return;
+    }
+    assert_eq!(out.summary(&job), "Changed the tags of 2 items");
+    assert_eq!(tags::of(&a).given(), ["work", "draft"]);
+    assert_eq!(tags::of(&folder).given(), ["travel"]);
+    // Tags leave the stars and the rejection as they are.
+    assert!(done(&Job::Rate(vec![(a.clone(), Grade::Rejected)])).is_clean());
+    let add = Job::TagBy {
+        paths: vec![a.clone(), folder.clone()],
+        tags: vec!["Draft".to_owned()],
+        add: true,
+    };
+    assert_eq!(add.title(), "Tag 2 items: Draft");
+    let out = done(&add);
+    assert_eq!(out.summary(&add), "Tagged 2 items: Draft");
+    assert_eq!(tags::of(&a).given(), ["work", "draft"]);
+    assert_eq!(tags::of(&folder).given(), ["travel", "Draft"]);
+    assert_eq!(tags::of(&a).grade(), Grade::Rejected);
+    // What undoes it names only what changed.
+    assert_eq!(
+        out.undo,
+        Some(Job::Tag(vec![(folder.clone(), names(&["travel"]))]))
+    );
+    let off = Job::TagBy {
+        paths: vec![a.clone()],
+        tags: vec!["DRAFT".to_owned()],
+        add: false,
+    };
+    assert_eq!(off.title(), "Take DRAFT off a.txt");
+    let out = done(&off);
+    assert_eq!(out.summary(&off), "Took tags off 1 item: DRAFT");
+    assert_eq!(tags::of(&a).given(), ["work"]);
+    assert!(done(&out.undo.unwrap()).is_clean());
+    assert_eq!(tags::of(&a).given(), ["work", "draft"]);
+    assert_eq!(tags::of(&a).grade(), Grade::Rejected);
+}
+
+#[test]
+fn the_tags_of_a_photo_are_its_keywords_too() {
+    use ffss_core::tags;
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("IMG_1.CR2");
+    fs::write(&photo, "raw").unwrap();
+    let notes = dir.path().join("IMG_1.xmp");
+    // No tags make no notes file.
+    assert!(done(&Job::Tag(vec![(photo.clone(), Vec::new())])).is_clean());
+    assert!(!notes.exists());
+    let job = Job::Tag(vec![(
+        photo.clone(),
+        vec!["sea".to_owned(), "sky".to_owned()],
+    )]);
+    let out = done(&job);
+    // Whatever the disk keeps on a file, the notes file keeps them.
+    assert!(out.is_clean(), "{out:?}");
+    let seen = tags::of(&photo);
+    assert_eq!(seen.notes.as_ref().unwrap().notes.keywords, ["sea", "sky"]);
+    assert_eq!(seen.given(), ["sea", "sky"]);
+    assert!(done(&out.undo.unwrap()).is_clean());
+    assert_eq!(tags::of(&photo).given(), Vec::<String>::new());
+}

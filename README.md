@@ -27,7 +27,7 @@ Three things it does that a file manager seldom does:
   XMP file beside the photo, where Lightroom, darktable and digiKam
   read them. Two Preview panes show two photos at the same zoom and
   place, and the Metadata pane says how a photo was taken and takes a
-  title and keywords. See [Pictures](#pictures),
+  title and tags. See [Pictures](#pictures),
   [Files of the same name as one row](#files-of-the-same-name-as-one-row),
   [Tags and stars](#tags-and-stars) and
   [The Metadata pane](#the-metadata-pane).
@@ -147,7 +147,7 @@ way to its edge of the window to close it.
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 | Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
 | Compare | The folders of two Files panes held against each other, to make them the same; or two files, line by line. |
-| Metadata | What is noted about the file under the cursor, to change: its stars, title, description, keywords and label. And what the file says of itself: a photo of how it was taken, a piece of music of what it is. |
+| Metadata | What is noted about the file under the cursor, to change: its stars and tags, and of a photo its title, description and label. And what the file says of itself: a photo of how it was taken, a piece of music of what it is. |
 
 With several Files panes open, the Parent, Preview, Places, Space and
 Metadata panes go by the one that was used last. The 🔗 button in the header of each locks
@@ -871,6 +871,37 @@ them. A search does not look at them. A file in an archive or on a
 server has none here. Windows keeps none on a file itself, so there
 only the notes files beside photos say something.
 
+### Giving tags
+
+Any file or folder takes tags of your own, as Dolphin and Finder give
+them:
+
+- **Edit > Stars and tags > Tags…**, or Tags… in the right-click
+  menu (the command "Tags: give the selected items a tag, or take one
+  off…", with no key until you give it one), lists the
+  tags of what is selected, with how many of them have each, and takes
+  one off with **Take off**. A tag typed in the box is given to all of
+  them; commas part two. It stays open for the next.
+- **The Tags box of the Metadata pane** holds the tags of the file
+  under the cursor, with commas between them, written when you leave
+  the box.
+
+A tag is written as the system writes it: on Linux in
+`user.xdg.tags`, on a Mac in Finder's list, where a tag that stays
+keeps its colour. A file that carries the other system's tags gets
+those changed too. **The keywords of a photo are its tags**: a photo,
+or a file with a notes file beside it, gets them in the notes file as
+well, so Lightroom and darktable find them there and Dolphin and
+Finder on the file. Undo takes a change of tags back. Rejected is no
+tag to give: it goes with the stars.
+
+Where they can be kept: on Linux on ext4, Btrfs, XFS, ZFS and NTFS; on
+a Mac on APFS and HFS+, and on exFAT and FAT too, where macOS keeps
+them in a hidden `._` file beside each file. A disk of Linux that keeps
+none, as exFAT and FAT, a server, an archive, and Windows give no tags
+to a file that is no photo; a photo keeps them in its notes file all
+the same.
+
 ### Giving stars
 
 Stars are given to what is selected, or to what the cursor is on:
@@ -881,8 +912,8 @@ Stars are given to what is selected, or to what the cursor is on:
 | Ctrl+Alt+0 | Take the stars away |
 | Ctrl+Alt+X | Reject it: looked at and not wanted |
 
-Edit > Stars and the right-click menu of a file have the same, and
-Edit > Stars has One star more and One star less. All of them are
+Edit > Stars and tags and the right-click menu of a file have the same, and
+Edit > Stars and tags has One star more and One star less. All of them are
 commands (F3, "Stars: …"), so Edit > Keyboard shortcuts gives them the
 keys you like. A file that is rejected loses its stars, and one that
 gets stars is rejected no more. Undo takes a change of stars back.
@@ -925,7 +956,7 @@ itself.
 - **Two names are in use**, and both are read: `IMG_4121.xmp`, which
   Lightroom looks for, and `IMG_4121.CR2.xmp`, which darktable writes.
   A new notes file gets the first name. "Notes files: name new ones
-  IMG.xmp, or with the whole name" (F3, or Edit > Stars > Notes files
+  IMG.xmp, or with the whole name" (F3, or Edit > Stars and tags > Notes files
   beside photos) changes that, and "Notes files: make new ones under
   both names" makes both.
 - **Two notes files of one photo are kept in sync.** What you change
@@ -935,8 +966,8 @@ itself.
   files: bring those of the selected files in sync" makes them say the
   same; that is not undone by Undo.
 - **Only the notes are changed.** Of a notes file ffss changes the
-  stars, and from the Metadata pane the label, the title, the
-  description and the keywords, each where it stands. All that another
+  stars and the keywords (its tags), and from the Metadata pane the
+  label, the title and the description, each where it stands. All that another
   program keeps there, as the steps of an edit, stays byte for byte.
 - A JPEG and a raw file of one name share `IMG_4121.xmp`, so they have
   the same stars. A pane that folds files of the same name lists the
@@ -950,9 +981,9 @@ itself.
 ### Going through a shoot
 
 - "Stars: go to the next file after giving them with a key" (Edit >
-  Stars) moves the cursor on after each grade, so a folder is gone
+  Stars and tags) moves the cursor on after each grade, so a folder is gone
   through with one key for each photo. A selection stays where it is.
-- Edit > Stars > List only shows only what is rejected, or what has ★★★
+- Edit > Stars and tags > List only shows only what is rejected, or what has ★★★
   or more, for each number of stars, in the pane you are in. It is the
   stars of the quick filter (see Quick filter), whose bar shows it and
   whose Clear filter lists everything again. A file that loses its stars
@@ -966,14 +997,18 @@ to, as the Preview pane does, so it can stand beside the list and the
 picture while you go through a folder.
 
 - **Stars**: ✖ and five stars, to click as in the Preview pane.
-- **Title, Description, Keywords and Label** are boxes to type into.
-  What you typed is written when you leave the box or press Enter, as
-  a task that Undo takes back. Keywords have commas between them. A
-  label is a colour as the programs for photos name it (Red, Yellow,
-  Green, Blue, Purple), or a word of your own. They are kept in the
-  notes file beside a photo (see Notes files beside photos), which is
-  made when the photo has none; so only a photo, a raw file or a film,
-  or a file that has a notes file already, has these boxes.
+- **Tags**, with commas between them, for any file on a disk that
+  keeps them (see Giving tags). Of a photo they are its keywords too.
+- **Title, Description and Label** are boxes to type into. A label is
+  a colour as the programs for photos name it (Red, Yellow, Green,
+  Blue, Purple), or a word of your own. They are kept in the notes
+  file beside a photo (see Notes files beside photos), which is made
+  when the photo has none; so only a photo, a raw file or a film, or a
+  file that has a notes file already, has these boxes.
+
+What you typed in a box is written when you leave it or press Enter,
+as a task that Undo takes back.
+
 - **Kept in** names the notes files of the file. When two of them say
   different things, the pane says which one is shown, and **Bring in
   sync** makes them say the same.
