@@ -385,6 +385,10 @@ pub fn retag(path: &Path, names: &[String]) -> Result<Vec<String>, String> {
     let had = of(path);
     let before = had.given();
     let names = cleaned(names.iter().map(String::as_str));
+    if names == before {
+        // Nothing to change: not even on a disk that keeps no tags.
+        return Ok(before);
+    }
     // A photo without notes gets a notes file for its tags, not for
     // none.
     let noted = match had.notes.is_some() || !names.is_empty() {

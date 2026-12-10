@@ -161,10 +161,16 @@ fn the_notes_of_a_photo_are_typed_and_music_says_what_it_is() {
         h.run_steps(3);
     }
     wait_shown(&mut h, "This file is no photo", true);
-    fill(&mut h, "Tags", "work, draft");
-    wait_until(&mut h, "tags of a text, or a word why not", || {
-        tags::of(&text).given() == ["work", "draft"] || h_said_no_tags(&text)
-    });
+    match tags::can_tag(&text) {
+        Ok(()) => {
+            fill(&mut h, "Tags", "work, draft");
+            wait_until(&mut h, "tags of a text, or a word why not", || {
+                tags::of(&text).given() == ["work", "draft"] || h_said_no_tags(&text)
+            });
+        }
+        // Windows keeps no tags on a text, and says so.
+        Err(why) => wait_shown(&mut h, why, true),
+    }
 
     // The music says what it is; it keeps no title of ffss.
     h.key_press(Key::End);
