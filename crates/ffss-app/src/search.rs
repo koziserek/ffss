@@ -7,6 +7,10 @@
 //!   asks again. What was found before stays listed until the new
 //!   answer is there, and a search nobody waits for any more is
 //!   stopped.
+//! - **A search left open follows the tables only so often**
+//!   ([`look_again`]): they change each second on a busy disk, and
+//!   looking through millions of names (and for names close to what was
+//!   typed) each time keeps a core busy while nobody types.
 //! - **What is listed is the start of all that was found** in the order
 //!   the pane asks for, the best fit first unless a heading was
 //!   clicked: the tables order all of it, so the largest listed are the
@@ -469,6 +473,10 @@ struct SearchFound {
     asked: SearchAsked,
     /// Which tables it was found in: see `Names::stamp`.
     stamp: u64,
+    /// When it was found, and how long looking for it took: the tables
+    /// are looked through again for it only so often ([`look_again`]).
+    at: Instant,
+    took: Duration,
     /// Why nothing was searched: a part of what was asked that is not
     /// understood.
     error: Option<String>,
@@ -592,7 +600,9 @@ impl Job {
         let (theirs, what) = (run.clone(), asked.clone());
         ffss_ui::diagnostics::count_background();
         std::thread::spawn(move || {
-            let found = search_tables(what, stamp, &tables, &theirs.stop);
+            let began = Instant::now();
+            let mut found = search_tables(what, stamp, &tables, &theirs.stop);
+            (found.at, found.took) = (Instant::now(), began.elapsed());
             *theirs.found.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
             wake.call();
         });
@@ -609,6 +619,20 @@ impl Job {
             .unwrap_or_else(|e| e.into_inner())
             .take()
     }
+}
+
+/// The shortest time before the names are looked through again for
+/// what was asked, when only the tables changed under it.
+const LOOK_AGAIN_PAUSE: Duration = Duration::from_secs(3);
+
+/// How long to wait yet before the names are looked through again for
+/// what was found `ago`, in a look that `took` so long, because the
+/// tables changed since; none when it is time. A look that took long
+/// is followed by a pause twenty times as long, so that a search left
+/// open never keeps more than a twentieth of one core busy.
+fn look_again(ago: Duration, took: Duration) -> Option<Duration> {
+    let pause = LOOK_AGAIN_PAUSE.max(took * 20);
+    (ago < pause).then(|| pause - ago)
 }
 
 /// One of the lists of limits in the bar of the Search pane.
@@ -674,6 +698,8 @@ fn search_tables(
     let mut found = SearchFound {
         asked,
         stamp,
+        at: Instant::now(),
+        took: Duration::ZERO,
         error: None,
         nothing: false,
         hits: Vec::new(),
@@ -1068,8 +1094,19 @@ pub(crate) fn search_pane(
     // asked changes.
     let same =
         |f: &Same<SearchFound>| f.asked == asked && (f.stamp == stamp || f.reading.is_some());
-    match pane.found.as_ref().is_some_and(same) {
-        true => pane.job = None,
+    // Nor are the names looked through again each time the tables
+    // change: on a disk that never rests they change every second, and
+    // what is asked would be looked for over and over while it is open.
+    let wait = (pane.found.as_ref())
+        .filter(|found| found.asked == asked && !same(found))
+        .and_then(|found| look_again(found.at.elapsed(), found.took));
+    match pane.found.as_ref().is_some_and(same) || wait.is_some() {
+        true => {
+            pane.job = None;
+            if let Some(wait) = wait {
+                ui.ctx().request_repaint_after(wait);
+            }
+        }
         false => {
             // A search that runs is let to its end when only the tables
             // changed under it: on a disk that never rests, none would
@@ -1103,6 +1140,8 @@ pub(crate) fn search_pane(
         pane.found = Some(Same(Arc::new(SearchFound {
             asked: found.asked.clone(),
             stamp: found.stamp,
+            at: found.at,
+            took: found.took,
             error: None,
             nothing: false,
             total: hits.len(),
@@ -1543,6 +1582,21 @@ mod tests {
         assert_eq!(order(SearchBy::Size, false), [2, 1, 3, 0]);
         assert_eq!(order(SearchBy::Size, true), [0, 1, 3, 2]);
         assert_eq!(order(SearchBy::Changed, true), [1, 0, 3, 2]);
+    }
+
+    #[test]
+    fn a_search_left_open_is_looked_for_again_only_so_often() {
+        let ms = Duration::from_millis;
+        // A quick look waits the shortest pause.
+        assert_eq!(look_again(ms(0), ms(10)), Some(LOOK_AGAIN_PAUSE));
+        assert_eq!(
+            look_again(ms(1000), ms(10)),
+            Some(LOOK_AGAIN_PAUSE - ms(1000))
+        );
+        assert_eq!(look_again(LOOK_AGAIN_PAUSE, ms(10)), None);
+        // A long one waits twenty times as long as it took.
+        assert_eq!(look_again(ms(4000), ms(500)), Some(ms(6000)));
+        assert_eq!(look_again(ms(10_000), ms(500)), None);
     }
 
     #[test]
