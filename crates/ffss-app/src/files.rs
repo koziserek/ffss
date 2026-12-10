@@ -54,8 +54,10 @@
 //! with an arrow or a click selects a range, Ctrl with a click one more,
 //! and Esc none. `+` asks for a pattern such as `*.jpg` and selects the
 //! names that match it, and `-` takes them out of the selection (see
-//! `ffss_core::pattern`). The filter keeps the names that match such a
-//! pattern, or that contain a text: Ctrl+I opens its box. What is selected is what Copy, Cut, the trash and Delete
+//! `ffss_core::pattern`). The quick filter keeps the names that match a
+//! text, loosely or exactly, the files with some stars or a tag: Ctrl+I
+//! opens its bar over the list (see `quick`). What is selected is what
+//! Copy, Cut, the trash and Delete
 //! act on; with nothing selected they act on the entry under the cursor.
 //!
 //! A file with hard links, that is with names in other folders too, has
@@ -88,8 +90,8 @@ use ffss_ui::{fonts, long_list, widgets};
 use crate::commands::Cmd;
 use crate::panes::{Col, Columns, FilesPane, NewColumns, counted, entry_icon, folder_name, when};
 use crate::state::{Action, AppState, Dragged, Folder, Rate, Select, drop_on};
-use crate::tags;
 use crate::vim::{self, Ask};
+use crate::{quick, tags};
 use ffss_core::tags::Grade;
 
 /// How long a pause may be between two letters of a name typed to jump
@@ -125,7 +127,7 @@ struct Listed {
     /// The listing itself is kept, not only where it is: a folder that
     /// is read again may land where the old one was, with other entries.
     listing: Arc<Listing>,
-    of: (Sort, bool, String),
+    of: (Sort, bool, Pattern),
     /// The sizes of the folders it was ordered with, which matter only
     /// while it is ordered by size.
     sizes: Arc<FolderSizes>,
@@ -144,112 +146,16 @@ fn listed(
     tile: TileId,
     listing: &Arc<Listing>,
     pane: &FilesPane,
-    folders_first: bool,
+    state: &AppState,
     sizes: &Arc<FolderSizes>,
 ) -> Arc<Vec<usize>> {
     let id = egui::Id::unique(("files-listed", tile));
-    ordered(
-        ui,
-        id,
-        listing,
-        (pane.order(folders_first), pane.hidden, pane.filter.clone()),
-        sizes,
-    )
-}
-
-/// The rows of `order` that a pane lists which lists only what is
-/// rejected, or what has some stars or more (`FilesPane::only`), and
-/// whether the disk is still being asked.
-///
-/// What the rows show is only known of the rows that were drawn, so
-/// every file of the folder is asked about, beside the window, once
-/// for each reading of the folder. Until the answer is there, the rows
-/// are those of the answer before it: a file that was just given stars
-/// does not make the list jump.
-fn only_by_stars(
-    ui: &Ui,
-    tile: TileId,
-    listing: &Arc<Listing>,
-    pane: &FilesPane,
-    order: Arc<Vec<usize>>,
-) -> (Arc<Vec<usize>>, bool) {
-    type Names = Arc<std::collections::BTreeSet<String>>;
-    type Found = Arc<std::sync::OnceLock<Names>>;
-    type Rows = Arc<Vec<usize>>;
-    #[derive(Clone)]
-    struct Kept {
-        listing: Arc<Listing>,
-        by: Select,
-        found: Found,
-        /// The answer before this one, for the same question.
-        last: Option<Names>,
-        /// The rows that were given, for the order and the names they
-        /// were made of.
-        rows: Option<(Rows, Names, Rows)>,
-    }
-    let id = egui::Id::unique(("files-only", tile));
-    let Some(by) = pane.only else {
-        ui.data_mut(|d| d.remove::<Kept>(id));
-        return (order, false);
-    };
-    let mut kept = ui.data(|d| d.get_temp::<Kept>(id));
-    let asked = (kept.as_ref()).is_some_and(|k| Arc::ptr_eq(&k.listing, listing) && k.by == by);
-    if !asked {
-        let last = kept
-            .as_ref()
-            .filter(|k| k.by == by && k.listing.dir == listing.dir);
-        let last = last.and_then(|k| k.found.get().cloned().or(k.last.clone()));
-        let found: Found = Default::default();
-        let (ctx, listing, to) = (ui.ctx().clone(), listing.clone(), found.clone());
-        kept = Some(Kept {
-            listing: listing.clone(),
-            by,
-            found,
-            last,
-            rows: None,
-        });
-        ffss_ui::diagnostics::count_background();
-        std::thread::spawn(move || {
-            let has = |entry: &&Entry| {
-                let given = ffss_core::tags::of(&entry.path_in(&listing.dir));
-                match by {
-                    Select::Stars(stars) => given.grade().whole() >= stars,
-                    _ => given.rejected(),
-                }
-            };
-            let can = listing.archive.is_none() && !ffss_core::remote::is_inside(&listing.dir);
-            let names = (listing.entries.iter())
-                .filter(|entry| can && !entry.is_folder())
-                .filter(has)
-                .map(|entry| entry.name.clone())
-                .collect();
-            let _ = to.set(Arc::new(names));
-            ctx.request_repaint();
-        });
-    }
-    let Some(mut kept) = kept else {
-        return (order, false);
-    };
-    let reading = kept.found.get().is_none();
-    let names = kept.found.get().cloned().or(kept.last.clone());
-    let rows = match (&names, &kept.rows) {
-        (None, _) => Arc::new(Vec::new()),
-        (Some(names), Some((of, from, rows)))
-            if Arc::ptr_eq(of, &order) && Arc::ptr_eq(from, names) =>
-        {
-            rows.clone()
-        }
-        (Some(names), _) => {
-            let rows: Vec<usize> = (order.iter().copied())
-                .filter(|at| names.contains(&listing.entries[*at].name))
-                .collect();
-            let rows = Arc::new(rows);
-            kept.rows = Some((order, names.clone(), rows.clone()));
-            rows
-        }
-    };
-    ui.data_mut(|d| d.insert_temp(id, kept));
-    (rows, reading)
+    let of = (
+        pane.order(state.folders_first),
+        pane.hidden,
+        pane.pattern(state.filter_exact),
+    );
+    ordered(ui, id, listing, of, sizes)
 }
 
 /// How large each folder in `listing` is with all that is under it, as
@@ -285,7 +191,7 @@ fn ordered(
     ui: &Ui,
     id: egui::Id,
     listing: &Arc<Listing>,
-    of: (Sort, bool, String),
+    of: (Sort, bool, Pattern),
     sizes: &Arc<FolderSizes>,
 ) -> Arc<Vec<usize>> {
     let kept = ui.data(|d| d.get_temp::<Listed>(id));
@@ -308,7 +214,7 @@ fn ordered(
         return kept.order;
     }
     let (order, coming) = if listing.entries.len() < ORDERED_BESIDE {
-        let order = list::order_with_sizes(&listing.entries, of.0, of.1, &of.2, sizes);
+        let order = list::order_matching(&listing.entries, of.0, of.1, &of.2, sizes);
         (Arc::new(order), None)
     } else {
         // Until the order is there: the order of the same folder a
@@ -323,7 +229,7 @@ fn ordered(
         });
         let meanwhile = match before {
             Some(before) => before.order,
-            None => Arc::new(list::unordered(&listing.entries, of.1, &of.2)),
+            None => Arc::new(list::unordered_matching(&listing.entries, of.1, &of.2)),
         };
         let coming = Arc::new(std::sync::OnceLock::new());
         let (listing, of, sizes, found, ctx) = (
@@ -334,7 +240,7 @@ fn ordered(
             ui.ctx().clone(),
         );
         std::thread::spawn(move || {
-            let order = list::order_with_sizes(&listing.entries, of.0, of.1, &of.2, &sizes);
+            let order = list::order_matching(&listing.entries, of.0, of.1, &of.2, &sizes);
             let _ = found.set(order);
             ctx.request_repaint();
         });
@@ -372,14 +278,19 @@ fn folded_rows(
         Arc<Folded>,
     );
     // A filter keeps a row when it keeps one of its files, so the
-    // files are folded as they are without the filter.
-    let all = match Pattern::new(&pane.filter).is_empty() {
-        true => order.clone(),
-        false => ordered(
+    // files are folded as they are without the filter: a photo with
+    // stars keeps the files of its name beside it.
+    let all = match pane.filtered() {
+        false => order.clone(),
+        true => ordered(
             ui,
             egui::Id::unique(("files-listed-unfiltered", tile)),
             listing,
-            (pane.order(state.folders_first), pane.hidden, String::new()),
+            (
+                pane.order(state.folders_first),
+                pane.hidden,
+                Pattern::default(),
+            ),
             sizes,
         ),
     };
@@ -442,7 +353,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // In focus mode the line of controls is not drawn.
     let bare = head.hidden();
     if !bare {
-        header(head.bar(), tile, pane, state);
+        header(head.bar(), pane, state);
     }
     let mut body = head.body();
     let area = body.max_rect();
@@ -579,6 +490,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         if active {
             state.active_dir = Some(pane.dir.clone());
             state.active_hidden = pane.hidden;
+            state.active_filter_exact = pane.exact;
             state.active_archive = None;
             state.picked = None;
             state.around.clear();
@@ -587,8 +499,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         return;
     };
     let folder_sizes = sizes_of_folders(ui, tile, &listing, state);
-    let order = listed(ui, tile, &listing, pane, state.folders_first, &folder_sizes);
-    let (order, reading_stars) = only_by_stars(ui, tile, &listing, pane, order);
+    let order = listed(ui, tile, &listing, pane, state, &folder_sizes);
+    let found = quick::rows(ui, tile, &listing, pane, order);
+    let order = found.rows.clone();
     // Files of one name are one row where the pane folds them: then
     // the rows are the leading files.
     let folded =
@@ -767,6 +680,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
         pane.reveal = true;
     }
 
+    quick::bar(ui, tile, pane, state, &found);
     // What the list holds, and what could not be read of it.
     ui.horizontal(|ui| {
         ui.weak(counted(&entries));
@@ -791,9 +705,6 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
             ui.label(format!("· typed: {}", typed.text));
         }
         find_box(ui, pane, &entries);
-        if bare {
-            bare_filter(ui, tile, pane);
-        }
         if pane.keys.visual {
             ui.label("· selecting with the cursor");
         }
@@ -808,25 +719,15 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                 .count();
             ui.label(format!("· {} selected", size::thousands(n as u64)));
         }
-        if let Some(by) = pane.only {
-            let what = match by {
-                Select::Stars(stars) => format!("only {} or more", "★".repeat(stars.into())),
-                _ => "only what is rejected".to_owned(),
-            };
-            let r = ui.selectable_label(true, format!("· {what}"));
-            if r.on_hover_text("A click lists everything again").clicked() {
-                pane.only = None;
-            }
-            if reading_stars {
-                ui.weak("· reading the stars…");
-            }
+        if found.reading && (pane.only.is_some() || pane.tag.is_some()) {
+            ui.weak("· reading the stars and tags…");
         }
         // What a folded row stands for is listed, though it has no row.
         let listed = folded.as_ref().map_or(entries.len(), |folded| folded.files);
         let left_out = listing.entries.len() - listed;
         if left_out > 0 {
-            let why = match (Pattern::new(&pane.filter).is_empty(), pane.hidden) {
-                _ if pane.only.is_some() => "not listed",
+            let why = match (pane.filter.trim().is_empty(), pane.hidden) {
+                _ if pane.only.is_some() || pane.tag.is_some() => "not listed",
                 (true, _) => "hidden",
                 (false, true) => "not matching",
                 (false, false) => "hidden or not matching",
@@ -1643,6 +1544,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     if active {
         state.active_dir = Some(pane.dir.clone());
         state.active_hidden = pane.hidden;
+        state.active_filter_exact = pane.exact;
         state.active_archive = listing.archive.clone();
         state.picked = picked.clone();
         state.around = around.clone();
@@ -1783,7 +1685,11 @@ fn peek(
             ui,
             egui::Id::unique(("files-peek", tile)),
             &listing,
-            (pane.order(state.folders_first), pane.hidden, String::new()),
+            (
+                pane.order(state.folders_first),
+                pane.hidden,
+                Pattern::default(),
+            ),
             &Arc::default(),
         );
         let font = fonts::list_font(ui.style());
@@ -2456,7 +2362,7 @@ fn heading(ui: &mut Ui, sort: &mut Sort, by: SortBy, label: &str) -> egui::Respo
 
 /// The pane's controls: back, forward and up, the path, and what narrows
 /// the list.
-fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState) {
+fn header(ui: &mut Ui, pane: &mut FilesPane, state: &mut AppState) {
     let keys = &state.keymap;
     let hint = |what: &str, cmd: Cmd| match keys.text(cmd) {
         k if k.is_empty() => what.to_owned(),
@@ -2549,42 +2455,24 @@ fn header(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &mut AppState)
     if r.on_hover_text(hidden).clicked() {
         pane.hidden = !pane.hidden;
     }
-    // The box takes room a narrow pane is short of, so it is there only
-    // while it is asked for or holds text.
-    let id = ui.scope_id().with(("files-filter", tile));
-    // A key asked for the box: it opens, and takes what is typed.
-    let asked = std::mem::take(&mut pane.ask_filter);
-    if asked {
-        ui.data_mut(|d| d.insert_temp(id, true));
+    // The bar of the quick filter is over the list: this opens it, and
+    // takes it away with what it filters.
+    let open = quick::shown(pane);
+    let r = ui.selectable_label(open, "🔍");
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Quick filter"));
+    let about = match open {
+        true => "Take the quick filter away",
+        false => {
+            "Quick filter: list only the names that match a text, the files with some \
+                  stars or a tag"
+        }
+    };
+    if r.on_hover_text(hint(about, Cmd::Filter)).clicked() {
+        match open {
+            true => pane.clear_filter(),
+            false => pane.ask_filter = true,
+        }
     }
-    let shown = widgets::filter_toggle(
-        ui,
-        id,
-        &mut pane.filter,
-        &hint(
-            "List only the names that contain a text, or match a pattern such as *.jpg",
-            Cmd::Filter,
-        ),
-    );
-    if shown.open {
-        widgets::filter_box(ui, &mut pane.filter, 110.0, shown.focus || asked);
-    }
-}
-
-/// The filter's box in focus mode, where the header that has it is not
-/// drawn: in the line of the count, while a key asked for it, it is typed
-/// into or it holds text.
-fn bare_filter(ui: &mut Ui, tile: TileId, pane: &mut FilesPane) {
-    let id = egui::Id::unique(("files-filter-bare", tile));
-    let asked = std::mem::take(&mut pane.ask_filter);
-    let typing = ui.data(|d| d.get_temp(id).unwrap_or(false));
-    if !asked && !typing && pane.filter.is_empty() {
-        return;
-    }
-    ui.label("· filter:");
-    let r = widgets::filter_box(ui, &mut pane.filter, 110.0, asked);
-    let typing = asked || r.has_focus();
-    ui.data_mut(|d| d.insert_temp(id, typing));
 }
 
 /// An icon and a name as one text, with the name at the same place

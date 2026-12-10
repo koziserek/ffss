@@ -241,7 +241,9 @@ part that cannot be read does not take the others with it, and a copy
 kept of a file that could not be read in full),
 `setup.rs` (the whole setup written to one file and taken from one: the
 format of the file, reading it part by part, and the window for both),
-`files.rs` (the Files pane), `flat.rs` (a Files pane that lists the
+`files.rs` (the Files pane), `quick.rs` (the quick filter of a Files
+pane: its bar, a text matched loosely or exactly, the stars and a tag,
+read for the whole folder only when the filter asks), `flat.rs` (a Files pane that lists the
 files of many folders in place of its folder's: the flat view, and what
 a search sent to it), `tags.rs` (the tags of the files a Files
 pane shows, read beside the window for the rows that are drawn), `licences.rs` (the Licences window and the
@@ -411,7 +413,9 @@ only `main.rs` does: a test says its own folder. A job looks
 - **Tags are asked for one file at a time.** Reading them is a question
   to the disk for each file (`ffss_core::tags`), so ask for the rows
   that are drawn (`tags::Read` in the app), never for a whole folder or
-  for the table of names.
+  for the table of names. The one exception is the quick filter
+  (`quick.rs`), once the user asks it for stars or a tag: then the
+  folder is read on a thread of its own, once for each reading of it.
 - **Errors** go to the status bar through `AppState::error`.
 - **Kept between runs** (layout, workspaces, shortcuts, theme): give a
   new saved field a default, or every user's saved state stops loading.

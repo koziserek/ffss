@@ -420,7 +420,19 @@ pub fn order_with_sizes(
     filter: &str,
     folders: &FolderSizes,
 ) -> Vec<usize> {
-    let listed = unordered(entries, hidden, filter);
+    order_matching(entries, sort, hidden, &Pattern::new(filter), folders)
+}
+
+/// As [`order_with_sizes`], with the names held against `filter`, which
+/// may match loosely ([`Pattern::fuzzy`]).
+pub fn order_matching(
+    entries: &[Entry],
+    sort: Sort,
+    hidden: bool,
+    filter: &Pattern,
+    folders: &FolderSizes,
+) -> Vec<usize> {
+    let listed = unordered_matching(entries, hidden, filter);
     // The keys of all of them end to end, and where each starts.
     let mut keys = Vec::with_capacity(listed.iter().map(|i| entries[*i].name.len() + 8).sum());
     let mut starts = Vec::with_capacity(listed.len() + 1);
@@ -471,7 +483,11 @@ pub fn order_with_sizes(
 /// The entries [`order`] would list, in the order they were read in:
 /// for a list that is shown while it is being ordered.
 pub fn unordered(entries: &[Entry], hidden: bool, filter: &str) -> Vec<usize> {
-    let filter = Pattern::new(filter);
+    unordered_matching(entries, hidden, &Pattern::new(filter))
+}
+
+/// As [`unordered`], with the names held against `filter`.
+pub fn unordered_matching(entries: &[Entry], hidden: bool, filter: &Pattern) -> Vec<usize> {
     (0..entries.len())
         .filter(|i| hidden || !entries[*i].hidden)
         .filter(|i| filter.matches(&entries[*i].name))

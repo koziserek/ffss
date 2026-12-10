@@ -756,7 +756,7 @@ fn tag(
         }
     });
     if ffss_core::tags::REJECTED.eq_ignore_ascii_case(text.trim()) {
-        ui.weak("Rejected goes with the stars: Edit > Stars > Rejected");
+        ui.weak("Rejected goes with the stars: Edit > Stars and tags > Rejected");
     }
     answer
 }

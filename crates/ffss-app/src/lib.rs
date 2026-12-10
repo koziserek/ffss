@@ -37,6 +37,7 @@ pub mod licences;
 pub mod metadata;
 pub mod panes;
 pub mod picture;
+pub mod quick;
 pub mod restore;
 pub mod rich;
 pub mod search;
@@ -267,6 +268,10 @@ struct Saved {
     /// Whether Files panes start their list with `..`.
     #[serde(default)]
     parent_row: bool,
+    /// Whether the filter of a Files pane matches exactly where the pane
+    /// does not say.
+    #[serde(default)]
+    filter_exact: bool,
     /// Whether a search for a name starts in all disks, not in the home
     /// folder only.
     #[serde(default)]
@@ -521,6 +526,7 @@ impl FfssApp {
             state.notes_way = s.notes_way;
             ffss_core::sidecar::set_way(s.notes_way);
             state.parent_row = s.parent_row;
+            state.filter_exact = s.filter_exact;
             state.names.all = s.search_all;
             state.searches = s.searches;
             state.swipe_history = s.swipe_history;
@@ -1888,6 +1894,42 @@ impl FfssApp {
                     }
                 }
             }
+            Action::OnlyTag(tag) => {
+                let tile = self.files_pane();
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    if tag.is_none() {
+                        self.state
+                            .info("This pane lists everything again, whatever its tags");
+                    }
+                    files.tag = tag;
+                }
+            }
+            Action::ToggleFilterExact => {
+                let usual = self.state.filter_exact;
+                let tile = self.files_pane();
+                if let Some(Pane::Files(files)) = self.desk.pane_mut(tile) {
+                    let exact = !files.exact.unwrap_or(usual);
+                    files.exact = Some(exact);
+                    self.state
+                        .info(quick::said_of(exact, "The filter of this pane"));
+                }
+            }
+            Action::ToggleFilterExactUsual => {
+                self.state.filter_exact = !self.state.filter_exact;
+                let said = quick::said_of(
+                    self.state.filter_exact,
+                    "The filter of the panes that do not say for themselves",
+                );
+                self.state.info(said);
+            }
+            Action::ClearFilter => self.in_files(
+                |f| {
+                    let had = f.filtered();
+                    f.clear_filter();
+                    had
+                },
+                "This pane has no filter to take away",
+            ),
             Action::RateFiles(mut paths, grade) => {
                 // The file under the cursor of a list that folds stands
                 // for the files folded with it.
@@ -2701,7 +2743,39 @@ On: they go back and forward, and with {SWIPE_KEY} held up and down the folders.
                     Cmd::FlatView,
                     "Flat view: the files of every folder below",
                 );
-                menu_item(ui, s, Cmd::Filter, "Filter the names…");
+                ui.menu_button("Quick filter", |ui| {
+                    menu_item(ui, s, Cmd::Filter, "Filter the names…");
+                    menu_item(ui, s, Cmd::ClearFilter, "Take the filter away");
+                    ui.separator();
+                    let keys = s.keymap.text(Cmd::FilterExact);
+                    let exact = s.active_filter_exact.unwrap_or(s.filter_exact);
+                    if widgets::menu_tick(ui, exact, "Match exactly in this pane", keys) {
+                        s.request(Cmd::FilterExact.action());
+                    }
+                    let keys = s.keymap.text(Cmd::FilterExactUsual);
+                    if widgets::menu_tick(ui, s.filter_exact, "Match exactly in all panes", keys) {
+                        s.request(Cmd::FilterExactUsual.action());
+                    }
+                    ui.separator();
+                    menu_item(ui, s, Cmd::OnlyTag(Some(true)), "Only what has a tag");
+                    menu_item(ui, s, Cmd::OnlyTag(Some(false)), "Only what has no tag");
+                    menu_item(ui, s, Cmd::OnlyTag(None), "Whatever its tags");
+                    ui.separator();
+                    for stars in 1..=5 {
+                        let label = match stars {
+                            5 => "Only ★★★★★".to_owned(),
+                            _ => format!("Only {} or more", "★".repeat(stars)),
+                        };
+                        menu_item(ui, s, Cmd::Only(Some(Select::Stars(stars as u8))), label);
+                    }
+                    menu_item(
+                        ui,
+                        s,
+                        Cmd::Only(Some(Select::Rejected)),
+                        "Only what is rejected",
+                    );
+                    menu_item(ui, s, Cmd::Only(None), "Whatever its stars");
+                });
                 ui.menu_button("Files panes", |ui| {
                     menu_item(ui, s, Cmd::ToggleFoldersFirst, "Folders first in this pane");
                     menu_item(ui, s, Cmd::FoldersFirstUsual, "Folders first in all panes");
@@ -3545,6 +3619,7 @@ impl eframe::App for FfssApp {
             rate_advance: self.state.rate_advance,
             notes_way: self.state.notes_way,
             parent_row: self.state.parent_row,
+            filter_exact: self.state.filter_exact,
             search_all: self.state.names.all,
             searches: self.state.searches.clone(),
             swipe_history: self.state.swipe_history,
