@@ -98,7 +98,7 @@ rustix = { version = "1.1.6", features = ["event", "fs", "process"] }
 # How many names a file has, and what they are (see hardlinks.rs), and
 # the system's own copy of a file (see copy.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
