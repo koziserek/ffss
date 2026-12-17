@@ -703,7 +703,7 @@ enum Arrived {
     /// an error.
     Said(String, bool),
     /// The user's own folders and the disks, as they were looked for.
-    Places(Vec<Place>, Vec<Place>),
+    Places(Vec<Place>, places::Mounted),
     /// What is known about each disk among the places.
     Rooms(HashMap<PathBuf, Disk>),
     /// What is known about a path, for its Properties.
@@ -1467,7 +1467,7 @@ impl Wake {
 const PLACES_FOR: Duration = Duration::from_secs(5);
 
 /// A list of places, shared with the pane that shows it.
-type Places = Arc<Vec<Place>>;
+pub type Places = Arc<Vec<Place>>;
 
 /// What is in the trash, or why it cannot be read, shared with the
 /// panes that show it.
@@ -1597,8 +1597,9 @@ pub struct AppState {
     closer_asked: HashSet<(PathBuf, usize)>,
     /// How the Preview panes show their pictures.
     pub views: Views,
-    /// The places of this machine, and when they were looked for.
-    places: Option<(Instant, Places, Places)>,
+    /// The places of this machine: the user's own, the disks and the
+    /// shares of other machines, and when they were looked for.
+    places: Option<(Instant, Places, Places, Places)>,
     /// Whether the places are being looked for, in the background: asking
     /// whether a drive or a network disk is there can take seconds.
     places_looking: bool,
@@ -2309,11 +2310,14 @@ impl AppState {
                         self.folders.unwatched = Some(why);
                     }
                 }
-                Arrived::Places(own, devices) => {
+                Arrived::Places(own, mounted) => {
                     self.places_looking = false;
-                    let devices = Arc::new(devices);
-                    self.places = Some((Instant::now(), Arc::new(own), devices.clone()));
-                    self.ask_disks(devices);
+                    let devices = Arc::new(mounted.disks);
+                    let network = Arc::new(mounted.network);
+                    let asked = (devices.iter().chain(network.iter()).cloned()).collect();
+                    let at = Instant::now();
+                    self.places = Some((at, Arc::new(own), devices, network));
+                    self.ask_disks(Arc::new(asked));
                 }
                 Arrived::Rooms(disks) => {
                     self.disks_asking = false;
@@ -4067,23 +4071,24 @@ impl AppState {
         self.closer.clear();
     }
 
-    /// The user's own folders and the disks of this machine. Looked for
-    /// again every few seconds, since a disk may have been put in.
-    pub fn places(&mut self) -> (Arc<Vec<Place>>, Arc<Vec<Place>>) {
+    /// The user's own folders, the disks of this machine and the shares
+    /// of other machines that are mounted. Looked for again every few
+    /// seconds, since a disk may have been put in or a share mounted.
+    pub fn places(&mut self) -> (Places, Places, Places) {
         let stale = (self.places.as_ref()).is_none_or(|(at, ..)| at.elapsed() >= PLACES_FOR);
         if stale && !self.places_looking {
             self.places_looking = true;
             let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
             diagnostics::count_background();
             std::thread::spawn(move || {
-                let _ = tx.send(Arrived::Places(places::own(), places::devices()));
+                let _ = tx.send(Arrived::Places(places::own(), places::mounted()));
                 wake.call();
             });
         }
         // What was found last stays until the new list is there; nothing
         // at first.
         match &self.places {
-            Some((_, own, devices)) => (own.clone(), devices.clone()),
+            Some((_, own, devices, network)) => (own.clone(), devices.clone(), network.clone()),
             None => Default::default(),
         }
     }
