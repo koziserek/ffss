@@ -297,3 +297,47 @@ fn edit_tags_gives_the_selection_a_tag_and_takes_one_off() {
         given("b.txt") == ["trip", "Work"]
     });
 }
+
+#[test]
+fn a_folder_and_a_file_say_what_they_are_and_open_their_properties() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().to_owned();
+    std::fs::create_dir(at.join("Trip")).unwrap();
+    std::fs::write(at.join("Trip/a.txt"), "a").unwrap();
+    std::fs::write(at.join("Trip/b.txt"), "b").unwrap();
+    std::fs::write(at.join("z.txt"), "twelve bytes").unwrap();
+    let mut h = harness(&at);
+    wait_shown(&mut h, "z.txt", true);
+    h.state_mut().run(Cmd::ShowMetadata.action());
+    // A folder: what it holds, and no notes of a photo.
+    h.key_press(Key::Home);
+    wait_shown(&mut h, "The folder", true);
+    wait_shown(&mut h, "2 items", true);
+    wait_shown(&mut h, "Who may use it", true);
+    assert!(h.query_by_label_contains("This file is no photo").is_none());
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        assert!(h.query_by_role_and_label(Role::TextInput, "Tags").is_some());
+    }
+    // A file: its size.
+    h.key_press(Key::End);
+    wait_shown(&mut h, "The file", true);
+    wait_shown(&mut h, "12 B (12 bytes)", true);
+    // The button opens the Properties, which change them.
+    h.get_by_label("Properties…").click();
+    h.run_steps(3);
+    for _ in 0..300 {
+        if h_dialog(&h).is_some_and(|path| path.ends_with("z.txt")) {
+            break;
+        }
+        h.run_steps(3);
+    }
+    assert!(h_dialog(&h).is_some_and(|path| path.ends_with("z.txt")));
+}
+
+/// The path whose Properties are open, if they are.
+fn h_dialog(h: &Harness<'static, FfssApp>) -> Option<std::path::PathBuf> {
+    match &h.state().state.dialog {
+        Some(ffss_app::dialogs::Dialog::Properties { path, .. }) => Some(path.clone()),
+        _ => None,
+    }
+}

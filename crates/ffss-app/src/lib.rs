@@ -2296,6 +2296,7 @@ impl FfssApp {
                 Some((path, _)) => self.state.properties(path),
                 None => self.state.info("The cursor is on nothing to show"),
             },
+            Action::PropertiesOf(path) => self.state.properties(path),
             Action::AskGoTo => {
                 let from = self.state.active_dir.clone().unwrap_or_else(places::start);
                 self.state.dialog = Some(Dialog::go_to(from));
@@ -2397,7 +2398,7 @@ impl FfssApp {
 
     /// Every action the command search offers right now.
     fn search_entries(&mut self) -> Vec<Entry<Action>> {
-        let (own, devices) = self.state.places();
+        let (own, devices, network) = self.state.places();
         let keys = &self.state.keymap;
         let modules = &self.state.shell.modules;
         let mut e: Vec<Entry<Action>> = Cmd::all()
@@ -2425,7 +2426,7 @@ impl FfssApp {
                 },
             ));
         }
-        for place in own.iter().chain(devices.iter()) {
+        for place in own.iter().chain(devices.iter()).chain(network.iter()) {
             e.push(Entry::new(
                 format!("Go to: {}", place.name),
                 place.path.display().to_string(),
