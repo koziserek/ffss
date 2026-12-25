@@ -380,7 +380,21 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         View::Constellation => (Some(room), None),
         View::Timeline => (None, Some(room)),
     };
-    let around = graph.around(center, &filter, pane.inner + pane.look.more, pane.outer);
+    let mut center = center;
+    let mut around = graph.around(center, &filter, pane.inner + pane.look.more, pane.outer);
+    // Days were chosen in which nothing is tied to the middle: the tag
+    // given most in those days takes its place, so that the picture is
+    // never empty. Back goes to the one before.
+    if around.all == 0
+        && pane.look.slice.is_some()
+        && let Some((busiest, _)) = graph.tags(&filter).into_iter().next()
+        && busiest != center
+        && let Some(node) = graph.node(busiest)
+    {
+        pane.travel(node.key.clone());
+        center = busiest;
+        around = graph.around(center, &filter, pane.inner + pane.look.more, pane.outer);
+    }
     if let Some(top) = top {
         let wide = top.width() > 640.0;
         let side = 250.0;
@@ -450,157 +464,175 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| {
-                ui.set_max_width(640.0);
-                ui.heading(match pane.sources.is_empty() {
-                    true => NO_SOURCES,
-                    false => "Sources",
-                });
-                ui.add_space(4.0);
-                ui.label(
+            // A column in the middle of a wide pane, not lines across it.
+            let pad = ((ui.available_width() - 720.0) / 2.0).max(0.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(pad);
+                ui.vertical(|ui| {
+                    ui.set_max_width(720.0);
+                    ui.add_space(12.0);
+                    ui.vertical_centered(|ui| {
+                        ui.set_max_width(640.0);
+                        ui.heading(match pane.sources.is_empty() {
+                            true => NO_SOURCES,
+                            false => "Sources",
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
                     "Relations shows how your photos, notes, PDF highlights and events are tied \
                  together: by the tags they share, the links between them and the days they \
                  happened on. Choose what it reads. Nothing is written to them; they are \
                  read beside the window and kept in memory.",
                 );
-            });
-            ui.add_space(12.0);
-            let mut remove = None;
-            let mut changed = false;
-            for (at, source) in pane.sources.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    changed |= ui
-                        .checkbox(&mut source.on, "")
-                        .on_hover_text("Read this source")
-                        .changed();
-                    ui.label(RichText::new(source.kind.label()).strong());
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(source.path.display().to_string()).monospace(),
-                        )
-                        .truncate(),
-                    );
-                    if ui
-                        .small_button("✖")
-                        .on_hover_text("Take this source away")
-                        .clicked()
-                    {
-                        remove = Some(at);
-                    }
-                });
-            }
-            if let Some(at) = remove {
-                pane.sources.remove(at);
-                changed = true;
-            }
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label(RichText::new("Add a source").strong());
-            let kind = pane.look.kind.get_or_insert(SourceKind::Photos);
-            ui.horizontal_wrapped(|ui| {
-                for choice in SourceKind::ALL {
-                    ui.selectable_value(kind, choice, choice.label())
-                        .on_hover_text(choice.what());
-                }
-            });
-            let kind = *kind;
-            let mut add: Option<Source> = None;
-            ui.horizontal(|ui| {
-                let edit = egui::TextEdit::singleline(&mut pane.look.typed)
-                    .hint_text("Path of a folder or a file")
-                    .desired_width(ui.available_width() - 70.0);
-                let r = ui.add(edit);
-                let typed = PathBuf::from(pane.look.typed.trim());
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ui.button("Add").clicked() || enter) && !pane.look.typed.trim().is_empty() {
-                    add = Some(Source {
-                        kind,
-                        path: typed,
-                        on: true,
                     });
-                }
-            });
-            if let Some(dir) = &shows.dir {
-                let label = format!("Add the folder of the Files pane: {}", dir.display());
-                if ui
-                    .button(label)
-                    .on_hover_text("Go to a folder in the Files pane, then add it here")
-                    .clicked()
-                {
-                    add = Some(Source {
-                        kind,
-                        path: dir.clone(),
-                        on: true,
-                    });
-                }
-            }
-            ui.add_space(8.0);
-            ui.label(RichText::new("Found on this computer").strong());
-            match &found {
-                None => {
-                    ui.weak("Looking for photos, vaults of notes and calendars…");
-                }
-                Some(found) => {
-                    let new: Vec<&Source> = (found.iter())
-                        .filter(|f| !pane.sources.iter().any(|s| s.path == f.path))
-                        .collect();
-                    if new.is_empty() {
-                        ui.weak("Nothing more was found in the usual places.");
-                    }
-                    for source in new {
+                    ui.add_space(12.0);
+                    let mut remove = None;
+                    let mut changed = false;
+                    for (at, source) in pane.sources.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            if ui.button("Add").clicked() {
-                                add = Some(source.clone());
-                            }
-                            ui.label(source.kind.label());
+                            changed |= ui
+                                .checkbox(&mut source.on, "")
+                                .on_hover_text("Read this source")
+                                .changed();
+                            ui.label(RichText::new(source.kind.label()).strong());
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(source.path.display().to_string())
-                                        .monospace()
-                                        .weak(),
+                                    RichText::new(source.path.display().to_string()).monospace(),
                                 )
                                 .truncate(),
                             );
+                            if ui
+                                .small_button("✖")
+                                .on_hover_text("Take this source away")
+                                .clicked()
+                            {
+                                remove = Some(at);
+                            }
                         });
                     }
-                }
-            }
-            if let Some(source) = add {
-                if !source.path.exists() {
-                    state.error(format!(
-                        "{} is not there. Type the path of a folder or a file that is",
-                        source.path.display()
-                    ));
-                } else if !pane
-                    .sources
-                    .iter()
-                    .any(|s| s.path == source.path && s.kind == source.kind)
-                {
-                    pane.sources.push(source);
-                    pane.look.typed.clear();
-                    // The page stays until the user asks for the relations,
-                    // so that more sources can be added.
-                    pane.look.choosing = true;
-                    changed = true;
-                }
-            }
-            let _ = changed;
-            ui.add_space(16.0);
-            let any = pane.sources.iter().any(|s| s.on);
-            if ui
-                .add_enabled(
-                    any,
-                    egui::Button::new(RichText::new("Show the relations").strong())
-                        .min_size(vec2(180.0, 32.0)),
-                )
-                .on_disabled_hover_text("Add a source first")
-                .clicked()
-            {
-                pane.look.choosing = false;
-                pane.look.center = None;
-                pane.look.trail.clear();
-            }
+                    if let Some(at) = remove {
+                        pane.sources.remove(at);
+                        changed = true;
+                    }
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.label(RichText::new("Add a source").strong());
+                    let kind = pane.look.kind.get_or_insert(SourceKind::Photos);
+                    ui.horizontal_wrapped(|ui| {
+                        for choice in SourceKind::ALL {
+                            ui.selectable_value(kind, choice, choice.label())
+                                .on_hover_text(choice.what());
+                        }
+                    });
+                    let kind = *kind;
+                    let mut add: Option<Source> = None;
+                    ui.horizontal(|ui| {
+                        let edit = egui::TextEdit::singleline(&mut pane.look.typed)
+                            .hint_text("Path of a folder or a file")
+                            .desired_width(ui.available_width() - 70.0);
+                        let r = ui.add(edit);
+                        let typed = PathBuf::from(pane.look.typed.trim());
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if (ui.button("Add").clicked() || enter)
+                            && !pane.look.typed.trim().is_empty()
+                        {
+                            add = Some(Source {
+                                kind,
+                                path: typed,
+                                on: true,
+                            });
+                        }
+                    });
+                    if let Some(dir) = &shows.dir {
+                        let label = format!("Add the folder of the Files pane: {}", dir.display());
+                        if ui
+                            .button(label)
+                            .on_hover_text("Go to a folder in the Files pane, then add it here")
+                            .clicked()
+                        {
+                            add = Some(Source {
+                                kind,
+                                path: dir.clone(),
+                                on: true,
+                            });
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Found on this computer").strong());
+                    match &found {
+                        None => {
+                            ui.weak("Looking for photos, vaults of notes and calendars…");
+                        }
+                        Some(found) => {
+                            let new: Vec<&Source> = (found.iter())
+                                .filter(|f| !pane.sources.iter().any(|s| s.path == f.path))
+                                .collect();
+                            if new.is_empty() {
+                                ui.weak("Nothing more was found in the usual places.");
+                            } else if new.len() > 1
+                                && ui.button(format!("Add all {}", new.len())).clicked()
+                            {
+                                for source in &new {
+                                    pane.sources.push((*source).clone());
+                                }
+                                pane.look.choosing = true;
+                                changed = true;
+                            }
+                            for source in new {
+                                ui.horizontal(|ui| {
+                                    if ui.button("Add").clicked() {
+                                        add = Some(source.clone());
+                                    }
+                                    ui.label(source.kind.label());
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(source.path.display().to_string())
+                                                .monospace()
+                                                .weak(),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                            }
+                        }
+                    }
+                    if let Some(source) = add {
+                        if !source.path.exists() {
+                            state.error(format!(
+                                "{} is not there. Type the path of a folder or a file that is",
+                                source.path.display()
+                            ));
+                        } else if !pane
+                            .sources
+                            .iter()
+                            .any(|s| s.path == source.path && s.kind == source.kind)
+                        {
+                            pane.sources.push(source);
+                            pane.look.typed.clear();
+                            // The page stays until the user asks for the relations,
+                            // so that more sources can be added.
+                            pane.look.choosing = true;
+                            changed = true;
+                        }
+                    }
+                    let _ = changed;
+                    ui.add_space(16.0);
+                    let any = pane.sources.iter().any(|s| s.on);
+                    if ui
+                        .add_enabled(
+                            any,
+                            egui::Button::new(RichText::new("Show the relations").strong())
+                                .min_size(vec2(180.0, 32.0)),
+                        )
+                        .on_disabled_hover_text("Add a source first")
+                        .clicked()
+                    {
+                        pane.look.choosing = false;
+                        pane.look.center = None;
+                        pane.look.trail.clear();
+                    }
+                });
+            });
         });
 }
 
@@ -658,6 +690,27 @@ fn settings(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
     }
 }
 
+/// A rounded chip of the row over the pictures, tinted with `color`,
+/// and outlined in it while `on`.
+fn chip(ui: &mut Ui, text: RichText, color: Color32, on: bool) -> egui::Response {
+    let (fill, stroke) = match on {
+        true => (
+            color.gamma_multiply(0.16),
+            Stroke::new(1.0, color.gamma_multiply(0.7)),
+        ),
+        false => (
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, color.gamma_multiply(0.25)),
+        ),
+    };
+    ui.add(
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(10)),
+    )
+}
+
 /// The row of kinds and tags over the pictures.
 fn chips(ui: &mut Ui, pane: &mut RelationsPane, graph: &Graph, filter: &Filter) {
     let mut counts = [0usize; 6];
@@ -681,8 +734,7 @@ fn chips(ui: &mut Ui, pane: &mut RelationsPane, graph: &Graph, filter: &Filter) 
                 true => RichText::new(text).color(color),
                 false => RichText::new(text).weak().strikethrough(),
             };
-            if ui
-                .selectable_label(shown, rich)
+            if chip(ui, rich, color, shown)
                 .on_hover_text("Show or hide this kind")
                 .clicked()
             {
@@ -699,11 +751,8 @@ fn chips(ui: &mut Ui, pane: &mut RelationsPane, graph: &Graph, filter: &Filter) 
                 rel::when(from).get(..10).unwrap_or(""),
                 rel::when(to).get(..10).unwrap_or("")
             );
-            if ui
-                .selectable_label(
-                    true,
-                    RichText::new(text).color(theme::colors(ui.ctx()).accent),
-                )
+            let accent = theme::colors(ui.ctx()).accent;
+            if chip(ui, RichText::new(text).color(accent), accent, true)
                 .on_hover_text("Show every day again")
                 .clicked()
             {
@@ -715,9 +764,11 @@ fn chips(ui: &mut Ui, pane: &mut RelationsPane, graph: &Graph, filter: &Filter) 
         for (id, count) in graph.tags(filter).into_iter().take(14) {
             let Some(node) = graph.node(id) else { continue };
             let here = pane.look.center.as_deref() == Some(node.key.as_str());
-            let text = RichText::new(format!("#{} {count}", node.title)).color(tag_color);
-            if ui
-                .selectable_label(here, text)
+            let text = RichText::new(format!("#{} {count}", node.title)).color(match here {
+                true => ui.visuals().strong_text_color(),
+                false => tag_color,
+            });
+            if chip(ui, text, tag_color, here)
                 .on_hover_text("Put this tag in the middle")
                 .clicked()
             {
@@ -1220,7 +1271,7 @@ fn details(
                 let r = ui
                     .horizontal(|ui| {
                         ui.label(RichText::new("⏺").color(color));
-                        let r = ui.add(egui::Button::new(short(&name, 34)).frame(false));
+                        let r = ui.add(egui::Button::new(short(&name, 26)).frame(false));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(how).small().weak());
                         });
