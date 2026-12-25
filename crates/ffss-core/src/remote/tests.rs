@@ -827,10 +827,12 @@ impl Backend for Hostile {
         Err(io::ErrorKind::Unsupported.into())
     }
     fn remove_file(&self, path: &str) -> io::Result<()> {
-        panic!("{path} is not to be deleted")
+        assert!(path.starts_with("/docs") && !path.contains("/.."), "{path}");
+        Ok(())
     }
     fn remove_folder(&self, path: &str) -> io::Result<()> {
-        panic!("{path} is not to be deleted")
+        assert!(path.starts_with("/docs") && !path.contains("/.."), "{path}");
+        Ok(())
     }
     fn rename(&self, _: &str, _: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
@@ -879,11 +881,15 @@ fn a_name_of_a_server_that_is_a_path_leads_nowhere() {
         assert!(out.errors[0].contains("cannot be the name"), "{out:?}");
         assert!(!outside.exists());
         // It is not listed, and deleting the folder reaches nothing else.
+        // `C:\x` can be the name of a file on a server, and goes as that.
         let listed = super::list(&server.path("/docs")).unwrap().unwrap();
         assert!(listed.entries.is_empty());
         assert_eq!(listed.unreadable, 1);
+        fs::write(&outside, "not theirs").unwrap();
         let out = done(Job::Delete(vec![server.path("/docs")]));
-        assert_eq!(out.errors.len(), 1, "{out:?}");
+        assert_eq!(out.is_clean(), !name.contains('/'), "{out:?}");
+        assert_eq!(text(&outside), "not theirs");
+        fs::remove_file(&outside).unwrap();
     }
 }
 
