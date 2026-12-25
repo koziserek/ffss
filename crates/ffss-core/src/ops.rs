@@ -3435,33 +3435,48 @@ mod tests {
 
     #[test]
     fn what_came_where_a_copy_goes_while_it_was_made_is_not_replaced() {
-        let dir = sample();
-        let at = dir.path();
-        fs::write(at.join("big"), vec![7u8; 48 << 20]).unwrap();
-        let to = at.join("to");
-        // Read again after the copy, so that there is time to be late.
-        let how = How {
-            verify: true,
-            ..Clash::Skip.into()
-        };
-        let job = Job::Copy {
-            from: vec![at.join("big")],
-            to: to.clone(),
-            how,
-        };
-        let progress = Progress::default();
-        let out = std::thread::scope(|scope| {
-            let copy = scope.spawn(|| run(&job, &progress));
-            while fs::read_dir(&to).unwrap().next().is_none() {
-                std::thread::yield_now();
+        // The copy may be over before the other program writes, on a
+        // busy machine or a disk that clones: then it is made once more.
+        for _ in 0..20 {
+            let dir = sample();
+            let at = dir.path();
+            fs::write(at.join("big"), vec![7u8; 48 << 20]).unwrap();
+            let to = at.join("to");
+            // Read again after the copy, so that there is time to be late.
+            let how = How {
+                verify: true,
+                ..Clash::Skip.into()
+            };
+            let job = Job::Copy {
+                from: vec![at.join("big")],
+                to: to.clone(),
+                how,
+            };
+            let progress = Progress::default();
+            let (out, came) = std::thread::scope(|scope| {
+                let copy = scope.spawn(|| run(&job, &progress));
+                while fs::read_dir(&to).unwrap().next().is_none() {
+                    std::thread::yield_now();
+                }
+                // Refused when the copy is there already.
+                let came = fs::File::create_new(to.join("big"));
+                let came = came.and_then(|mut f| {
+                    use std::io::Write as _;
+                    f.write_all(b"of another program")
+                });
+                (copy.join().unwrap(), came)
+            });
+            match came {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                came => came.unwrap(),
             }
-            fs::write(to.join("big"), "of another program").unwrap();
-            copy.join().unwrap()
-        });
-        assert_eq!((out.done, out.errors.len()), (0, 1), "{out:?}");
-        assert!(out.errors[0].contains("is there now"), "{out:?}");
-        assert_eq!(text(to.join("big")), "of another program");
-        assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
+            assert_eq!((out.done, out.errors.len()), (0, 1), "{out:?}");
+            assert!(out.errors[0].contains("is there now"), "{out:?}");
+            assert_eq!(text(to.join("big")), "of another program");
+            assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
+            return;
+        }
+        panic!("the copy was over each time before the other program wrote");
     }
 
     #[test]
