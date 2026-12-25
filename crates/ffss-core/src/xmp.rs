@@ -11,6 +11,11 @@
 //! are `dc:title` and `dc:description`, each a list of the same text in
 //! several languages (`rdf:Alt`), of which the one marked `x-default`
 //! counts; the keywords are the entries of `dc:subject` (`rdf:Bag`).
+//! The people in a photo are only read ([`people`]): the entries of
+//! `Iptc4xmpExt:PersonInImage`, and the names of the faces that
+//! digiKam, Lightroom and Picasa mark (`mwg-rs:Name` of a region of the
+//! type Face) or that the programs of Microsoft do
+//! (`MPReg:PersonDisplayName`).
 //!
 //! **A packet that is written keeps every byte that is not the note
 //! that changes** ([`set`]): the other programs keep much more in it
@@ -28,6 +33,9 @@ const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
+const IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
+const REGIONS: &str = "http://www.metadataworkinggroup.com/schemas/regions/";
+const MS_REGION: &str = "http://ns.microsoft.com/photo/1.2/t/Region#";
 
 /// The notes of a packet that ffss knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -199,6 +207,50 @@ pub fn read(text: &str) -> Option<Notes> {
             .map(|(_, text)| text)
             .collect(),
     })
+}
+
+/// The people the packet `text` says are in its photo, each once,
+/// whatever the case of the name. None when it is no XML.
+pub fn people(text: &str) -> Vec<String> {
+    let Ok(doc) = roxmltree::Document::parse(text) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = Vec::new();
+    let mut add = |name: &str| {
+        let name = name.trim();
+        if !name.is_empty()
+            && !found
+                .iter()
+                .any(|has| has.to_lowercase() == name.to_lowercase())
+        {
+            found.push(name.to_owned());
+        }
+    };
+    if let Some(node) = element(&doc, IPTC_EXT, "PersonInImage") {
+        for entry in node.descendants().filter(|e| e.has_tag_name((RDF, "li"))) {
+            add(entry.text().unwrap_or_default());
+        }
+    }
+    // A note of a region: its attribute, or an element in it.
+    let said = |node: &roxmltree::Node, ns: &str, name: &str| -> Option<String> {
+        (node.attribute((ns, name)).map(str::to_owned)).or_else(|| {
+            (node.children())
+                .find(|child| child.has_tag_name((ns, name)))
+                .and_then(|child| child.text().map(str::to_owned))
+        })
+    };
+    for node in doc.descendants() {
+        if let Some(name) = said(&node, REGIONS, "Name") {
+            let kind = said(&node, REGIONS, "Type").unwrap_or_default();
+            if kind.trim().is_empty() || kind.trim().eq_ignore_ascii_case("face") {
+                add(&name);
+            }
+        }
+        if let Some(name) = said(&node, MS_REGION, "PersonDisplayName") {
+            add(&name);
+        }
+    }
+    found
 }
 
 /// The packet `text` with the note `field` in it, and every other byte
@@ -378,6 +430,35 @@ fn escaped(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_people_in_a_photo_are_read_however_they_are_written() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+    xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/"
+    xmlns:MP="http://ns.microsoft.com/photo/1.2/"
+    xmlns:MPRI="http://ns.microsoft.com/photo/1.2/t/RegionInfo#"
+    xmlns:MPReg="http://ns.microsoft.com/photo/1.2/t/Region#">
+   <Iptc4xmpExt:PersonInImage><rdf:Bag>
+    <rdf:li>Anna Kowalska</rdf:li><rdf:li> </rdf:li>
+   </rdf:Bag></Iptc4xmpExt:PersonInImage>
+   <mwg-rs:Regions rdf:parseType="Resource"><mwg-rs:RegionList><rdf:Bag>
+    <rdf:li><rdf:Description mwg-rs:Name="anna kowalska" mwg-rs:Type="Face"/></rdf:li>
+    <rdf:li><rdf:Description mwg-rs:Name="Tomek" mwg-rs:Type="Face"/></rdf:li>
+    <rdf:li rdf:parseType="Resource"><mwg-rs:Name>Ola</mwg-rs:Name><mwg-rs:Type>Face</mwg-rs:Type></rdf:li>
+    <rdf:li><rdf:Description mwg-rs:Name="Burek" mwg-rs:Type="Pet"/></rdf:li>
+   </rdf:Bag></mwg-rs:RegionList></mwg-rs:Regions>
+   <MP:RegionInfo rdf:parseType="Resource"><MPRI:Regions><rdf:Bag>
+    <rdf:li MPReg:PersonDisplayName="Ewa" MPReg:Rectangle="0.1, 0.1, 0.2, 0.2"/>
+   </rdf:Bag></MPRI:Regions></MP:RegionInfo>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+        assert_eq!(people(packet), ["Anna Kowalska", "Tomek", "Ola", "Ewa"]);
+        assert!(people("no packet").is_empty());
+    }
 
     /// A packet as Lightroom writes one beside a raw file, in short.
     const ADOBE: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">

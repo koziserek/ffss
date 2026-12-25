@@ -35,7 +35,7 @@
 //!   library against the tags under `people/` of a vault, say. Each
 //!   name of the left list stands with the name of the right one that
 //!   is the same tag, or that is offered as likely the same by how it
-//!   is written; the user takes the offers, refuses them, or chooses a
+//!   is written or by its things being on the same days; the user takes the offers, refuses them, or chooses a
 //!   name by hand. Which lists are held against each other is kept
 //!   with the matching.
 //!
@@ -1846,12 +1846,16 @@ fn first_pair(lists: &[(rel::Dimension, usize)]) -> Option<(rel::Dimension, rel:
             || list.under.starts_with("people")
             || list.under.starts_with("person")
     };
-    let left = (lists.iter().map(|(list, _)| list))
-        .find(|list| people(list))
-        .or_else(|| lists.first().map(|(list, _)| list))?;
-    let others = || (lists.iter().map(|(list, _)| list)).filter(|list| list.origin != left.origin);
-    let right = others()
-        .find(|list| people(list))
+    // A list of people as its source has it comes before tags that
+    // only lie under `people/`.
+    let named = |list: &&rel::Dimension| list.facet == rel::Facet::Person;
+    let all = || lists.iter().map(|(list, _)| list);
+    let left = (all().find(named))
+        .or_else(|| all().find(|list| people(list)))
+        .or_else(|| all().next())?;
+    let others = || all().filter(|list| list.origin != left.origin);
+    let right = (others().find(named))
+        .or_else(|| others().find(|list| people(list)))
         .or_else(|| others().next())?;
     Some((left.clone(), right.clone()))
 }

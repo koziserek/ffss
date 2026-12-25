@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::{NodeKind, SourceKind};
 
 /// The version of what is kept. A file of another is not read.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// Which list of a source a name is of.
 #[derive(
@@ -105,6 +105,11 @@ pub struct Piece {
     /// What it links to, as written (`notes.rs`).
     #[serde(default)]
     pub links: Vec<String>,
+    /// The names of the person it stands for, the one it is called by
+    /// first: a note of a person (`notes.rs`). What links to it carries
+    /// that name.
+    #[serde(default)]
+    pub stands: Vec<String>,
 }
 
 impl Piece {
@@ -121,14 +126,21 @@ impl Piece {
             lists: Vec::new(),
             within: None,
             links: Vec::new(),
+            stands: Vec::new(),
         }
     }
 }
 
 impl Piece {
-    /// Notes that the tag `name` is of the list `facet`, under `under`.
+    /// Notes that the tag `name` is of the list `facet`, under `under`,
+    /// and gives the piece the tag where it has it not.
     pub fn list(&mut self, name: &str, facet: Facet, under: &str) {
         let name = name.trim();
+        if !(self.tags.iter()).any(|tag| tag.to_lowercase() == name.to_lowercase())
+            && !name.is_empty()
+        {
+            self.tags.push(name.to_owned());
+        }
         let had = (self.lists.iter()).any(|l| {
             l.facet == facet && l.under == under && l.name.to_lowercase() == name.to_lowercase()
         });

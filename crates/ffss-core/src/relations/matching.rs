@@ -16,7 +16,8 @@
 //! - **Two lists are held against each other** ([`Dimension`],
 //!   [`pair`]): the names of one with the names of the other that are
 //!   the same tag already, or are offered as likely the same by how
-//!   they are written, unless the user refused the two
+//!   they are written or, failing that, by their things being on the
+//!   same days, unless the user refused the two
 //!   ([`Matching::refused`]).
 //! - **Names the user matched are one tag** ([`Same`]), however they are
 //!   written. A matched name that is also joined by its equals brings
@@ -28,7 +29,7 @@
 //! Nothing of this is written to a source: it is the app's own note,
 //! applied each time the graph is put together ([`Resolver`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -431,22 +432,27 @@ pub enum Standing {
     /// Likely the same: the only name there that starts with it, or
     /// that it starts with.
     Starts,
+    /// Likely the same though written otherwise: the name there whose
+    /// things are most on the days of the things of this one, on this
+    /// many days.
+    Days(u32),
     /// Nothing in the other list is like it.
     Alone,
 }
 
 impl Standing {
     pub fn is_offer(self) -> bool {
-        matches!(self, Standing::Same | Standing::Starts)
+        matches!(self, Standing::Same | Standing::Starts | Standing::Days(_))
     }
 
     /// Why it is offered or matched, in a few words.
-    pub fn why(self) -> &'static str {
+    pub fn why(self) -> String {
         match self {
-            Standing::Matched => "one tag",
-            Standing::Same => "same name",
-            Standing::Starts => "the only name that starts so",
-            Standing::Alone => "",
+            Standing::Matched => "one tag".to_owned(),
+            Standing::Same => "same name".to_owned(),
+            Standing::Starts => "the only name that starts so".to_owned(),
+            Standing::Days(days) => format!("on the same {days} days"),
+            Standing::Alone => String::new(),
         }
     }
 }
@@ -533,6 +539,21 @@ impl Graph {
     }
 }
 
+/// On how many days at least the things of two names must both be for
+/// the two to be offered as one.
+const SHARED_DAYS: u32 = 2;
+
+impl Graph {
+    /// The days on which a thing of the tag `tag` is.
+    fn days_of(&self, tag: Id) -> HashSet<i64> {
+        use super::Store;
+        (self.neighbors(tag).into_iter())
+            .filter_map(|(thing, _)| self.node(thing)?.at)
+            .map(|at| at.div_euclid(super::DAY))
+            .collect()
+    }
+}
+
 /// Holds the names of `left` against those of `right`: each name of
 /// the left list with the name of the right one that is the same tag,
 /// or that is offered as likely the same and was not refused.
@@ -552,7 +573,16 @@ pub fn pair(
         .map(|r| r.tag)
         .collect();
     let folds: Vec<String> = rights.iter().map(|r| folded(&r.shown)).collect();
-    (lefts.into_iter())
+    // The days of the things of each name of the right list, and for
+    // each day the names that have a thing on it.
+    let right_days: Vec<HashSet<i64>> = rights.iter().map(|r| graph.days_of(r.tag)).collect();
+    let mut on_day: HashMap<i64, Vec<usize>> = HashMap::new();
+    for (at, days) in right_days.iter().enumerate() {
+        for day in days {
+            on_day.entry(*day).or_default().push(at);
+        }
+    }
+    let mut rows: Vec<Row> = (lefts.into_iter())
         .map(|l| {
             let matched = (rights.iter())
                 .filter(|r| r.tag == l.tag && r.name != l.name)
@@ -579,7 +609,31 @@ pub fn pair(
             let starts = scored(2);
             let (right, standing) = match (same.as_slice(), starts.as_slice()) {
                 ([], [one]) => (Some(*one), Standing::Starts),
-                ([], _) => (None, Standing::Alone),
+                ([], _) => {
+                    let days = graph.days_of(l.tag);
+                    let mut shared: HashMap<usize, u32> = HashMap::new();
+                    for at in days.iter().filter_map(|day| on_day.get(day)).flatten() {
+                        if rights[*at].tag != l.tag && free(at) {
+                            *shared.entry(*at).or_default() += 1;
+                        }
+                    }
+                    let mut most: Vec<(u32, usize)> =
+                        shared.into_iter().map(|(at, days)| (days, at)).collect();
+                    most.sort_by(|a, b| b.cmp(a));
+                    match most.as_slice() {
+                        // On two days at least, on half the days of the
+                        // one with fewer, and no other name on as many.
+                        [(first, at), rest @ ..]
+                            if *first >= SHARED_DAYS
+                                && (*first as usize) * 2
+                                    >= days.len().min(right_days[*at].len())
+                                && rest.first().is_none_or(|(next, _)| next < first) =>
+                        {
+                            (Some(*at), Standing::Days(*first))
+                        }
+                        _ => (None, Standing::Alone),
+                    }
+                }
                 (same, _) => (
                     same.iter().copied().max_by_key(|at| rights[*at].things),
                     Standing::Same,
@@ -591,7 +645,29 @@ pub fn pair(
                 standing,
             }
         })
-        .collect()
+        .collect();
+    // A name is offered by its days to one name only: the one it
+    // shares most days with, and to none where two share as many.
+    let mut most: HashMap<Id, (u32, usize)> = HashMap::new();
+    for row in &rows {
+        if let (Some(right), Standing::Days(days)) = (&row.right, row.standing) {
+            let best = most.entry(right.tag).or_insert((days, 0));
+            match days.cmp(&best.0) {
+                std::cmp::Ordering::Greater => *best = (days, 1),
+                std::cmp::Ordering::Equal => best.1 += 1,
+                std::cmp::Ordering::Less => {}
+            }
+        }
+    }
+    for row in &mut rows {
+        if let (Some(right), Standing::Days(days)) = (&row.right, row.standing)
+            && most.get(&right.tag) != Some(&(days, 1))
+        {
+            row.right = None;
+            row.standing = Standing::Alone;
+        }
+    }
+    rows
 }
 
 /// A name as it is looked for: in lower case, without the marks over

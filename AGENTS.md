@@ -157,7 +157,8 @@ and Apple Photos, `cache.rs` keeps on disk what each file said so that
 only the files that changed are read again, `watch.rs` hears when the
 files of the sources change, `matching.rs` says which names of
 different sources are one tag, as the user matched them, and holds
-two lists of names against each other with offers; the graph is
+two lists of names against each other with offers, by how the names
+are written or by their things being on the same days; the graph is
 put together from what was read (`assemble`) apart from the reading
 (`gather`), so that a change of the matching reads no file),
 `sqlite.rs` (reads SQLite database files, and the log beside them,
