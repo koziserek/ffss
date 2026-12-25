@@ -268,8 +268,8 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Ctrl+E | Go to a folder shown lately |
 | Ctrl+J | Jump to a folder you go to often, by a few letters of its path |
 | Ctrl+B, Ctrl+D | Add this folder to the bookmarks, or take it out |
-| F1 | Flat view: list the files of every folder below as well |
-| Ctrl+G, F2 | Go to a bookmark by its number or name, or to the folder of another Files pane |
+| F9 | Flat view: list the files of every folder below as well |
+| Ctrl+G, F1 | Go to a bookmark by its number or name, or to the folder of another Files pane |
 | Space | Select what is under the cursor, and go to the next |
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
@@ -278,7 +278,7 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Ctrl+C, Ctrl+X | Note the selected files, to copy or to move them |
 | Ctrl+V | Copy or move them into this folder |
 | F5, F6 | Copy to… and Move to…: ask which panes the selected files go to |
-| Shift+F6 | Rename; with many selected, rename them all at once |
+| F2 | Rename; with many selected, rename them all at once |
 | Ctrl+Shift+N, F7 | New folder |
 | Ctrl+Alt+N | New empty file |
 | Ctrl+Z | Undo the last change to files; again for the one before it |
@@ -739,7 +739,7 @@ be pasted in any other, also in another workspace or window.
   change and the bar says how many changes are undone and done again
   on the way to it; "Go there", or a double click, takes the files
   there. The bar also says how much room the kept files take.
-- With many files selected, Shift+F6 renames them at once, by a rule or by
+- With many files selected, F2 renames them at once, by a rule or by
   hand. **By a rule**: a text in each name is replaced (in the name
   without its ending, unless **Ending too** is ticked), or the whole
   name but its ending when Find is empty. **Regex** makes Find a
@@ -1251,14 +1251,14 @@ installed for any kind. What is not there yet:
 
 ## The flat view
 
-View > Flat view (F1) lists the files of the folder shown and of
+View > Flat view (F9) lists the files of the folder shown and of
 every folder below it, in one list of the Files pane, each by its path
 from there: `2026/rome/a.jpg`. Folders are not listed, their files are.
 Order the list by size to find the largest files of a tree, select them
 by a pattern, and copy, move, rename or delete them where they are as
 in any folder. Hidden folders are passed over unless hidden files show,
 and a link to a folder is not followed. Up to 100,000 files are listed.
-The list is read again after Ctrl+R and after each task; F1 again, the
+The list is read again after Ctrl+R and after each task; F9 again, the
 chip **Flat view ✖**, or going to another folder lists the folder alone.
 
 ## Jumping to a folder

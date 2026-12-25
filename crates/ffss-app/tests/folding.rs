@@ -204,7 +204,7 @@ fn a_folded_row_is_renamed_with_all_its_files() {
     let mut h = folding(&at);
     h.key_press(Key::Home);
     h.run_steps(3);
-    h.key_press_modifiers(egui::Modifiers::SHIFT, Key::F6);
+    h.key_press(Key::F2);
     wait_for(
         &mut h,
         "New name for IMG_1.JPG and the 2 files folded with it:",
