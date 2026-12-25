@@ -434,9 +434,6 @@ pub fn bar(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &AppState, fo
                  label and keywords of a photo's notes file count as tags",
         );
 
-        if found.reading && (pane.only.is_some() || pane.tag.is_some()) {
-            ui.spinner();
-        }
         let r = ui.button("Clear filter");
         let r = r.on_hover_text(hint(
             "Take the filter away and close its bar",
@@ -444,6 +441,11 @@ pub fn bar(ui: &mut Ui, tile: TileId, pane: &mut FilesPane, state: &AppState, fo
         ));
         if r.clicked() {
             pane.clear_filter();
+        }
+        // After the button, which would else move away from under the
+        // pointer when the reading ends.
+        if found.reading && (pane.only.is_some() || pane.tag.is_some()) {
+            ui.spinner();
         }
     });
     if before != (pane.filter.clone(), pane.exact, pane.only, pane.tag.clone()) {
