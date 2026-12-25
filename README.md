@@ -267,7 +267,8 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Ctrl+L | Go to a folder by typing its path |
 | Ctrl+E | Go to a folder shown lately |
 | Ctrl+J | Jump to a folder you go to often, by a few letters of its path |
-| Ctrl+D | Add this folder to the bookmarks, or take it out |
+| Ctrl+B, Ctrl+D | Add this folder to the bookmarks, or take it out |
+| Ctrl+Shift+B | Flat view: list the files of every folder below as well |
 | Ctrl+G | Go to a bookmark by its number or name, or to the folder of another Files pane |
 | Space | Select what is under the cursor, and go to the next |
 | Shift+arrows, Shift+click | Select a range |
@@ -330,14 +331,25 @@ So a hand that stays on the mouse can open a terminal, make a folder,
 go to the next workspace or show a drawer without reaching for the
 keyboard. The right button alone still opens its menu: no menu opens
 only when a key or button was pressed while it was held. ffss starts
-with two mouse shortcuts, the back and forward buttons, and they can be
-changed as any other.
+with these, and they can be changed as any other:
+
+| Pressed | What it does |
+| --- | --- |
+| Mouse 4, Mouse 5 | Back and forward |
+| Hold right+Mouse 4 | Show or hide the left drawer |
+| Hold right+Mouse 5 | Show or hide the right drawer |
+| Hold right+Middle click | Show or hide the bottom drawer |
+| Hold right+A, Hold right+D | The tab before in the panel, and the next one |
+| Hold right+S | Show or hide the tab bars |
+
+Mouse 4 is the button that goes back in a browser, and Mouse 5 the one
+that goes forward.
 
 The ticks under View > Show or hide leave out one kind of bar at a time: the status
 bar, the workspace bar, the tab bars of the panels and the toolbars of
-the panes. Each can be given a shortcut and starts without one. What is
-left out stays out the next time ffss starts. Without the status bar,
-what it says shows over the panes for a moment.
+the panes. Each can be given a shortcut; only the tab bars start with
+one. What is left out stays out the next time ffss starts. Without the
+status bar, what it says shows over the panes for a moment.
 
 ### The function keys and presets
 
@@ -497,8 +509,8 @@ commands go into the setup that Edit > Export setup writes.
 Edit > Vim keys turns letters into keys, as in ranger, lf and yazi. They
 are off until you ask for them. While they are on, a letter no longer
 jumps to the name that starts with it: `/` finds a name instead. The
-keys of the table above work as before, but for Ctrl+D, which moves the
-cursor here; the star in a Files pane still adds a bookmark.
+keys of the table above work as before, but for Ctrl+B and Ctrl+D,
+which move the cursor here; the star in a Files pane still adds a bookmark.
 
 | Key | What it does |
 | --- | --- |
@@ -1238,14 +1250,14 @@ installed for any kind. What is not there yet:
 
 ## The flat view
 
-View > Flat view (Ctrl+B) lists the files of the folder shown and of
+View > Flat view (Ctrl+Shift+B) lists the files of the folder shown and of
 every folder below it, in one list of the Files pane, each by its path
 from there: `2026/rome/a.jpg`. Folders are not listed, their files are.
 Order the list by size to find the largest files of a tree, select them
 by a pattern, and copy, move, rename or delete them where they are as
 in any folder. Hidden folders are passed over unless hidden files show,
 and a link to a folder is not followed. Up to 100,000 files are listed.
-The list is read again after F5 and after each task; Ctrl+B again, the
+The list is read again after F5 and after each task; Ctrl+Shift+B again, the
 chip **Flat view ✖**, or going to another folder lists the folder alone.
 
 ## Jumping to a folder
@@ -1263,7 +1275,7 @@ part of an exported setup.
 Folders you go to often can be kept as bookmarks, listed at the top of
 Places. The star in the header of a Files pane adds the folder it shows
 and is lit while that folder is a bookmark; a click on a lit star takes
-it out again. So does Ctrl+D. The right-click menu of a folder in the
+it out again. So does Ctrl+B. The right-click menu of a folder in the
 list, and of any entry in Places, has the same.
 
 Ctrl+G lists the bookmarks, each with a number, and goes to one in the

@@ -869,12 +869,30 @@ impl Command for Cmd {
         }
     }
 
-    /// A mouse's own back and forward buttons, as in a browser.
+    /// A mouse's own back and forward buttons, as in a browser. With the
+    /// right button held they show and hide the drawer on their side, and
+    /// the middle one the drawer at the bottom.
     fn mouse_defaults(self) -> Vec<MouseShortcut> {
         let plain = |b| vec![MouseShortcut::new(Modifiers::NONE, b)];
+        let held = |b| vec![MouseShortcut::new(Modifiers::NONE, b).holding_right()];
         match self {
             Cmd::GoBack => plain(egui::PointerButton::Extra1),
             Cmd::GoForward => plain(egui::PointerButton::Extra2),
+            Cmd::ToggleDrawer(Edge::Left) => held(egui::PointerButton::Extra1),
+            Cmd::ToggleDrawer(Edge::Right) => held(egui::PointerButton::Extra2),
+            Cmd::ToggleDrawer(Edge::Bottom) => held(egui::PointerButton::Middle),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The tabs, under the left hand while the right one is on the mouse:
+    /// A and D go to the one on that side, S between them hides them all.
+    fn right_defaults(self) -> Vec<KeyboardShortcut> {
+        let plain = |key| vec![KeyboardShortcut::new(Modifiers::NONE, key)];
+        match self {
+            Cmd::PreviousTab => plain(Key::A),
+            Cmd::NextTab => plain(Key::D),
+            Cmd::ToggleBar(Bar::Tabs) => plain(Key::S),
             _ => Vec::new(),
         }
     }
@@ -900,8 +918,8 @@ impl Command for Cmd {
             Cmd::Recent => vec![ks(cmd, Key::E)],
             // As `z` and `j` jump in the shells that rank folders so.
             Cmd::Jump => vec![ks(cmd, Key::J)],
-            Cmd::FlatView => vec![ks(cmd, Key::B)],
-            Cmd::Bookmark => vec![ks(cmd, Key::D)],
+            Cmd::FlatView => vec![ks(cmd | Modifiers::SHIFT, Key::B)],
+            Cmd::Bookmark => vec![ks(cmd, Key::B), ks(cmd, Key::D)],
             Cmd::Bookmarks => vec![ks(cmd, Key::G)],
             Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
             Cmd::ToggleHidden => vec![ks(cmd, Key::H)],
@@ -1236,7 +1254,7 @@ impl Cmd {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ffss_ui::keymap::Keymap;
+    use ffss_ui::keymap::{Keymap, Shortcut};
 
     #[test]
     fn ids_are_unique() {
@@ -1249,12 +1267,37 @@ mod tests {
     #[test]
     fn no_two_commands_start_with_the_same_keys() {
         let k = Keymap::default();
-        let all: Vec<_> = Cmd::all().into_iter().flat_map(|c| k.bindings(c)).collect();
+        let all: Vec<_> = Cmd::all()
+            .into_iter()
+            .flat_map(|c| k.shortcuts(c))
+            .collect();
         for key in &all {
             assert_eq!(all.iter().filter(|o| *o == key).count(), 1, "{key:?}");
         }
         let up = KeyboardShortcut::new(Modifiers::ALT, Key::ArrowUp);
         assert_eq!(k.owner::<Cmd>(&up), Some(Cmd::GoUp));
+    }
+
+    #[test]
+    fn the_drawers_and_the_tabs_are_at_hand_with_the_right_button_held() {
+        use egui::PointerButton::{Extra1, Extra2, Middle};
+        let k = Keymap::default();
+        for (button, edge) in [
+            (Extra1, Edge::Left),
+            (Extra2, Edge::Right),
+            (Middle, Edge::Bottom),
+        ] {
+            let chord = MouseShortcut::new(Modifiers::NONE, button).holding_right();
+            assert_eq!(k.mouse_owner(&chord), Some(Cmd::ToggleDrawer(edge)));
+        }
+        for (key, cmd) in [
+            (Key::A, Cmd::PreviousTab),
+            (Key::D, Cmd::NextTab),
+            (Key::S, Cmd::ToggleBar(Bar::Tabs)),
+        ] {
+            let chord = Shortcut::RightKey(KeyboardShortcut::new(Modifiers::NONE, key));
+            assert_eq!(k.mouse_owner(&chord), Some(cmd));
+        }
     }
 
     #[test]
