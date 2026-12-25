@@ -303,6 +303,9 @@ pub enum Action {
     ShowTrash,
     /// Bring the Space pane on screen: what takes the room in a folder.
     ShowSpace,
+    /// Bring the Relations pane on screen, with this file in its middle,
+    /// or the file under the cursor where none is named.
+    ShowRelations(Option<PathBuf>),
     /// Ask whether these things of the trash are to be deleted for good.
     AskPurge(Vec<ffss_core::trashed::Item>),
     /// Ask whether everything in the trash is to be deleted for good.
@@ -1726,6 +1729,8 @@ pub struct AppState {
     pub tags: crate::tags::Read,
     /// What photos and music say of themselves: see `metadata`.
     pub facts: crate::metadata::Read,
+    /// The sources of the Relations panes, read beside the window.
+    pub relations: crate::relations::Reading,
     /// Set to put the keys into the text box of the Search pane.
     pub search_asked: bool,
     /// The user's own commands: see `ffss_core::usercmd`.
@@ -1985,6 +1990,7 @@ impl Default for AppState {
             names: Names::default(),
             tags: Default::default(),
             facts: Default::default(),
+            relations: Default::default(),
             search_asked: false,
             user_commands: Vec::new(),
             kept_selection: Vec::new(),

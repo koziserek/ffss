@@ -38,6 +38,7 @@ pub mod metadata;
 pub mod panes;
 pub mod picture;
 pub mod quick;
+pub mod relations;
 pub mod restore;
 pub mod rich;
 pub mod search;
@@ -1976,6 +1977,14 @@ impl FfssApp {
                 let new = || Pane::Trash(Default::default());
                 (self.desk).show_pane(&mut self.state.shell, is, new);
             }
+            Action::ShowRelations(path) => {
+                let path =
+                    path.or_else(|| self.state.picked.as_ref().map(|(path, _)| path.clone()));
+                self.state.relations.asked = path;
+                let is = |p: &Pane| matches!(p, Pane::Relations(_)).then_some(0);
+                let new = || Pane::Relations(Default::default());
+                (self.desk).show_pane(&mut self.state.shell, is, new);
+            }
             Action::ShowSpace | Action::ShowMetadata => {
                 let space = matches!(action, Action::ShowSpace);
                 let is = |p: &Pane| match (p, space) {
@@ -2525,6 +2534,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::Properties, "Properties…");
                 menu_item(ui, s, Cmd::ShowMetadata, "Metadata");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
+                menu_item(ui, s, Cmd::ShowRelations, "Relations of this file");
                 menu_item(
                     ui,
                     s,

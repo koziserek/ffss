@@ -89,7 +89,7 @@ impl SourceKind {
 }
 
 /// A place the user chose to have read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Source {
     pub kind: SourceKind,
     pub path: PathBuf,
@@ -695,8 +695,8 @@ fn photos(graph: &mut Graph, source: usize, dir: &Path, progress: &Progress) {
         let key = path.to_string_lossy().into_owned();
         let mut node = Node::thing(NodeKind::Photo, key, name, &path, source);
         let taken = crate::meta::taken(&path);
-        node.at = taken.and_then(|(when, _)| when).or_else(|| changed(&path));
-        node.detail = match taken.and_then(|(_, place)| place) {
+        node.at = taken.and_then(|t| t.at).or_else(|| changed(&path));
+        node.detail = match taken.and_then(|t| t.place) {
             Some((lat, lon)) => format!("{lat:.4}, {lon:.4}"),
             None => (path.parent()).map_or_else(String::new, |p| p.display().to_string()),
         };
@@ -704,6 +704,62 @@ fn photos(graph: &mut Graph, source: usize, dir: &Path, progress: &Progress) {
         let id = graph.add(node);
         graph.tag_all(id, &given);
     }
+}
+
+/// The sources found in the usual places of the home folder: its
+/// folders of pictures and documents, the vaults of Obsidian (a folder
+/// with `.obsidian` in it, two folders down at most) and the calendars
+/// of Evolution and Thunderbird kept as files.
+pub fn suggest() -> Vec<Source> {
+    let Some(home) = crate::places::home() else {
+        return Vec::new();
+    };
+    suggest_in(&home)
+}
+
+fn suggest_in(home: &Path) -> Vec<Source> {
+    let mut found = Vec::new();
+    let mut add = |kind: SourceKind, path: PathBuf| {
+        if path.exists() && !found.iter().any(|s: &Source| s.path == path) {
+            found.push(Source {
+                kind,
+                path,
+                on: true,
+            });
+        }
+    };
+    for name in ["Pictures", "Photos", "Obrazy", "Bilder", "Images"] {
+        add(SourceKind::Photos, home.join(name));
+    }
+    let subs = |dir: &Path| -> Vec<PathBuf> {
+        (std::fs::read_dir(dir).into_iter().flatten().flatten())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path())
+            .collect()
+    };
+    for first in subs(home) {
+        if first.join(".obsidian").is_dir() || first.join("logseq").is_dir() {
+            add(SourceKind::Notes, first.clone());
+            continue;
+        }
+        for second in subs(&first).into_iter().take(200) {
+            if second.join(".obsidian").is_dir() || second.join("logseq").is_dir() {
+                add(SourceKind::Notes, second);
+            }
+        }
+    }
+    for name in ["Documents", "Dokumenty", "Books", "Papers"] {
+        add(SourceKind::Pdfs, home.join(name));
+    }
+    let evolution = home.join(".local/share/evolution/calendar");
+    for dir in subs(&evolution) {
+        add(SourceKind::Calendar, dir.join("calendar.ics"));
+    }
+    for name in ["Calendars", "Calendar"] {
+        add(SourceKind::Calendar, home.join(name));
+    }
+    found
 }
 
 /// A date and a time as text, from seconds since 1970: `2026-06-14

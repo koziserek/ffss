@@ -162,10 +162,19 @@ fn photo(path: &Path) -> Option<Vec<(&'static str, String)>> {
     Some(lines)
 }
 
-/// When the photo at `path` was taken, as seconds since 1970 in the time
-/// of the camera's clock (which Exif gives without a zone), and where,
-/// as degrees north and east. None where the file says neither.
-pub fn taken(path: &Path) -> Option<(Option<i64>, Option<(f64, f64)>)> {
+/// When and where a photo was taken, as its Exif says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Taken {
+    /// Seconds since 1970 in the time of the camera's clock, which Exif
+    /// gives without a zone.
+    pub at: Option<i64>,
+    /// Degrees north and east.
+    pub place: Option<(f64, f64)>,
+}
+
+/// When and where the photo at `path` was taken. None where the file
+/// says neither.
+pub fn taken(path: &Path) -> Option<Taken> {
     use exif::{In, Tag, Value};
     if crate::remote::is_inside(path) || kind_of(path) != Some(Kind::Photo) {
         return None;
@@ -210,7 +219,7 @@ pub fn taken(path: &Path) -> Option<(Option<i64>, Option<(f64, f64)>)> {
         Tag::GPSLongitudeRef,
         "W",
     ));
-    (when.is_some() || place.is_some()).then_some((when, place))
+    (when.is_some() || place.is_some()).then_some(Taken { at: when, place })
 }
 
 fn music(path: &Path) -> Option<Vec<(&'static str, String)>> {
