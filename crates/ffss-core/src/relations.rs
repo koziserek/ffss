@@ -33,7 +33,8 @@
 //!   [`Filter`] of the kinds and the span the user switched on.
 //!
 //! Each kind of source has a reader of its own: the photos are read
-//! here, with the tags of `tags.rs` and the date of `meta.rs`; notes in
+//! here, with the tags of `tags.rs`, the date of `meta.rs` and the
+//! people their notes files name (`sidecar.rs`); notes in
 //! `relations/notes.rs`, PDF files in `relations/pdf.rs` and calendars
 //! in `relations/ics.rs`.
 
@@ -693,6 +694,7 @@ impl Graph {
         path: &Path,
         said: &Said,
         notes: &mut Vec<(Id, PathBuf, Vec<String>)>,
+        people: &HashMap<(usize, String), String>,
         resolver: &Resolver,
     ) {
         if let Some(problem) = &said.problem {
@@ -720,6 +722,20 @@ impl Graph {
                 self.tie(id, within, EdgeKind::In);
             }
             if piece.kind == NodeKind::Note {
+                // A note of a person carries the person's name, and so
+                // does each note that links to it.
+                let person = (Facet::Person, "");
+                if let Some(name) = piece.stands.first() {
+                    self.name(id, Some(source), person, name, Some(resolver));
+                }
+                let mut linked: Vec<&String> = (piece.links.iter())
+                    .filter_map(|link| people.get(&(source, notes::linked_name(link)?)))
+                    .collect();
+                linked.sort();
+                linked.dedup();
+                for name in linked {
+                    self.name(id, Some(source), person, name, Some(resolver));
+                }
                 notes.push((id, file, piece.links.clone()));
             }
             ids.push(id);
@@ -942,8 +958,19 @@ pub fn assemble(pieces: &Pieces, sources: &[Source], matching: &Matching) -> Gra
     let resolver = Resolver::new(matching, sources);
     let mut graph = Graph::default();
     let mut notes_seen: Vec<(Id, PathBuf, Vec<String>)> = Vec::new();
+    // The notes that stand for a person, by each of their names.
+    let mut people: HashMap<(usize, String), String> = HashMap::new();
+    for (at, _, said) in &pieces.said {
+        for piece in &said.pieces {
+            for name in &piece.stands {
+                people
+                    .entry((*at, name.trim().to_lowercase()))
+                    .or_insert_with(|| piece.stands[0].clone());
+            }
+        }
+    }
     for (at, path, said) in &pieces.said {
-        graph.take(*at, path, said, &mut notes_seen, &resolver);
+        graph.take(*at, path, said, &mut notes_seen, &people, &resolver);
     }
     // The problems of the sources first, as they were found first.
     let of_files = std::mem::replace(&mut graph.problems, pieces.problems.clone());
@@ -1037,7 +1064,8 @@ fn gather_kept_in(
     (pieces, counts)
 }
 
-/// What a photo says: when and where it was taken, and its tags.
+/// What a photo says: when and where it was taken, its tags, and the
+/// people its notes file says are in it.
 fn photo(path: &Path) -> Said {
     let name = (path.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let mut piece = cache::Piece::new(NodeKind::Photo, path.to_string_lossy().into_owned(), name);
@@ -1048,6 +1076,19 @@ fn photo(path: &Path) -> Said {
         None => (path.parent()).map_or_else(String::new, |p| p.display().to_string()),
     };
     piece.tags = crate::tags::of(path).given();
+    if !crate::remote::is_inside(path) {
+        let keywords = piece.tags.clone();
+        for person in crate::sidecar::people(path) {
+            // A person who is a keyword too is in both lists.
+            if keywords
+                .iter()
+                .any(|k| k.to_lowercase() == person.to_lowercase())
+            {
+                piece.list(&person, Facet::Tag, "");
+            }
+            piece.list(&person, Facet::Person, "");
+        }
+    }
     Said {
         pieces: vec![piece],
         problem: None,
@@ -1271,6 +1312,136 @@ mod tests {
         let sea = graph.find("#sea").unwrap();
         assert_eq!(graph.neighbors(sea).len(), 1);
         assert_eq!(graph.tags(&Filter::default()).len(), 5);
+    }
+
+    #[test]
+    fn people_are_read_from_each_source_and_offered_by_their_days() {
+        use matching::{Standing, pair};
+        let dir = tempfile::tempdir().unwrap();
+        let (vault, photos) = (dir.path().join("vault"), dir.path().join("photos"));
+        std::fs::create_dir_all(vault.join("People")).unwrap();
+        std::fs::create_dir_all(&photos).unwrap();
+        // A note in People stands for a person, under each of its names.
+        std::fs::write(
+            vault.join("People/Anna Kowalska.md"),
+            "---\naliases: [Ania]\n---\nMy sister.\n",
+        )
+        .unwrap();
+        std::fs::write(vault.join("Tomek.md"), "---\ntype: person\n---\n").unwrap();
+        std::fs::write(vault.join("2026-06-14.md"), "With [[Anna Kowalska]].\n").unwrap();
+        std::fs::write(vault.join("2026-06-15.md"), "[[Ania]] and [[Tomek]].\n").unwrap();
+        std::fs::write(
+            vault.join("2026-07-02.md"),
+            "[[People/Anna Kowalska|her]]\n",
+        )
+        .unwrap();
+        // Photos whose notes files name who is in them, otherwise
+        // written, taken on the days of those notes.
+        let photo = |name: &str, day: &str, people: &[&str]| {
+            let file = photos.join(format!("{name}.jpg"));
+            std::fs::write(&file, b"no picture").unwrap();
+            let at = std::time::UNIX_EPOCH
+                + std::time::Duration::from_secs(day_of(day).unwrap() as u64 + 12 * 3600);
+            (std::fs::File::options().write(true).open(&file).unwrap())
+                .set_modified(at)
+                .unwrap();
+            let keyword = match people.contains(&"T. K.") {
+                true => "<rdf:li>T. K.</rdf:li>",
+                false => "",
+            };
+            let entries: String = people
+                .iter()
+                .map(|p| format!("<rdf:li>{p}</rdf:li>"))
+                .collect();
+            std::fs::write(
+                photos.join(format!("{name}.xmp")),
+                format!(
+                    "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+                     xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+                     <rdf:Description rdf:about=\"\" \
+                     xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+                     xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\">\
+                     <dc:subject><rdf:Bag><rdf:li>sea</rdf:li>{keyword}</rdf:Bag></dc:subject>\
+                     <Iptc4xmpExt:PersonInImage><rdf:Bag>{entries}</rdf:Bag></Iptc4xmpExt:PersonInImage>\
+                     </rdf:Description></rdf:RDF></x:xmpmeta>"
+                ),
+            )
+            .unwrap();
+        };
+        photo("a", "2026-06-14", &["A. K.", "T. K."]);
+        photo("b", "2026-06-15", &["A. K."]);
+        photo("c", "2026-07-02", &["A. K."]);
+        let source = |kind, path: &Path| Source {
+            kind,
+            path: path.to_owned(),
+            on: true,
+        };
+        let sources = [
+            source(SourceKind::Notes, &vault),
+            source(SourceKind::Photos, &photos),
+        ];
+        let (pieces, _) = gather_kept_in(&sources, &Progress::default(), None);
+        let matching = Matching::default();
+        let graph = assemble(&pieces, &sources, &matching);
+        let lists = graph.lists(&sources);
+        let people_of = |at: usize| {
+            (lists.iter())
+                .find(|(list, _)| {
+                    list.origin == Origin::of(&sources[at]) && list.facet == Facet::Person
+                })
+                .map(|(list, _)| list.clone())
+                .expect("a list of people")
+        };
+        let (notes, faces) = (people_of(0), people_of(1));
+        // The person's note and the three notes that link to it, by
+        // its name, its other name and its path.
+        let names = graph.names_in(&notes, &sources);
+        let told: Vec<(&str, usize)> = names.iter().map(|e| (e.shown.as_str(), e.things)).collect();
+        assert_eq!(told, [("Anna Kowalska", 4), ("Tomek", 2)]);
+        // A person of a photo who is a keyword too is one tag with it.
+        let theirs = graph.names_in(&faces, &sources);
+        let told: Vec<(&str, usize)> = theirs
+            .iter()
+            .map(|e| (e.shown.as_str(), e.things))
+            .collect();
+        assert_eq!(told, [("A. K.", 3), ("T. K.", 1)]);
+        assert_eq!(
+            graph.tag_called(1, Facet::Tag, "T. K."),
+            graph.tag_called(1, Facet::Person, "T. K.")
+        );
+        // Written otherwise, but on the same three days: offered. One
+        // shared day is not enough.
+        let rows = pair(&graph, &sources, &matching, &notes, &faces);
+        let told: Vec<(&str, Option<&str>, Standing)> = (rows.iter())
+            .map(|r| {
+                let right = r.right.as_ref().map(|e| e.shown.as_str());
+                (r.left.shown.as_str(), right, r.standing)
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("Anna Kowalska", Some("A. K."), Standing::Days(3)),
+                ("Tomek", None, Standing::Alone),
+            ]
+        );
+        assert_eq!(rows[0].standing.why(), "on the same 3 days");
+        // The other way round, two names share a day with one: it is
+        // offered to the one it shares most with only.
+        let rows = pair(&graph, &sources, &matching, &faces, &notes);
+        let told: Vec<(&str, Option<&str>, Standing)> = (rows.iter())
+            .map(|r| {
+                let right = r.right.as_ref().map(|e| e.shown.as_str());
+                (r.left.shown.as_str(), right, r.standing)
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("A. K.", Some("Anna Kowalska"), Standing::Days(3)),
+                ("T. K.", None, Standing::Alone),
+            ]
+        );
     }
 
     #[test]

@@ -5,7 +5,9 @@
 //! it starts and ends (`DTSTART`, `DTEND`; a day without a time is the
 //! whole day, and an event without an end lasts an hour, or the day),
 //! where (`LOCATION`), and its `CATEGORIES` and the words of its
-//! `DESCRIPTION` with `#` before them as its tags. A time in UTC (`Z`)
+//! `DESCRIPTION` with `#` before them as its tags, and those invited to
+//! it (`ATTENDEE`), by the name the calendar has for each (`CN`), as its
+//! people: an address alone names nobody. A time in UTC (`Z`)
 //! is turned into the time here; any other is taken as the clock of the
 //! event says it. An event that comes back (`RRULE`) is read once, at
 //! its first time.
@@ -26,6 +28,22 @@ pub struct Event {
     pub tags: Vec<String>,
     /// Those of the tags that are its categories.
     pub categories: Vec<String>,
+    /// The people invited to it, by the names the calendar has for
+    /// them.
+    pub people: Vec<String>,
+}
+
+/// The name (`CN`) among the parameters of a line, as of `ATTENDEE`.
+fn common_name(head: &str) -> Option<String> {
+    let at = head.to_ascii_uppercase().find(";CN=")? + 4;
+    let rest = &head[at..];
+    let name = match rest.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        None => rest.split(';').next()?,
+    };
+    let name = name.trim();
+    // A name that is only the address says nothing of who it is.
+    (!name.is_empty() && !name.contains('@')).then(|| name.to_owned())
 }
 
 /// The lines of an iCalendar text, the folded ones put together.
@@ -119,6 +137,7 @@ pub fn events(text: &str) -> Vec<Event> {
                 event.tags.extend(categories.iter().cloned());
                 event.categories.extend(categories);
             }
+            "ATTENDEE" => event.people.extend(common_name(head)),
             "DESCRIPTION" => {
                 let text = unescape(value);
                 let tags = (text.split_whitespace())
@@ -171,6 +190,9 @@ pub fn calendar(path: &Path) -> Said {
         for category in &event.categories {
             piece.list(category, Facet::Category, "");
         }
+        for person in &event.people {
+            piece.list(person, Facet::Person, "");
+        }
         said.pieces.push(piece);
     }
     said
@@ -186,6 +208,9 @@ mod tests {
         let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Hel trip\r\n\
                     DTSTART;VALUE=DATE:20260612\r\nDTEND;VALUE=DATE:20260619\r\n\
                     LOCATION:Hel\\, Poland\r\nCATEGORIES:family,travel\r\n\
+                    ATTENDEE;CN=\"Kowalska, Anna\";ROLE=REQ-PARTICIPANT:mailto:a@example.org\r\n\
+                    ATTENDEE;PARTSTAT=ACCEPTED;CN=Tomek:mailto:t@example.org\r\n\
+                    ATTENDEE;CN=o@example.org:mailto:o@example.org\r\n\
                     DESCRIPTION:Bring the #camera and the long\r\n  lens #sea\r\nEND:VEVENT\r\n\
                     BEGIN:VEVENT\r\nSUMMARY:Call\r\nDTSTART:20260701T090000\r\nEND:VEVENT\r\n\
                     BEGIN:VEVENT\r\nSUMMARY:Birthday\r\nDTSTART;VALUE=DATE:20260721\r\nEND:VEVENT\r\n\
@@ -198,6 +223,8 @@ mod tests {
         assert_eq!(events[0].end, day_of("2026-06-19"));
         assert_eq!(events[0].tags, vec!["family", "travel", "camera", "sea"]);
         assert_eq!(events[0].categories, vec!["family", "travel"]);
+        // Those invited, by name: an address alone names nobody.
+        assert_eq!(events[0].people, vec!["Kowalska, Anna", "Tomek"]);
         let call = day_of("2026-07-01").unwrap() + 9 * 3600;
         assert_eq!(
             (events[1].start, events[1].end),

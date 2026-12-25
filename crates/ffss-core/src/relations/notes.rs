@@ -15,6 +15,12 @@
 //!   (`2026-06-14.md`), else `date:` or `created:` of its front
 //!   matter, else when the file was last changed.
 //! - **Its title** is its first heading, else its name.
+//! - **A note can stand for a person**: one whose front matter says
+//!   `type: person` (or `contact`), that has the tag `person`, or that
+//!   lies in a folder named People, Persons or Contacts. Its name, and
+//!   each of its `aliases`, is then a name of the vault's list of
+//!   people, which the note itself carries and every note that links to
+//!   it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -30,6 +36,20 @@ pub struct Says {
     /// What it links to, as written: a name, or a path.
     pub links: Vec<String>,
     pub date: Option<i64>,
+    /// The other names it goes by (`aliases`).
+    pub aliases: Vec<String>,
+    /// Whether it says that it stands for a person (`type: person`, or
+    /// the tag `person`).
+    pub person: bool,
+}
+
+/// The folders of a vault whose notes each stand for a person.
+const PEOPLE_FOLDERS: [&str; 6] = ["people", "persons", "person", "contacts", "osoby", "ludzie"];
+
+/// What says of a note, as its `type` or as a tag, that it stands for a
+/// person.
+fn is_person_word(word: &str) -> bool {
+    ["person", "contact"].contains(&word.trim().trim_start_matches('#').to_lowercase().as_str())
 }
 
 /// Whether a note is a daily note: its name is a day.
@@ -73,20 +93,25 @@ pub fn says(text: &str) -> Says {
         links(line, &mut said.links);
     }
     said.tags = crate::tags::cleaned(said.tags.iter().map(String::as_str));
+    said.person |= said.tags.iter().any(|tag| is_person_word(tag));
     said
 }
 
 fn front(text: &str, said: &mut Says) {
-    let mut in_tags = false;
+    // The list being read, one entry a line: the tags, or the aliases.
+    let mut in_list: Option<bool> = None;
     for line in text.lines() {
         let trimmed = line.trim();
-        if in_tags {
+        if let Some(tags) = in_list {
             if let Some(item) = trimmed.strip_prefix("- ") {
-                said.tags
-                    .push(unquote(item).trim_start_matches('#').to_owned());
+                let item = unquote(item).trim_start_matches('#').to_owned();
+                match tags {
+                    true => said.tags.push(item),
+                    false => said.aliases.push(item),
+                }
                 continue;
             }
-            in_tags = false;
+            in_list = None;
         }
         let Some((key, value)) = trimmed.split_once(':') else {
             continue;
@@ -95,7 +120,7 @@ fn front(text: &str, said: &mut Says) {
         match key.trim().to_lowercase().as_str() {
             "tags" | "tag" | "keywords" => {
                 if value.is_empty() {
-                    in_tags = true;
+                    in_list = Some(true);
                 }
                 let value = value.trim_start_matches('[').trim_end_matches(']');
                 for tag in value.split(',').map(unquote) {
@@ -104,6 +129,18 @@ fn front(text: &str, said: &mut Says) {
                     }
                 }
             }
+            "aliases" | "alias" => {
+                if value.is_empty() {
+                    in_list = Some(false);
+                }
+                let value = value.trim_start_matches('[').trim_end_matches(']');
+                (said.aliases).extend(
+                    (value.split(',').map(unquote))
+                        .filter(|alias| !alias.is_empty())
+                        .map(str::to_owned),
+                );
+            }
+            "type" | "kind" | "category" => said.person |= is_person_word(unquote(value)),
             "date" | "created" | "day" if said.date.is_none() => said.date = day_of(unquote(value)),
             "title" if said.title.is_none() => {
                 said.title = Some(unquote(value).to_owned()).filter(|t| !t.is_empty())
@@ -198,10 +235,32 @@ pub fn note(path: &Path, dir: &Path) -> Said {
         .unwrap_or_default();
     piece.tags = says.tags;
     piece.links = says.links;
+    // A note that stands for a person: by what it says, or by the
+    // folder of the vault it is in.
+    let in_people = (path.strip_prefix(dir).ok())
+        .and_then(Path::parent)
+        .is_some_and(|folders| {
+            folders.components().any(|folder| {
+                let name = folder.as_os_str().to_string_lossy().to_lowercase();
+                PEOPLE_FOLDERS.contains(&name.as_str())
+            })
+        });
+    if (says.person || in_people) && !daily && !stem.is_empty() {
+        piece.stands = std::iter::once(stem).chain(says.aliases).collect();
+    }
     Said {
         pieces: vec![piece],
         problem: None,
     }
+}
+
+/// The name of the note a link as written is to, in lower case. None
+/// for a link to a file that is no note.
+pub fn linked_name(target: &str) -> Option<String> {
+    let named = Path::new(target);
+    let note = named.extension().is_none() || target.to_lowercase().ends_with(".md");
+    let stem = named.file_stem().filter(|_| note)?;
+    Some(stem.to_string_lossy().trim().to_lowercase())
 }
 
 /// Ties each note of `notes` to what it links to: a note by its name,

@@ -6656,3 +6656,47 @@ fn two_lists_of_names_are_matched_side_by_side() {
     h.run_steps(40);
     assert!(!shown(&h, "Offered 0"), "the window is still open");
 }
+
+#[test]
+fn a_person_of_the_notes_is_offered_a_name_of_the_same_days() {
+    use ffss_app::relations::MATCHES;
+    use ffss_core::relations::{Source, SourceKind};
+    let dir = tempfile::tempdir().unwrap();
+    let (notes, diary) = (dir.path().join("notes"), dir.path().join("diary"));
+    std::fs::create_dir_all(notes.join("People")).unwrap();
+    std::fs::create_dir_all(&diary).unwrap();
+    std::fs::write(notes.join("People/Anna Kowalska.md"), "My sister.\n").unwrap();
+    for day in ["2026-06-14", "2026-06-15"] {
+        std::fs::write(notes.join(format!("{day}.md")), "With [[Anna Kowalska]].\n").unwrap();
+        std::fs::write(diary.join(format!("{day}.md")), "#AK at the sea\n").unwrap();
+    }
+    let mut h = harness(dir.path());
+    h.state_mut().run(Action::ShowRelations(None));
+    wait_for(&mut h, ffss_app::relations::NO_SOURCES);
+    {
+        let app = h.state_mut();
+        let tree = &mut app.desk.workspaces[app.desk.active].tree;
+        for tile in tree.tiles.tiles_mut() {
+            if let egui_tiles::Tile::Pane(ffss_app::panes::Pane::Relations(pane)) = tile {
+                pane.sources = [&notes, &diary]
+                    .map(|path| Source {
+                        kind: SourceKind::Notes,
+                        path: path.clone(),
+                        on: true,
+                    })
+                    .to_vec();
+            }
+        }
+    }
+    wait_for(&mut h, "#Anna Kowalska 3");
+    // The people of the notes come first, against the other vault: the
+    // names are written otherwise, but their things are on the same
+    // days.
+    h.get_by_label(MATCHES).click();
+    wait_for(&mut h, "Offered 1");
+    assert!(shown(&h, "on the same 2 days"));
+    assert!(shown(&h, "People"), "the list of people is not chosen");
+    h.get_by_label("Same").click();
+    wait_for(&mut h, "Matched 1");
+    assert_eq!(h.state().state.relations.matching().same.len(), 1);
+}

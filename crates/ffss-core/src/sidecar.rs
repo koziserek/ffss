@@ -183,6 +183,15 @@ pub fn read(path: &Path) -> Option<Seen> {
     })
 }
 
+/// The people the notes files of the file at `path` say are in it: of
+/// the file changed last that names any.
+pub fn people(path: &Path) -> Vec<String> {
+    (loaded(&beside(path)).into_iter().flatten())
+        .map(|loaded| xmp::people(&loaded.text))
+        .find(|people| !people.is_empty())
+        .unwrap_or_default()
+}
+
 /// The file at `file` under the name the disk has for it. On a disk
 /// that takes `a.XMP` for `a.xmp`, a notes file found under one is
 /// written under the name it has, so that it keeps it.
