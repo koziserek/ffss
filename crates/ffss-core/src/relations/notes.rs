@@ -187,8 +187,7 @@ pub fn read(graph: &mut Graph, source: usize, dir: &Path, progress: &Progress) {
     }
     // Any file already in the graph is found by its name too.
     let mut files_by_name: HashMap<String, super::Id> = HashMap::new();
-    for id in 0..graph.nodes.len() {
-        let node = &graph.nodes[id];
+    for (id, node) in graph.nodes.iter().enumerate() {
         if matches!(node.kind, NodeKind::Photo | NodeKind::Pdf)
             && let Some(name) = node.path.as_deref().and_then(Path::file_name)
         {
