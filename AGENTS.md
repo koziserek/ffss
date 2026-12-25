@@ -144,11 +144,19 @@ order of what was found and where in a name what was typed is, in
 of what it is, read only; the only module that names `exif` and
 `lofty`),
 `relations.rs` (the Relations pane's graph: photos, notes, PDF
-highlights and events read from the sources the user chose, tied by
-their tags, their links and their days, kept in memory behind the
-`Store` trait so that a database can take its place; in `relations/`,
-`notes.rs` reads a vault of Markdown notes, `pdf.rs` the highlights and
-notes added to PDF files, `ics.rs` calendar files),
+highlights, events and the photos of digiKam and Apple Photos libraries
+read from the sources the user chose, tied by their tags, their links
+and their days, kept in memory behind the `Store` trait so that a
+database can take its place; in `relations/`, `notes.rs` reads a vault
+of Markdown notes, `pdf.rs` the highlights and notes added to PDF
+files, `ics.rs` calendar files, `library.rs` the databases of digiKam
+and Apple Photos, `cache.rs` keeps on disk what each file said so that
+only the files that changed are read again, `watch.rs` hears when the
+files of the sources change),
+`sqlite.rs` (reads SQLite database files, and the log beside them,
+written from the file format sqlite.org describes: read only, from a
+copy in memory, never locking or writing the file another program
+keeps; the libraries of photo programs are read with it),
 `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
 for), `compare.rs` (two folders held against each other, and the copies

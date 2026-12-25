@@ -63,6 +63,7 @@ pub mod run;
 pub mod shells;
 pub mod sidecar;
 pub mod size;
+pub mod sqlite;
 pub mod tags;
 pub mod trashed;
 pub mod usercmd;

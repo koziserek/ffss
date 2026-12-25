@@ -29,6 +29,9 @@ fn main() -> eframe::Result {
     // away, unless the user has the history kept for the next run.
     ffss_core::kept::set_root(ffss_core::kept::Root::Auto);
     std::thread::spawn(ffss_core::kept::sweep);
+    // What the Relations pane reads of each file is kept here, so that
+    // the next run reads only what changed.
+    ffss_core::relations::cache::set_root(ffss_core::relations::cache::usual_root());
     ffss_app::introduce();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

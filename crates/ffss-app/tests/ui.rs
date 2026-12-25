@@ -6461,6 +6461,19 @@ fn the_relations_pane_reads_its_sources_and_travels_by_a_tag() {
     // Back goes to the tag.
     h.get_by_label("⏴ Back").click();
     wait_for(&mut h, "Tag #lisbon");
+    // It says how many files it read.
+    assert!(shown(&h, "files read"), "the count of files is not said");
+    // A note written now is heard and read in, without being asked.
+    std::fs::write(at.join("porto.md"), "# Porto\nAfter #lisbon.\n").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !shown(&h, "Note: Porto") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the new note was never shown"
+        );
+        h.run_steps(3);
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // The sources are kept with the layout.
     let kept = serde_json::to_string(&ffss_app::panes::Pane::Relations(relations_of(&h))).unwrap();
     assert!(

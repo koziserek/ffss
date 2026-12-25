@@ -12,7 +12,8 @@
 
 use std::path::Path;
 
-use super::{DAY, Graph, Node, NodeKind, Progress, files_under, local};
+use super::cache::{Piece, Said};
+use super::{DAY, NodeKind, local};
 
 /// One event of a calendar.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -130,47 +131,41 @@ pub fn events(text: &str) -> Vec<Event> {
     found
 }
 
-pub fn read(graph: &mut Graph, source: usize, path: &Path, progress: &Progress) {
-    for file in files_under(path, &["ics", "ical"], progress) {
-        if progress.stopped() {
-            return;
-        }
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            graph.problems.push(format!(
-                "{} could not be read as a calendar",
-                file.display()
-            ));
-            continue;
+/// What the calendar file at `path` says: each of its events.
+pub fn calendar(path: &Path) -> Said {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Said::problem(format!(
+            "{} could not be read as a calendar",
+            path.display()
+        ));
+    };
+    let name = (path.file_stem()).map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let mut said = Said::default();
+    for (n, event) in events(&text).into_iter().enumerate() {
+        let Some(start) = event.start else { continue };
+        let uid = match event.uid.is_empty() {
+            true => n.to_string(),
+            false => event.uid.clone(),
         };
-        let calendar =
-            (file.file_stem()).map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-        for (n, event) in events(&text).into_iter().enumerate() {
-            let Some(start) = event.start else { continue };
-            let uid = match event.uid.is_empty() {
-                true => n.to_string(),
-                false => event.uid.clone(),
-            };
-            let title = match event.summary.is_empty() {
-                true => "Event".to_owned(),
-                false => event.summary.clone(),
-            };
-            let mut node = Node::thing(
-                NodeKind::Event,
-                format!("{}#{uid}#{start}", file.display()),
-                title,
-                &file,
-                source,
-            );
-            node.at = Some(start);
-            node.end = event.end;
-            node.detail = match event.location.is_empty() {
-                true => calendar.clone(),
-                false => format!("{}, {calendar}", event.location),
-            };
-            let id = graph.add(node);
-            graph.tag_all(id, &event.tags);
-        }
+        let title = match event.summary.is_empty() {
+            true => "Event".to_owned(),
+            false => event.summary.clone(),
+        };
+        let mut piece = Piece::new(
+            NodeKind::Event,
+            format!("{}#{uid}#{start}", path.display()),
+            title,
+        );
+        piece.at = Some(start);
+        piece.end = event.end;
+        piece.detail = match event.location.is_empty() {
+            true => name.clone(),
+            false => format!("{}, {name}", event.location),
+        };
+        piece.tags = event.tags;
+        said.pieces.push(piece);
     }
+    said
 }
 
 #[cfg(test)]

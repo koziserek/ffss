@@ -27,7 +27,9 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 use std::time::Instant;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
@@ -226,12 +228,30 @@ pub struct Reading {
 
 struct Read {
     progress: Arc<Progress>,
+    /// The graph read last: the one before stays shown while the
+    /// sources are read again.
     done: Arc<Mutex<Option<Arc<Graph>>>>,
+    /// Whether they are being read again now.
+    updating: Arc<AtomicBool>,
+    /// How many files were read and kept the last time.
+    counts: Arc<Mutex<Option<rel::Counts>>>,
+    /// Hears the changes to the sources while the reading is kept.
+    _watch: rel::Watch,
 }
+
+impl Drop for Read {
+    fn drop(&mut self) {
+        self.progress.stop();
+    }
+}
+
+/// How long changes are taken in together before the sources are read
+/// again: a program that writes many files makes one reading.
+const SETTLE: Duration = Duration::from_millis(1500);
 
 impl Reading {
     /// The graph of `sources` as far as it was read, and how far a
-    /// reading is while one goes on.
+    /// reading is while one goes on and no graph is shown yet.
     fn of(
         &mut self,
         sources: &[Source],
@@ -240,32 +260,83 @@ impl Reading {
         let read = self.read.entry(sources.to_vec()).or_insert_with(|| {
             let progress = Arc::new(Progress::default());
             let done = Arc::new(Mutex::new(None));
-            let (sources, p, d, wake) = (
+            let updating = Arc::new(AtomicBool::new(true));
+            let counts = Arc::new(Mutex::new(None));
+            let (heard, changes) = mpsc::channel::<()>();
+            // Each change that could matter is heard here, and read in
+            // on the thread below once the changes settle.
+            let watch = rel::Watch::new(sources, move || {
+                let _ = heard.send(());
+            });
+            let (sources, p, d, u, c, wake) = (
                 sources.to_vec(),
                 progress.clone(),
                 done.clone(),
+                updating.clone(),
+                counts.clone(),
                 wake.clone(),
             );
             ffss_ui::diagnostics::count_background();
             std::thread::spawn(move || {
-                let graph = rel::build(&sources, &p);
-                if let Ok(mut done) = d.lock() {
-                    *done = Some(Arc::new(graph));
+                loop {
+                    u.store(true, Ordering::Relaxed);
+                    p.files.store(0, Ordering::Relaxed);
+                    let (graph, read) = rel::build_counting(&sources, &p);
+                    if p.stopped() {
+                        return;
+                    }
+                    if let Ok(mut done) = d.lock() {
+                        *done = Some(Arc::new(graph));
+                    }
+                    if let Ok(mut counts) = c.lock() {
+                        *counts = Some(read);
+                    }
+                    u.store(false, Ordering::Relaxed);
+                    wake.call();
+                    // Wait for a change, then for the changes to settle.
+                    if changes.recv().is_err() {
+                        return;
+                    }
+                    loop {
+                        match changes.recv_timeout(SETTLE) {
+                            Ok(()) => continue,
+                            Err(mpsc::RecvTimeoutError::Timeout) => break,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        }
+                    }
+                    if p.stopped() {
+                        return;
+                    }
                 }
-                wake.call();
             });
-            Read { progress, done }
+            Read {
+                progress,
+                done,
+                updating,
+                counts,
+                _watch: watch,
+            }
         });
         let graph = read.done.lock().ok().and_then(|done| done.clone());
         let reading = graph.is_none().then(|| read.progress.clone());
         (graph, reading)
     }
 
+    /// Whether `sources` are being read again while their graph shows,
+    /// and how many files were read and kept the last time.
+    fn updating(&self, sources: &[Source]) -> (bool, Option<rel::Counts>) {
+        match self.read.get(sources) {
+            Some(read) => (
+                read.updating.load(Ordering::Relaxed),
+                read.counts.lock().ok().and_then(|c| *c),
+            ),
+            None => (false, None),
+        }
+    }
+
     /// Reads `sources` again the next time they are asked for.
     fn again(&mut self, sources: &[Source]) {
-        if let Some(read) = self.read.remove(sources) {
-            read.progress.stop();
-        }
+        self.read.remove(sources);
     }
 
     /// The sources found on this computer: None while they are looked
@@ -288,6 +359,23 @@ impl Reading {
 
 /// What the pane says while its sources are being read.
 pub const READING: &str = "Reading the sources";
+
+/// What it says while it reads the sources again with a graph shown.
+pub const UPDATING: &str = "Updating: a source changed";
+
+/// How many files were read and how many were taken from what was kept.
+pub fn read_and_kept(counts: rel::Counts) -> String {
+    let thousands = |n: usize| ffss_core::size::thousands(n as u64);
+    match (counts.read, counts.kept) {
+        (read, 0) => format!("{} files read", thousands(read)),
+        (0, kept) => format!("{} files, none changed since last time", thousands(kept)),
+        (read, kept) => format!(
+            "{} files read, {} unchanged since last time",
+            thousands(read),
+            thousands(kept)
+        ),
+    }
+}
 
 /// What it says before it has any.
 pub const NO_SOURCES: &str = "Relations needs sources first";
@@ -327,6 +415,19 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         reading_ui(ui, reading.as_deref(), state);
         return;
     };
+    let (updating, counts) = state.relations.updating(&pane.sources);
+    if updating {
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().size(12.0));
+            ui.weak(UPDATING).on_hover_text(
+                "A source changed. What is shown stays until the new reading is done",
+            );
+        });
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+    } else if let Some(counts) = counts {
+        ui.label(egui::RichText::new(read_and_kept(counts)).small().weak());
+    }
     // A command asked for the relations of a file, or the cursor of the
     // Files pane went to one.
     if let Some(path) = state.relations.asked.take() {

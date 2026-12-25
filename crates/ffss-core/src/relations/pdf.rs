@@ -22,7 +22,8 @@ use std::path::Path;
 use hayro_syntax::Pdf;
 use hayro_syntax::object::{Array, Dict, Name, String as PdfString};
 
-use super::{EdgeKind, Graph, Node, NodeKind, Progress, changed, files_under};
+use super::cache::{Piece, Said};
+use super::{NodeKind, changed};
 
 /// A file larger than this is a node without its marks: reading it
 /// whole would take too long and too much memory.
@@ -129,58 +130,49 @@ fn hashtags(text: &str) -> Vec<String> {
     crate::tags::cleaned(words)
 }
 
-pub fn read(graph: &mut Graph, source: usize, dir: &Path, progress: &Progress) {
-    for path in files_under(dir, &["pdf"], progress) {
-        if progress.stopped() {
-            return;
-        }
-        let name =
-            (path.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let key = path.to_string_lossy().into_owned();
-        let mut node = Node::thing(NodeKind::Pdf, key.clone(), name.clone(), &path, source);
-        node.at = changed(&path);
-        node.detail = (path.parent()).map_or_else(String::new, |p| p.display().to_string());
-        let file_at = node.at;
-        let file = graph.add(node);
-        graph.tag_all(file, &crate::tags::of(&path).given());
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if size > LARGEST {
-            continue;
-        }
-        let Ok(data) = std::fs::read(&path) else {
-            graph
-                .problems
-                .push(format!("{} could not be read", path.display()));
-            continue;
-        };
-        let Some(marks) = marks(data) else {
-            graph.problems.push(format!(
-                "{} could not be read as a PDF file",
-                path.display()
-            ));
-            continue;
-        };
-        for (n, mark) in marks.into_iter().enumerate() {
-            let title = match &mark.note {
-                Some(note) => first_line(note),
-                None => format!("{} on page {}", mark.kind, mark.page),
-            };
-            let mut node = Node::thing(
-                NodeKind::Highlight,
-                format!("{key}#{n}"),
-                title,
-                &path,
-                source,
-            );
-            node.at = mark.at.or(file_at);
-            node.detail = format!("{name}, page {}", mark.page);
-            let id = graph.add(node);
-            graph.tie(id, file, EdgeKind::In);
-            if let Some(note) = &mark.note {
-                graph.tag_all(id, &hashtags(note));
-            }
-        }
+/// What the PDF file at `path` says: the file, then each of its marks.
+pub fn file(path: &Path) -> Said {
+    let name = (path.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let key = path.to_string_lossy().into_owned();
+    let mut piece = Piece::new(NodeKind::Pdf, key.clone(), name.clone());
+    piece.at = changed(path);
+    piece.detail = (path.parent()).map_or_else(String::new, |p| p.display().to_string());
+    piece.tags = crate::tags::of(path).given();
+    let file_at = piece.at;
+    let mut said = Said {
+        pieces: vec![piece],
+        problem: None,
+    };
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size > LARGEST {
+        return said;
     }
+    let Ok(data) = std::fs::read(path) else {
+        said.problem = Some(format!("{} could not be read", path.display()));
+        return said;
+    };
+    let Some(marks) = marks(data) else {
+        said.problem = Some(format!(
+            "{} could not be read as a PDF file",
+            path.display()
+        ));
+        return said;
+    };
+    for (n, mark) in marks.into_iter().enumerate() {
+        let title = match &mark.note {
+            Some(note) => first_line(note),
+            None => format!("{} on page {}", mark.kind, mark.page),
+        };
+        let mut piece = Piece::new(NodeKind::Highlight, format!("{key}#{n}"), title);
+        piece.at = mark.at.or(file_at);
+        piece.detail = format!("{name}, page {}", mark.page);
+        piece.within = Some(0);
+        if let Some(note) = &mark.note {
+            piece.tags = hashtags(note);
+        }
+        said.pieces.push(piece);
+    }
+    said
 }
 
 fn first_line(text: &str) -> String {
@@ -260,13 +252,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.pdf"), with_highlight("spit moves #hel")).unwrap();
-        let mut graph = Graph::default();
-        read(&mut graph, 0, &dir, &Progress::default());
+        let source = super::super::Source {
+            kind: super::super::SourceKind::Pdfs,
+            path: dir.clone(),
+            on: true,
+        };
+        let graph = super::super::build(&[source], &Default::default());
         let key = dir.join("a.pdf").to_string_lossy().into_owned();
         let file = graph.find(&key).unwrap();
         let mark = graph.find(&format!("{key}#0")).unwrap();
         let tag = graph.find("#hel").unwrap();
-        use super::super::Store;
+        use super::super::{EdgeKind, Store};
         assert!(graph.neighbors(mark).contains(&(file, EdgeKind::In)));
         assert!(graph.neighbors(mark).contains(&(tag, EdgeKind::Tagged)));
         assert_eq!(graph.node(mark).unwrap().detail, "a.pdf, page 1");

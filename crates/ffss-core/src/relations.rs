@@ -29,9 +29,16 @@
 //! `relations/notes.rs`, PDF files in `relations/pdf.rs` and calendars
 //! in `relations/ics.rs`.
 
+pub mod cache;
 mod ics;
+mod library;
 mod notes;
 mod pdf;
+mod watch;
+
+pub use watch::Watch;
+
+use cache::{Mark, Said};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -58,15 +65,28 @@ pub enum SourceKind {
     Pdfs,
     /// A calendar file (`.ics`) or a folder of them.
     Calendar,
+    /// The library of digiKam: its database, with the tags, albums,
+    /// stars and places it keeps of the photos.
+    DigiKam,
+    /// The library of Apple Photos (a `.photoslibrary` folder): its
+    /// keywords, albums, people and places.
+    ApplePhotos,
 }
 
 impl SourceKind {
-    pub const ALL: [SourceKind; 4] = [
+    pub const ALL: [SourceKind; 6] = [
         SourceKind::Photos,
         SourceKind::Notes,
         SourceKind::Pdfs,
         SourceKind::Calendar,
+        SourceKind::DigiKam,
+        SourceKind::ApplePhotos,
     ];
+
+    /// Whether it is a library of photos kept in a database.
+    pub fn is_library(self) -> bool {
+        matches!(self, SourceKind::DigiKam | SourceKind::ApplePhotos)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -74,6 +94,8 @@ impl SourceKind {
             SourceKind::Notes => "Vault of notes",
             SourceKind::Pdfs => "Folder of PDF files",
             SourceKind::Calendar => "Calendar",
+            SourceKind::DigiKam => "digiKam library",
+            SourceKind::ApplePhotos => "Apple Photos library",
         }
     }
 
@@ -84,6 +106,12 @@ impl SourceKind {
             SourceKind::Notes => "Notes in Markdown (Obsidian, Logseq): links, tags, daily notes",
             SourceKind::Pdfs => "The highlights and notes in PDF files, with their dates",
             SourceKind::Calendar => "Events of .ics files: when, where and their categories",
+            SourceKind::DigiKam => {
+                "The tags, albums, stars and places digiKam keeps (its digikam4.db or its folder)"
+            }
+            SourceKind::ApplePhotos => {
+                "The keywords, albums, people and places of a .photoslibrary folder"
+            }
         }
     }
 }
@@ -180,19 +208,6 @@ pub struct Node {
 }
 
 impl Node {
-    fn thing(kind: NodeKind, key: String, title: String, path: &Path, source: usize) -> Node {
-        Node {
-            kind,
-            key,
-            title,
-            path: Some(path.to_owned()),
-            at: None,
-            end: None,
-            detail: String::new(),
-            source: Some(source),
-        }
-    }
-
     /// When it ended, or when it happened for what takes no time.
     pub fn until(&self) -> Option<i64> {
         self.end.or(self.at)
@@ -504,6 +519,43 @@ impl Graph {
 
     /// Ties what happened during an event to it, and what happened on
     /// the day of a daily note to the note.
+    /// Puts in what the file `path` of the source at `source` said.
+    /// Notes are noted in `notes` with their links, which are tied once
+    /// every source is in.
+    fn take(
+        &mut self,
+        source: usize,
+        path: &Path,
+        said: Said,
+        notes: &mut Vec<(Id, PathBuf, Vec<String>)>,
+    ) {
+        if let Some(problem) = said.problem {
+            self.problems.push(problem);
+        }
+        let mut ids = Vec::with_capacity(said.pieces.len());
+        for piece in said.pieces {
+            let file = piece.path.unwrap_or_else(|| path.to_owned());
+            let id = self.add(Node {
+                kind: piece.kind,
+                key: piece.key,
+                title: piece.title,
+                path: Some(file.clone()),
+                at: piece.at,
+                end: piece.end,
+                detail: piece.detail,
+                source: Some(source),
+            });
+            self.tag_all(id, &piece.tags);
+            if let Some(within) = piece.within.and_then(|w| ids.get(w).copied()) {
+                self.tie(id, within, EdgeKind::In);
+            }
+            if piece.kind == NodeKind::Note {
+                notes.push((id, file, piece.links));
+            }
+            ids.push(id);
+        }
+    }
+
     fn tie_by_date(&mut self) {
         let mut dated: Vec<(i64, Id)> = (self.nodes.iter().enumerate())
             .filter(|(_, node)| {
@@ -637,11 +689,74 @@ pub fn local(time: SystemTime) -> i64 {
         .timestamp()
 }
 
-/// Reads `sources` into a graph. What cannot be read is noted in
-/// [`Graph::problems`] and does not stop the rest.
+/// The endings of the files a source of `kind` reads.
+fn endings(kind: SourceKind) -> &'static [&'static str] {
+    match kind {
+        SourceKind::Photos => &[
+            "jpg", "jpeg", "jpe", "tif", "tiff", "heic", "heif", "avif", "png", "webp", "jxl",
+            "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
+        ],
+        SourceKind::Notes => &["md", "markdown"],
+        SourceKind::Pdfs => &["pdf"],
+        SourceKind::Calendar => &["ics", "ical"],
+        SourceKind::DigiKam | SourceKind::ApplePhotos => &[],
+    }
+}
+
+/// The files a source reads: those under its folder, or the database of
+/// a library.
+pub fn files_of(source: &Source, progress: &Progress) -> Vec<PathBuf> {
+    match source.kind {
+        SourceKind::DigiKam | SourceKind::ApplePhotos => {
+            library::database(source.kind, &source.path)
+                .into_iter()
+                .collect()
+        }
+        kind => files_under(&source.path, endings(kind), progress),
+    }
+}
+
+/// What the file `path` of `source` says.
+fn read_file(source: &Source, path: &Path) -> Said {
+    match source.kind {
+        SourceKind::Photos => photo(path),
+        SourceKind::Notes => notes::note(path, &source.path),
+        SourceKind::Pdfs => pdf::file(path),
+        SourceKind::Calendar => ics::calendar(path),
+        SourceKind::DigiKam => library::digikam(path),
+        SourceKind::ApplePhotos => library::apple(path),
+    }
+}
+
+/// How many files of the sources were read again, and how many were
+/// taken as they were kept from before.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    pub read: usize,
+    pub kept: usize,
+}
+
+/// Reads `sources` into a graph: each file that changed since it was
+/// last read, and what was kept of the others. What cannot be read is
+/// noted in [`Graph::problems`] and does not stop the rest.
 pub fn build(sources: &[Source], progress: &Progress) -> Graph {
+    build_counting(sources, progress).0
+}
+
+/// As [`build`], saying how many files were read and how many kept.
+pub fn build_counting(sources: &[Source], progress: &Progress) -> (Graph, Counts) {
+    build_kept_in(sources, progress, cache::root().as_deref())
+}
+
+/// As [`build_counting`], with what is read kept in `root`, or nowhere.
+pub fn build_kept_in(
+    sources: &[Source],
+    progress: &Progress,
+    root: Option<&Path>,
+) -> (Graph, Counts) {
     let mut graph = Graph::default();
-    let mut notes_seen: Vec<(usize, &Source)> = Vec::new();
+    let mut counts = Counts::default();
+    let mut notes_seen: Vec<(Id, PathBuf, Vec<String>)> = Vec::new();
     for (at, source) in sources.iter().enumerate() {
         if !source.on || progress.stopped() {
             continue;
@@ -658,51 +773,76 @@ pub fn build(sources: &[Source], progress: &Progress) -> Graph {
             source.kind.label(),
             source.path.display()
         ));
-        match source.kind {
-            SourceKind::Photos => photos(&mut graph, at, &source.path, progress),
-            // Notes link to photos by name: they are read last.
-            SourceKind::Notes => notes_seen.push((at, source)),
-            SourceKind::Pdfs => pdf::read(&mut graph, at, &source.path, progress),
-            SourceKind::Calendar => ics::read(&mut graph, at, &source.path, progress),
+        let files = files_of(source, progress);
+        if source.kind.is_library() && files.is_empty() {
+            graph.problems.push(format!(
+                "{} holds no library of {}. Choose its database or the folder it is in",
+                source.path.display(),
+                match source.kind {
+                    SourceKind::DigiKam => "digiKam",
+                    _ => "Apple Photos",
+                }
+            ));
+            continue;
+        }
+        let mut kept = match root {
+            Some(root) => cache::load(root, source.kind, &source.path),
+            None => cache::Kept::default(),
+        };
+        let mut still = HashSet::new();
+        for path in files {
+            if progress.stopped() {
+                break;
+            }
+            let mark = Mark::of(&path, source.kind);
+            let said = match mark.and_then(|mark| kept.said(&path, mark)) {
+                Some(said) => {
+                    counts.kept += 1;
+                    said.clone()
+                }
+                None => {
+                    counts.read += 1;
+                    let said = read_file(source, &path);
+                    if let Some(mark) = mark {
+                        kept.keep(path.clone(), mark, said.clone());
+                    }
+                    said
+                }
+            };
+            still.insert(path.clone());
+            graph.take(at, &path, said, &mut notes_seen);
+        }
+        if let Some(root) = root
+            && !progress.stopped()
+        {
+            kept.only(&still);
+            if let Err(e) = cache::save(root, source.kind, &source.path, &kept) {
+                graph.problems.push(format!(
+                    "What was read of {} could not be kept for the next time: {e}",
+                    source.path.display()
+                ));
+            }
         }
     }
-    for (at, source) in notes_seen {
-        if progress.stopped() {
-            break;
-        }
-        progress.reading(format!(
-            "{}: {}",
-            source.kind.label(),
-            source.path.display()
-        ));
-        notes::read(&mut graph, at, &source.path, progress);
-    }
+    notes::tie_links(&mut graph, &notes_seen);
     graph.tie_by_date();
-    graph
+    (graph, counts)
 }
 
-fn photos(graph: &mut Graph, source: usize, dir: &Path, progress: &Progress) {
-    const ENDINGS: &[&str] = &[
-        "jpg", "jpeg", "jpe", "tif", "tiff", "heic", "heif", "avif", "png", "webp", "jxl", "arw",
-        "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
-    ];
-    for path in files_under(dir, ENDINGS, progress) {
-        if progress.stopped() {
-            return;
-        }
-        let name =
-            (path.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let key = path.to_string_lossy().into_owned();
-        let mut node = Node::thing(NodeKind::Photo, key, name, &path, source);
-        let taken = crate::meta::taken(&path);
-        node.at = taken.and_then(|t| t.at).or_else(|| changed(&path));
-        node.detail = match taken.and_then(|t| t.place) {
-            Some((lat, lon)) => format!("{lat:.4}, {lon:.4}"),
-            None => (path.parent()).map_or_else(String::new, |p| p.display().to_string()),
-        };
-        let given = crate::tags::of(&path).given();
-        let id = graph.add(node);
-        graph.tag_all(id, &given);
+/// What a photo says: when and where it was taken, and its tags.
+fn photo(path: &Path) -> Said {
+    let name = (path.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let mut piece = cache::Piece::new(NodeKind::Photo, path.to_string_lossy().into_owned(), name);
+    let taken = crate::meta::taken(path);
+    piece.at = taken.and_then(|t| t.at).or_else(|| changed(path));
+    piece.detail = match taken.and_then(|t| t.place) {
+        Some((lat, lon)) => format!("{lat:.4}, {lon:.4}"),
+        None => (path.parent()).map_or_else(String::new, |p| p.display().to_string()),
+    };
+    piece.tags = crate::tags::of(path).given();
+    Said {
+        pieces: vec![piece],
+        problem: None,
     }
 }
 
@@ -759,6 +899,29 @@ fn suggest_in(home: &Path) -> Vec<Source> {
     for name in ["Calendars", "Calendar"] {
         add(SourceKind::Calendar, home.join(name));
     }
+    // digiKam says in its settings which folder its database is in.
+    for settings in [".config/digikamrc", "Library/Preferences/digikamrc"] {
+        let Ok(text) = std::fs::read_to_string(home.join(settings)) else {
+            continue;
+        };
+        for line in text.lines() {
+            if let Some(value) = line.strip_prefix("Database Name=") {
+                let dir = PathBuf::from(value.trim());
+                if dir.join("digikam4.db").is_file() {
+                    add(SourceKind::DigiKam, dir);
+                }
+            }
+        }
+    }
+    for name in ["Pictures", "Photos"] {
+        if home.join(name).join("digikam4.db").is_file() {
+            add(SourceKind::DigiKam, home.join(name));
+        }
+        add(
+            SourceKind::ApplePhotos,
+            home.join(name).join("Photos Library.photoslibrary"),
+        );
+    }
     found
 }
 
@@ -793,6 +956,38 @@ mod tests {
             detail: String::new(),
             source: None,
         })
+    }
+
+    #[test]
+    fn only_what_changed_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(vault.join(format!("{name}.md")), format!("# {name} #sea\n")).unwrap();
+        }
+        let kept = dir.path().join("kept");
+        let sources = [Source {
+            kind: SourceKind::Notes,
+            path: vault.clone(),
+            on: true,
+        }];
+        let read = |sources: &[Source]| build_kept_in(sources, &Progress::default(), Some(&kept));
+        let (graph, counts) = read(&sources);
+        assert_eq!(counts, Counts { read: 3, kept: 0 });
+        assert_eq!(graph.problems, Vec::<String>::new());
+        let (again, counts) = read(&sources);
+        assert_eq!(counts, Counts { read: 0, kept: 3 });
+        assert_eq!(again.len(), graph.len());
+        assert_eq!(again.edges(), graph.edges());
+        // A note changed, one went and one came.
+        std::fs::write(vault.join("a.md"), "# a\nlonger now, #hel\n").unwrap();
+        std::fs::remove_file(vault.join("b.md")).unwrap();
+        std::fs::write(vault.join("d.md"), "# d\n").unwrap();
+        let (now, counts) = read(&sources);
+        assert_eq!(counts, Counts { read: 2, kept: 1 });
+        assert!(now.find("#hel").is_some());
+        assert!(now.find(&vault.join("b.md").to_string_lossy()).is_none());
     }
 
     #[test]
