@@ -1,0 +1,1668 @@
+//! The Relations pane: how the user's photos, notes, PDF highlights and
+//! events are tied together, by the tags they share, the links between
+//! them and the days they happened on (`ffss_core::relations`).
+//!
+//! - **It starts empty and asks for its sources**: folders of photos, a
+//!   vault of notes, a folder of PDF files, a calendar. It offers those
+//!   it found on this computer, and the folder of the Files pane it goes
+//!   by. The sources are the pane's own, kept with it between runs.
+//! - **They are read beside the window** ([`Reading`]), once for each
+//!   set of sources, whichever pane asks; the pane says how far that is,
+//!   and can read them again.
+//! - **The constellation**: one thing or tag in the middle, what is tied
+//!   to it on a ring round it, and a step further on an outer ring (for
+//!   a tag, the tags given with it; for a thing, those that share most
+//!   of its tags). A click on a dot travels to it, with the way back in
+//!   a trail; the dots move to their new places as it does.
+//! - **The timeline**: a lane for each kind that is switched on, with a
+//!   bead wherever something happened, larger where many did. Dragging
+//!   across it keeps the whole pane to those days (a slice); the wheel
+//!   zooms and a drag with the right button moves it.
+//! - **What it goes by**: the cursor of a Files pane, as the Preview pane
+//!   does: when the cursor is on a file the graph knows, that file goes
+//!   to the middle, unless the user switched that off.
+//!
+//! What it draws, how big and in which colours, is set in its menu (⚙)
+//! and kept with the pane.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
+use ffss_core::relations::{
+    self as rel, DAY, EdgeKind, Filter, Graph, Id, Node, NodeKind, Progress, Source, SourceKind,
+    Store,
+};
+use ffss_ui::shell::Head;
+use ffss_ui::theme;
+use serde::{Deserialize, Serialize};
+
+use crate::panes::{Link, link_button};
+use crate::state::{Action, AppState, Wake};
+
+/// Which of its two pictures a Relations pane draws.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum View {
+    #[default]
+    Both,
+    Constellation,
+    Timeline,
+}
+
+impl View {
+    pub const ALL: [View; 3] = [View::Both, View::Constellation, View::Timeline];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            View::Both => "Both",
+            View::Constellation => "Constellation",
+            View::Timeline => "Timeline",
+        }
+    }
+}
+
+/// The colours a kind can be drawn in: the slots of the theme's
+/// terminal colours, and the accent.
+const ACCENT: u8 = 255;
+
+/// The colours of the kinds, in the order of `NodeKind::ALL`, until the
+/// user chooses others: bright blue, magenta, yellow, red and cyan of
+/// the theme, and its accent for the tags.
+const HUES: [u8; 6] = [12, 13, 11, 9, 14, ACCENT];
+
+/// The colours that can be chosen for a kind.
+const CHOICES: [u8; 13] = [12, 4, 13, 5, 11, 3, 9, 1, 14, 6, 10, 2, ACCENT];
+
+/// What a Relations pane reads, shows and how.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RelationsPane {
+    /// Which Files pane it goes by.
+    #[serde(flatten)]
+    pub link: Link,
+    pub sources: Vec<Source>,
+    pub view: View,
+    /// The kinds that are not shown.
+    pub hidden: Vec<NodeKind>,
+    /// The colour of each kind, in the order of `NodeKind::ALL`: a slot
+    /// of the theme's terminal colours, or 255 for its accent.
+    pub hues: [u8; 6],
+    /// Whether the file under the cursor of the Files pane goes to the
+    /// middle.
+    pub follow: bool,
+    /// Whether the dots have their names beside them.
+    pub labels: bool,
+    /// Whether the dots move to their places when the middle changes.
+    pub motion: bool,
+    /// How many things the inner ring holds at most, and the outer.
+    pub inner: usize,
+    pub outer: usize,
+    /// How tall the timeline is, in points, where both are drawn.
+    pub timeline: f32,
+    #[serde(skip)]
+    look: Look,
+}
+
+impl Default for RelationsPane {
+    fn default() -> RelationsPane {
+        RelationsPane {
+            link: Link::default(),
+            sources: Vec::new(),
+            view: View::Both,
+            hidden: Vec::new(),
+            hues: HUES,
+            follow: true,
+            labels: true,
+            motion: true,
+            inner: 24,
+            outer: 8,
+            timeline: 190.0,
+            look: Look::default(),
+        }
+    }
+}
+
+/// Where the user is in the pane: not kept between runs.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Look {
+    /// The key of the node in the middle.
+    center: Option<String>,
+    /// The keys of the nodes gone through to get here, the last last.
+    trail: Vec<String>,
+    /// The days the pane is kept to.
+    slice: Option<(i64, i64)>,
+    /// The span the timeline shows, where the user zoomed or moved it.
+    span: Option<(i64, i64)>,
+    /// Where a drag across the timeline started, in seconds.
+    brush: Option<i64>,
+    /// Whether the sources are being chosen.
+    choosing: bool,
+    /// The path typed for a new source, and its kind.
+    typed: String,
+    kind: Option<SourceKind>,
+    /// The file the cursor of the Files pane was on when last looked at.
+    followed: Option<PathBuf>,
+    /// Where the dots lay, by key, as a share of the room from its
+    /// middle: where they move from when the middle changes.
+    laid: HashMap<String, (f32, f32)>,
+    from: HashMap<String, (f32, f32)>,
+    /// When the middle last changed.
+    moved: Option<Instant>,
+    /// How many more than `inner` the ring shows for this middle.
+    more: usize,
+}
+
+impl RelationsPane {
+    fn filter(&self) -> Filter {
+        let mut kinds = [true; 6];
+        for kind in &self.hidden {
+            kinds[kind.index()] = false;
+        }
+        Filter {
+            kinds,
+            from: self.look.slice.map(|(from, _)| from),
+            to: self.look.slice.map(|(_, to)| to),
+        }
+    }
+
+    fn color(&self, ui: &Ui, kind: NodeKind) -> Color32 {
+        hue(ui, self.hues[kind.index()])
+    }
+
+    /// Puts the node of `key` in the middle, and the one that was there
+    /// on the trail.
+    fn travel(&mut self, key: String) {
+        if self.look.center.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        if let Some(was) = self.look.center.take() {
+            self.look.trail.retain(|k| *k != key);
+            self.look.trail.push(was);
+            if self.look.trail.len() > 12 {
+                self.look.trail.remove(0);
+            }
+        }
+        self.look.center = Some(key);
+        self.look.from = std::mem::take(&mut self.look.laid);
+        self.look.moved = Some(Instant::now());
+        self.look.more = 0;
+    }
+
+    fn back(&mut self) {
+        if let Some(key) = self.look.trail.pop() {
+            self.look.from = std::mem::take(&mut self.look.laid);
+            self.look.moved = Some(Instant::now());
+            self.look.center = Some(key);
+            self.look.more = 0;
+        }
+    }
+}
+
+fn hue(ui: &Ui, slot: u8) -> Color32 {
+    let colors = theme::colors(ui.ctx());
+    match colors.terminal.get(usize::from(slot)) {
+        Some(color) => *color,
+        None => colors.accent,
+    }
+}
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let part = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+    Color32::from_rgb(part(a.r(), b.r()), part(a.g(), b.g()), part(a.b(), b.b()))
+}
+
+/// The sources read beside the window, for every pane that asks.
+#[derive(Default)]
+pub struct Reading {
+    read: HashMap<Vec<Source>, Read>,
+    /// The sources found on this computer, looked for once.
+    found: Arc<Mutex<Option<Vec<Source>>>>,
+    looked: bool,
+    /// A file a command asked to see the relations of.
+    pub asked: Option<PathBuf>,
+}
+
+struct Read {
+    progress: Arc<Progress>,
+    done: Arc<Mutex<Option<Arc<Graph>>>>,
+}
+
+impl Reading {
+    /// The graph of `sources` as far as it was read, and how far a
+    /// reading is while one goes on.
+    fn of(
+        &mut self,
+        sources: &[Source],
+        wake: &Wake,
+    ) -> (Option<Arc<Graph>>, Option<Arc<Progress>>) {
+        let read = self.read.entry(sources.to_vec()).or_insert_with(|| {
+            let progress = Arc::new(Progress::default());
+            let done = Arc::new(Mutex::new(None));
+            let (sources, p, d, wake) = (
+                sources.to_vec(),
+                progress.clone(),
+                done.clone(),
+                wake.clone(),
+            );
+            ffss_ui::diagnostics::count_background();
+            std::thread::spawn(move || {
+                let graph = rel::build(&sources, &p);
+                if let Ok(mut done) = d.lock() {
+                    *done = Some(Arc::new(graph));
+                }
+                wake.call();
+            });
+            Read { progress, done }
+        });
+        let graph = read.done.lock().ok().and_then(|done| done.clone());
+        let reading = graph.is_none().then(|| read.progress.clone());
+        (graph, reading)
+    }
+
+    /// Reads `sources` again the next time they are asked for.
+    fn again(&mut self, sources: &[Source]) {
+        if let Some(read) = self.read.remove(sources) {
+            read.progress.stop();
+        }
+    }
+
+    /// The sources found on this computer: None while they are looked
+    /// for.
+    fn found(&mut self, wake: &Wake) -> Option<Vec<Source>> {
+        if !self.looked {
+            self.looked = true;
+            let (found, wake) = (self.found.clone(), wake.clone());
+            std::thread::spawn(move || {
+                let sources = rel::suggest();
+                if let Ok(mut found) = found.lock() {
+                    *found = Some(sources);
+                }
+                wake.call();
+            });
+        }
+        self.found.lock().ok().and_then(|found| found.clone())
+    }
+}
+
+/// What the pane says while its sources are being read.
+pub const READING: &str = "Reading the sources";
+
+/// What it says before it has any.
+pub const NO_SOURCES: &str = "Relations needs sources first";
+
+pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
+    let bar = head.bar();
+    link_button(bar, &mut pane.link, state);
+    for view in View::ALL {
+        bar.selectable_value(&mut pane.view, view, view.label());
+    }
+    let choosing = pane.look.choosing || pane.sources.is_empty();
+    if bar
+        .selectable_label(choosing, "Sources")
+        .on_hover_text("Choose what is read: folders of photos, notes, PDF files, calendars")
+        .clicked()
+    {
+        pane.look.choosing = !choosing;
+    }
+    bar.menu_button("⚙", |ui| settings(ui, pane, state))
+        .response
+        .on_hover_text("What the pane shows, how big, and in which colours");
+    if !pane.look.trail.is_empty()
+        && bar
+            .button("⏴ Back")
+            .on_hover_text("Go back to what was in the middle before")
+            .clicked()
+    {
+        pane.back();
+    }
+    let ui = &mut head.body();
+    if choosing {
+        sources(ui, pane, state);
+        return;
+    }
+    let (graph, reading) = state.relations.of(&pane.sources, &state.wake);
+    let Some(graph) = graph else {
+        reading_ui(ui, reading.as_deref(), state);
+        return;
+    };
+    // A command asked for the relations of a file, or the cursor of the
+    // Files pane went to one.
+    if let Some(path) = state.relations.asked.take() {
+        let key = path.to_string_lossy().into_owned();
+        match graph.find(&key) {
+            Some(_) => pane.travel(key),
+            None => state.info(format!(
+                "{} is not in the sources of the Relations pane. Add its folder in Sources",
+                path.display()
+            )),
+        }
+    }
+    if pane.follow {
+        let shows = state.shown_to(pane.link);
+        let picked = shows.picked.map(|(path, _)| path);
+        if picked != pane.look.followed {
+            pane.look.followed = picked.clone();
+            if let Some(path) = picked {
+                let key = path.to_string_lossy().into_owned();
+                if graph.find(&key).is_some() {
+                    pane.travel(key);
+                }
+            }
+        }
+    }
+    let filter = pane.filter();
+    let center = (pane.look.center.as_deref())
+        .and_then(|key| graph.find(key))
+        .or_else(|| graph.start(&filter));
+    let Some(center) = center else {
+        ui.add_space(12.0);
+        ui.weak("Nothing was found in the sources. Choose others in Sources.");
+        problems(ui, &graph);
+        return;
+    };
+    if pane.look.center.is_none() {
+        pane.look.center = graph.node(center).map(|node| node.key.clone());
+    }
+    let mut asked: Vec<Action> = Vec::new();
+    chips(ui, pane, &graph, &filter);
+    let room = ui.available_rect_before_wrap();
+    let (top, bottom) = match pane.view {
+        View::Both => {
+            let tall = pane.timeline.clamp(90.0, (room.height() - 160.0).max(90.0));
+            let split = room.max.y - tall;
+            (
+                Some(Rect::from_min_max(room.min, pos2(room.max.x, split - 4.0))),
+                Some(Rect::from_min_max(pos2(room.min.x, split), room.max)),
+            )
+        }
+        View::Constellation => (Some(room), None),
+        View::Timeline => (None, Some(room)),
+    };
+    let mut center = center;
+    let mut around = graph.around(center, &filter, pane.inner + pane.look.more, pane.outer);
+    // Days were chosen in which nothing is tied to the middle: the tag
+    // given most in those days takes its place, so that the picture is
+    // never empty. Back goes to the one before.
+    if around.all == 0
+        && pane.look.slice.is_some()
+        && let Some((busiest, _)) = graph.tags(&filter).into_iter().next()
+        && busiest != center
+        && let Some(node) = graph.node(busiest)
+    {
+        pane.travel(node.key.clone());
+        center = busiest;
+        around = graph.around(center, &filter, pane.inner + pane.look.more, pane.outer);
+    }
+    if let Some(top) = top {
+        let wide = top.width() > 640.0;
+        let side = 250.0;
+        let sky = match wide {
+            true => Rect::from_min_max(top.min, pos2(top.max.x - side, top.max.y)),
+            false => top,
+        };
+        constellation(ui, sky, pane, &graph, center, &around, &mut asked);
+        if wide {
+            let card = Rect::from_min_max(pos2(top.max.x - side + 8.0, top.min.y), top.max);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card));
+            details(&mut child, pane, &graph, center, &around, &mut asked);
+        }
+    }
+    if let Some(bottom) = bottom {
+        timeline(ui, bottom, pane, &graph, center, &around, &filter);
+    }
+    ui.allocate_rect(room, Sense::hover());
+    for action in asked {
+        state.request(action);
+    }
+}
+
+fn reading_ui(ui: &mut Ui, progress: Option<&Progress>, state: &AppState) {
+    ui.add_space(24.0);
+    ui.vertical_centered(|ui| {
+        ui.add(egui::Spinner::new().size(28.0));
+        ui.add_space(8.0);
+        ui.heading(READING);
+        if let Some(progress) = progress {
+            let files = progress.files.load(std::sync::atomic::Ordering::Relaxed);
+            let now = progress
+                .now
+                .lock()
+                .map(|now| now.clone())
+                .unwrap_or_default();
+            ui.weak(format!(
+                "{} files looked at",
+                ffss_core::size::thousands(files as u64)
+            ));
+            ui.weak(now);
+        }
+    });
+    let _ = state;
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(250));
+}
+
+fn problems(ui: &mut Ui, graph: &Graph) {
+    if graph.problems.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    egui::CollapsingHeader::new(format!("{} could not be read", graph.problems.len()))
+        .id_salt("relations-problems")
+        .show(ui, |ui| {
+            for line in graph.problems.iter().take(50) {
+                ui.weak(line);
+            }
+        });
+}
+
+/// The page where the sources are chosen.
+fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
+    let found = state.relations.found(&state.wake);
+    let shows = state.shown_to(pane.link);
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            // A column in the middle of a wide pane, not lines across it.
+            let pad = ((ui.available_width() - 720.0) / 2.0).max(0.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(pad);
+                ui.vertical(|ui| {
+                    ui.set_max_width(720.0);
+                    ui.add_space(12.0);
+                    ui.vertical_centered(|ui| {
+                        ui.set_max_width(640.0);
+                        ui.heading(match pane.sources.is_empty() {
+                            true => NO_SOURCES,
+                            false => "Sources",
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                    "Relations shows how your photos, notes, PDF highlights and events are tied \
+                 together: by the tags they share, the links between them and the days they \
+                 happened on. Choose what it reads. Nothing is written to them; they are \
+                 read beside the window and kept in memory.",
+                );
+                    });
+                    ui.add_space(12.0);
+                    let mut remove = None;
+                    let mut changed = false;
+                    for (at, source) in pane.sources.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            changed |= ui
+                                .checkbox(&mut source.on, "")
+                                .on_hover_text("Read this source")
+                                .changed();
+                            ui.label(RichText::new(source.kind.label()).strong());
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(source.path.display().to_string()).monospace(),
+                                )
+                                .truncate(),
+                            );
+                            if ui
+                                .small_button("✖")
+                                .on_hover_text("Take this source away")
+                                .clicked()
+                            {
+                                remove = Some(at);
+                            }
+                        });
+                    }
+                    if let Some(at) = remove {
+                        pane.sources.remove(at);
+                        changed = true;
+                    }
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.label(RichText::new("Add a source").strong());
+                    let kind = pane.look.kind.get_or_insert(SourceKind::Photos);
+                    ui.horizontal_wrapped(|ui| {
+                        for choice in SourceKind::ALL {
+                            ui.selectable_value(kind, choice, choice.label())
+                                .on_hover_text(choice.what());
+                        }
+                    });
+                    let kind = *kind;
+                    let mut add: Option<Source> = None;
+                    ui.horizontal(|ui| {
+                        let edit = egui::TextEdit::singleline(&mut pane.look.typed)
+                            .hint_text("Path of a folder or a file")
+                            .desired_width(ui.available_width() - 70.0);
+                        let r = ui.add(edit);
+                        let typed = PathBuf::from(pane.look.typed.trim());
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if (ui.button("Add").clicked() || enter)
+                            && !pane.look.typed.trim().is_empty()
+                        {
+                            add = Some(Source {
+                                kind,
+                                path: typed,
+                                on: true,
+                            });
+                        }
+                    });
+                    if let Some(dir) = &shows.dir {
+                        let label = format!("Add the folder of the Files pane: {}", dir.display());
+                        if ui
+                            .button(label)
+                            .on_hover_text("Go to a folder in the Files pane, then add it here")
+                            .clicked()
+                        {
+                            add = Some(Source {
+                                kind,
+                                path: dir.clone(),
+                                on: true,
+                            });
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Found on this computer").strong());
+                    match &found {
+                        None => {
+                            ui.weak("Looking for photos, vaults of notes and calendars…");
+                        }
+                        Some(found) => {
+                            let new: Vec<&Source> = (found.iter())
+                                .filter(|f| !pane.sources.iter().any(|s| s.path == f.path))
+                                .collect();
+                            if new.is_empty() {
+                                ui.weak("Nothing more was found in the usual places.");
+                            } else if new.len() > 1
+                                && ui.button(format!("Add all {}", new.len())).clicked()
+                            {
+                                for source in &new {
+                                    pane.sources.push((*source).clone());
+                                }
+                                pane.look.choosing = true;
+                                changed = true;
+                            }
+                            for source in new {
+                                ui.horizontal(|ui| {
+                                    if ui.button("Add").clicked() {
+                                        add = Some(source.clone());
+                                    }
+                                    ui.label(source.kind.label());
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(source.path.display().to_string())
+                                                .monospace()
+                                                .weak(),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                            }
+                        }
+                    }
+                    if let Some(source) = add {
+                        if !source.path.exists() {
+                            state.error(format!(
+                                "{} is not there. Type the path of a folder or a file that is",
+                                source.path.display()
+                            ));
+                        } else if !pane
+                            .sources
+                            .iter()
+                            .any(|s| s.path == source.path && s.kind == source.kind)
+                        {
+                            pane.sources.push(source);
+                            pane.look.typed.clear();
+                            // The page stays until the user asks for the relations,
+                            // so that more sources can be added.
+                            pane.look.choosing = true;
+                            changed = true;
+                        }
+                    }
+                    let _ = changed;
+                    ui.add_space(16.0);
+                    let any = pane.sources.iter().any(|s| s.on);
+                    if ui
+                        .add_enabled(
+                            any,
+                            egui::Button::new(RichText::new("Show the relations").strong())
+                                .min_size(vec2(180.0, 32.0)),
+                        )
+                        .on_disabled_hover_text("Add a source first")
+                        .clicked()
+                    {
+                        pane.look.choosing = false;
+                        pane.look.center = None;
+                        pane.look.trail.clear();
+                    }
+                });
+            });
+        });
+}
+
+/// The menu of the pane: what it shows, how big, in which colours.
+fn settings(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
+    ui.set_min_width(260.0);
+    ui.checkbox(&mut pane.follow, "Follow the cursor of the Files pane")
+        .on_hover_text("A file of the sources under the cursor goes to the middle");
+    ui.checkbox(&mut pane.labels, "Names beside the dots");
+    ui.checkbox(&mut pane.motion, "Move the dots when travelling");
+    ui.add(egui::Slider::new(&mut pane.inner, 6..=80).text("things on the ring"));
+    ui.add(egui::Slider::new(&mut pane.outer, 0..=16).text("a step further"));
+    ui.add(egui::Slider::new(&mut pane.timeline, 90.0..=420.0).text("timeline height"));
+    ui.separator();
+    ui.label(RichText::new("Kinds and their colours").strong());
+    for kind in NodeKind::ALL {
+        ui.horizontal(|ui| {
+            let mut shown = !pane.hidden.contains(&kind);
+            if kind != NodeKind::Tag && ui.checkbox(&mut shown, kind.label()).changed() {
+                match shown {
+                    true => pane.hidden.retain(|k| *k != kind),
+                    false => pane.hidden.push(kind),
+                }
+            }
+            if kind == NodeKind::Tag {
+                ui.label(kind.label());
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for slot in CHOICES.iter().rev() {
+                    let color = hue(ui, *slot);
+                    let picked = pane.hues[kind.index()] == *slot;
+                    let (r, painter) = ui.allocate_painter(vec2(14.0, 14.0), Sense::click());
+                    painter.circle_filled(r.rect.center(), if picked { 6.5 } else { 4.5 }, color);
+                    if picked {
+                        painter.circle_stroke(
+                            r.rect.center(),
+                            6.5,
+                            Stroke::new(1.5, ui.visuals().strong_text_color()),
+                        );
+                    }
+                    if r.on_hover_text("Draw them in this colour").clicked() {
+                        pane.hues[kind.index()] = *slot;
+                    }
+                }
+            });
+        });
+    }
+    if ui.small_button("Colours as they were").clicked() {
+        pane.hues = HUES;
+    }
+    ui.separator();
+    if ui.button("Read the sources again").clicked() {
+        state.relations.again(&pane.sources);
+        ui.close();
+    }
+}
+
+/// A rounded chip of the row over the pictures, tinted with `color`,
+/// and outlined in it while `on`.
+fn chip(ui: &mut Ui, text: RichText, color: Color32, on: bool) -> egui::Response {
+    let (fill, stroke) = match on {
+        true => (
+            color.gamma_multiply(0.16),
+            Stroke::new(1.0, color.gamma_multiply(0.7)),
+        ),
+        false => (
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, color.gamma_multiply(0.25)),
+        ),
+    };
+    ui.add(
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(10)),
+    )
+}
+
+/// The row of kinds and tags over the pictures.
+fn chips(ui: &mut Ui, pane: &mut RelationsPane, graph: &Graph, filter: &Filter) {
+    let mut counts = [0usize; 6];
+    for id in 0..graph.len() as Id {
+        if let Some(node) = graph.node(id)
+            && filter.shows(node)
+        {
+            counts[node.kind.index()] += 1;
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        for kind in NodeKind::ALL {
+            if kind == NodeKind::Tag || (counts[kind.index()] == 0 && !pane.hidden.contains(&kind))
+            {
+                continue;
+            }
+            let shown = !pane.hidden.contains(&kind);
+            let color = pane.color(ui, kind);
+            let text = format!("⏺ {} {}", kind.label(), counts[kind.index()]);
+            let rich = match shown {
+                true => RichText::new(text).color(color),
+                false => RichText::new(text).weak().strikethrough(),
+            };
+            if chip(ui, rich, color, shown)
+                .on_hover_text("Show or hide this kind")
+                .clicked()
+            {
+                match shown {
+                    true => pane.hidden.push(kind),
+                    false => pane.hidden.retain(|k| *k != kind),
+                }
+            }
+        }
+        if let Some((from, to)) = pane.look.slice {
+            ui.separator();
+            let text = format!(
+                "Days {} to {} ✖",
+                rel::when(from).get(..10).unwrap_or(""),
+                rel::when(to).get(..10).unwrap_or("")
+            );
+            let accent = theme::colors(ui.ctx()).accent;
+            if chip(ui, RichText::new(text).color(accent), accent, true)
+                .on_hover_text("Show every day again")
+                .clicked()
+            {
+                pane.look.slice = None;
+            }
+        }
+        ui.separator();
+        let tag_color = pane.color(ui, NodeKind::Tag);
+        for (id, count) in graph.tags(filter).into_iter().take(14) {
+            let Some(node) = graph.node(id) else { continue };
+            let here = pane.look.center.as_deref() == Some(node.key.as_str());
+            let text = RichText::new(format!("#{} {count}", node.title)).color(match here {
+                true => ui.visuals().strong_text_color(),
+                false => tag_color,
+            });
+            if chip(ui, text, tag_color, here)
+                .on_hover_text("Put this tag in the middle")
+                .clicked()
+            {
+                pane.travel(node.key.clone());
+            }
+        }
+    });
+    ui.add_space(4.0);
+}
+
+/// One dot of the constellation, as it is to be drawn.
+struct Dot {
+    id: Id,
+    key: String,
+    /// Where it lies, as a share of the room from its middle.
+    at: (f32, f32),
+    radius: f32,
+    ring: u8,
+    how: Option<EdgeKind>,
+}
+
+/// Where the dots of a constellation lie, as shares of the room from
+/// its middle: the middle at (0, 0), the inner ring on an ellipse of
+/// 0.62 across, the outer between the inner dots on one of 0.9.
+fn lay(around: &rel::Around, more: bool) -> Vec<((f32, f32), u8)> {
+    let mut laid = vec![((0.0, 0.0), 0u8)];
+    let n = around.inner.len() + usize::from(more);
+    for i in 0..n {
+        let a = (-90.0 + 360.0 * i as f32 / n.max(1) as f32).to_radians();
+        laid.push(((0.62 * a.cos(), 0.62 * a.sin()), 1));
+    }
+    let m = around.outer.len();
+    for i in 0..m {
+        let a = (-90.0 + 360.0 * (i as f32 + 0.5) / m.max(1) as f32).to_radians();
+        laid.push(((0.92 * a.cos(), 0.9 * a.sin()), 2));
+    }
+    laid
+}
+
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn short(text: &str, most: usize) -> String {
+    match text.chars().count() > most {
+        true => format!("{}…", text.chars().take(most - 1).collect::<String>()),
+        false => text.to_owned(),
+    }
+}
+
+fn constellation(
+    ui: &mut Ui,
+    sky: Rect,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    center: Id,
+    around: &rel::Around,
+    asked: &mut Vec<Action>,
+) {
+    let painter = ui.painter_at(sky);
+    let visuals = ui.visuals().clone();
+    let panel = visuals.panel_fill;
+    let ink = visuals.strong_text_color();
+    let weak = visuals.weak_text_color();
+    let mid = sky.center();
+    let half = vec2(sky.width() * 0.5 - 70.0, sky.height() * 0.5 - 34.0).max(vec2(40.0, 40.0));
+    let place = |at: (f32, f32)| pos2(mid.x + at.0 * half.x, mid.y + at.1 * half.y);
+    // The rings, faint, and a glow round the middle.
+    let center_node = graph.node(center).cloned();
+    let center_color = center_node.as_ref().map_or(ink, |n| pane.color(ui, n.kind));
+    for (share, alpha) in [(0.62, 26u8), (0.91, 14u8)] {
+        let ring = (0..=96).map(|i| {
+            let a = (i as f32 / 96.0) * std::f32::consts::TAU;
+            pos2(
+                mid.x + share * half.x * a.cos(),
+                mid.y + share * half.y * a.sin(),
+            )
+        });
+        painter.add(Shape::line(
+            ring.collect(),
+            Stroke::new(1.0, weak.gamma_multiply(f32::from(alpha) / 100.0)),
+        ));
+    }
+    for (r, a) in [(64.0, 0.05), (46.0, 0.08), (32.0, 0.12)] {
+        painter.circle_filled(mid, r, center_color.gamma_multiply(a));
+    }
+    let more = around.all > around.inner.len();
+    let laid = lay(around, more);
+    let mut dots: Vec<Dot> = Vec::new();
+    let mut push = |id: Id, how: Option<EdgeKind>, (at, ring): ((f32, f32), u8)| {
+        if let Some(node) = graph.node(id) {
+            let radius = match ring {
+                0 => 22.0,
+                1 if node.kind == NodeKind::Tag => 12.0,
+                1 => 10.0,
+                _ => 7.5,
+            };
+            dots.push(Dot {
+                id,
+                key: node.key.clone(),
+                at,
+                radius,
+                ring,
+                how,
+            });
+        }
+    };
+    push(center, None, laid[0]);
+    for (i, (id, how)) in around.inner.iter().enumerate() {
+        push(*id, Some(*how), laid[1 + i]);
+    }
+    let first_outer = 1 + around.inner.len() + usize::from(more);
+    for (i, (id, _)) in around.outer.iter().enumerate() {
+        push(*id, None, laid[first_outer + i]);
+    }
+    // Where each dot is now, on its way from where it lay before.
+    let t = match (pane.motion, pane.look.moved) {
+        (true, Some(moved)) => ease(moved.elapsed().as_secs_f32() / 0.55),
+        _ => 1.0,
+    };
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let now = |dot: &Dot| -> Pos2 {
+        let from = pane
+            .look
+            .from
+            .get(&dot.key)
+            .copied()
+            .unwrap_or((dot.at.0 * 0.15, dot.at.1 * 0.15));
+        place((
+            from.0 + (dot.at.0 - from.0) * t,
+            from.1 + (dot.at.1 - from.1) * t,
+        ))
+    };
+    let shown: Vec<(Pos2, &Dot)> = dots.iter().map(|dot| (now(dot), dot)).collect();
+    pane.look.laid = dots.iter().map(|dot| (dot.key.clone(), dot.at)).collect();
+    if t >= 1.0 {
+        pane.look.from.clear();
+    }
+    let hovered = ui
+        .input(|i| i.pointer.hover_pos())
+        .filter(|p| sky.contains(*p));
+    let over = hovered.and_then(|p| {
+        (shown.iter())
+            .filter(|(at, dot)| at.distance(p) <= dot.radius + 6.0)
+            .min_by(|a, b| a.0.distance(p).total_cmp(&b.0.distance(p)))
+            .map(|(_, dot)| dot.id)
+    });
+    // Ties first, under the dots.
+    let center_at = shown[0].0;
+    let tag_of = |id: Id| {
+        graph
+            .node(id)
+            .map(|n| n.kind == NodeKind::Tag)
+            .unwrap_or(false)
+    };
+    for (at, dot) in shown.iter().skip(1) {
+        let Some(node) = graph.node(dot.id) else {
+            continue;
+        };
+        let color = pane.color(ui, node.kind);
+        let lit = over == Some(dot.id) || over == Some(center);
+        if dot.ring == 1 {
+            let dir = (*at - center_at).normalized();
+            let a = center_at + dir * 24.0;
+            let b = *at - dir * (dot.radius + 2.0);
+            let alpha = if lit { 0.85 } else { 0.42 };
+            let width = if dot.how == Some(EdgeKind::Tagged) {
+                1.4
+            } else {
+                1.8
+            };
+            let bend = vec2(-dir.y, dir.x) * (a.distance(b) * 0.06);
+            let control = a + (b - a) * 0.5 + bend;
+            painter.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+                [a, control, b],
+                false,
+                Color32::TRANSPARENT,
+                Stroke::new(width, color.gamma_multiply(alpha)),
+            ));
+        } else {
+            // A thing a step further, tied to the inner dots it shares
+            // tags with, or a tag to the inner things that carry it.
+            for (inner_at, inner) in shown.iter().filter(|(_, d)| d.ring == 1) {
+                let tied = graph
+                    .neighbors(dot.id)
+                    .iter()
+                    .any(|(to, _)| *to == inner.id);
+                if !tied || (tag_of(dot.id) && tag_of(inner.id)) {
+                    continue;
+                }
+                let alpha = if over == Some(dot.id) || over == Some(inner.id) {
+                    0.6
+                } else {
+                    0.16
+                };
+                let tag = pane.color(ui, NodeKind::Tag);
+                painter.extend(Shape::dashed_line(
+                    &[*at, *inner_at],
+                    Stroke::new(1.0, tag.gamma_multiply(alpha)),
+                    4.0,
+                    4.0,
+                ));
+            }
+            let _ = color;
+        }
+    }
+    // The dots, the outer first.
+    let mut clicked: Option<(Id, bool)> = None;
+    let mut ordered: Vec<&(Pos2, &Dot)> = shown.iter().collect();
+    ordered.sort_by_key(|(_, dot)| std::cmp::Reverse(dot.ring));
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    for (at, dot) in ordered {
+        let Some(node) = graph.node(dot.id) else {
+            continue;
+        };
+        let color = pane.color(ui, node.kind);
+        let lit = over == Some(dot.id);
+        let r = dot.radius * if lit { 1.18 } else { 1.0 };
+        painter.circle_filled(
+            *at,
+            r + 5.0,
+            color.gamma_multiply(if lit { 0.3 } else { 0.14 }),
+        );
+        let fill = match dot.ring {
+            0 => mix(panel, color, 0.22),
+            _ => mix(panel, color, 0.1),
+        };
+        painter.circle(
+            *at,
+            r,
+            fill,
+            Stroke::new(if dot.ring == 0 { 2.5 } else { 2.0 }, color),
+        );
+        if node.kind == NodeKind::Tag {
+            let size = if dot.ring == 0 { 20.0 } else { 12.0 };
+            painter.text(
+                *at,
+                egui::Align2::CENTER_CENTER,
+                "#",
+                egui::FontId::proportional(size),
+                color,
+            );
+        } else if dot.ring == 0 {
+            painter.text(
+                *at,
+                egui::Align2::CENTER_CENTER,
+                glyph(node.kind),
+                egui::FontId::proportional(16.0),
+                color,
+            );
+        }
+        if pane.labels || dot.ring == 0 || lit {
+            let name = match node.kind {
+                NodeKind::Tag => format!("#{}", node.title),
+                _ => node.title.clone(),
+            };
+            let most = match dot.ring {
+                0 => 40,
+                1 => 22,
+                _ => 18,
+            };
+            let font = if dot.ring == 0 {
+                body.clone()
+            } else {
+                font.clone()
+            };
+            let text_color = if dot.ring == 2 && !lit { weak } else { ink };
+            let galley = painter.layout_no_wrap(short(&name, most), font, text_color);
+            let below = pos2(at.x - galley.size().x / 2.0, at.y + r + 4.0);
+            let plate = Rect::from_min_size(below, galley.size()).expand2(vec2(3.0, 1.0));
+            painter.rect_filled(plate, CornerRadius::same(3), panel.gamma_multiply(0.82));
+            painter.galley(below, galley, text_color);
+            if dot.ring == 0
+                && let Some(at_time) = node.at
+            {
+                let line = rel::when(at_time);
+                let y = below.y + body.size + 4.0;
+                painter.text(
+                    pos2(at.x, y),
+                    egui::Align2::CENTER_TOP,
+                    line,
+                    font_small(ui),
+                    weak,
+                );
+            }
+        }
+    }
+    if more {
+        let at = place(laid[1 + around.inner.len()].0);
+        let text = format!("+{}", around.all - around.inner.len());
+        painter.circle(at, 13.0, panel, Stroke::new(1.0, weak));
+        painter.text(at, egui::Align2::CENTER_CENTER, text, font_small(ui), weak);
+        if hovered.is_some_and(|p| p.distance(at) < 15.0)
+            && ui.input(|i| i.pointer.primary_clicked())
+        {
+            pane.look.more += 24;
+        }
+    }
+    // Each dot is a thing of its own for a screen reader and for the
+    // keys. They lie under the sky, which has the pointer.
+    let own = ui.make_persistent_id("relations-dot");
+    for (at, dot) in &shown {
+        let Some(node) = graph.node(dot.id) else {
+            continue;
+        };
+        let rect = Rect::from_center_size(*at, vec2(dot.radius, dot.radius) * 2.0);
+        let r = ui.interact(rect, own.with(&dot.key), Sense::click());
+        let name = match node.kind {
+            NodeKind::Tag => format!("Tag #{}", node.title),
+            _ => format!("{}: {}", node.kind.one(), node.title),
+        };
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if r.clicked() {
+            clicked = Some((dot.id, false));
+        }
+    }
+    let response = ui.interact(sky, ui.make_persistent_id("relations-sky"), Sense::click());
+    if let Some(id) = over {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if let Some(node) = graph.node(id) {
+            response
+                .clone()
+                .on_hover_ui_at_pointer(|ui| tooltip(ui, node, graph));
+        }
+        if response.clicked() {
+            clicked = Some((id, false));
+        }
+        if response.double_clicked() {
+            clicked = Some((id, true));
+        }
+    }
+    if let Some(id) = over {
+        response.context_menu(|ui| {
+            if let Some(node) = graph.node(id) {
+                if ui.button("Put in the middle").clicked() {
+                    clicked = Some((id, false));
+                }
+                if let Some(path) = &node.path {
+                    if ui.button("Open with its usual program").clicked() {
+                        asked.push(Action::Open(path.clone()));
+                    }
+                    if ui.button("Show in the Files pane").clicked() {
+                        asked.push(Action::ShowInFiles(path.clone()));
+                    }
+                }
+            }
+        });
+    }
+    match clicked {
+        Some((id, true)) => {
+            if let Some(path) = graph.node(id).and_then(|n| n.path.clone()) {
+                asked.push(Action::Open(path));
+            }
+        }
+        Some((id, false)) => {
+            if let Some(node) = graph.node(id) {
+                pane.travel(node.key.clone());
+            }
+        }
+        None => {}
+    }
+    if over.is_none() && hovered.is_some() {
+        let hint = "Click a dot to travel to it · double-click to open · right-click for more";
+        painter.text(
+            pos2(sky.min.x + 8.0, sky.max.y - 6.0),
+            egui::Align2::LEFT_BOTTOM,
+            hint,
+            font_small(ui),
+            weak.gamma_multiply(0.8),
+        );
+    }
+}
+
+fn font_small(ui: &Ui) -> egui::FontId {
+    egui::TextStyle::Small.resolve(ui.style())
+}
+
+fn glyph(kind: NodeKind) -> &'static str {
+    match kind {
+        NodeKind::Photo => "📷",
+        NodeKind::Note => "✏",
+        NodeKind::Pdf => "📄",
+        NodeKind::Highlight => "🔖",
+        NodeKind::Event => "📅",
+        NodeKind::Tag => "#",
+    }
+}
+
+fn tooltip(ui: &mut Ui, node: &Node, graph: &Graph) {
+    ui.label(RichText::new(node.kind.one()).weak());
+    ui.label(RichText::new(&node.title).strong());
+    if let Some(at) = node.at {
+        let mut line = rel::when(at);
+        if let Some(end) = node.end.filter(|end| end - at > 3600) {
+            line = format!("{line} to {}", rel::when(end));
+        }
+        ui.label(line);
+    }
+    if !node.detail.is_empty() {
+        ui.weak(&node.detail);
+    }
+    let ties = graph.neighbors(graph.find(&node.key).unwrap_or(0)).len();
+    ui.weak(format!("{ties} ties"));
+}
+
+/// The card beside the constellation: what is in the middle, and what
+/// it is tied to, as a list to click.
+fn details(
+    ui: &mut Ui,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    center: Id,
+    around: &rel::Around,
+    asked: &mut Vec<Action>,
+) {
+    let Some(node) = graph.node(center) else {
+        return;
+    };
+    let color = pane.color(ui, node.kind);
+    ui.label(
+        RichText::new(node.kind.one().to_uppercase())
+            .small()
+            .color(color),
+    );
+    let title = match node.kind {
+        NodeKind::Tag => format!("#{}", node.title),
+        _ => node.title.clone(),
+    };
+    ui.add(egui::Label::new(RichText::new(title).heading()).wrap());
+    if let Some(at) = node.at {
+        let mut line = rel::when(at);
+        if let Some(end) = node.end.filter(|end| end - at > 3600) {
+            line = format!("{line} to {}", rel::when(end));
+        }
+        ui.label(line);
+    }
+    if !node.detail.is_empty() {
+        ui.add(egui::Label::new(RichText::new(&node.detail).weak()).wrap());
+    }
+    ui.horizontal_wrapped(|ui| {
+        if let Some(path) = &node.path {
+            if ui.button("Open").clicked() {
+                asked.push(Action::Open(path.clone()));
+            }
+            if ui.button("Show in Files").clicked() {
+                asked.push(Action::ShowInFiles(path.clone()));
+            }
+        }
+        let paths: Vec<PathBuf> = {
+            let mut paths: Vec<PathBuf> = (around.inner.iter())
+                .filter_map(|(id, _)| graph.node(*id)?.path.clone())
+                .collect();
+            paths.sort();
+            paths.dedup();
+            paths
+        };
+        if node.kind == NodeKind::Tag
+            && !paths.is_empty()
+            && ui
+                .button(format!("{} files to a Files pane", paths.len()))
+                .on_hover_text("List the files of this tag in a Files pane, to copy, open or tag them together")
+                .clicked()
+        {
+            asked.push(Action::ShowFound(paths));
+        }
+    });
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(format!("TIED TO ({})", around.all))
+            .small()
+            .weak(),
+    );
+    egui::ScrollArea::vertical()
+        .id_salt("relations-tied")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let rows = (around
+                .inner
+                .iter()
+                .map(|(id, how)| (*id, how.label().to_owned())))
+            .chain(
+                around
+                    .outer
+                    .iter()
+                    .map(|(id, _)| (*id, "a step further".to_owned())),
+            );
+            for (id, how) in rows {
+                let Some(other) = graph.node(id) else {
+                    continue;
+                };
+                let color = pane.color(ui, other.kind);
+                let name = match other.kind {
+                    NodeKind::Tag => format!("#{}", other.title),
+                    _ => other.title.clone(),
+                };
+                let r = ui
+                    .horizontal(|ui| {
+                        ui.label(RichText::new("⏺").color(color));
+                        let r = ui.add(egui::Button::new(short(&name, 26)).frame(false));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(how).small().weak());
+                        });
+                        r
+                    })
+                    .inner;
+                if r.on_hover_text(&other.title).clicked() {
+                    pane.travel(other.key.clone());
+                }
+            }
+        });
+}
+
+/// Steps of a timeline's scale, in seconds, and how each is written.
+fn ticks(from: i64, to: i64, width: f32) -> Vec<(i64, String)> {
+    use chrono::{Datelike, NaiveDate};
+    let span = (to - from).max(1) as f32;
+    let per = span / width.max(1.0) * 90.0;
+    let date = |at: i64| chrono::DateTime::from_timestamp(at, 0).map(|d| d.date_naive());
+    let (Some(first), Some(last)) = (date(from), date(to)) else {
+        return Vec::new();
+    };
+    let at = |d: NaiveDate| {
+        d.and_hms_opt(0, 0, 0)
+            .map(|t| t.and_utc().timestamp())
+            .unwrap_or(0)
+    };
+    let mut found = Vec::new();
+    if per > 300.0 * DAY as f32 {
+        for year in first.year()..=last.year() + 1 {
+            if let Some(d) = NaiveDate::from_ymd_opt(year, 1, 1) {
+                found.push((at(d), year.to_string()));
+            }
+        }
+    } else if per > 20.0 * DAY as f32 {
+        let step = if per > 80.0 * DAY as f32 { 3 } else { 1 };
+        let mut d = NaiveDate::from_ymd_opt(first.year(), first.month(), 1);
+        while let Some(day) = d {
+            if day > last {
+                break;
+            }
+            if (day.month0() as i32) % step == 0 {
+                found.push((at(day), day.format("%b %Y").to_string()));
+            }
+            d = day.checked_add_months(chrono::Months::new(1));
+        }
+    } else if per > DAY as f32 {
+        let step = if per > 5.0 * DAY as f32 { 7 } else { 1 };
+        let mut day = first;
+        while day <= last {
+            if step == 1 || day.weekday() == chrono::Weekday::Mon {
+                found.push((at(day), day.format("%-d %b").to_string()));
+            }
+            day = day.succ_opt().unwrap_or(last.succ_opt().unwrap_or(last));
+            if day == last && step == 1 {
+                found.push((at(day), day.format("%-d %b").to_string()));
+                break;
+            }
+        }
+    } else {
+        let hours = if per > 6.0 * 3600.0 {
+            12
+        } else if per > 3600.0 {
+            3
+        } else {
+            1
+        };
+        let mut t = from - from.rem_euclid(3600);
+        while t <= to {
+            if (t.rem_euclid(DAY) / 3600) % hours == 0 {
+                let label = chrono::DateTime::from_timestamp(t, 0)
+                    .map(|d| d.format("%-d %b %H:%M").to_string())
+                    .unwrap_or_default();
+                found.push((t, label));
+            }
+            t += 3600;
+        }
+    }
+    found.retain(|(t, _)| *t >= from && *t <= to);
+    found
+}
+
+fn timeline(
+    ui: &mut Ui,
+    room: Rect,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    center: Id,
+    around: &rel::Around,
+    filter: &Filter,
+) {
+    let visuals = ui.visuals().clone();
+    let weak = visuals.weak_text_color();
+    let ink = visuals.text_color();
+    let accent = theme::colors(ui.ctx()).accent;
+    let painter = ui.painter_at(room);
+    painter.rect_filled(
+        room,
+        CornerRadius::same(6),
+        visuals.extreme_bg_color.gamma_multiply(0.6),
+    );
+    let Some((first, last)) = graph.span() else {
+        painter.text(
+            room.center(),
+            egui::Align2::CENTER_CENTER,
+            "Nothing in the sources has a date",
+            font_small(ui),
+            weak,
+        );
+        return;
+    };
+    let pad = ((last - first) / 40).max(DAY);
+    let whole = (first - pad, last + pad);
+    let (from, to) = pane.look.span.unwrap_or(whole);
+    let label_w = 96.0;
+    let track = Rect::from_min_max(
+        pos2(room.min.x + label_w, room.min.y + 22.0),
+        pos2(room.max.x - 10.0, room.max.y - 18.0),
+    );
+    let kinds: Vec<NodeKind> = [
+        NodeKind::Photo,
+        NodeKind::Note,
+        NodeKind::Highlight,
+        NodeKind::Pdf,
+        NodeKind::Event,
+    ]
+    .into_iter()
+    .filter(|k| filter.kinds[k.index()])
+    .collect();
+    if kinds.is_empty() || track.width() < 40.0 {
+        return;
+    }
+    let lane = track.height() / kinds.len() as f32;
+    let x_of =
+        |t: i64| track.min.x + ((t - from) as f32 / (to - from).max(1) as f32) * track.width();
+    let t_of =
+        |x: f32| from + (((x - track.min.x) / track.width()) as f64 * (to - from) as f64) as i64;
+    // The scale.
+    for (t, label) in ticks(from, to, track.width()) {
+        let x = x_of(t);
+        painter.line_segment(
+            [pos2(x, track.min.y - 4.0), pos2(x, track.max.y)],
+            Stroke::new(1.0, weak.gamma_multiply(0.18)),
+        );
+        painter.text(
+            pos2(x + 3.0, room.min.y + 4.0),
+            egui::Align2::LEFT_TOP,
+            label,
+            font_small(ui),
+            weak,
+        );
+    }
+    // The slice.
+    if let Some((a, b)) = pane.look.slice {
+        let r = Rect::from_min_max(
+            pos2(x_of(a).max(track.min.x), track.min.y - 4.0),
+            pos2(x_of(b).min(track.max.x), track.max.y),
+        );
+        if r.width() > 0.0 {
+            painter.rect_filled(r, CornerRadius::same(3), accent.gamma_multiply(0.1));
+            painter.rect_stroke(
+                r,
+                CornerRadius::same(3),
+                Stroke::new(1.0, accent.gamma_multiply(0.7)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    let lit: std::collections::HashSet<Id> = (around.inner.iter().map(|(id, _)| *id))
+        .chain(around.outer.iter().map(|(id, _)| *id))
+        .chain([center])
+        .collect();
+    let all_kinds = Filter {
+        kinds: filter.kinds,
+        from: None,
+        to: None,
+    };
+    let dated = graph.dated(&all_kinds, from, to);
+    let mut lanes_y: HashMap<NodeKind, f32> = HashMap::new();
+    for (i, kind) in kinds.iter().enumerate() {
+        let y = track.min.y + lane * (i as f32 + 0.5);
+        lanes_y.insert(*kind, y);
+        let color = pane.color(ui, *kind);
+        painter.line_segment(
+            [pos2(track.min.x, y), pos2(track.max.x, y)],
+            Stroke::new(1.0, weak.gamma_multiply(0.12)),
+        );
+        painter.circle_filled(pos2(room.min.x + 12.0, y), 4.0, color);
+        painter.text(
+            pos2(room.min.x + 22.0, y),
+            egui::Align2::LEFT_CENTER,
+            kind.label(),
+            font_small(ui),
+            ink,
+        );
+    }
+    // Beads: what happened at about the same place counted together.
+    let mut beads: HashMap<(NodeKind, i32), (u32, Id)> = HashMap::new();
+    let mut nearest: Option<(f32, Id)> = None;
+    let pointer = ui
+        .input(|i| i.pointer.hover_pos())
+        .filter(|p| track.expand(4.0).contains(*p));
+    let tall = (lane * 0.36).clamp(3.0, 12.0);
+    for id in &dated {
+        let Some(node) = graph.node(*id) else {
+            continue;
+        };
+        let (Some(at), Some(&y)) = (node.at, lanes_y.get(&node.kind)) else {
+            continue;
+        };
+        let color = pane.color(ui, node.kind);
+        let x = x_of(at);
+        let inside = filter.shows(node);
+        if node.kind == NodeKind::Event {
+            let end = x_of(node.until().unwrap_or(at)).max(x + 3.0);
+            let alpha = if lit.contains(id) {
+                0.95
+            } else if inside {
+                0.4
+            } else {
+                0.15
+            };
+            let bar = Rect::from_min_max(pos2(x, y - tall * 0.6), pos2(end, y + tall * 0.6));
+            painter.rect_filled(bar, CornerRadius::same(4), color.gamma_multiply(alpha));
+            if end - x > 6.0 && lit.contains(id) {
+                let band = Rect::from_min_max(pos2(x, track.min.y), pos2(end, track.max.y));
+                painter.rect_filled(band, CornerRadius::ZERO, color.gamma_multiply(0.06));
+            }
+        } else {
+            let entry = beads
+                .entry((node.kind, (x / 3.0) as i32))
+                .or_insert((0, *id));
+            entry.0 += 1;
+            if lit.contains(id) {
+                entry.1 = *id;
+            }
+        }
+        if let Some(p) = pointer {
+            let d = (p.x - x).abs() + (p.y - y).abs() * 0.5;
+            if d < 10.0 && nearest.is_none_or(|(best, _)| d < best) {
+                nearest = Some((d, *id));
+            }
+        }
+    }
+    for ((kind, column), (count, id)) in &beads {
+        let Some(&y) = lanes_y.get(kind) else {
+            continue;
+        };
+        let color = pane.color(ui, *kind);
+        let x = *column as f32 * 3.0 + 1.5;
+        let node = graph.node(*id);
+        let on = lit.contains(id);
+        let inside = node.is_some_and(|n| filter.shows(n));
+        let r = (2.2 + (*count as f32).log2() * 1.3).min(tall);
+        let alpha = if on {
+            1.0
+        } else if inside {
+            0.55
+        } else {
+            0.18
+        };
+        if on {
+            painter.circle_filled(pos2(x, y), r + 4.0, color.gamma_multiply(0.25));
+        }
+        painter.circle_filled(
+            pos2(x, y),
+            if on { r + 1.5 } else { r },
+            color.gamma_multiply(alpha),
+        );
+    }
+    let response = ui.interact(
+        room,
+        ui.make_persistent_id("relations-timeline"),
+        Sense::click_and_drag(),
+    );
+    // A drag with the first button chooses days; with another it moves
+    // the timeline; the wheel zooms where the pointer is.
+    if response.drag_started_by(egui::PointerButton::Primary)
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        pane.look.brush = Some(t_of(p.x));
+    }
+    if let (Some(start), Some(p)) = (pane.look.brush, response.interact_pointer_pos())
+        && response.dragged_by(egui::PointerButton::Primary)
+    {
+        let now = t_of(p.x);
+        let (a, b) = (start.min(now), start.max(now));
+        if b - a > 3600 {
+            pane.look.slice = Some((a, b));
+        }
+    }
+    if response.drag_stopped() {
+        pane.look.brush = None;
+    }
+    if response.dragged_by(egui::PointerButton::Secondary)
+        || response.dragged_by(egui::PointerButton::Middle)
+    {
+        let dx = response.drag_delta().x;
+        let shift = (-(dx as f64) / track.width() as f64 * (to - from) as f64) as i64;
+        pane.look.span = Some((from + shift, to + shift));
+    }
+    if response.hovered() {
+        let scroll = ui.input(|i| i.smooth_scroll_delta.y + i.smooth_scroll_delta.x);
+        if scroll.abs() > 0.1
+            && let Some(p) = pointer.or(response.hover_pos())
+        {
+            let pivot = t_of(p.x);
+            let factor = (1.0 - scroll as f64 * 0.003).clamp(0.5, 2.0);
+            let a = pivot - ((pivot - from) as f64 * factor) as i64;
+            let b = pivot + ((to - pivot) as f64 * factor) as i64;
+            if b - a > 3600 * 6 && b - a < (whole.1 - whole.0) * 4 {
+                pane.look.span = Some((a, b));
+            }
+        }
+    }
+    if response.double_clicked() {
+        pane.look.slice = None;
+        pane.look.span = None;
+    }
+    match nearest {
+        Some((_, id)) => {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if let Some(node) = graph.node(id) {
+                response
+                    .clone()
+                    .on_hover_ui_at_pointer(|ui| tooltip(ui, node, graph));
+                if response.clicked() {
+                    pane.travel(node.key.clone());
+                }
+            }
+        }
+        None if response.hovered() => {
+            painter.text(
+                pos2(room.max.x - 8.0, room.max.y - 3.0),
+                egui::Align2::RIGHT_BOTTOM,
+                "Drag to choose days · wheel to zoom · right-drag to move · double-click for all",
+                font_small(ui),
+                weak.gamma_multiply(0.8),
+            );
+        }
+        None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_reads_back_with_its_sources_and_settings() {
+        let pane = RelationsPane {
+            sources: vec![Source {
+                kind: SourceKind::Notes,
+                path: PathBuf::from("/home/anna/Notes"),
+                on: true,
+            }],
+            hidden: vec![NodeKind::Pdf],
+            hues: [1, 2, 3, 4, 5, 255],
+            view: View::Timeline,
+            inner: 40,
+            ..RelationsPane::default()
+        };
+        let kept = ron::to_string(&crate::panes::Pane::Relations(pane.clone())).unwrap();
+        let back: crate::panes::Pane = ron::from_str(&kept).unwrap();
+        assert_eq!(back, crate::panes::Pane::Relations(pane));
+        // A pane kept before a setting was there reads with its usual
+        // value.
+        let old: crate::panes::Pane = ron::from_str(r#"{"kind":"Relations"}"#).unwrap();
+        assert_eq!(old, crate::panes::Pane::Relations(RelationsPane::default()));
+    }
+
+    #[test]
+    fn the_dots_lie_on_two_rings() {
+        let around = rel::Around {
+            inner: vec![(1, EdgeKind::Tagged), (2, EdgeKind::Links)],
+            outer: vec![(3, 1.0)],
+            all: 2,
+        };
+        let laid = lay(&around, false);
+        assert_eq!(laid.len(), 4);
+        assert_eq!(laid[0], ((0.0, 0.0), 0));
+        assert!((laid[1].0.1 + 0.62).abs() < 1e-5, "the first is at the top");
+        assert_eq!(laid[3].1, 2);
+    }
+
+    #[test]
+    fn the_scale_steps_by_months_over_a_year() {
+        let from = rel::day_of("2026-01-01").unwrap();
+        let to = rel::day_of("2026-12-31").unwrap();
+        let ticks = ticks(from, to, 1200.0);
+        assert!(ticks.iter().any(|(_, label)| label == "Jun 2026"));
+        assert!(ticks.len() >= 6 && ticks.len() <= 12);
+    }
+}

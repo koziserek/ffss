@@ -54,6 +54,7 @@ pub mod ops;
 pub mod pattern;
 pub mod places;
 pub mod preview;
+pub mod relations;
 pub mod remote;
 pub mod rename;
 pub mod report;

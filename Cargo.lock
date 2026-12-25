@@ -1918,6 +1918,7 @@ dependencies = [
  "delharc",
  "flate2",
  "hayro",
+ "hayro-syntax",
  "heic-rs",
  "image",
  "jxl-oxide",

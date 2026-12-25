@@ -1369,6 +1369,9 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                             asked.push(Action::ToggleBookmarkAt(path.clone()));
                         }
                     }
+                    if !entry.is_folder() && ui.button("Relations: what it is tied to").clicked() {
+                        asked.push(Action::ShowRelations(Some(path.clone())));
+                    }
                     ui.separator();
                     let mut item = |ui: &mut Ui, label: &str, cmd: Cmd| {
                         if widgets::menu_item(ui, label, key_of(cmd)) {

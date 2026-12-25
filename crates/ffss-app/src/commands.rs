@@ -74,6 +74,9 @@ pub enum Cmd {
     EmptyTrash,
     /// Bring the Space pane on screen: what takes the room in the folder.
     ShowSpace,
+    /// Bring the Relations pane on screen, with the file under the cursor
+    /// in its middle: what it is tied to by tags, links and days.
+    ShowRelations,
     /// Bring the Metadata pane on screen: the notes of a file, and what
     /// a photo or a piece of music says of itself.
     ShowMetadata,
@@ -353,6 +356,7 @@ impl Command for Cmd {
             Cmd::ShowTrash,
             Cmd::EmptyTrash,
             Cmd::ShowSpace,
+            Cmd::ShowRelations,
             Cmd::ShowMetadata,
             Cmd::Eject,
             Cmd::CompareFolders,
@@ -502,6 +506,7 @@ impl Command for Cmd {
             Cmd::ShowTrash => "show_trash".into(),
             Cmd::EmptyTrash => "empty_trash".into(),
             Cmd::ShowSpace => "show_space".into(),
+            Cmd::ShowRelations => "show_relations".into(),
             Cmd::ShowMetadata => "show_metadata".into(),
             Cmd::Eject => "eject".into(),
             Cmd::Trash => "trash".into(),
@@ -668,6 +673,9 @@ impl Command for Cmd {
             Cmd::ShowTrash => "Show the trash: put things back, or delete them for good".into(),
             Cmd::EmptyTrash => "Empty the trash…".into(),
             Cmd::ShowSpace => "Show what takes the space in this folder".into(),
+            Cmd::ShowRelations => {
+                "Show what this file is tied to: tags, notes, events (Relations)".into()
+            }
             Cmd::ShowMetadata => {
                 "Show the metadata of the file: its notes, and what a photo or music says".into()
             }
@@ -1106,6 +1114,7 @@ impl Cmd {
             Cmd::ShowTrash => Action::ShowTrash,
             Cmd::EmptyTrash => Action::AskEmptyTrash,
             Cmd::ShowSpace => Action::ShowSpace,
+            Cmd::ShowRelations => Action::ShowRelations(None),
             Cmd::ShowMetadata => Action::ShowMetadata,
             Cmd::Eject => Action::EjectHere,
             Cmd::Trash => Action::Trash,

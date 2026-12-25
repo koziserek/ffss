@@ -64,6 +64,7 @@ pub enum PaneKind {
     Space,
     Compare,
     Metadata,
+    Relations,
 }
 
 impl pane::Kind for PaneKind {
@@ -82,6 +83,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Space,
             PaneKind::Compare,
             PaneKind::Metadata,
+            PaneKind::Relations,
         ]
     }
 
@@ -100,6 +102,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Space => "Space",
             PaneKind::Compare => "Compare",
             PaneKind::Metadata => "Metadata",
+            PaneKind::Relations => "Relations",
         }
     }
 
@@ -118,6 +121,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Space => "◔",
             PaneKind::Compare => "↔",
             PaneKind::Metadata => "🏷",
+            PaneKind::Relations => "🕸",
         }
     }
 }
@@ -715,6 +719,9 @@ pub enum Pane {
     /// What is noted about the file the cursor of that Files pane is
     /// on, and what the file says of itself.
     Metadata(crate::metadata::MetadataPane),
+    /// How photos, notes, PDF highlights and events are tied together:
+    /// by tags, links and days.
+    Relations(crate::relations::RelationsPane),
 }
 
 impl Pane {
@@ -730,6 +737,7 @@ impl Pane {
             Pane::Preview(preview) => Some(preview.link),
             Pane::Space(space) => Some(space.link),
             Pane::Metadata(metadata) => Some(metadata.link),
+            Pane::Relations(relations) => Some(relations.link),
             _ => None,
         }
     }
@@ -740,6 +748,7 @@ impl Pane {
             Pane::Preview(preview) => Some(&mut preview.link),
             Pane::Space(space) => Some(&mut space.link),
             Pane::Metadata(metadata) => Some(&mut metadata.link),
+            Pane::Relations(relations) => Some(&mut relations.link),
             _ => None,
         }
     }
@@ -763,6 +772,7 @@ impl pane::Pane for Pane {
             PaneKind::Space => Pane::Space(SpacePane::default()),
             PaneKind::Compare => Pane::Compare(Default::default()),
             PaneKind::Metadata => Pane::Metadata(Default::default()),
+            PaneKind::Relations => Pane::Relations(Default::default()),
         }
     }
 
@@ -781,6 +791,7 @@ impl pane::Pane for Pane {
             Pane::Space(_) => PaneKind::Space,
             Pane::Compare(_) => PaneKind::Compare,
             Pane::Metadata(_) => PaneKind::Metadata,
+            Pane::Relations(_) => PaneKind::Relations,
         }
     }
 
@@ -833,6 +844,7 @@ impl Host<Pane> for AppState {
             Pane::Space(space) => crate::space::ui(head, tile, space, self),
             Pane::Compare(compare) => crate::compare::ui(head, tile, compare, self),
             Pane::Metadata(metadata) => crate::metadata::ui(head, metadata, self),
+            Pane::Relations(relations) => crate::relations::ui(head, relations, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;
