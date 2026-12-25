@@ -267,8 +267,9 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Ctrl+L | Go to a folder by typing its path |
 | Ctrl+E | Go to a folder shown lately |
 | Ctrl+J | Jump to a folder you go to often, by a few letters of its path |
-| Ctrl+D | Add this folder to the bookmarks, or take it out |
-| Ctrl+G | Go to a bookmark by its number or name, or to the folder of another Files pane |
+| Ctrl+B, Ctrl+D | Add this folder to the bookmarks, or take it out |
+| F9 | Flat view: list the files of every folder below as well |
+| Ctrl+G, F1 | Go to a bookmark by its number or name, or to the folder of another Files pane |
 | Space | Select what is under the cursor, and go to the next |
 | Shift+arrows, Shift+click | Select a range |
 | Ctrl+click | Select one more, or one less |
@@ -276,16 +277,17 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | `+`, `-` | Select the names that match a pattern such as `*.jpg`, or take them out of the selection |
 | Ctrl+C, Ctrl+X | Note the selected files, to copy or to move them |
 | Ctrl+V | Copy or move them into this folder |
+| F5, F6 | Copy to… and Move to…: ask which panes the selected files go to |
 | F2 | Rename; with many selected, rename them all at once |
-| Ctrl+Shift+N | New folder |
+| Ctrl+Shift+N, F7 | New folder |
 | Ctrl+Alt+N | New empty file |
 | Ctrl+Z | Undo the last change to files; again for the one before it |
 | Ctrl+Shift+Z, Ctrl+Y | Redo what was undone |
 | Alt+Enter | Properties: size, dates, owner, and who may read, write and run it |
 | Ctrl+Alt+0 to Ctrl+Alt+5, Ctrl+Alt+X | Give no stars to five stars, or reject (see Tags and stars) |
-| Delete | Move to the trash |
+| Delete, F8 | Move to the trash |
 | Shift+Delete | Delete for good, after asking |
-| F5 | Read the folder again |
+| Ctrl+R | Read the folder again |
 | Ctrl+H | Show or hide hidden files |
 | Ctrl+I | Quick filter: list only the names that match a text, the files with some stars or a tag |
 | F3 | Search the commands and places |
@@ -330,14 +332,25 @@ So a hand that stays on the mouse can open a terminal, make a folder,
 go to the next workspace or show a drawer without reaching for the
 keyboard. The right button alone still opens its menu: no menu opens
 only when a key or button was pressed while it was held. ffss starts
-with two mouse shortcuts, the back and forward buttons, and they can be
-changed as any other.
+with these, and they can be changed as any other:
+
+| Pressed | What it does |
+| --- | --- |
+| Mouse 4, Mouse 5 | Back and forward |
+| Hold right+Mouse 4 | Show or hide the left drawer |
+| Hold right+Mouse 5 | Show or hide the right drawer |
+| Hold right+Middle click | Show or hide the bottom drawer |
+| Hold right+A, Hold right+D | The tab before in the panel, and the next one |
+| Hold right+S | Show or hide the tab bars |
+
+Mouse 4 is the button that goes back in a browser, and Mouse 5 the one
+that goes forward.
 
 The ticks under View > Show or hide leave out one kind of bar at a time: the status
 bar, the workspace bar, the tab bars of the panels and the toolbars of
-the panes. Each can be given a shortcut and starts without one. What is
-left out stays out the next time ffss starts. Without the status bar,
-what it says shows over the panes for a moment.
+the panes. Each can be given a shortcut; only the tab bars start with
+one. What is left out stays out the next time ffss starts. Without the
+status bar, what it says shows over the panes for a moment.
 
 ### The function keys and presets
 
@@ -438,7 +451,7 @@ in a terminal:
 
 That is how it starts, and you draw the line elsewhere if you like.
 Edit > Keyboard shortcuts has an **In terminal** box for each command:
-tick it to have the command's keys work while a terminal has them (F5
+tick it to have the command's keys work while a terminal has them (Ctrl+R
 to read the folder again, say), or untick it to leave a Ctrl+Shift
 chord to the program in the terminal. Someone who lives in an editor
 there gives it nearly every key, and someone who only runs a command
@@ -497,8 +510,8 @@ commands go into the setup that Edit > Export setup writes.
 Edit > Vim keys turns letters into keys, as in ranger, lf and yazi. They
 are off until you ask for them. While they are on, a letter no longer
 jumps to the name that starts with it: `/` finds a name instead. The
-keys of the table above work as before, but for Ctrl+D, which moves the
-cursor here; the star in a Files pane still adds a bookmark.
+keys of the table above work as before, but for Ctrl+B and Ctrl+D,
+which move the cursor here; the star in a Files pane still adds a bookmark.
 
 | Key | What it does |
 | --- | --- |
@@ -1080,7 +1093,7 @@ so there is nothing to wait for, and the picture changes as files do.
 ## Comparing folders and files
 
 File > Compare with the other Files pane holds the folder of the Files
-pane in use against the folder of the other one (the one F5 copies to),
+pane in use against the folder of the other one (the one F5 copies to with the Commander keys),
 and lists in the Compare pane each name that differs:
 
 - only on one side, newer on one side (changed more than two seconds
@@ -1238,14 +1251,14 @@ installed for any kind. What is not there yet:
 
 ## The flat view
 
-View > Flat view (Ctrl+B) lists the files of the folder shown and of
+View > Flat view (F9) lists the files of the folder shown and of
 every folder below it, in one list of the Files pane, each by its path
 from there: `2026/rome/a.jpg`. Folders are not listed, their files are.
 Order the list by size to find the largest files of a tree, select them
 by a pattern, and copy, move, rename or delete them where they are as
 in any folder. Hidden folders are passed over unless hidden files show,
 and a link to a folder is not followed. Up to 100,000 files are listed.
-The list is read again after F5 and after each task; Ctrl+B again, the
+The list is read again after Ctrl+R and after each task; F9 again, the
 chip **Flat view ✖**, or going to another folder lists the folder alone.
 
 ## Jumping to a folder
@@ -1263,7 +1276,7 @@ part of an exported setup.
 Folders you go to often can be kept as bookmarks, listed at the top of
 Places. The star in the header of a Files pane adds the folder it shows
 and is lit while that folder is a bookmark; a click on a lit star takes
-it out again. So does Ctrl+D. The right-click menu of a folder in the
+it out again. So does Ctrl+B. The right-click menu of a folder in the
 list, and of any entry in Places, has the same.
 
 Ctrl+G lists the bookmarks, each with a number, and goes to one in the
@@ -1446,7 +1459,7 @@ reads it.
 The names follow the disk from then on. A file that any program makes,
 renames, writes to or deletes is in the search a moment later, and in
 the sizes of the folders above it, wherever it is: its folder does not
-have to be on screen. F5 reads all the names again.
+have to be on screen. Ctrl+R reads all the names again.
 
 On Linux the system lets a user watch only so many folders at once
 (`fs.inotify.max_user_watches`, a share of the memory unless it was
@@ -1468,7 +1481,7 @@ holds the names of your files and nothing of what is in them.
 
 A folder on screen is watched: when any program adds, changes or removes
 something in it, the list follows by itself. Where the system cannot
-watch a folder, as on some network disks, F5 reads it again.
+watch a folder, as on some network disks, Ctrl+R reads it again.
 
 ## Folders on other machines
 
@@ -1481,7 +1494,7 @@ On macOS and Windows such shares are volumes and drives, and listed as
 those.
 
 The system does not tell what another machine changes in such a folder,
-so one on screen is read again every 15 seconds on Linux. F5 reads it at
+so one on screen is read again every 15 seconds on Linux. Ctrl+R reads it at
 once.
 
 ## Servers (SFTP, WebDAV)

@@ -6,7 +6,7 @@
 //! lists does the same here. It is not a kind of pane of its own for
 //! that reason: it is the Files pane, with another list.
 //!
-//! What is listed is read again after F5 and after each task that
+//! What is listed is read again after a reload and after each task that
 //! ends, since the system does not tell what changes deep below a
 //! folder. Going to another folder leaves it.
 

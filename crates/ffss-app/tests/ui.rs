@@ -224,6 +224,56 @@ fn a_mouse_chord_runs_its_command_and_opens_no_menu() {
 }
 
 #[test]
+fn the_right_button_held_shows_the_drawers_and_the_tab_bars_from_the_start() {
+    use egui::PointerButton::{Extra1, Extra2, Middle, Secondary};
+    use ffss_ui::drawers::Edge;
+    use ffss_ui::shell::Bar;
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    let over = middle_of(&h, "budget.csv");
+    h.hover_at(over);
+    h.run_steps(2);
+    let button = |button, pressed| egui::Event::PointerButton {
+        pos: over,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let s = |pressed| egui::Event::Key {
+        key: Key::S,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    from_the_window(&mut h, vec![button(Secondary, true)]);
+    h.run_steps(1);
+    for (side, edge) in [
+        (Extra1, Edge::Left),
+        (Extra2, Edge::Right),
+        (Middle, Edge::Bottom),
+    ] {
+        let before = h.state().desk.drawers.get(edge).open;
+        for now in [!before, before] {
+            from_the_window(&mut h, vec![button(side, true), button(side, false)]);
+            h.run_steps(3);
+            assert_eq!(h.state().desk.drawers.get(edge).open, now, "{edge:?}");
+        }
+    }
+    let before = h.state().state.shell.shows(Bar::Tabs);
+    from_the_window(
+        &mut h,
+        vec![s(true), egui::Event::Text("s".into()), s(false)],
+    );
+    h.run_steps(3);
+    assert_ne!(h.state().state.shell.shows(Bar::Tabs), before);
+    from_the_window(&mut h, vec![button(Secondary, false)]);
+    h.run_steps(3);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "no context menu");
+}
+
+#[test]
 fn a_key_pressed_with_the_right_button_held_runs_its_command_and_opens_no_menu() {
     use egui::PointerButton::Secondary;
     use ffss_ui::keymap::Shortcut;
@@ -3199,7 +3249,8 @@ fn each_bar_is_left_out_by_its_tick_under_view_and_comes_back() {
         h.run_steps(3);
         h.get_by_label("Show or hide").hover();
         h.run_steps(3);
-        h.get_by_label(bar.name()).click();
+        // The label ends with the bar's shortcut, where it has one.
+        h.get_by_label_contains(bar.name()).click();
         h.run_steps(3);
         // The menu is closed again, so that only the bars are looked at.
         if h.query_by_label("Focus mode").is_some() {
@@ -5506,22 +5557,53 @@ fn the_function_key_bar_shows_what_the_keys_do_and_a_click_runs_one() {
     h.run_steps(3);
     h.key_press(Key::Escape);
     h.run_steps(3);
-    for key in ["F2 Rename", "F3 Commands", "F5 Reload"] {
+    for key in [
+        "F1 Bookmarks",
+        "F2 Rename",
+        "F3 Commands",
+        "F5 Copy to",
+        "F6 Move to",
+        "F7 New folder",
+        "F8 Trash",
+        "F9 Flat",
+    ] {
         assert!(shown(&h, key), "{key} is not on the bar");
     }
     // A key that does nothing is there too, with only its name.
-    assert_eq!(h.query_all_by_label("F8").count(), 1);
+    assert_eq!(h.query_all_by_label("F10").count(), 1);
     // A changed key shows where it went.
-    let f8 = egui::KeyboardShortcut::new(Modifiers::NONE, Key::F8);
+    let f10 = egui::KeyboardShortcut::new(Modifiers::NONE, Key::F10);
     let cmd = ffss_app::commands::Cmd::NewFolder;
-    h.state_mut().state.keymap.assign(cmd, None, f8);
+    h.state_mut().state.keymap.assign(cmd, None, f10);
     h.run_steps(2);
-    assert!(shown(&h, "F8 New folder"));
+    assert!(shown(&h, "F10 New folder"));
     // A click does what the key does.
     h.key_press(Key::End);
     h.run_steps(2);
-    h.get_by_label("F2 Rename").click();
-    wait_for(&mut h, "New name for notes.txt:");
+    h.get_by_label("F7 New folder").click();
+    wait_for(&mut h, "Name of the new folder in");
+}
+
+#[test]
+fn f5_and_f6_ask_where_to_and_f1_lists_the_bookmarks() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    for (key, moving) in [(Key::F5, false), (Key::F6, true)] {
+        h.key_press(key);
+        let verb = if moving { "Move" } else { "Copy" };
+        wait_for(&mut h, "To the folders of these panes");
+        let does = h.query_all_by_label(verb).count();
+        assert!(does > 0, "{key:?} does not offer to {verb}");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert!(h.state().state.dialog.is_none());
+    }
+    h.key_press(Key::F1);
+    h.run_steps(3);
+    assert!(h.state().bookmark_list.open);
 }
 
 #[test]
@@ -5850,7 +5932,7 @@ fn the_flat_view_lists_the_files_of_every_folder_below() {
     std::fs::write(at.join("letters/old/to-ben.txt"), "Dear Ben,\n").unwrap();
     let mut h = harness(&at);
     wait_for(&mut h, "budget.csv");
-    h.key_press_modifiers(Modifiers::COMMAND, Key::B);
+    h.key_press(Key::F9);
     wait_for(&mut h, "letters/old/to-ben.txt");
     assert!(shown(&h, "letters/to-anna.txt"));
     assert!(shown(&h, "Flat view ✖"));
