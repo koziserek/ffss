@@ -2398,7 +2398,7 @@ impl FfssApp {
 
     /// Every action the command search offers right now.
     fn search_entries(&mut self) -> Vec<Entry<Action>> {
-        let (own, devices) = self.state.places();
+        let (own, devices, network) = self.state.places();
         let keys = &self.state.keymap;
         let modules = &self.state.shell.modules;
         let mut e: Vec<Entry<Action>> = Cmd::all()
@@ -2426,7 +2426,7 @@ impl FfssApp {
                 },
             ));
         }
-        for place in own.iter().chain(devices.iter()) {
+        for place in own.iter().chain(devices.iter()).chain(network.iter()) {
             e.push(Entry::new(
                 format!("Go to: {}", place.name),
                 place.path.display().to_string(),

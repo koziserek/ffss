@@ -77,7 +77,8 @@ In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `pattern.rs` (a pattern such as `*.jpg` that names are held against, for
 the filter of a list and for selecting), `only.rs` (what a copy with a
 name filter takes: the files that match, and the folders that hold one),
-`places.rs` (home, its folders, the disks, the parts of a path),
+`places.rs` (home, its folders, the disks, the shares of other machines
+that are mounted, the parts of a path),
 `preview.rs` (the start of a file as text, a picture, or bytes; in
 `preview/`, `decode.rs` tells the kinds of picture apart and reads them,
 `avif.rs` reads an AVIF file, `raw.rs` finds the picture a camera put
