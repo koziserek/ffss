@@ -6389,10 +6389,14 @@ fn the_relations_pane_reads_its_sources_and_travels_by_a_tag() {
     let add = format!("Add the folder of the Files pane: {}", at.display());
     for kind in [SourceKind::Notes, SourceKind::Photos, SourceKind::Calendar] {
         // The choice of kind is below the sources there are, which are
-        // named by their kind too.
+        // named by their kind too, and above what was found in the
+        // usual places of this computer's home, which may be too.
+        let before = (relations_of(&h).sources.iter())
+            .filter(|s| s.kind == kind)
+            .count();
         let choice = h
             .query_all_by_label(kind.label())
-            .last()
+            .nth(before)
             .expect("a choice of kind");
         choice.click();
         h.run_steps(2);
