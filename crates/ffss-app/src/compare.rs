@@ -2,7 +2,7 @@
 //! other, and made the same; or two files, line by line.
 //!
 //! Folders: the left side is the Files pane commands act on, the right
-//! side the other Files pane, as F5 copies to it. Each name that differs
+//! side the other Files pane, the one a copy to the other pane goes to. Each name that differs
 //! is a row with an arrow that says which way it is copied when the two
 //! are made the same: what is missing or older on one side gets the
 //! other side's, and what differs otherwise waits for a click on its

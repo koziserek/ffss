@@ -370,7 +370,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     // up and down the folders, or with Ctrl held back and forward, or
     // the other way round for the user who swapped them.
     // A list of many folders is left with its folder, and read again
-    // after F5 and each task.
+    // after a reload and each task.
     if let Some(flat) = &pane.flat {
         if flat.dir != pane.dir {
             pane.flat = None;
@@ -1239,7 +1239,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                                         if under.is_some() {
                                             r.on_hover_text(
                                     "With all that is in it, as it was when the names of your \
-                                 files were last read. F5 reads them again",
+                                 files were last read. Ctrl+R reads them again",
                                 );
                                         }
                                     },

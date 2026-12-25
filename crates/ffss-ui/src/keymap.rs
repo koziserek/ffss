@@ -38,8 +38,8 @@ pub trait Command: Copy + PartialEq + 'static {
         Vec::new()
     }
 
-    /// The keys a new install starts with that run it while the right
-    /// mouse button is held down.
+    /// The keys that run it while the right mouse button is held down, in
+    /// a new install.
     fn right_defaults(self) -> Vec<KeyboardShortcut> {
         Vec::new()
     }
@@ -145,7 +145,8 @@ impl From<MouseShortcut> for Shortcut {
 }
 
 /// The user's shortcuts. Only commands they changed are stored; the rest
-/// use their defaults, so new defaults reach existing installs. Keys and
+/// use their defaults, so new defaults reach existing installs. A default
+/// that the user gave to another command stays with that one. Keys and
 /// mouse buttons are kept apart, so that a keymap saved before mouse
 /// buttons could be shortcuts still reads.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -157,11 +158,16 @@ pub struct Keymap {
     through: BTreeMap<String, bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     mouse: BTreeMap<String, Vec<MouseShortcut>>,
-    /// Keys pressed while the right mouse button is held down, of the
-    /// commands whose such keys the user changed. An empty list says
-    /// that the user took away the ones the command came with.
+    /// Keys pressed while the right mouse button is held down.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     right: BTreeMap<String, Vec<KeyboardShortcut>>,
+}
+
+/// The shortcuts of `defaults` that the user did not give to a command of
+/// `changed`.
+fn left_over<T: PartialEq>(mut defaults: Vec<T>, changed: &BTreeMap<String, Vec<T>>) -> Vec<T> {
+    defaults.retain(|d| !changed.values().any(|theirs| theirs.contains(d)));
+    defaults
 }
 
 impl Keymap {
@@ -169,7 +175,7 @@ impl Keymap {
         self.changed
             .get(&cmd.id())
             .cloned()
-            .unwrap_or_else(|| cmd.defaults())
+            .unwrap_or_else(|| left_over(cmd.defaults(), &self.changed))
     }
 
     /// The mouse buttons of `cmd`.
@@ -177,7 +183,7 @@ impl Keymap {
         self.mouse
             .get(&cmd.id())
             .cloned()
-            .unwrap_or_else(|| cmd.mouse_defaults())
+            .unwrap_or_else(|| left_over(cmd.mouse_defaults(), &self.mouse))
     }
 
     /// The keys of `cmd` that work while the right button is held down.
@@ -185,7 +191,7 @@ impl Keymap {
         self.right
             .get(&cmd.id())
             .cloned()
-            .unwrap_or_else(|| cmd.right_defaults())
+            .unwrap_or_else(|| left_over(cmd.right_defaults(), &self.right))
     }
 
     /// Every shortcut of `cmd`: its keys, its mouse buttons, then its keys
@@ -207,6 +213,15 @@ impl Keymap {
             .chain(self.through.keys())
             .collect();
         ids.len()
+    }
+
+    /// Whether every command has the same shortcuts here as in `other`,
+    /// however each of the two came to them: what one keeps as a change
+    /// may be what the other has from the start.
+    pub fn same_keys<C: Command>(&self, other: &Keymap) -> bool {
+        self == other
+            || (self.through == other.through
+                && (C::all().into_iter()).all(|c| self.shortcuts(c) == other.shortcuts(c)))
     }
 
     pub fn is_changed<C: Command>(&self, cmd: C) -> bool {
@@ -262,8 +277,8 @@ impl Keymap {
         }
     }
 
-    /// Sets a command's keys with the right button held. Setting the
-    /// defaults forgets the change.
+    /// Sets the keys of a command that work while the right button is held
+    /// down. Setting the defaults forgets the change.
     pub fn set_right<C: Command>(&mut self, cmd: C, keys: Vec<KeyboardShortcut>) {
         if keys == cmd.right_defaults() {
             self.right.remove(&cmd.id());
@@ -452,7 +467,7 @@ pub fn every_preset<C: Command>(own: &Presets) -> Vec<(Preset, bool)> {
 /// first, if any has them.
 pub fn current_preset<C: Command>(keymap: &Keymap, own: &Presets) -> Option<String> {
     let all = every_preset::<C>(own);
-    let found = (all.iter().rev()).find(|(p, _)| p.keys == *keymap);
+    let found = (all.iter().rev()).find(|(p, _)| p.keys.same_keys::<C>(keymap));
     found.map(|(p, _)| p.name.clone())
 }
 
@@ -963,34 +978,6 @@ mod tests {
         assert_eq!(k, Keymap::default());
     }
 
-    #[test]
-    fn a_command_comes_with_keys_for_the_right_button_held_until_they_are_changed() {
-        let mut k = Keymap::default();
-        let chord = Shortcut::RightKey(ks(Modifiers::NONE, Key::R));
-        assert_eq!(k.right_keys(Cmd::Redo), vec![ks(Modifiers::NONE, Key::R)]);
-        assert_eq!(k.mouse_owner::<Cmd>(&chord), Some(Cmd::Redo));
-        assert_eq!(k.shortcuts(Cmd::Redo).last(), Some(&chord));
-        assert!(!k.is_changed(Cmd::Redo));
-        // Taken away: kept as a change, and still gone when read again.
-        k.remove(Cmd::Redo, 2);
-        assert!(k.right_keys(Cmd::Redo).is_empty());
-        assert!(k.is_changed(Cmd::Redo));
-        assert_eq!(k.bindings(Cmd::Redo).len(), 2, "its other keys stay");
-        let json = serde_json::to_string(&k).unwrap();
-        let back: Keymap = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, k);
-        assert_eq!(back.mouse_owner::<Cmd>(&chord), None);
-        // Given to another command, it leaves the one it came with.
-        k.reset(Cmd::Redo);
-        assert_eq!(k, Keymap::default());
-        assert_eq!(k.assign(Cmd::Save, None, chord), Some(Cmd::Redo));
-        assert!(k.right_keys(Cmd::Redo).is_empty());
-        assert_eq!(k.mouse_owner::<Cmd>(&chord), Some(Cmd::Save));
-        // Put back by hand, it is no change any more.
-        k.assign(Cmd::Redo, None, chord);
-        assert_eq!(k, Keymap::default());
-    }
-
     fn mouse(b: PointerButton) -> MouseShortcut {
         MouseShortcut::new(Modifiers::NONE, b)
     }
@@ -1025,6 +1012,40 @@ mod tests {
         k.remove(Cmd::Save, 1);
         k.reset(Cmd::Undo);
         assert_eq!(k, Keymap::default());
+    }
+
+    #[test]
+    fn a_default_key_with_the_right_button_held_can_be_taken_away_and_reset() {
+        let mut k = Keymap::default();
+        let chord = Shortcut::RightKey(ks(Modifiers::NONE, Key::R));
+        assert_eq!(k.mouse_owner::<Cmd>(&chord), Some(Cmd::Redo));
+        k.remove(Cmd::Redo, 2);
+        assert!(k.is_changed(Cmd::Redo));
+        assert_eq!(k.mouse_owner::<Cmd>(&chord), None);
+        // It stays away the next time the app starts.
+        let json = serde_json::to_string(&k).unwrap();
+        let back: Keymap = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.mouse_owner::<Cmd>(&chord), None);
+        k.assign(Cmd::Redo, None, chord);
+        assert_eq!(k, Keymap::default());
+    }
+
+    #[test]
+    fn a_new_default_leaves_a_shortcut_the_user_gave_to_another_command() {
+        // As saved by a version whose Redo and Save had no such keys.
+        let mut k = Keymap::default();
+        let (r, s) = (ks(Modifiers::NONE, Key::R), ks(Modifiers::COMMAND, Key::S));
+        k.set(Cmd::Complete, vec![s]);
+        k.set_right(Cmd::SaveAs, vec![r]);
+        assert_eq!(k.owner::<Cmd>(&s), Some(Cmd::Complete));
+        assert!(k.bindings(Cmd::Save).is_empty());
+        assert_eq!(
+            k.mouse_owner::<Cmd>(&Shortcut::RightKey(r)),
+            Some(Cmd::SaveAs)
+        );
+        assert!(k.right_keys(Cmd::Redo).is_empty());
+        k.reset(Cmd::SaveAs);
+        assert_eq!(k.right_keys(Cmd::Redo), vec![r]);
     }
 
     #[test]

@@ -1531,7 +1531,7 @@ pub(crate) fn search_pane(
         match there.unwrap_or(true) {
             true => state.request(action),
             false => state.info(format!(
-                "{} is not there any more. Read the folders again (F5) to search what is there now",
+                "{} is not there any more. Read the folders again (Ctrl+R) to search what is there now",
                 path.display()
             )),
         }
