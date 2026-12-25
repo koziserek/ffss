@@ -22,6 +22,15 @@
 //!   does: when the cursor is on a file the graph knows, that file goes
 //!   to the middle, unless the user switched that off.
 //!
+//! - **Names that are one**: a tag can be said to be the same as
+//!   another ("Same as…" on its dot, its chip and in its details), as
+//!   `#people/anna` of the notes and the person "Anna Kowalska" of the
+//!   photos. The details list the names a tag is made of, each with its
+//!   source, and take one out again. This is kept once for the app
+//!   ([`Reading::matching`]), not with a pane: a person is the same one
+//!   in every tab. A change puts the graph together again from what
+//!   was read, without reading a file.
+//!
 //! What it draws, how big and in which colours, is set in its menu (⚙)
 //! and kept with the pane.
 
@@ -154,6 +163,138 @@ struct Look {
     moved: Option<Instant>,
     /// How many more than `inner` the ring shows for this middle.
     more: usize,
+    /// The key of the dot whose menu is open, or would be.
+    menu: Option<String>,
+    /// What is typed to find a name in "Same as…".
+    finding: String,
+    /// A name whose tag goes to the middle once a graph other than
+    /// this one (by where it is kept) is there: the tag in the middle
+    /// has another key after its names were matched or taken apart.
+    wanted: Option<(rel::Name, usize)>,
+}
+
+/// What the user said of the names of tags in one frame.
+enum Change {
+    /// The tags of these two lists of names are one.
+    Join(Vec<rel::Name>, Vec<rel::Name>),
+    /// This name is no longer of the tag that has these.
+    TakeOut(rel::Name, Vec<rel::Name>),
+    /// The tag of these names is called so, or as the options say.
+    Call(Vec<rel::Name>, Option<String>),
+}
+
+/// What the user asked for in one frame: of the app, and of the names
+/// of tags.
+#[derive(Default)]
+struct Asked {
+    actions: Vec<Action>,
+    changes: Vec<Change>,
+}
+
+/// The names the tag `id` is made of, as the matching knows them.
+fn names_of(graph: &Graph, sources: &[Source], id: Id) -> Vec<rel::Name> {
+    (graph.names(id).iter())
+        .filter_map(|called| {
+            Some(rel::Name {
+                origin: rel::Origin::of(sources.get(called.source?)?),
+                name: called.name.clone(),
+            })
+        })
+        .collect()
+}
+
+/// The kinds of source the names of the tag `id` are of, as a line.
+fn sources_of(graph: &Graph, sources: &[Source], id: Id) -> String {
+    let mut kinds: Vec<&str> = Vec::new();
+    for called in graph.names(id) {
+        if let Some(source) = called.source.and_then(|at| sources.get(at))
+            && !kinds.contains(&source.kind.label())
+        {
+            kinds.push(source.kind.label());
+        }
+    }
+    kinds.join(", ")
+}
+
+/// The button of "Same as…", in the details or in a menu. What it opens
+/// stays open while a name is typed in it, and closes on a click
+/// beside it or on a name.
+fn same_as_button(
+    ui: &mut Ui,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    id: Id,
+    changes: &mut Vec<Change>,
+) -> egui::Response {
+    use egui::containers::menu::{MenuButton, MenuConfig, SubMenuButton, is_in_menu};
+    let stays = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    match is_in_menu(ui) {
+        true => {
+            (SubMenuButton::new(SAME_AS).config(stays))
+                .ui(ui, |ui| same_as(ui, pane, graph, id, changes))
+                .0
+        }
+        false => {
+            (MenuButton::new(SAME_AS).config(stays))
+                .ui(ui, |ui| same_as(ui, pane, graph, id, changes))
+                .0
+        }
+    }
+}
+
+/// What "Same as…" opens for the tag `id`: the tags whose names are
+/// like its own, or those with what is typed in their names.
+fn same_as(
+    ui: &mut Ui,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    id: Id,
+    changes: &mut Vec<Change>,
+) {
+    ui.set_min_width(300.0);
+    ui.set_max_width(340.0);
+    let field = ui.add(
+        egui::TextEdit::singleline(&mut pane.look.finding)
+            .hint_text("Find a name")
+            .desired_width(300.0),
+    );
+    // Typing goes to the field at once, where nothing else takes it.
+    if ui.memory(|memory| memory.focused().is_none()) {
+        field.request_focus();
+    }
+    let found = graph.likely(id, &pane.look.finding, 12);
+    if found.is_empty() {
+        ui.weak(match pane.look.finding.trim().is_empty() {
+            true => "No name is like this one. Type a part of the one you mean",
+            false => "No tag has this in its name",
+        });
+    }
+    for other in found {
+        let Some(node) = graph.node(other) else {
+            continue;
+        };
+        let things = graph.neighbors(other).len();
+        let from = sources_of(graph, &pane.sources, other);
+        let r = ui
+            .horizontal(|ui| {
+                let r = ui
+                    .button(format!("#{}", node.title))
+                    .on_hover_text("Make it one tag with this one");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{from} · {things}")).small().weak());
+                });
+                r
+            })
+            .inner;
+        if r.clicked() {
+            changes.push(Change::Join(
+                names_of(graph, &pane.sources, id),
+                names_of(graph, &pane.sources, other),
+            ));
+            pane.look.finding.clear();
+            ui.close();
+        }
+    }
 }
 
 impl RelationsPane {
@@ -219,6 +360,8 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 #[derive(Default)]
 pub struct Reading {
     read: HashMap<Vec<Source>, Read>,
+    /// Which names are one tag: the same for every pane.
+    matching: Arc<Mutex<rel::Matching>>,
     /// The sources found on this computer, looked for once.
     found: Arc<Mutex<Option<Vec<Source>>>>,
     looked: bool,
@@ -237,6 +380,17 @@ struct Read {
     counts: Arc<Mutex<Option<rel::Counts>>>,
     /// Hears the changes to the sources while the reading is kept.
     _watch: rel::Watch,
+    /// Tells the thread that the matching of names changed.
+    tell: mpsc::Sender<Heard>,
+}
+
+/// What the thread of a reading is woken by.
+enum Heard {
+    /// A source changed: its files are read again.
+    Source,
+    /// The matching of names changed: the graph is put together again
+    /// from what was read.
+    Matching,
 }
 
 impl Drop for Read {
@@ -262,12 +416,14 @@ impl Reading {
             let done = Arc::new(Mutex::new(None));
             let updating = Arc::new(AtomicBool::new(true));
             let counts = Arc::new(Mutex::new(None));
-            let (heard, changes) = mpsc::channel::<()>();
+            let (heard, changes) = mpsc::channel::<Heard>();
+            let tell = heard.clone();
             // Each change that could matter is heard here, and read in
             // on the thread below once the changes settle.
             let watch = rel::Watch::new(sources, move || {
-                let _ = heard.send(());
+                let _ = heard.send(Heard::Source);
             });
+            let matching = self.matching.clone();
             let (sources, p, d, u, c, wake) = (
                 sources.to_vec(),
                 progress.clone(),
@@ -281,25 +437,34 @@ impl Reading {
                 loop {
                     u.store(true, Ordering::Relaxed);
                     p.files.store(0, Ordering::Relaxed);
-                    let (graph, read) = rel::build_counting(&sources, &p);
+                    let (pieces, read) = rel::gather(&sources, &p);
                     if p.stopped() {
                         return;
-                    }
-                    if let Ok(mut done) = d.lock() {
-                        *done = Some(Arc::new(graph));
                     }
                     if let Ok(mut counts) = c.lock() {
                         *counts = Some(read);
                     }
-                    u.store(false, Ordering::Relaxed);
-                    wake.call();
-                    // Wait for a change, then for the changes to settle.
-                    if changes.recv().is_err() {
-                        return;
+                    // The graph of what was read, made again for each
+                    // change of the matching until a source changes.
+                    loop {
+                        let now =
+                            (matching.lock().ok()).map_or_else(Default::default, |m| m.clone());
+                        let graph = rel::assemble(&pieces, &sources, &now);
+                        if let Ok(mut done) = d.lock() {
+                            *done = Some(Arc::new(graph));
+                        }
+                        u.store(false, Ordering::Relaxed);
+                        wake.call();
+                        match changes.recv() {
+                            Ok(Heard::Matching) => continue,
+                            Ok(Heard::Source) => break,
+                            Err(_) => return,
+                        }
                     }
+                    // Wait for the changes to settle.
                     loop {
                         match changes.recv_timeout(SETTLE) {
-                            Ok(()) => continue,
+                            Ok(_) => continue,
                             Err(mpsc::RecvTimeoutError::Timeout) => break,
                             Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         }
@@ -315,6 +480,7 @@ impl Reading {
                 updating,
                 counts,
                 _watch: watch,
+                tell,
             }
         });
         let graph = read.done.lock().ok().and_then(|done| done.clone());
@@ -331,6 +497,22 @@ impl Reading {
                 read.counts.lock().ok().and_then(|c| *c),
             ),
             None => (false, None),
+        }
+    }
+
+    /// Which names are one tag.
+    pub fn matching(&self) -> rel::Matching {
+        (self.matching.lock().ok()).map_or_else(Default::default, |m| m.clone())
+    }
+
+    /// Sets which names are one tag: every graph that is shown is put
+    /// together again, without a file being read.
+    pub fn set_matching(&mut self, matching: rel::Matching) {
+        if let Ok(mut kept) = self.matching.lock() {
+            *kept = matching;
+        }
+        for read in self.read.values() {
+            let _ = read.tell.send(Heard::Matching);
         }
     }
 
@@ -377,6 +559,12 @@ pub fn read_and_kept(counts: rel::Counts) -> String {
     }
 }
 
+/// What a source is told that keeps its names to itself.
+pub const OWN_NAMES: &str = "Names of its own";
+
+/// What the menu calls the joining of equal names.
+pub const JOIN_EQUAL: &str = "Equal names of different sources are one tag";
+
 /// What it says before it has any.
 pub const NO_SOURCES: &str = "Relations needs sources first";
 
@@ -415,6 +603,18 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         reading_ui(ui, reading.as_deref(), state);
         return;
     };
+    // The tag whose names were just matched or taken apart has a new
+    // key in the graph made since: it stays in the middle.
+    if let Some((name, was)) = &pane.look.wanted
+        && Arc::as_ptr(&graph) as usize != *was
+    {
+        let source = (pane.sources.iter()).position(|s| rel::Origin::of(s) == name.origin);
+        let tag = source.and_then(|at| graph.tag_called(at, &name.name));
+        if let Some(node) = tag.and_then(|id| graph.node(id)) {
+            pane.look.center = Some(node.key.clone());
+        }
+        pane.look.wanted = None;
+    }
     let (updating, counts) = state.relations.updating(&pane.sources);
     if updating {
         ui.horizontal(|ui| {
@@ -466,8 +666,8 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
     if pane.look.center.is_none() {
         pane.look.center = graph.node(center).map(|node| node.key.clone());
     }
-    let mut asked: Vec<Action> = Vec::new();
-    chips(ui, pane, &graph, &filter);
+    let mut asked = Asked::default();
+    chips(ui, pane, &graph, &filter, &mut asked.changes);
     let room = ui.available_rect_before_wrap();
     let (top, bottom) = match pane.view {
         View::Both => {
@@ -507,15 +707,54 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         if wide {
             let card = Rect::from_min_max(pos2(top.max.x - side + 8.0, top.min.y), top.max);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card));
-            details(&mut child, pane, &graph, center, &around, &mut asked);
+            details(
+                &mut child,
+                pane,
+                &graph,
+                center,
+                &around,
+                &mut asked.actions,
+                &mut asked.changes,
+            );
         }
     }
     if let Some(bottom) = bottom {
         timeline(ui, bottom, pane, &graph, center, &around, &filter);
     }
     ui.allocate_rect(room, Sense::hover());
-    for action in asked {
+    let Asked { actions, changes } = asked;
+    for action in actions {
         state.request(action);
+    }
+    if !changes.is_empty() {
+        let mut matching = state.relations.matching();
+        let was = Arc::as_ptr(&graph) as usize;
+        for change in changes {
+            let stays = match change {
+                Change::Join(a, b) => {
+                    matching.join(&a, &b);
+                    state.info(match (a.first(), b.first()) {
+                        (Some(a), Some(b)) => format!(
+                            "#{} and #{} are one tag now. Its details take a name out again",
+                            a.name, b.name
+                        ),
+                        _ => "These names are of no source that can be matched".to_owned(),
+                    });
+                    a.into_iter().next()
+                }
+                Change::TakeOut(name, with) => {
+                    matching.take_out(&name, &with);
+                    state.info(format!("#{} is a tag of its own now", name.name));
+                    with.into_iter().find(|other| *other != name)
+                }
+                Change::Call(names, shown) => {
+                    matching.call(&names, shown);
+                    names.into_iter().next()
+                }
+            };
+            pane.look.wanted = stays.map(|name| (name, was));
+        }
+        state.relations.set_matching(matching);
     }
 }
 
@@ -589,6 +828,7 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                     ui.add_space(12.0);
                     let mut remove = None;
                     let mut changed = false;
+                    let mut matching = state.relations.matching();
                     for (at, source) in pane.sources.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
                             changed |= ui
@@ -602,6 +842,19 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                                 )
                                 .truncate(),
                             );
+                            let origin = rel::Origin::of(source);
+                            let mut own = matching.is_separate(&origin);
+                            if ui
+                                .checkbox(&mut own, OWN_NAMES)
+                                .on_hover_text(
+                                    "Its names are not joined with the equal names of the other \
+                                     sources. What you matched with Same as… still holds",
+                                )
+                                .changed()
+                            {
+                                matching.set_separate(&origin, own);
+                                state.relations.set_matching(matching.clone());
+                            }
                             if ui
                                 .small_button("✖")
                                 .on_hover_text("Take this source away")
@@ -785,11 +1038,29 @@ fn settings(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
         pane.hues = HUES;
     }
     ui.separator();
+    ui.label(RichText::new("Names of tags").strong());
+    let before = state.relations.matching();
+    let mut matching = before.clone();
+    ui.checkbox(&mut matching.join_equal, JOIN_EQUAL)
+        .on_hover_text(
+            "Off: a name is one tag with another only where you matched the two with Same as…",
+        );
+    ui.label("A tag of several names is called by");
+    for shown in rel::Shown::ALL {
+        ui.radio_value(&mut matching.shown, shown, shown.label());
+    }
+    if matching != before {
+        state.relations.set_matching(matching);
+    }
+    ui.separator();
     if ui.button("Read the sources again").clicked() {
         state.relations.again(&pane.sources);
         ui.close();
     }
 }
+
+/// What says that a tag is the same as another.
+pub const SAME_AS: &str = "Same as…";
 
 /// A rounded chip of the row over the pictures, tinted with `color`,
 /// and outlined in it while `on`.
@@ -813,7 +1084,13 @@ fn chip(ui: &mut Ui, text: RichText, color: Color32, on: bool) -> egui::Response
 }
 
 /// The row of kinds and tags over the pictures.
-fn chips(ui: &mut Ui, pane: &mut RelationsPane, graph: &Graph, filter: &Filter) {
+fn chips(
+    ui: &mut Ui,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    filter: &Filter,
+    changes: &mut Vec<Change>,
+) {
     let mut counts = [0usize; 6];
     for id in 0..graph.len() as Id {
         if let Some(node) = graph.node(id)
@@ -869,12 +1146,13 @@ fn chips(ui: &mut Ui, pane: &mut RelationsPane, graph: &Graph, filter: &Filter) 
                 true => ui.visuals().strong_text_color(),
                 false => tag_color,
             });
-            if chip(ui, text, tag_color, here)
-                .on_hover_text("Put this tag in the middle")
-                .clicked()
-            {
+            let r = chip(ui, text, tag_color, here).on_hover_text("Put this tag in the middle");
+            if r.clicked() {
                 pane.travel(node.key.clone());
             }
+            r.context_menu(|ui| {
+                same_as_button(ui, pane, graph, id, changes);
+            });
         }
     });
     ui.add_space(4.0);
@@ -928,8 +1206,12 @@ fn constellation(
     graph: &Graph,
     center: Id,
     around: &rel::Around,
-    asked: &mut Vec<Action>,
+    asked: &mut Asked,
 ) {
+    let Asked {
+        actions: asked,
+        changes,
+    } = asked;
     let painter = ui.painter_at(sky);
     let visuals = ui.visuals().clone();
     let panel = visuals.panel_fill;
@@ -1205,11 +1487,26 @@ fn constellation(
             clicked = Some((id, true));
         }
     }
-    if let Some(id) = over {
+    // The menu of a dot stays that dot's while it is open: the pointer
+    // leaves the dot to reach what the menu offers.
+    let opened = response.context_menu_opened();
+    if !opened {
+        pane.look.menu = over
+            .and_then(|id| graph.node(id))
+            .map(|node| node.key.clone());
+    }
+    let menu_of = match opened {
+        true => pane.look.menu.as_deref().and_then(|key| graph.find(key)),
+        false => over,
+    };
+    if let Some(id) = menu_of {
         response.context_menu(|ui| {
             if let Some(node) = graph.node(id) {
                 if ui.button("Put in the middle").clicked() {
                     clicked = Some((id, false));
+                }
+                if node.kind == NodeKind::Tag {
+                    same_as_button(ui, pane, graph, id, changes);
                 }
                 if let Some(path) = &node.path {
                     if ui.button("Open with its usual program").clicked() {
@@ -1288,6 +1585,7 @@ fn details(
     center: Id,
     around: &rel::Around,
     asked: &mut Vec<Action>,
+    changes: &mut Vec<Change>,
 ) {
     let Some(node) = graph.node(center) else {
         return;
@@ -1340,6 +1638,9 @@ fn details(
             asked.push(Action::ShowFound(paths));
         }
     });
+    if node.kind == NodeKind::Tag {
+        known_as(ui, pane, graph, center, changes);
+    }
     ui.add_space(6.0);
     ui.label(
         RichText::new(format!("TIED TO ({})", around.all))
@@ -1385,6 +1686,87 @@ fn details(
             }
         });
 }
+
+/// The names the tag `id` is made of, each with its source and a way
+/// to take it out, and what the tag is called.
+fn known_as(
+    ui: &mut Ui,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    id: Id,
+    changes: &mut Vec<Change>,
+) {
+    let called = graph.names(id);
+    let names = names_of(graph, &pane.sources, id);
+    ui.add_space(6.0);
+    if called.len() > 1 {
+        ui.label(
+            RichText::new(format!("ALSO KNOWN AS ({})", called.len()))
+                .small()
+                .weak(),
+        );
+    }
+    for one in called {
+        let Some(source) = one.source.and_then(|at| pane.sources.get(at)) else {
+            continue;
+        };
+        ui.horizontal(|ui| {
+            if called.len() > 1 {
+                ui.label(short(&one.name, 18)).on_hover_text(&one.name);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if called.len() > 1
+                    && ui
+                        .small_button("✖")
+                        .on_hover_text(format!("Take #{} out of this tag", one.name))
+                        .clicked()
+                {
+                    let name = rel::Name {
+                        origin: rel::Origin::of(source),
+                        name: one.name.clone(),
+                    };
+                    changes.push(Change::TakeOut(name, names.clone()));
+                }
+                let from = format!("{} · {}", source.kind.label(), one.things);
+                ui.label(RichText::new(from).small().weak())
+                    .on_hover_text(source.path.display().to_string());
+            });
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        same_as_button(ui, pane, graph, id, changes)
+            .on_hover_text("Say that this tag and another are one, as a tag of the notes and a person of the photos");
+        if called.len() > 1 {
+            ui.menu_button(SHOWN_AS, |ui| {
+                let mut had: Vec<&str> = Vec::new();
+                for one in called {
+                    if had.contains(&one.name.as_str()) {
+                        continue;
+                    }
+                    had.push(&one.name);
+                    if ui.button(&one.name).clicked() {
+                        changes.push(Change::Call(names.clone(), Some(one.name.clone())));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui
+                    .button("As the menu of the pane says")
+                    .on_hover_text("By the name most things carry, the longest or the first: see ⚙")
+                    .clicked()
+                {
+                    changes.push(Change::Call(names.clone(), None));
+                    ui.close();
+                }
+            })
+            .response
+            .on_hover_text("Which of its names the tag is called by");
+        }
+    });
+}
+
+/// What chooses the name a tag of several is called by.
+pub const SHOWN_AS: &str = "Shown as";
 
 /// Steps of a timeline's scale, in seconds, and how each is written.
 fn ticks(from: i64, to: i64, width: f32) -> Vec<(i64, String)> {

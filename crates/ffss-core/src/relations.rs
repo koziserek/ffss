@@ -19,6 +19,14 @@
 //!   whenever they are read again, so it is never the only copy of
 //!   anything. What the pane asks of it goes through [`Store`], so that
 //!   a store on disk can take its place without a change to the pane.
+//!   Reading is in two halves: what the files say is gathered
+//!   ([`gather`], [`Pieces`]), which is the slow one, and the graph is
+//!   put together from that ([`assemble`]), which is done again alone
+//!   when only the matching of names changed.
+//! - **Which names are one tag** is said by the user
+//!   (`relations/matching.rs`, [`Matching`]): names of different sources
+//!   that stand for one thing, and equal names that do not. A tag knows
+//!   the names it was made of ([`Graph::names`], [`Called`]).
 //! - **What the pane draws** is asked for in one call: the things
 //!   around one node ([`Graph::around`]), the tags (`tags`), and the
 //!   dated things in a span of time ([`Graph::dated`]), each through a
@@ -32,10 +40,12 @@
 pub mod cache;
 mod ics;
 mod library;
+pub mod matching;
 mod notes;
 mod pdf;
 mod watch;
 
+pub use matching::{Matching, Name, Origin, Resolver, Shown};
 pub use watch::Watch;
 
 use cache::{Mark, Said};
@@ -308,11 +318,28 @@ pub struct Around {
     pub all: usize,
 }
 
+/// A name a tag was made of: one that things of a source carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Called {
+    /// The source it is of, by its place among the sources. None for a
+    /// name given without one.
+    pub source: Option<usize>,
+    /// As it was written the first time.
+    pub name: String,
+    /// How many things carry it.
+    pub things: usize,
+}
+
 /// The graph, kept in memory.
 #[derive(Debug, Default)]
 pub struct Graph {
     nodes: Vec<Node>,
     keys: HashMap<String, Id>,
+    /// For each tag, the names it was made of, in the order they were
+    /// met.
+    called: HashMap<Id, Vec<Called>>,
+    /// The tags the user chose a name for.
+    chosen: HashSet<Id>,
     /// For each node, the nodes it is tied to, and how.
     ties: Vec<Vec<(Id, EdgeKind)>>,
     edges: usize,
@@ -362,24 +389,6 @@ impl Graph {
         id
     }
 
-    /// The node of the tag `name`, made the first time.
-    pub fn tag(&mut self, name: &str) -> Option<Id> {
-        let name = name.trim().trim_start_matches('#').trim();
-        if name.is_empty() {
-            return None;
-        }
-        Some(self.add(Node {
-            kind: NodeKind::Tag,
-            key: tag_key(name),
-            title: name.to_owned(),
-            path: None,
-            at: None,
-            end: None,
-            detail: String::new(),
-            source: None,
-        }))
-    }
-
     /// Ties `a` and `b`, once.
     pub fn tie(&mut self, a: Id, b: Id, how: EdgeKind) {
         if a == b || self.ties[a as usize].iter().any(|(to, _)| *to == b) {
@@ -392,11 +401,139 @@ impl Graph {
 
     /// Gives `thing` the tags `names`.
     pub fn tag_all(&mut self, thing: Id, names: &[String]) {
+        self.label(thing, None, names, None);
+    }
+
+    /// Gives `thing` of the source at `source` the tags `names`, each
+    /// the tag that `resolver` says it is.
+    fn label(
+        &mut self,
+        thing: Id,
+        source: Option<usize>,
+        names: &[String],
+        resolver: Option<&Resolver>,
+    ) {
         for name in names {
-            if let Some(tag) = self.tag(name) {
-                self.tie(thing, tag, EdgeKind::Tagged);
+            let name = name.trim().trim_start_matches('#').trim();
+            if name.is_empty() {
+                continue;
             }
+            let (key, shown) = match (resolver, source) {
+                (Some(resolver), Some(source)) => resolver.key(source, name),
+                _ => (tag_key(name), None),
+            };
+            let tag = self.add(Node {
+                kind: NodeKind::Tag,
+                key,
+                title: shown.unwrap_or(name).to_owned(),
+                path: None,
+                at: None,
+                end: None,
+                detail: String::new(),
+                source: None,
+            });
+            if shown.is_some() {
+                self.chosen.insert(tag);
+            }
+            self.tie(thing, tag, EdgeKind::Tagged);
+            let word = matching::plain(name);
+            let called = self.called.entry(tag).or_default();
+            let at = (called.iter())
+                .position(|c| c.source == source && matching::plain(&c.name) == word)
+                .unwrap_or_else(|| {
+                    called.push(Called {
+                        source,
+                        name: name.to_owned(),
+                        things: 0,
+                    });
+                    called.len() - 1
+                });
+            called[at].things += 1;
         }
+    }
+
+    /// The names the tag `id` was made of, with the source of each.
+    pub fn names(&self, id: Id) -> &[Called] {
+        self.called.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The tag that the name `name` of the source at `source` is.
+    pub fn tag_called(&self, source: usize, name: &str) -> Option<Id> {
+        let word = matching::plain(name);
+        (self.called.iter())
+            .find(|(_, called)| {
+                (called.iter())
+                    .any(|c| c.source == Some(source) && matching::plain(&c.name) == word)
+            })
+            .map(|(id, _)| *id)
+    }
+
+    /// Calls each tag of several names by one of them, as `shown` says.
+    /// A tag whose names differ in their case only keeps the first, and
+    /// one the user chose a name for keeps that.
+    fn entitle(&mut self, shown: Shown) {
+        for (id, called) in &self.called {
+            let first = matching::plain(&called[0].name);
+            if self.chosen.contains(id) || called.iter().all(|c| matching::plain(&c.name) == first)
+            {
+                continue;
+            }
+            // The things of a name, in all the sources that have it.
+            let things = |name: &str| -> usize {
+                (called.iter())
+                    .filter(|c| matching::plain(&c.name) == matching::plain(name))
+                    .map(|c| c.things)
+                    .sum()
+            };
+            let mut best = &called[0];
+            for other in &called[1..] {
+                let better = match shown {
+                    Shown::Most => things(&other.name) > things(&best.name),
+                    Shown::Longest => other.name.chars().count() > best.name.chars().count(),
+                    Shown::First => other.source < best.source,
+                };
+                if better {
+                    best = other;
+                }
+            }
+            self.nodes[*id as usize].title = best.name.clone();
+        }
+    }
+
+    /// The tags that may be the same as the tag `id`: with `typed`
+    /// empty, those whose names are like one of its names, the most
+    /// alike first; else those with `typed` in a name. At most `most`,
+    /// the tags of more things first among equals.
+    pub fn likely(&self, id: Id, typed: &str, most: usize) -> Vec<Id> {
+        let typed = matching::folded(typed);
+        let mine = self.names(id);
+        let mut found: Vec<(u8, usize, Id)> = (self.called.iter())
+            .filter(|(other, _)| **other != id)
+            .filter_map(|(other, called)| {
+                let score = match typed.is_empty() {
+                    true => (called.iter())
+                        .flat_map(|c| mine.iter().map(|m| matching::alike(&c.name, &m.name)))
+                        .max()
+                        .unwrap_or(0),
+                    false => u8::from(
+                        called
+                            .iter()
+                            .any(|c| matching::folded(&c.name).contains(&typed)),
+                    ),
+                };
+                let things = self.ties[*other as usize].len();
+                (score > 0).then_some((score, things, *other))
+            })
+            .collect();
+        found.sort_by(|a, b| {
+            (b.0.cmp(&a.0)).then(b.1.cmp(&a.1)).then_with(|| {
+                self.nodes[a.2 as usize]
+                    .title
+                    .cmp(&self.nodes[b.2 as usize].title)
+            })
+        });
+        found.truncate(most);
+        found.into_iter().map(|(_, _, id)| id).collect()
     }
 
     /// Every tag with how many shown things carry it, the most first.
@@ -526,31 +663,32 @@ impl Graph {
         &mut self,
         source: usize,
         path: &Path,
-        said: Said,
+        said: &Said,
         notes: &mut Vec<(Id, PathBuf, Vec<String>)>,
+        resolver: &Resolver,
     ) {
-        if let Some(problem) = said.problem {
-            self.problems.push(problem);
+        if let Some(problem) = &said.problem {
+            self.problems.push(problem.clone());
         }
         let mut ids = Vec::with_capacity(said.pieces.len());
-        for piece in said.pieces {
-            let file = piece.path.unwrap_or_else(|| path.to_owned());
+        for piece in &said.pieces {
+            let file = piece.path.clone().unwrap_or_else(|| path.to_owned());
             let id = self.add(Node {
                 kind: piece.kind,
-                key: piece.key,
-                title: piece.title,
+                key: piece.key.clone(),
+                title: piece.title.clone(),
                 path: Some(file.clone()),
                 at: piece.at,
                 end: piece.end,
-                detail: piece.detail,
+                detail: piece.detail.clone(),
                 source: Some(source),
             });
-            self.tag_all(id, &piece.tags);
+            self.label(id, Some(source), &piece.tags, Some(resolver));
             if let Some(within) = piece.within.and_then(|w| ids.get(w).copied()) {
                 self.tie(id, within, EdgeKind::In);
             }
             if piece.kind == NodeKind::Note {
-                notes.push((id, file, piece.links));
+                notes.push((id, file, piece.links.clone()));
             }
             ids.push(id);
         }
@@ -754,15 +892,55 @@ pub fn build_kept_in(
     progress: &Progress,
     root: Option<&Path>,
 ) -> (Graph, Counts) {
+    let (pieces, counts) = gather_kept_in(sources, progress, root);
+    (assemble(&pieces, sources, &Matching::default()), counts)
+}
+
+/// What the files of some sources said, before it is a graph.
+#[derive(Debug, Default)]
+pub struct Pieces {
+    /// What each file said, with the place of its source.
+    said: Vec<(usize, PathBuf, Said)>,
+    problems: Vec<String>,
+}
+
+/// Puts the graph together from what the files of `sources` said, with
+/// the names that `matching` says are one as one tag. No file is read.
+pub fn assemble(pieces: &Pieces, sources: &[Source], matching: &Matching) -> Graph {
+    let resolver = Resolver::new(matching, sources);
     let mut graph = Graph::default();
-    let mut counts = Counts::default();
     let mut notes_seen: Vec<(Id, PathBuf, Vec<String>)> = Vec::new();
+    for (at, path, said) in &pieces.said {
+        graph.take(*at, path, said, &mut notes_seen, &resolver);
+    }
+    // The problems of the sources first, as they were found first.
+    let of_files = std::mem::replace(&mut graph.problems, pieces.problems.clone());
+    graph.problems.extend(of_files);
+    notes::tie_links(&mut graph, &notes_seen);
+    graph.tie_by_date();
+    graph.entitle(resolver.shown());
+    graph
+}
+
+/// Reads what the files of `sources` say: each file that changed since
+/// it was last read, and what was kept of the others.
+pub fn gather(sources: &[Source], progress: &Progress) -> (Pieces, Counts) {
+    gather_kept_in(sources, progress, cache::root().as_deref())
+}
+
+fn gather_kept_in(
+    sources: &[Source],
+    progress: &Progress,
+    root: Option<&Path>,
+) -> (Pieces, Counts) {
+    let mut pieces = Pieces::default();
+    let mut counts = Counts::default();
     for (at, source) in sources.iter().enumerate() {
         if !source.on || progress.stopped() {
             continue;
         }
         if !source.path.exists() {
-            graph.problems.push(format!(
+            pieces.problems.push(format!(
                 "{} is not there. Choose it again in the sources of the Relations pane",
                 source.path.display()
             ));
@@ -775,7 +953,7 @@ pub fn build_kept_in(
         ));
         let files = files_of(source, progress);
         if source.kind.is_library() && files.is_empty() {
-            graph.problems.push(format!(
+            pieces.problems.push(format!(
                 "{} holds no library of {}. Choose its database or the folder it is in",
                 source.path.display(),
                 match source.kind {
@@ -810,23 +988,21 @@ pub fn build_kept_in(
                 }
             };
             still.insert(path.clone());
-            graph.take(at, &path, said, &mut notes_seen);
+            pieces.said.push((at, path, said));
         }
         if let Some(root) = root
             && !progress.stopped()
         {
             kept.only(&still);
             if let Err(e) = cache::save(root, source.kind, &source.path, &kept) {
-                graph.problems.push(format!(
+                pieces.problems.push(format!(
                     "What was read of {} could not be kept for the next time: {e}",
                     source.path.display()
                 ));
             }
         }
     }
-    notes::tie_links(&mut graph, &notes_seen);
-    graph.tie_by_date();
-    (graph, counts)
+    (pieces, counts)
 }
 
 /// What a photo says: when and where it was taken, and its tags.
@@ -988,6 +1164,77 @@ mod tests {
         assert_eq!(counts, Counts { read: 2, kept: 1 });
         assert!(now.find("#hel").is_some());
         assert!(now.find(&vault.join("b.md").to_string_lossy()).is_none());
+    }
+
+    #[test]
+    fn matched_names_are_one_tag_and_no_file_is_read_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vault, other) = (dir.path().join("vault"), dir.path().join("other"));
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(vault.join("a.md"), "# a\n#people/anna #sea\n").unwrap();
+        std::fs::write(vault.join("b.md"), "# b\n#people/anna\n").unwrap();
+        std::fs::write(other.join("c.md"), "# c\n#Anna-Kowalska #Sea\n").unwrap();
+        std::fs::write(other.join("d.md"), "# d\n#anna #other/Anna\n").unwrap();
+        let source = |path: &Path| Source {
+            kind: SourceKind::Notes,
+            path: path.to_owned(),
+            on: true,
+        };
+        let sources = [source(&vault), source(&other)];
+        let (pieces, counts) = gather_kept_in(&sources, &Progress::default(), None);
+        assert_eq!(counts.read, 4);
+        let mut matching = Matching::default();
+        let graph = assemble(&pieces, &sources, &matching);
+        let anna = graph.find("#people/anna").unwrap();
+        assert_eq!(graph.neighbors(anna).len(), 2);
+        let sea = graph.find("#sea").unwrap();
+        assert_eq!(graph.node(sea).unwrap().title, "sea", "the first case");
+        assert_eq!(graph.names(sea).len(), 2, "one of each source");
+        assert_eq!(graph.names(anna)[0].things, 2);
+        // What may be the same: the alike first, then what was typed.
+        let full = graph.find("#anna-kowalska").unwrap();
+        let short = graph.find("#anna").unwrap();
+        let path = graph.find("#other/anna").unwrap();
+        assert_eq!(graph.likely(anna, "", 9), vec![short, path, full]);
+        assert_eq!(graph.likely(anna, "KOWAL", 9), vec![full]);
+        assert_eq!(graph.likely(anna, "", 1).len(), 1);
+        // Matched: one tag with the three notes, called by the name of
+        // most things.
+        let name = |at: usize, name: &str| Name {
+            origin: Origin::of(&sources[at]),
+            name: name.to_owned(),
+        };
+        matching.join(&[name(0, "people/anna")], &[name(1, "Anna-Kowalska")]);
+        let graph = assemble(&pieces, &sources, &matching);
+        assert!(graph.find("#people/anna").is_none());
+        let anna = graph.find("#=people/anna").unwrap();
+        assert_eq!(graph.neighbors(anna).len(), 3);
+        assert_eq!(graph.node(anna).unwrap().title, "people/anna");
+        let called: Vec<(Option<usize>, &str, usize)> = (graph.names(anna).iter())
+            .map(|c| (c.source, c.name.as_str(), c.things))
+            .collect();
+        assert_eq!(
+            called,
+            [(Some(0), "people/anna", 2), (Some(1), "Anna-Kowalska", 1)]
+        );
+        matching.shown = Shown::Longest;
+        let graph = assemble(&pieces, &sources, &matching);
+        assert_eq!(graph.node(anna).unwrap().title, "Anna-Kowalska");
+        matching.shown = Shown::First;
+        let graph = assemble(&pieces, &sources, &matching);
+        assert_eq!(graph.node(anna).unwrap().title, "people/anna");
+        matching.call(&[name(0, "people/anna")], Some("Ania".into()));
+        let graph = assemble(&pieces, &sources, &matching);
+        assert_eq!(graph.node(anna).unwrap().title, "Ania");
+        assert_eq!(graph.tag_called(1, "#anna-kowalska"), Some(anna));
+        assert_eq!(graph.tag_called(0, "anna-kowalska"), None);
+        // A source that keeps its names to itself has a sea of its own.
+        matching.set_separate(&Origin::of(&sources[1]), true);
+        let graph = assemble(&pieces, &sources, &matching);
+        let sea = graph.find("#sea").unwrap();
+        assert_eq!(graph.neighbors(sea).len(), 1);
+        assert_eq!(graph.tags(&Filter::default()).len(), 5);
     }
 
     #[test]

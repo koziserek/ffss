@@ -6481,3 +6481,88 @@ fn the_relations_pane_reads_its_sources_and_travels_by_a_tag() {
         "{kept}"
     );
 }
+
+#[test]
+fn names_of_two_sources_are_matched_by_hand_and_taken_apart() {
+    use ffss_app::relations::{JOIN_EQUAL, OWN_NAMES, SAME_AS, SHOWN_AS};
+    use ffss_core::relations::{Shown, Source, SourceKind};
+    let dir = tempfile::tempdir().unwrap();
+    let (notes, diary) = (dir.path().join("notes"), dir.path().join("diary"));
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(&diary).unwrap();
+    std::fs::write(notes.join("a.md"), "# A\n#people/anna #sea\n").unwrap();
+    std::fs::write(notes.join("b.md"), "# B\n#people/anna\n").unwrap();
+    std::fs::write(diary.join("c.md"), "# C\n#Anna-Kowalska #Sea\n").unwrap();
+    let mut h = harness(dir.path());
+    h.state_mut().run(Action::ShowRelations(None));
+    wait_for(&mut h, ffss_app::relations::NO_SOURCES);
+    {
+        let app = h.state_mut();
+        let tree = &mut app.desk.workspaces[app.desk.active].tree;
+        for tile in tree.tiles.tiles_mut() {
+            if let egui_tiles::Tile::Pane(ffss_app::panes::Pane::Relations(pane)) = tile {
+                pane.sources = [&notes, &diary]
+                    .map(|path| Source {
+                        kind: SourceKind::Notes,
+                        path: path.clone(),
+                        on: true,
+                    })
+                    .to_vec();
+            }
+        }
+    }
+    // Equal names are one tag, whatever their case; the others are not.
+    wait_for(&mut h, "#people/anna 2");
+    assert!(shown(&h, "#sea 2") && shown(&h, "#Anna-Kowalska 1"));
+    h.get_by_label("#people/anna 2").click();
+    wait_for(&mut h, SAME_AS);
+    // The name that is like it is offered, and makes one tag with it.
+    h.get_by_label(SAME_AS).click();
+    wait_for(&mut h, "#Anna-Kowalska");
+    h.get_by_label("#Anna-Kowalska").click();
+    wait_for(&mut h, "ALSO KNOWN AS (2)");
+    wait_for(&mut h, "#people/anna 3");
+    assert!(shown(&h, "are one tag now"), "the match is not said");
+    assert_eq!(h.state().state.relations.matching().same.len(), 1);
+    // It is called by the name the user chooses.
+    h.get_by_label(SHOWN_AS).click();
+    h.run_steps(3);
+    // Its name is in the list of names too: the one of the menu is last.
+    let choice = h
+        .query_all_by_label("Anna-Kowalska")
+        .last()
+        .expect("a name");
+    choice.click();
+    wait_for(&mut h, "#Anna-Kowalska 3");
+    // A name is taken out again: the tag of the other stays shown.
+    let out = h.query_all_by_label("✖").next().expect("a way out");
+    out.click();
+    wait_for(&mut h, "is a tag of its own now");
+    wait_for(&mut h, "#people/anna 2");
+    assert!(h.state().state.relations.matching().same.is_empty());
+    // A source that keeps its names to itself has a sea of its own.
+    h.get_by_label("Sources").click();
+    wait_for(&mut h, OWN_NAMES);
+    let own = h.query_all_by_label(OWN_NAMES).nth(1).expect("the second");
+    own.click();
+    h.run_steps(2);
+    assert_eq!(h.state().state.relations.matching().separate.len(), 1);
+    h.get_by_label("Show the relations").click();
+    wait_for(&mut h, "#Sea 1");
+    assert!(shown(&h, "#sea 1"));
+    // The menu says whether equal names are joined, and what a tag of
+    // several names is called by.
+    h.get_by_label("⚙").click();
+    wait_for(&mut h, JOIN_EQUAL);
+    h.get_by_label(JOIN_EQUAL).click();
+    h.run_steps(2);
+    if !shown(&h, Shown::Longest.label()) {
+        h.get_by_label("⚙").click();
+        wait_for(&mut h, Shown::Longest.label());
+    }
+    h.get_by_label(Shown::Longest.label()).click();
+    h.run_steps(2);
+    let matching = h.state().state.relations.matching();
+    assert!(!matching.join_equal);
+    assert_eq!(matching.shown, Shown::Longest);
+}
