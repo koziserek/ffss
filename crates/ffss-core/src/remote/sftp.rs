@@ -519,12 +519,21 @@ impl Backend for Sftp {
 
     fn replace(&self, from: &str, to: &str) -> io::Result<()> {
         // Most servers can put one file in the place of another at once.
-        // One that cannot has the old file taken away first.
+        // With one that cannot, the old file waits under another name,
+        // and comes back when the new one cannot take its place.
         if self.wait(self.sftp.posix_rename(from, to))? {
             return Ok(());
         }
-        let _ = self.wait(self.sftp.remove_file(to));
-        self.wait(self.sftp.rename(from, to))
+        let old = format!("{from}-old");
+        let there = self.wait(self.sftp.rename(to, &old)).is_ok();
+        let went = self.wait(self.sftp.rename(from, to));
+        if there {
+            let _ = match went {
+                Ok(()) => self.wait(self.sftp.remove_file(&old)),
+                Err(_) => self.wait(self.sftp.rename(&old, to)),
+            };
+        }
+        went
     }
 
     fn read_link(&self, path: &str) -> io::Result<String> {

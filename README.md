@@ -471,7 +471,7 @@ the system's shell with marks in it that stand for the files.
 | Mark | Stands for |
 | --- | --- |
 | `%f` | The path of what the cursor is on |
-| `%n` | Its name |
+| `%n` | Its name, with `./` before one that starts with `-` |
 | `%s` | The paths of what is selected, or of what the cursor is on |
 | `%d` | The folder that is shown |
 | `%o` | The folder of the other Files pane |
@@ -670,6 +670,9 @@ be pasted in any other, also in another workspace or window.
   place, and what is moved to another disk is on that disk before it is
   taken away where it was. A copy to a USB stick is on the stick when
   its task says it is done.
+- A move to another disk, to a server or into an archive takes away only
+  what was copied. What arrives in the folder or is changed in it
+  meanwhile stays there, and the task says so.
 - Copied and cut files go to the clipboard of the system as files, so
   another file manager can paste them. Files copied in another program
   are pasted in ffss as a copy. Where the clipboard holds files and no

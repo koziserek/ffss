@@ -73,7 +73,11 @@ pub fn expand(line: &str, context: &Context) -> Result<String, String> {
             Some('f') => out.push_str(&quote(cursor(context)?)),
             Some('n') => {
                 let name = cursor(context)?.file_name().unwrap_or_default();
-                out.push_str(&quote(Path::new(name)));
+                // A name that starts with - would be read as an option.
+                match name.as_encoded_bytes().starts_with(b"-") {
+                    true => out.push_str(&quote(&Path::new(".").join(name))),
+                    false => out.push_str(&quote(Path::new(name))),
+                }
             }
             Some('s') => {
                 let words: Vec<String> = match context.selected.as_slice() {
@@ -207,6 +211,8 @@ mod tests {
             expand("ls %s", &c).unwrap(),
             "ls '/home/anna/photos/rome 1.jpg'"
         );
+        c.cursor = Some("/home/anna/photos/-rf".into());
+        assert_eq!(expand("rm %n", &c).unwrap(), "rm './-rf'");
         c.selected = vec!["/a/it's".into(), "/b".into()];
         assert_eq!(expand("ls %s", &c).unwrap(), r"ls '/a/it'\''s' '/b'");
         assert!(expand("cp %s %o", &c).is_err());

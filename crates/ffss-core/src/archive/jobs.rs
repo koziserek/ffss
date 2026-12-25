@@ -17,6 +17,7 @@ use super::{
     unpack,
 };
 use crate::list::Kind;
+use crate::noted::{self, Noted};
 use crate::ops::{self, Clash, How, Job, Outcome, Progress};
 
 /// Carries out `job` if an archive is part of it. `None` when it is all
@@ -272,7 +273,9 @@ const NEWER_IN_FOLDER: &str = "a folder of that name is there, and where an arch
 
 /// What is taken away once a move has arrived.
 enum Leaves {
-    Disk(PathBuf),
+    /// With what is there before it is packed: what comes later is not
+    /// in the archive.
+    Disk(PathBuf, Noted),
     Archive(Archive, String),
 }
 
@@ -416,6 +419,13 @@ fn out_of(
         if moving && out.errors.len() > before {
             // What could not be unpacked must not be lost.
             out.errors.push(NOT_TAKEN_OUT.to_owned());
+        } else if moving && let Err(e) = crate::copy::flush_disk(to) {
+            // On the disk first: a power cut must not find them gone
+            // from the archive and not yet written here.
+            out.errors.push(format!(
+                "It was copied, but it is not sure that the copy is on the disk, so nothing \
+                 was taken out of the archive: {e}"
+            ));
         } else if moving {
             let edit = Edit {
                 remove: things.into_iter().map(|t| t.inner).collect(),
@@ -500,11 +510,15 @@ fn into(
                 }
             },
         };
-        if is_folder && to.starts_with(path) {
+        // The archive may be in the folder over a link, so its file is
+        // asked about too.
+        if is_folder
+            && (to.starts_with(path) || spot.is_none() && ops::is_in(dest.outermost(), path))
+        {
             out.errors.push(failed("a folder cannot go into itself"));
             continue;
         }
-        if !is_folder && dest.outermost() == path {
+        if !is_folder && spot.is_none() && ops::same_folder(dest.outermost(), path) {
             out.errors.push(failed("an archive cannot go into itself"));
             continue;
         }
@@ -563,7 +577,7 @@ fn into(
             None => {
                 edit.add.push((path.clone(), target.clone()));
                 if moving {
-                    leaves.push((target.clone(), Leaves::Disk(path.clone())));
+                    leaves.push((target.clone(), Leaves::Disk(path.clone(), Noted::of(path))));
                 }
             }
             // Within one archive a move is another path for what is
@@ -634,12 +648,17 @@ fn into(
             continue;
         }
         match leave {
-            Leaves::Disk(path) => {
-                if let Err(e) = ops::remove(&path) {
-                    out.errors.push(format!(
-                        "{} was copied, but not taken away here: {e}",
-                        ops::name_of(&path)
-                    ));
+            Leaves::Disk(path, noted) => {
+                let name = ops::name_of(&path);
+                match noted.take_away(&path, &|_, _| false) {
+                    Ok(0) => {}
+                    Ok(late) => {
+                        let said = noted::said(late);
+                        out.errors.push(format!("Could not move {name}: {said}"));
+                    }
+                    Err(e) => out
+                        .errors
+                        .push(format!("{name} was copied, but not taken away here: {e}")),
                 }
             }
             Leaves::Archive(archive, at) if whole => group(&mut groups, &archive, at),

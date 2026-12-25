@@ -121,11 +121,21 @@ pub fn page(text: &str) -> Page {
 /// The cells of one row of a table.
 type Row = Vec<Vec<Inline>>;
 
+/// How many quotes and items of lists can be open in one another. A
+/// page is gone through from each into those in it, when it is drawn and
+/// when it is let go, and a file of nothing but `>` would take more of
+/// the stack than there is, which ends the program. What is deeper is
+/// shown as part of the last one.
+const DEEPEST: usize = 32;
+
 /// A page while it is built.
 struct Builder {
     /// The blocks of the page, and above them those of each quote and
     /// item that is still open.
     open: Vec<Vec<Block>>,
+    /// How many quotes, lists and items are open below the deepest that
+    /// are kept.
+    deeper: usize,
     /// The text that came since the last block.
     line: Vec<Inline>,
     strong: u32,
@@ -152,6 +162,7 @@ impl Default for Builder {
     fn default() -> Self {
         Builder {
             open: vec![Vec::new()],
+            deeper: 0,
             line: Vec::new(),
             strong: 0,
             emphasis: 0,
@@ -256,7 +267,9 @@ impl Builder {
                 self.push(Block::Rule);
             }
             Event::TaskListMarker(ticked) => {
-                if let Some(done) = self.done.last_mut() {
+                if self.deeper == 0
+                    && let Some(done) = self.done.last_mut()
+                {
                     *done = Some(ticked);
                 }
             }
@@ -265,6 +278,12 @@ impl Builder {
 
     fn start(&mut self, tag: Tag<'_>) {
         match tag {
+            Tag::BlockQuote(_) | Tag::List(_) | Tag::Item
+                if self.deeper > 0 || (self.open.len() > DEEPEST && !matches!(tag, Tag::Item)) =>
+            {
+                self.flush();
+                self.deeper += 1;
+            }
             Tag::Paragraph | Tag::Heading { .. } | Tag::HtmlBlock => self.flush(),
             Tag::BlockQuote(kind) => {
                 self.flush();
@@ -332,6 +351,10 @@ impl Builder {
 
     fn end(&mut self, tag: TagEnd) {
         match tag {
+            TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item if self.deeper > 0 => {
+                self.flush();
+                self.deeper -= 1;
+            }
             TagEnd::Paragraph | TagEnd::HtmlBlock => self.flush(),
             TagEnd::Heading(level) => {
                 let text = trimmed(std::mem::take(&mut self.line));
@@ -626,6 +649,27 @@ pub fn target(of: &Path, link: &str) -> Target {
     }
 }
 
+/// The file of the picture `source` of a page, written in the file at
+/// `of`. None for one that is not shown: one on the web, and one on
+/// another machine that the page itself is not on. Windows signs in to
+/// the machine a path such as `//server/share` names as soon as it is
+/// asked for, so a look at a page would tell a stranger who looks.
+pub fn picture(of: &Path, source: &str) -> Option<PathBuf> {
+    let elsewhere = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => !matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+        _ => false,
+    };
+    match target(of, source) {
+        Target::File { path, .. }
+            if elsewhere(&path) && path.components().next() != of.components().next() =>
+        {
+            None
+        }
+        Target::File { path, .. } => Some(path),
+        _ => None,
+    }
+}
+
 /// `path` without its `.` and `..`, by its text alone: a path into an
 /// archive or on a server is not one the system can tidy.
 fn tidy(path: &Path) -> PathBuf {
@@ -673,6 +717,50 @@ fn unescaped(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_of_quotes_in_quotes_is_kept_shallow() {
+        fn depth(blocks: &[Block]) -> usize {
+            (blocks.iter())
+                .map(|block| match block {
+                    Block::Quote(blocks) => 1 + depth(blocks),
+                    Block::List { items, .. } => {
+                        1 + items.iter().map(|i| depth(&i.blocks)).max().unwrap_or(0)
+                    }
+                    _ => 0,
+                })
+                .max()
+                .unwrap_or(0)
+        }
+        let deep = page(&format!("{} words\n\nafter", ">".repeat(200_000)));
+        assert_eq!(depth(&deep.blocks), DEEPEST);
+        assert_eq!(deep.blocks.len(), 2, "what comes after is not in the quote");
+        let list: String = (0..60)
+            .map(|n| format!("{}- [x] item {n}\n", "  ".repeat(n)))
+            .collect();
+        let list = page(&list);
+        assert_eq!(depth(&list.blocks), DEEPEST);
+        assert!(format!("{list:?}").contains("item 59"));
+        // What people write is as it was.
+        assert_eq!(depth(&page("> > > a\n").blocks), 3);
+    }
+
+    #[test]
+    fn a_picture_is_a_file_and_never_on_a_strange_machine() {
+        let of = Path::new("/docs/page.md");
+        assert_eq!(picture(of, "a.png"), Some("/docs/a.png".into()));
+        assert_eq!(picture(of, "https://example.com/a.png"), None);
+        #[cfg(windows)]
+        {
+            let of = Path::new(r"C:\docs\page.md");
+            for source in ["//server/share/a.png", r"\\server\share\a.png"] {
+                assert_eq!(picture(of, source), None, "{source}");
+            }
+            assert_eq!(picture(of, "a.png"), Some(r"C:\docs\a.png".into()));
+            let shared = Path::new(r"\\nas\docs\page.md");
+            assert_eq!(picture(shared, "a.png"), Some(r"\\nas\docs\a.png".into()));
+        }
+    }
 
     fn plain(text: &str) -> Inline {
         styled(text, Style::default())

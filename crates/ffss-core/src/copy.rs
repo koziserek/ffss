@@ -56,7 +56,7 @@
 //! the file gets a second name among the kept files before the copy
 //! takes its name over, so there is still no moment without it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -65,6 +65,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::kept::Keeper;
+use crate::noted::{Noted, Stamp};
 use crate::only::Only;
 use crate::ops::{Progress, name_of, newer, part_numbered};
 
@@ -115,6 +116,11 @@ pub(crate) struct Copier<'a> {
     /// The name filter: only the files it takes are copied, and the
     /// folders that hold one.
     pub(crate) only: Option<&'a Only>,
+    /// What was copied, for a move that takes only that away.
+    noted: Option<Mutex<Noted>>,
+    /// Whether the disk copied to takes `A.txt` and `a.txt` for one
+    /// name. Asked of the disk, but said by a test.
+    folds_case: Option<bool>,
 }
 
 /// How one file or folder of a job is copied.
@@ -143,6 +149,30 @@ impl<'a> Copier<'a> {
             left: Mutex::new(Vec::new()),
             keeper: None,
             only: None,
+            noted: None,
+            folds_case: None,
+        }
+    }
+
+    /// As it is, but what is copied is noted: see [`Copier::take_noted`].
+    pub(crate) fn noting(mut self) -> Copier<'a> {
+        self.noted = Some(Mutex::default());
+        self
+    }
+
+    /// What was copied since the last time this was asked, when it is
+    /// noted.
+    pub(crate) fn take_noted(&self) -> Noted {
+        (self.noted.as_ref())
+            .and_then(|noted| noted.lock().ok())
+            .map(|mut noted| std::mem::take(&mut *noted))
+            .unwrap_or_default()
+    }
+
+    /// Notes that `source` was copied as `meta` says it was.
+    fn note(&self, source: &Path, meta: &fs::Metadata) {
+        if let Some(Ok(mut noted)) = self.noted.as_ref().map(Mutex::lock) {
+            noted.note(source, Stamp::of(meta));
         }
     }
 
@@ -185,10 +215,14 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
     let meta = fs::symlink_metadata(source)?;
     if !meta.is_dir() || meta.is_symlink() {
         // Another name of a file that this job copied already.
-        if let Some(first) = copying.first_name(&meta, dest) {
-            return copying.name(&first, source, dest, &meta, false, ask);
+        let went = match copying.first_name(&meta, dest) {
+            Some(first) => copying.name(&first, source, dest, &meta, false, ask),
+            None => copying.one(source, dest, &meta, false, ask),
+        }?;
+        if went {
+            copying.note(source, &meta);
         }
-        return copying.one(source, dest, &meta, false, ask);
+        return Ok(went);
     }
     let workers = workers(dest);
     let halt = AtomicBool::new(false);
@@ -222,7 +256,7 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
                         }
                         progress.set_now(&task.from);
                         match copying.file(&task.from, &task.to, &task.meta, task.fresh, ask) {
-                            Ok(true) => {}
+                            Ok(true) => copying.note(&task.from, &task.meta),
                             Ok(false) => halt.store(true, Relaxed),
                             Err(e) => {
                                 halt.store(true, Relaxed);
@@ -257,7 +291,12 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
             fresh,
         } = &other.task;
         match copying.name(&other.first, from, to, meta, *fresh, ask) {
-            Ok(went) => whole = went,
+            Ok(went) => {
+                whole = went;
+                if went {
+                    copying.note(from, meta);
+                }
+            }
             Err(e) => {
                 failed = Some(e);
                 whole = false;
@@ -327,6 +366,10 @@ impl Walk<'_> {
         if let (Some(keeper), true, false) = (self.copying.keeper, fresh, in_fresh) {
             keeper.made(dest);
         }
+        self.copying.note(source, &meta);
+        // The names so far without their case: two of them can be one
+        // name on the disk copied to.
+        let mut names = HashSet::new();
         for entry in fs::read_dir(source)? {
             if self.copying.progress.stopped() {
                 return Ok(false);
@@ -343,6 +386,15 @@ impl Walk<'_> {
                 && !only.takes(&from, folder)
             {
                 continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !names.insert(name.to_lowercase()) && self.copying.folds_case(dest) {
+                return Err(io::Error::other(format!(
+                    "{name} and another name in {} differ only in capital letters, which \
+                     the disk it goes to takes for one name. Give one of them another name \
+                     first",
+                    name_of(source)
+                )));
             }
             if folder {
                 if !self.folder(&from, &to, meta, fresh)? {
@@ -377,6 +429,7 @@ impl Walk<'_> {
                     if !self.copying.one(&from, &to, &meta, fresh, self.ask)? {
                         return Ok(false);
                     }
+                    self.copying.note(&from, &meta);
                 }
             }
         }
@@ -387,6 +440,21 @@ impl Walk<'_> {
 }
 
 impl Copier<'_> {
+    /// Whether the disk of the folder `dir`, which is being filled,
+    /// takes two names that differ only in case for one.
+    fn folds_case(&self, dir: &Path) -> bool {
+        self.folds_case.unwrap_or_else(|| {
+            let id = std::process::id();
+            let probe = dir.join(format!(".ffss-case-{id}"));
+            let made = fs::File::create_new(&probe).is_ok();
+            let folds = fs::symlink_metadata(dir.join(format!(".FFSS-CASE-{id}"))).is_ok();
+            if made {
+                let _ = fs::remove_file(&probe);
+            }
+            folds
+        })
+    }
+
     /// Copies what is not a folder: a file or a link. `fresh` says that
     /// the folder it goes into was made just now, so nothing is there.
     fn one(
@@ -668,7 +736,9 @@ impl Copier<'_> {
         if let Ok(modified) = meta.modified() {
             let _ = write.set_modified(modified);
         }
-        let _ = write.set_permissions(meta.permissions());
+        if let Ok(copy) = write.metadata() {
+            let _ = write.set_permissions(allowed(meta, &copy));
+        }
         if flush && let Err(e) = write.sync_all() {
             return give_up(write, Some(e));
         }
@@ -1270,6 +1340,24 @@ fn beside<T>(
     }
 }
 
+/// Who may use the file `copy` that was made from the file `meta`: as
+/// they could that one. But a program that runs as its owner (setuid) or
+/// its group does not run as another one after it was copied: a copy made
+/// by the administrator would else give its power to whoever wrote the
+/// program.
+#[cfg(unix)]
+fn allowed(meta: &fs::Metadata, copy: &fs::Metadata) -> fs::Permissions {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let mode = meta.permissions().mode();
+    let same = meta.uid() == copy.uid() && meta.gid() == copy.gid();
+    fs::Permissions::from_mode(if same { mode } else { mode & !0o6000 })
+}
+
+#[cfg(not(unix))]
+fn allowed(meta: &fs::Metadata, _copy: &fs::Metadata) -> fs::Permissions {
+    meta.permissions()
+}
+
 /// Whether what is at `dest` is a file with more names than this one
 /// (hard links). A link to such a file is not one.
 pub(crate) fn has_other_names(dest: &Path) -> bool {
@@ -1313,7 +1401,7 @@ pub(crate) fn write_into(whole: &Path, dest: &Path) -> io::Result<()> {
         if let Ok(modified) = meta.modified() {
             let _ = write.set_modified(modified);
         }
-        let _ = write.set_permissions(meta.permissions());
+        let _ = write.set_permissions(allowed(&meta, &write.metadata()?));
         write.sync_all()
     })();
     match written {
@@ -1342,11 +1430,10 @@ pub(crate) fn write_into_from(source: &Path, dest: &Path) -> io::Result<()> {
     let copied = fs::copy(source, &part).and_then(|_| {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         attributes::copy(source, &part);
-        let modified = fs::metadata(source)?.modified()?;
-        fs::File::options()
-            .write(true)
-            .open(&part)?
-            .set_modified(modified)
+        let meta = fs::metadata(source)?;
+        let write = fs::File::options().write(true).open(&part)?;
+        write.set_permissions(allowed(&meta, &write.metadata()?))?;
+        write.set_modified(meta.modified()?)
     });
     if let Err(e) = copied {
         let _ = fs::remove_file(&part);
@@ -1464,6 +1551,15 @@ pub(crate) fn flush_disk(path: &Path) -> io::Result<()> {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn flush_disk(_path: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Makes the names in the folder `dir` reach the disk, after a file in
+/// it was given one. Windows sees to that itself.
+pub(crate) fn flush_folder(dir: &Path) {
+    #[cfg(unix)]
+    let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// What Linux says about the disk `path` is on, under the name `what`
@@ -1766,5 +1862,56 @@ mod tests {
         fs::write(dir.path().join("a.txt"), "alpha").unwrap();
         flush_disk(dir.path()).unwrap();
         flush_disk(&dir.path().join("a.txt")).unwrap();
+    }
+
+    #[test]
+    fn two_names_that_are_one_on_the_disk_are_not_copied_over_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        fs::create_dir(at.join("from")).unwrap();
+        fs::write(at.join("from/Notes.txt"), "one").unwrap();
+        fs::write(at.join("from/notes.txt"), "two").unwrap();
+        if fs::read_dir(at.join("from")).unwrap().count() < 2 {
+            // This disk is such a one, so they cannot be here either.
+            return;
+        }
+        let progress = Progress::default();
+        let mut copier = Copier::new(&progress, false);
+        copier.folds_case = Some(true);
+        let went = copier.tree(&at.join("from"), &at.join("to"), ASK);
+        assert!(went.unwrap_err().to_string().contains("capital letters"));
+        // The disk is asked, and this one keeps them apart.
+        let copier = Copier::new(&progress, false);
+        assert!(copier.tree(&at.join("from"), &at.join("to"), ASK).unwrap());
+        assert_eq!(fs::read_dir(at.join("to")).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_runs_as_its_owner_does_not_run_as_who_copies_it() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, chown};
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let (own, other) = (at.join("own"), at.join("other"));
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o7777;
+        for path in [&own, &other] {
+            fs::write(path, "x").unwrap();
+        }
+        // Only the administrator can give a file to somebody else.
+        let root = chown(&other, Some(1234), Some(1234)).is_ok();
+        for path in [&own, &other] {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o4755));
+        }
+        let progress = Progress::default();
+        let copier = Copier::new(&progress, false);
+        copier.tree(&own, &at.join("own2"), ASK).unwrap();
+        assert_eq!(mode(&at.join("own2")), mode(&own));
+        if root {
+            copier.tree(&other, &at.join("other2"), ASK).unwrap();
+            assert_eq!(mode(&at.join("other2")), 0o755);
+            fs::write(at.join("there"), "old").unwrap();
+            write_into_from(&other, &at.join("there")).unwrap();
+            assert_eq!(mode(&at.join("there")), 0o755);
+        }
     }
 }

@@ -460,7 +460,10 @@ pub fn list(dir: &Path) -> Option<Result<Listing, String>> {
             .map_err(|e| crate::list::could_not_read(dir, &e))?;
         let entries = listed
             .into_iter()
-            .filter(|(name, _)| name != "." && name != "..")
+            // Nor what is a path and no name: only a server that means
+            // harm has one.
+            .filter(|(name, _)| !matches!(name.as_str(), "" | "." | ".."))
+            .filter(|(name, _)| !name.contains(['/', '\0']))
             .map(|(name, meta)| {
                 // A link is listed as what it leads to, which is asked.
                 let led = match meta.link {

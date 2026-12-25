@@ -31,6 +31,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::kept::Keeper;
+use crate::noted::{self, Noted};
 use crate::only::Only;
 use crate::tags::Grade;
 use crate::{archive, copy, trashed};
@@ -1047,6 +1048,7 @@ fn new_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
 /// same, or one that is taken by a file that is not being renamed.
 pub fn check_names(names: &[(PathBuf, String)]) -> Result<(), String> {
     let mut given = std::collections::HashSet::new();
+    let mut folded = std::collections::HashSet::new();
     let leaving: std::collections::HashSet<&Path> =
         names.iter().map(|(path, _)| path.as_path()).collect();
     for (path, name) in names {
@@ -1054,6 +1056,13 @@ pub fn check_names(names: &[(PathBuf, String)]) -> Result<(), String> {
         let to = path.with_file_name(name);
         if !given.insert(to.clone()) {
             return Err(format!("Two would be named {name}"));
+        }
+        let small = path.with_file_name(name.to_lowercase());
+        if !folded.insert(small) && folds_case(path) {
+            return Err(format!(
+                "Two would be named {name}, since this disk takes capital and small letters \
+                 for the same"
+            ));
         }
         if !leaving.contains(to.as_path()) && fs::symlink_metadata(&to).is_ok() {
             return Err(format!("{name} is already there"));
@@ -1168,8 +1177,9 @@ fn restore_each(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Out
                         only_newer: false,
                         into: false,
                     };
-                    match copy::Copier::new(progress, false).tree(now, back, ask) {
-                        Ok(true) => take_away(now, back, &[], None),
+                    let copier = copy::Copier::new(progress, false).noting();
+                    match copier.tree(now, back, ask) {
+                        Ok(true) => take_away(now, back, &copier.take_noted(), &[], None),
                         Ok(false) => {
                             out.stopped = true;
                             return;
@@ -1805,7 +1815,10 @@ fn transfer_keeping(
     // One for the whole job: two names of one file stay two names of
     // one file, wherever among what is copied they are.
     let only = Only::new(&how.only, from);
-    let copier = (copy::Copier::new(progress, how.verify).keeping(keeper)).only(only.as_ref());
+    let mut copier = (copy::Copier::new(progress, how.verify).keeping(keeper)).only(only.as_ref());
+    if moving {
+        copier = copier.noting();
+    }
     // The bytes are counted while the first of them are copied already.
     let went = std::thread::scope(|scope| {
         if !moving {
@@ -1819,7 +1832,7 @@ fn transfer_keeping(
                 return went;
             }
             progress.set_now(source);
-            match transfer_one(source, to, how, moving, &copier, keeper) {
+            match transfer_one(source, to, how, moving, &copier, keeper, &went) {
                 Ok(Moved::Done(made)) => {
                     went.push((source.clone(), made.clone()));
                     out.made.push(made);
@@ -1872,6 +1885,7 @@ fn transfer_one(
     moving: bool,
     copier: &copy::Copier,
     keeper: &Keeper,
+    went: &[(PathBuf, PathBuf)],
 ) -> Result<Moved, String> {
     let progress = copier.progress;
     let raw = source.file_name().ok_or("it has no name to arrive under")?;
@@ -1883,10 +1897,11 @@ fn transfer_one(
     }
     // A folder of which only some files go: it is never moved whole.
     let picking = only.is_some() && meta.is_dir();
-    if meta.is_dir() && to.starts_with(source) {
+    if meta.is_dir() && is_in(to, source) {
         return Err("a folder cannot go into itself".into());
     }
-    let here = source.parent() == Some(to);
+    // Also when a link or a second mount leads to the folder it is in.
+    let here = source.parent().is_some_and(|dir| same_folder(dir, to));
     if here && moving {
         // It is where it is asked to be.
         return Ok(Moved::Skipped);
@@ -1903,6 +1918,15 @@ fn transfer_one(
         match if here { Clash::KeepBoth } else { how.of(&name) } {
             Clash::Skip => return Ok(Moved::Skipped),
             Clash::KeepBoth => dest = to.join(free_name(to, &name)),
+            // What is there came with this job, by a name that differs
+            // only in case: nobody said that it can be replaced.
+            _ if went.iter().any(|(_, made)| only_case_differs(made, &dest)) => {
+                return Err(format!(
+                    "{name} and another name that arrived with it differ only in capital \
+                     letters, which the disk there takes for one name. Give one of them \
+                     another name first"
+                ));
+            }
             clash @ (Clash::Replace | Clash::Newer) => match (meta.is_dir(), there.is_dir()) {
                 (true, true) => {
                     merge = true;
@@ -1990,7 +2014,10 @@ fn transfer_one(
         return Ok(Moved::Stopped);
     }
     if moving {
-        take_away(source, &dest, &left, only)?;
+        take_away(source, &dest, &copier.take_noted(), &left, only)
+            // Part of it may be gone here, so undoing the copy alone
+            // would lose that part.
+            .inspect_err(|_| keeper.lose())?;
         match merge || picking {
             // As above: what a folder was filled with cannot go back.
             true => keeper.lose(),
@@ -2004,11 +2031,14 @@ fn transfer_one(
 /// once the copy is on that disk for good: a power cut must not find
 /// the file gone here and not yet written there.
 ///
-/// The files of `left` were not copied, and stay, with the folders they
-/// are in. So do the files that `only` does not take.
+/// Only what is `noted` goes: what came or was changed here since it was
+/// copied stays, which is said as an error. The files of `left` were not
+/// copied, and stay too, with the folders they are in. So do the files
+/// that `only` does not take.
 fn take_away(
     source: &Path,
     dest: &Path,
+    noted: &Noted,
     left: &[PathBuf],
     only: Option<&Only>,
 ) -> Result<(), String> {
@@ -2016,36 +2046,71 @@ fn take_away(
         format!("it was copied, but it is not sure that the copy is on the disk, so it stays here too: {e}")
     })?;
     let left: std::collections::HashSet<&Path> = left.iter().map(PathBuf::as_path).collect();
-    let keep = |path: &Path| left.contains(path) || only.is_some_and(|only| !only.takes_file(path));
-    let folder = fs::symlink_metadata(source).is_ok_and(|meta| meta.is_dir());
-    let gone = match (left.is_empty() && only.is_none()) || !folder {
-        true => remove(source),
-        false => remove_but(source, &keep).map(|_| ()),
+    let stays = |path: &Path, folder: bool| {
+        left.contains(path) || only.is_some_and(|only| !only.takes(path, folder))
     };
-    gone.map_err(|e| format!("it was copied, but not taken away here: {e}"))
+    match noted.take_away(source, &stays) {
+        Ok(0) => Ok(()),
+        Ok(late) => Err(noted::said(late)),
+        Err(e) => Err(format!("it was copied, but not taken away here: {e}")),
+    }
 }
 
-/// Takes away the folder `dir` with all that is in it but the files
-/// that `keep` says stay, and the folders those are in. Whether `dir`
-/// itself is gone.
-fn remove_but(dir: &Path, keep: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
-    let mut empty = true;
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let is_dir = entry.file_type()?.is_dir();
-        if !is_dir && keep(&path) {
-            empty = false;
-        } else if is_dir {
-            empty &= remove_but(&path, keep)?;
-        } else {
-            fs::remove_file(&path)?;
+/// Whether both are one folder, whatever links lead to them.
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b || same_file(&a, &b),
+        _ => false,
+    }
+}
+
+/// Whether `path` is the folder `folder` or somewhere in it, whatever
+/// links lead there.
+pub(crate) fn is_in(path: &Path, folder: &Path) -> bool {
+    if path.starts_with(folder) {
+        return true;
+    }
+    match (fs::canonicalize(path), fs::canonicalize(folder)) {
+        (Ok(path), Ok(folder)) => {
+            path.starts_with(&folder) || path.ancestors().any(|above| same_file(above, &folder))
         }
+        _ => false,
     }
-    if empty {
-        fs::remove_dir(dir)?;
-    }
-    Ok(empty)
+}
+
+/// Whether `b` finds what was made as `a`, though the names differ: on a
+/// disk that takes capital and small letters for the same.
+fn only_case_differs(a: &Path, b: &Path) -> bool {
+    a != b
+        && a.parent() == b.parent()
+        && name_of(a).to_lowercase() == name_of(b).to_lowercase()
+        && (cfg!(windows) || same_file(a, b))
+}
+
+/// Whether the disk of the file `path` takes capital and small letters
+/// for the same, as far as another spelling of its name tells.
+fn folds_case(path: &Path) -> bool {
+    let name = name_of(path);
+    let (small, large) = (name.to_lowercase(), name.to_uppercase());
+    let other = path.with_file_name(if small == name { large } else { small });
+    fs::symlink_metadata(&other).is_ok() && only_case_differs(path, &other)
+}
+
+/// Whether `name` is the name of one thing in a folder, and not a path
+/// that leads elsewhere. For each name that somebody else wrote, as a
+/// server or an archive, before it becomes part of a path of the disk.
+pub(crate) fn is_one_name(name: &str) -> bool {
+    is_one_name_on(name, cfg!(windows))
+}
+
+fn is_one_name_on(name: &str, windows: bool) -> bool {
+    // Windows also takes `\` as a step, `C:` as a disk and `a:b` as a
+    // stream of the file `a`.
+    let step = |c: char| c == '/' || c == '\0' || (windows && matches!(c, '\\' | ':'));
+    !matches!(name, "" | "." | "..") && !name.contains(step)
 }
 
 /// How [`move_into`] moves the names of a folder.
@@ -2275,7 +2340,8 @@ mod tests {
         let dir = sample();
         let at = dir.path();
         let only = Only::new("*.txt", &[at.join("docs")]).unwrap();
-        take_away(&at.join("docs"), &at.join("to"), &[], Some(&only)).unwrap();
+        let docs = at.join("docs");
+        take_away(&docs, &at.join("to"), &Noted::of(&docs), &[], Some(&only)).unwrap();
         assert!(!at.join("docs/letter.txt").exists());
         assert_eq!(text(at.join("docs/tax/2026.csv")), "1,2,3");
     }
@@ -2421,6 +2487,102 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_one_step_and_not_a_path() {
+        for name in ["", ".", "..", "a/b", "/a", "../a", "a\0"] {
+            assert!(!is_one_name_on(name, false), "{name:?}");
+        }
+        for name in [r"..\a", r"C:\a", "C:a", "a:b", r"\\nas\a"] {
+            assert!(!is_one_name_on(name, true), "{name:?}");
+            assert!(is_one_name_on(name, false), "{name:?}");
+        }
+        assert!(is_one_name_on("..a.txt", true) && is_one_name_on(".a", true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_same_folder_does_not_hide_that_it_is_the_same() {
+        let dir = sample();
+        let at = dir.path();
+        std::os::unix::fs::symlink(at, at.join("to/link")).unwrap();
+        std::os::unix::fs::symlink(at.join("docs/tax"), at.join("to/tax")).unwrap();
+        fs::hard_link(at.join("docs/letter.txt"), at.join("to/letter.txt")).unwrap();
+        // Onto itself, also when files are written into.
+        for into in [false, true] {
+            let out = done(Job::Move {
+                from: vec![at.join("docs"), at.join("a.txt")],
+                to: at.join("to/link"),
+                how: How {
+                    clash: Clash::Replace,
+                    into,
+                    ..Default::default()
+                },
+            });
+            assert_eq!((out.done, out.skipped), (0, 2), "{out:?}");
+            assert_eq!(text(at.join("docs/letter.txt")), "Dear Anna");
+            assert_eq!(text(at.join("a.txt")), "alpha");
+        }
+        // And into itself.
+        for moving in [false, true] {
+            let (from, to) = (vec![at.join("docs")], at.join("to/tax"));
+            let how = Clash::Skip.into();
+            let out = done(match moving {
+                true => Job::Move { from, to, how },
+                false => Job::Copy { from, to, how },
+            });
+            assert!(out.errors[0].contains("into itself"), "{out:?}");
+            assert_eq!(fs::read_dir(at.join("docs/tax")).unwrap().count(), 1);
+        }
+    }
+
+    /// A move that has to copy, as one to another disk: what is written
+    /// while it runs is not taken away.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_arrives_during_a_move_to_another_disk_stays() {
+        use std::os::unix::fs::MetadataExt as _;
+        let here = sample();
+        let Ok(there) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let dev = |dir: &Path| fs::metadata(dir).unwrap().dev();
+        if dev(here.path()) == dev(there.path()) {
+            return;
+        }
+        let docs = here.path().join("docs");
+        fs::write(docs.join("large.bin"), vec![1; 32 << 20]).unwrap();
+        let progress = Progress::default();
+        let out = std::thread::scope(|scope| {
+            // Written once the copy has begun, and before it goes on.
+            progress.pause.store(true, Relaxed);
+            let job = scope.spawn(|| {
+                run(
+                    &Job::Move {
+                        from: vec![docs.clone()],
+                        to: there.path().to_owned(),
+                        how: Clash::Skip.into(),
+                    },
+                    &progress,
+                )
+            });
+            let wait = std::time::Instant::now();
+            while !there.path().join("docs").exists() && wait.elapsed().as_secs() < 10 {
+                progress.pause.store(false, Relaxed);
+                std::thread::yield_now();
+            }
+            progress.pause.store(true, Relaxed);
+            std::thread::sleep(Duration::from_millis(100));
+            fs::write(docs.join("late.txt"), "late").unwrap();
+            progress.pause.store(false, Relaxed);
+            job.join().unwrap()
+        });
+        // Early enough to be copied, or too late: it is somewhere.
+        let late = [&docs, &there.path().join("docs")].map(|d| d.join("late.txt").exists());
+        assert!(late[0] || late[1], "{out:?}");
+        assert_eq!(late[0], !out.is_clean(), "{out:?}");
+        assert_eq!(text(there.path().join("docs/letter.txt")), "Dear Anna");
+    }
+
+    #[test]
     fn a_time_two_seconds_later_is_not_yet_newer() {
         let at = |secs| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
         assert!(newer(at(1_003), at(1_000)));
@@ -2463,9 +2625,11 @@ mod tests {
         let at = dir.path();
         fs::create_dir(at.join("docs/empty")).unwrap();
         let keep = at.join("docs/tax/2026.csv");
+        let docs = at.join("docs");
         take_away(
-            &at.join("docs"),
+            &docs,
             &at.join("to"),
+            &Noted::of(&docs),
             std::slice::from_ref(&keep),
             None,
         )
@@ -2475,7 +2639,7 @@ mod tests {
         assert!(!at.join("docs/empty").exists());
         // With nothing left, all of it goes.
         fs::remove_file(&keep).unwrap();
-        take_away(&at.join("docs"), &at.join("to"), &[], None).unwrap();
+        take_away(&docs, &at.join("to"), &Noted::of(&docs), &[], None).unwrap();
         assert!(!at.join("docs").exists());
     }
 
