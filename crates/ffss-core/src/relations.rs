@@ -38,7 +38,9 @@
 //! `relations/notes.rs`, PDF files in `relations/pdf.rs` and calendars
 //! in `relations/ics.rs`.
 
+mod books;
 pub mod cache;
+mod calendars;
 mod ics;
 mod library;
 pub mod matching;
@@ -83,14 +85,25 @@ pub enum SourceKind {
     /// The library of Apple Photos (a `.photoslibrary` folder): its
     /// keywords, albums, people and places.
     ApplePhotos,
+    /// The calendars a calendar program keeps in step with accounts:
+    /// Thunderbird, Evolution or Apple Calendar.
+    CalendarApp,
+    /// A calendar on the web, by its address: `path` is the address.
+    CalendarWeb,
+    /// The highlights and notes made in e-books: by calibre, KOReader,
+    /// Apple Books or a Kobo reader.
+    Books,
 }
 
 impl SourceKind {
-    pub const ALL: [SourceKind; 6] = [
+    pub const ALL: [SourceKind; 9] = [
         SourceKind::Photos,
         SourceKind::Notes,
         SourceKind::Pdfs,
+        SourceKind::Books,
         SourceKind::Calendar,
+        SourceKind::CalendarApp,
+        SourceKind::CalendarWeb,
         SourceKind::DigiKam,
         SourceKind::ApplePhotos,
     ];
@@ -108,6 +121,9 @@ impl SourceKind {
             SourceKind::Calendar => "Calendar",
             SourceKind::DigiKam => "digiKam library",
             SourceKind::ApplePhotos => "Apple Photos library",
+            SourceKind::CalendarApp => "Calendar app",
+            SourceKind::CalendarWeb => "Calendar address",
+            SourceKind::Books => "E-book highlights",
         }
     }
 
@@ -123,6 +139,18 @@ impl SourceKind {
             }
             SourceKind::ApplePhotos => {
                 "The keywords, albums, people and places of a .photoslibrary folder"
+            }
+            SourceKind::CalendarApp => {
+                "The calendars Thunderbird, Evolution (GNOME) or Apple Calendar keep in step with \
+                 your Google, iCloud, Exchange or CalDAV accounts: no password is asked for"
+            }
+            SourceKind::CalendarWeb => {
+                "A calendar's secret address (https:// or webcal://), as Google, iCloud and \
+                 Outlook give one: fetched again each half hour"
+            }
+            SourceKind::Books => {
+                "Highlights and notes made in e-books by calibre, KOReader, Apple Books or a Kobo \
+                 reader: a library, a folder of books or the reader"
             }
         }
     }
@@ -152,15 +180,18 @@ pub enum NodeKind {
     Highlight,
     Event,
     Tag,
+    /// An e-book with highlights.
+    Book,
 }
 
 impl NodeKind {
     /// Every kind, in the order the pane lists them.
-    pub const ALL: [NodeKind; 6] = [
+    pub const ALL: [NodeKind; 7] = [
         NodeKind::Photo,
         NodeKind::Note,
         NodeKind::Highlight,
         NodeKind::Pdf,
+        NodeKind::Book,
         NodeKind::Event,
         NodeKind::Tag,
     ];
@@ -174,6 +205,7 @@ impl NodeKind {
             NodeKind::Highlight => "Highlights",
             NodeKind::Event => "Events",
             NodeKind::Tag => "Tags",
+            NodeKind::Book => "Books",
         }
     }
 
@@ -186,12 +218,22 @@ impl NodeKind {
             NodeKind::Highlight => "Highlight",
             NodeKind::Event => "Event",
             NodeKind::Tag => "Tag",
+            NodeKind::Book => "Book",
         }
     }
 
-    /// Its place in [`NodeKind::ALL`], for a table by kind.
+    /// Its place in a table by kind. It stays the same as kinds are
+    /// added, so that what was kept by it reads back.
     pub fn index(self) -> usize {
-        NodeKind::ALL.iter().position(|k| *k == self).unwrap_or(0)
+        match self {
+            NodeKind::Photo => 0,
+            NodeKind::Note => 1,
+            NodeKind::Highlight => 2,
+            NodeKind::Pdf => 3,
+            NodeKind::Event => 4,
+            NodeKind::Tag => 5,
+            NodeKind::Book => 6,
+        }
     }
 }
 
@@ -271,7 +313,7 @@ pub trait Store: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Filter {
     /// By [`NodeKind::index`]. A tag is always shown.
-    pub kinds: [bool; 6],
+    pub kinds: [bool; 7],
     /// Only what happened between these, where set. What has no date
     /// is shown only while neither is set.
     pub from: Option<i64>,
@@ -281,7 +323,7 @@ pub struct Filter {
 impl Default for Filter {
     fn default() -> Filter {
         Filter {
-            kinds: [true; 6],
+            kinds: [true; 7],
             from: None,
             to: None,
         }
@@ -885,7 +927,9 @@ fn endings(kind: SourceKind) -> &'static [&'static str] {
         SourceKind::Notes => &["md", "markdown"],
         SourceKind::Pdfs => &["pdf"],
         SourceKind::Calendar => &["ics", "ical"],
-        SourceKind::DigiKam | SourceKind::ApplePhotos => &[],
+        SourceKind::CalendarApp => calendars::ENDINGS,
+        SourceKind::Books => books::ENDINGS,
+        SourceKind::DigiKam | SourceKind::ApplePhotos | SourceKind::CalendarWeb => &[],
     }
 }
 
@@ -898,6 +942,10 @@ pub fn files_of(source: &Source, progress: &Progress) -> Vec<PathBuf> {
                 .into_iter()
                 .collect()
         }
+        SourceKind::CalendarApp => calendars::files(&source.path, progress),
+        SourceKind::Books => books::files(&source.path, progress),
+        // What an address gives is fetched while the sources are read.
+        SourceKind::CalendarWeb => Vec::new(),
         kind => files_under(&source.path, endings(kind), progress),
     }
 }
@@ -911,7 +959,21 @@ fn read_file(source: &Source, path: &Path) -> Said {
         SourceKind::Calendar => ics::calendar(path),
         SourceKind::DigiKam => library::digikam(path),
         SourceKind::ApplePhotos => library::apple(path),
+        SourceKind::CalendarApp => calendars::read(path),
+        SourceKind::Books => books::read(path),
+        SourceKind::CalendarWeb => {
+            let address = source.path.to_string_lossy();
+            match std::fs::read_to_string(path) {
+                Ok(text) => ics::said_of(&text, &address, &calendars::address_name(&address)),
+                Err(e) => Said::problem(format!("{address} could not be read: {e}")),
+            }
+        }
     }
+}
+
+/// Whether `path` is the address of a calendar on the web.
+pub fn is_address(path: &Path) -> bool {
+    calendars::is_address(path)
 }
 
 /// How many files of the sources were read again, and how many were
@@ -998,7 +1060,8 @@ fn gather_kept_in(
         if !source.on || progress.stopped() {
             continue;
         }
-        if !source.path.exists() {
+        let web = source.kind == SourceKind::CalendarWeb;
+        if !web && !source.path.exists() {
             pieces.problems.push(format!(
                 "{} is not there. Choose it again in the sources of the Relations pane",
                 source.path.display()
@@ -1010,16 +1073,38 @@ fn gather_kept_in(
             source.kind.label(),
             source.path.display()
         ));
-        let files = files_of(source, progress);
-        if source.kind.is_library() && files.is_empty() {
-            pieces.problems.push(format!(
-                "{} holds no library of {}. Choose its database or the folder it is in",
-                source.path.display(),
-                match source.kind {
-                    SourceKind::DigiKam => "digiKam",
-                    _ => "Apple Photos",
-                }
-            ));
+        let mut files = files_of(source, progress);
+        if web {
+            let into = root.map_or_else(
+                || std::env::temp_dir().join("ffss-relations"),
+                Path::to_owned,
+            );
+            let (file, problem) = calendars::fetch(&into, &source.path.to_string_lossy());
+            pieces.problems.extend(problem);
+            files.extend(file);
+        }
+        let empty = match source.kind {
+            SourceKind::DigiKam => {
+                "holds no library of digiKam. Choose its database or the folder it is in"
+            }
+            SourceKind::ApplePhotos => {
+                "holds no library of Apple Photos. Choose its database or the folder it is in"
+            }
+            SourceKind::CalendarApp => {
+                "holds no calendar of Thunderbird, Evolution or Apple Calendar. Choose the \
+                 profile of Thunderbird, Evolution's ~/.cache/evolution/calendar or the folder \
+                 of Calendar.sqlitedb"
+            }
+            SourceKind::Books => {
+                "holds no highlights of calibre, KOReader, Apple Books or a Kobo reader. Choose \
+                 a library of calibre, a folder of books or the reader"
+            }
+            _ => "",
+        };
+        if files.is_empty() && !empty.is_empty() {
+            pieces
+                .problems
+                .push(format!("{} {empty}", source.path.display()));
             continue;
         }
         let mut kept = match root {
@@ -1162,6 +1247,61 @@ fn suggest_in(home: &Path) -> Vec<Source> {
             }
         }
     }
+    // Calendar programs that keep accounts in step.
+    for profiles in [
+        ".thunderbird",
+        "snap/thunderbird/common/.thunderbird",
+        ".var/app/org.mozilla.Thunderbird/.thunderbird",
+        "Library/Thunderbird/Profiles",
+        "AppData/Roaming/Thunderbird/Profiles",
+    ] {
+        for profile in subs(&home.join(profiles)) {
+            if profile.join("calendar-data/local.sqlite").is_file() {
+                add(SourceKind::CalendarApp, profile);
+            }
+        }
+    }
+    let evolution = home.join(".cache/evolution/calendar");
+    if subs(&evolution)
+        .iter()
+        .any(|d| d.join("cache.db").is_file())
+    {
+        add(SourceKind::CalendarApp, evolution);
+    }
+    for dir in [
+        "Library/Group Containers/group.com.apple.calendar",
+        "Library/Calendars",
+    ] {
+        if home.join(dir).join("Calendar.sqlitedb").is_file() {
+            add(SourceKind::CalendarApp, home.join(dir));
+        }
+    }
+    // Highlights in e-books.
+    for dir in [
+        "Calibre Library",
+        "Calibre-Bibliothek",
+        "Biblioteka calibre",
+    ] {
+        if home.join(dir).join("metadata.db").is_file() {
+            add(SourceKind::Books, home.join(dir));
+        }
+    }
+    let apple_books = home.join("Library/Containers/com.apple.iBooksX/Data/Documents");
+    if apple_books.join("AEAnnotation").is_dir() {
+        add(SourceKind::Books, apple_books);
+    }
+    let user = home.file_name().map(|n| n.to_owned()).unwrap_or_default();
+    for mounts in [
+        PathBuf::from("/media").join(&user),
+        PathBuf::from("/run/media").join(&user),
+        PathBuf::from("/Volumes"),
+    ] {
+        for device in subs(&mounts) {
+            if device.join(".kobo/KoboReader.sqlite").is_file() {
+                add(SourceKind::Books, device);
+            }
+        }
+    }
     for name in ["Pictures", "Photos"] {
         if home.join(name).join("digikam4.db").is_file() {
             add(SourceKind::DigiKam, home.join(name));
@@ -1205,6 +1345,93 @@ mod tests {
             detail: String::new(),
             source: None,
         })
+    }
+
+    #[test]
+    fn calendar_programs_and_readers_of_e_books_are_found_at_home() {
+        let home = tempfile::tempdir().unwrap();
+        let at = home.path();
+        let touch = |path: &str| {
+            let path = at.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        };
+        touch(".thunderbird/abc.default/calendar-data/local.sqlite");
+        touch(".thunderbird/empty.default/prefs.js");
+        touch(".cache/evolution/calendar/1a2b/cache.db");
+        touch("Library/Group Containers/group.com.apple.calendar/Calendar.sqlitedb");
+        touch("Calibre Library/metadata.db");
+        touch("Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation/a.sqlite");
+        let found: Vec<(SourceKind, PathBuf)> = (suggest_in(at).into_iter())
+            .filter(|s| matches!(s.kind, SourceKind::CalendarApp | SourceKind::Books))
+            .map(|s| (s.kind, s.path))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (SourceKind::CalendarApp, at.join(".thunderbird/abc.default")),
+                (
+                    SourceKind::CalendarApp,
+                    at.join(".cache/evolution/calendar")
+                ),
+                (
+                    SourceKind::CalendarApp,
+                    at.join("Library/Group Containers/group.com.apple.calendar")
+                ),
+                (SourceKind::Books, at.join("Calibre Library")),
+                (
+                    SourceKind::Books,
+                    at.join("Library/Containers/com.apple.iBooksX/Data/Documents")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn books_and_calendars_of_programs_are_read_as_sources() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let sources = [
+            Source {
+                kind: SourceKind::Books,
+                path: fixtures.join("books").join("calibre"),
+                on: true,
+            },
+            Source {
+                kind: SourceKind::CalendarApp,
+                path: fixtures.join("sqlite").join("thunderbird"),
+                on: true,
+            },
+            Source {
+                kind: SourceKind::Books,
+                path: fixtures.join("sqlite").join("thunderbird"),
+                on: true,
+            },
+            Source {
+                kind: SourceKind::CalendarWeb,
+                path: PathBuf::from("http://127.0.0.1:9/nothing.ics"),
+                on: true,
+            },
+        ];
+        let kept = tempfile::tempdir().unwrap();
+        let (graph, _) = build_kept_in(&sources, &Progress::default(), Some(kept.path()));
+        let book = graph.find(
+            &(["books", "calibre", "Anna Writer", "The Sea (1)"].iter())
+                .fold(fixtures.clone(), |at, part| at.join(part))
+                .join("The Sea - Anna Writer.epub")
+                .to_string_lossy(),
+        );
+        let book = book.expect("the book");
+        assert_eq!(graph.node(book).unwrap().kind, NodeKind::Book);
+        // The highlight and the event share the day, the book and the
+        // author's tags hold.
+        let tag = graph.find(&tag_key("travel")).expect("the tag of the book");
+        assert!(graph.neighbors(book).iter().any(|(n, _)| *n == tag));
+        assert!(graph.find(&tag_key("work")).is_some());
+        // A folder with no highlights and an address that gives nothing
+        // are problems, and the rest is read.
+        assert_eq!(graph.problems.len(), 2, "{:?}", graph.problems);
+        assert!(graph.problems[0].contains("holds no highlights"));
+        assert!(graph.problems[1].contains("could not be fetched"));
     }
 
     #[test]

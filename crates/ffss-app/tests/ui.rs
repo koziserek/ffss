@@ -6522,6 +6522,42 @@ fn relations_of(h: &Harness<'static, FfssApp>) -> ffss_app::relations::Relations
 }
 
 #[test]
+fn a_calendar_on_the_web_is_added_by_its_address() {
+    use egui::accesskit::Role;
+    use ffss_core::relations::SourceKind;
+    let dir = related();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "trip.md");
+    h.state_mut().run(Action::ShowRelations(None));
+    wait_for(&mut h, ffss_app::relations::NO_SOURCES);
+    // The kinds of calendars and the books are offered.
+    for kind in [SourceKind::CalendarApp, SourceKind::Books] {
+        assert!(shown(&h, kind.label()), "{} is not offered", kind.label());
+    }
+    // An address typed makes the source a calendar on the web.
+    h.get_by_role(Role::TextInput).focus();
+    h.run_steps(3);
+    h.get_by_role(Role::TextInput)
+        .type_text("webcal://p01-calendars.icloud.com/published/2/abc");
+    h.run_steps(3);
+    wait_for(&mut h, "Secret address in iCal format");
+    // The first "Add" is the one beside the field: those of what was
+    // found on this computer follow it.
+    h.query_all_by_label("Add")
+        .next()
+        .expect("the button beside the field")
+        .click();
+    h.run_steps(3);
+    let sources = relations_of(&h).sources;
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].kind, SourceKind::CalendarWeb);
+    assert_eq!(
+        sources[0].path,
+        std::path::PathBuf::from("webcal://p01-calendars.icloud.com/published/2/abc")
+    );
+}
+
+#[test]
 fn the_relations_pane_reads_its_sources_and_travels_by_a_tag() {
     use ffss_core::relations::SourceKind;
     let dir = related();

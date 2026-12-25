@@ -30,6 +30,8 @@ impl Watch {
         let mut watchers = Vec::new();
         for source in sources.iter().filter(|s| s.on) {
             let (at, how, wanted) = match source.kind {
+                // An address is fetched again by the clock, not heard.
+                SourceKind::CalendarWeb => continue,
                 SourceKind::DigiKam | SourceKind::ApplePhotos => {
                     let Some(db) = library::database(source.kind, &source.path) else {
                         continue;
