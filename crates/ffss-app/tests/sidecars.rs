@@ -56,6 +56,19 @@ fn wait_until(h: &mut Harness<'static, FfssApp>, what: &str, done: impl Fn() -> 
     panic!("never happened: {what}");
 }
 
+/// Waits until the cursor is on `path`: a file has its stars before the
+/// window has heard of it and the cursor has gone on.
+fn wait_cursor(h: &mut Harness<'static, FfssApp>, path: &Path) {
+    for _ in 0..300 {
+        h.run_steps(3);
+        if h.state().state.targets == [path] {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the cursor never came to {}", path.display());
+}
+
 #[test]
 fn stars_go_into_a_notes_file_and_a_pane_lists_only_what_has_them() {
     let dir = tempfile::tempdir().unwrap();
@@ -72,6 +85,7 @@ fn stars_go_into_a_notes_file_and_a_pane_lists_only_what_has_them() {
     let grade = |name: &str| tags::of(&at.join(name)).grade();
     let keys = Modifiers::COMMAND | Modifiers::ALT;
     // Three stars for the first, and the cursor is on the second.
+    wait_cursor(&mut h, &at.join("IMG_1.CR2"));
     h.key_press_modifiers(keys, Key::Num3);
     wait_until(&mut h, "three stars", || {
         grade("IMG_1.CR2") == Grade::stars(3)
@@ -79,10 +93,12 @@ fn stars_go_into_a_notes_file_and_a_pane_lists_only_what_has_them() {
     let seen = tags::of(&at.join("IMG_1.CR2")).notes.expect("a notes file");
     assert_eq!(seen.notes.rating, Some(3));
     assert_eq!(seen.files.len(), 1);
+    wait_cursor(&mut h, &at.join("IMG_2.CR2"));
     h.key_press_modifiers(keys, Key::Num5);
     wait_until(&mut h, "five stars", || {
         grade("IMG_2.CR2") == Grade::stars(5)
     });
+    wait_cursor(&mut h, &at.join("IMG_3.CR2"));
     h.key_press_modifiers(keys, Key::X);
     wait_until(&mut h, "rejected", || grade("IMG_3.CR2") == Grade::Rejected);
     assert_eq!(grade("IMG_1.CR2"), Grade::stars(3));

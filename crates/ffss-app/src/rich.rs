@@ -373,7 +373,7 @@ impl Drawing<'_> {
         let pieces = |drawing: &mut Self, pieces: &[Inline]| {
             for piece in pieces {
                 if let Inline::Image { source, .. } = piece
-                    && let Target::File { path, .. } = markdown::target(drawing.file, source)
+                    && let Some(path) = markdown::picture(drawing.file, source)
                 {
                     drawing.state.preview_of(&path);
                 }
@@ -583,7 +583,7 @@ impl Drawing<'_> {
             "" => "🖼".to_owned(),
             words => format!("🖼 {words}"),
         };
-        let Target::File { path, .. } = markdown::target(self.file, source) else {
+        let Some(path) = markdown::picture(self.file, source) else {
             // Its words lead to where the picture is, or to where the
             // page says a click on it leads.
             if (ui.link(named))

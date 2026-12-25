@@ -487,6 +487,11 @@ fn make_folder(run: &Run, dir: &Path) -> Option<PathBuf> {
                     let _ = fs::set_permissions(&all, fs::Permissions::from_mode(0o700));
                 }
             }
+            // Where everybody can write, somebody else can have made it
+            // to see what is kept, or have it lead elsewhere.
+            if !is_mine(&all) {
+                return None;
+            }
             all
         }
     };
@@ -501,7 +506,30 @@ fn make_folder(run: &Run, dir: &Path) -> Option<PathBuf> {
         .ok()?;
     list.write_all(line.as_bytes()).ok()?;
     fs::create_dir_all(&folder).ok()?;
+    // A file here may be one that only the folder it was in kept from
+    // others.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(0o700));
+    }
     Some(folder)
+}
+
+/// Whether `path` is a folder, and no link to one, that belongs to this
+/// user or to the system. A disk that knows no owners says the system.
+fn is_mine(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let me = rustix::process::geteuid().as_raw();
+        meta.is_dir() && (meta.uid() == me || meta.uid() == 0)
+    }
+    #[cfg(not(unix))]
+    meta.is_dir()
 }
 
 /// One thing a job did, as far as taking it back goes.
@@ -834,5 +862,19 @@ mod tests {
             keeper.undo(),
             Some(Job::Restore(vec![(at.join("to/a.txt"), at.join("a.txt"))]))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_leads_elsewhere_keeps_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        std::os::unix::fs::symlink(at, at.join("link")).unwrap();
+        assert!(is_mine(at));
+        assert!(!is_mine(&at.join("link")) && !is_mine(&at.join("gone")));
+        // One of somebody else, which only the administrator can make.
+        if std::os::unix::fs::chown(at, Some(1234), None).is_ok() {
+            assert!(!is_mine(at));
+        }
     }
 }

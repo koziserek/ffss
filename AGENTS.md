@@ -125,7 +125,8 @@ ffss that the system starts after asking for the password), `copy.rs`
 system has to copy a file, the workers that copy the files of a folder,
 when a copy is made to reach the disk, what a copy keeps beside the
 bytes (extended attributes, holes, hard links), and reading a copy
-again to check it), `hardlinks.rs` (how many names a file
+again to check it), `noted.rs` (what a move that has to copy has
+copied, so that only that is taken away where it came from), `hardlinks.rs` (how many names a file
 has, and where the others are), `index.rs` (every name under a folder
 in one table in memory: the search for a part of a name, the size of a
 folder, the other names of a file; in `index/follow.rs` the thread that

@@ -20,6 +20,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use super::{Backend, Meta, Server, at, backend, join, real, said};
 use crate::list::Kind;
+use crate::noted::{self, Noted, Stamp};
 use crate::ops::{self, Clash, How, Job, Outcome, Progress};
 use crate::pattern::Pattern;
 
@@ -144,16 +145,55 @@ impl Spot {
         !matches!(self.meta(), Ok(None))
     }
 
-    /// The names in this folder.
+    /// The names in this folder. A name that is not one is an error, so
+    /// that nothing is done to only a part of a folder.
     fn names(&self) -> io::Result<Vec<String>> {
+        let (names, odd) = self.names_and_odd()?;
+        match odd.first() {
+            Some(name) => Err(io::Error::other(not_text(std::slice::from_ref(name)))),
+            None => Ok(names),
+        }
+    }
+
+    /// The names in this folder, and those of the disk that are not
+    /// text (UTF-8), as well as they can be shown: a server is only told
+    /// names that are.
+    ///
+    /// What a server says is not trusted: a "name" such as `../../x`
+    /// would lead out of the folder, so it is an error.
+    fn names_and_odd(&self) -> io::Result<(Vec<String>, Vec<String>)> {
+        let (mut names, mut odd) = (Vec::new(), Vec::new());
         match self {
-            Spot::Disk(path) => fs::read_dir(path)?
-                .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
-                .collect(),
-            Spot::Far { backend, inner, .. } => Ok((backend.list(inner)?.into_iter())
-                .map(|(name, _)| name)
-                .filter(|name| name != "." && name != "..")
-                .collect()),
+            Spot::Disk(path) => {
+                for entry in fs::read_dir(path)? {
+                    match entry?.file_name().into_string() {
+                        Ok(name) => names.push(name),
+                        Err(name) => odd.push(name.to_string_lossy().into_owned()),
+                    }
+                }
+            }
+            Spot::Far { backend, inner, .. } => {
+                for (name, _) in backend.list(inner)? {
+                    match name.as_str() {
+                        "." | ".." => {}
+                        name if name.is_empty() || name.contains(['/', '\0']) => {
+                            return Err(not_a_name(name));
+                        }
+                        _ => names.push(name),
+                    }
+                }
+            }
+        }
+        Ok((names, odd))
+    }
+
+    /// The place of `name` in this folder, for a name that came from
+    /// elsewhere: refused when it is no name on the disk of this
+    /// machine, where it could lead out of the folder.
+    fn join_checked(&self, name: &str) -> io::Result<Spot> {
+        match self {
+            Spot::Disk(_) if !ops::is_one_name(name) => Err(not_a_name(name)),
+            _ => Ok(self.join(name)),
         }
     }
 
@@ -248,12 +288,13 @@ impl Spot {
                 #[cfg(unix)]
                 if let Some(mode) = meta.mode {
                     use std::os::unix::fs::PermissionsExt as _;
-                    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7777));
+                    let mode = mode & carried(meta);
+                    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
                 }
             }
             Spot::Far { backend, inner, .. } => {
                 if let Some(mode) = meta.mode {
-                    let _ = backend.set_mode(inner, mode & 0o7777);
+                    let _ = backend.set_mode(inner, mode & carried(meta));
                 }
                 if let Some(modified) = meta.modified {
                     let _ = backend.set_modified(inner, modified);
@@ -261,6 +302,53 @@ impl Spot {
             }
         }
     }
+}
+
+fn not_a_name(name: &str) -> io::Error {
+    io::Error::other(format!(
+        "the server has something named {name:?}, which cannot be the name of a file here, so \
+         it was not touched"
+    ))
+}
+
+/// What is said of names on the disk that are not text.
+fn not_text(names: &[String]) -> String {
+    let more = match names.len() {
+        0 | 1 => String::new(),
+        n => format!(" and {} more", n - 1),
+    };
+    let first = names.first().map_or("", String::as_str);
+    format!(
+        "the name {first}{more} is not text that a server can be told (UTF-8). Give it \
+         another name first"
+    )
+}
+
+/// Which of the permissions go from one machine to another. A file has
+/// another owner there, and a program that runs as its owner (setuid)
+/// must not run as that one.
+fn carried(meta: &Meta) -> u32 {
+    match meta.kind {
+        Kind::Folder => 0o7777,
+        _ => 0o777,
+    }
+}
+
+fn stamp(meta: &Meta) -> Stamp {
+    match meta.kind == Kind::Folder && !meta.link {
+        true => Stamp::Folder,
+        false => Stamp::File(meta.size, meta.modified),
+    }
+}
+
+/// What a copy has done so far.
+#[derive(Default)]
+struct Went {
+    /// What was copied: a move takes only that away.
+    noted: Noted,
+    /// The names on the disk that could not be told to the server, so
+    /// that what has them was not copied.
+    odd: Vec<String>,
 }
 
 fn disk_meta(meta: &fs::Metadata) -> Meta {
@@ -560,10 +648,11 @@ fn restore(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Outcome)
                 verify: false,
                 only: None,
             };
-            if !copy_tree(&from, &meta, &back, ask, progress).map_err(|e| said(&e))? {
+            let mut went = Went::default();
+            if !copy_tree(&from, &meta, &back, ask, progress, &mut went).map_err(|e| said(&e))? {
                 return Ok(false);
             }
-            from.remove(progress).map_err(|e| said(&e))
+            take_away(&from, &went, None, progress)
         };
         match put() {
             Ok(true) => {
@@ -678,31 +767,87 @@ fn bytes_taken(spot: &Spot, progress: &Progress, only: &Pattern) -> u64 {
     }
 }
 
-/// Takes away the files and the links under the folder `spot` that
-/// `only` takes, after they were copied, and each folder that is empty
-/// then. What it does not take stays. False when it was asked to stop.
-fn remove_taken(spot: &Spot, only: &Pattern, progress: &Progress) -> io::Result<bool> {
+/// Takes away what was copied from `from`, and nothing else: see
+/// [`crate::noted`]. False when it was asked to stop, and an error when
+/// something stays that should have gone.
+fn take_away(
+    from: &Spot,
+    went: &Went,
+    only: Option<&Pattern>,
+    progress: &Progress,
+) -> Result<bool, String> {
+    if !went.odd.is_empty() {
+        return Err(format!(
+            "the rest was copied, and all of it stays here too: {}",
+            not_text(&went.odd)
+        ));
+    }
+    match take_noted(from, &went.noted, only, progress) {
+        Ok(Some(0)) => Ok(true),
+        Ok(Some(late)) => Err(noted::said(late)),
+        Ok(None) => Ok(false),
+        Err(e) => Err(format!(
+            "it was copied, but not taken away here: {}",
+            said(&e)
+        )),
+    }
+}
+
+/// Takes away what is noted at and under `spot`, and says how many
+/// things stay that the name filter does not explain. None when it was
+/// asked to stop.
+fn take_noted(
+    spot: &Spot,
+    noted: &Noted,
+    only: Option<&Pattern>,
+    progress: &Progress,
+) -> io::Result<Option<u64>> {
+    if progress.stopped() {
+        return Ok(None);
+    }
+    progress.set_now(spot.path());
+    let Some(meta) = spot.meta()? else {
+        return Ok(Some(0));
+    };
+    let folder = meta.kind == Kind::Folder && !meta.link;
+    if !folder && only.is_some_and(|only| !only.matches(&spot.name())) {
+        return Ok(Some(0));
+    }
+    if !noted.holds(spot.path(), stamp(&meta)) {
+        return Ok(Some(1));
+    }
+    if !folder {
+        return spot.remove_file().map(|()| Some(0));
+    }
+    let mut late = 0;
     for name in spot.names()? {
-        if progress.stopped() {
-            return Ok(false);
-        }
-        let child = spot.join(&name);
-        progress.set_now(child.path());
-        let Some(meta) = child.meta()? else {
-            continue;
-        };
-        if meta.kind == Kind::Folder && !meta.link {
-            if !remove_taken(&child, only, progress)? {
-                return Ok(false);
-            }
-        } else if only.matches(&name) {
-            child.remove_file()?;
+        match take_noted(&spot.join(&name), noted, only, progress)? {
+            Some(more) => late += more,
+            None => return Ok(None),
         }
     }
     if spot.names()?.is_empty() {
-        return spot.remove(progress);
+        match spot {
+            Spot::Disk(path) => fs::remove_dir(path)?,
+            Spot::Far { backend, inner, .. } => backend.remove_folder(inner)?,
+        }
     }
-    Ok(true)
+    Ok(Some(late))
+}
+
+/// Whether what is put into the folder `to` turns up beside `from`:
+/// then both are one folder, reached in two ways, as over two names of a
+/// server or over a server that is this machine. It is tried with an
+/// empty folder that is taken away again.
+fn same_folder(from: &Spot, to: &Spot) -> bool {
+    let name = format!(".ffss-same-{}", std::process::id());
+    let probe = to.join(&name);
+    if probe.make_folder().is_err() {
+        return false;
+    }
+    let found = matches!(from.beside(&name).meta(), Ok(Some(_)));
+    let _ = probe.remove(&Progress::default());
+    found
 }
 
 /// Copies or moves each of `from` into the folder `to`, and says where
@@ -805,15 +950,16 @@ fn transfer_one(
     if folder && to.is_under(&from) {
         return Err("a folder cannot go into itself".into());
     }
-    let here = source.parent() == Some(to.path());
+    let mut dest = to.join_checked(&name).map_err(|e| said(&e))?;
+    let mut merge = false;
+    let mut only_newer = false;
+    let there = dest.meta().map_err(|e| said(&e))?;
+    let here = source.parent() == Some(to.path()) || (there.is_some() && same_folder(&from, to));
     if here && moving {
         // It is where it is asked to be.
         return Ok(Moved::Skipped);
     }
-    let mut dest = to.join(&name);
-    let mut merge = false;
-    let mut only_newer = false;
-    if let Some(there) = dest.meta().map_err(|e| said(&e))? {
+    if let Some(there) = there {
         // A copy into its own folder is a second one by another name.
         match if here { Clash::KeepBoth } else { how.of(&name) } {
             Clash::Skip => return Ok(Moved::Skipped),
@@ -866,7 +1012,8 @@ fn transfer_one(
     };
     let left = progress.left.load(Relaxed);
     let new = !dest.exists();
-    if !copy_tree(&from, &meta, &dest, ask, progress).map_err(|e| said(&e))? {
+    let mut went = Went::default();
+    if !copy_tree(&from, &meta, &dest, ask, progress, &mut went).map_err(|e| said(&e))? {
         return Ok(Moved::Stopped);
     }
     // A new folder that nothing went into was taken away again.
@@ -881,21 +1028,11 @@ fn transfer_one(
                 .into(),
         );
     }
-    if moving {
-        let gone = match only {
-            Some(only) if picking => remove_taken(&from, only, progress),
-            _ => from.remove(progress),
-        };
-        match gone {
-            Ok(true) => {}
-            Ok(false) => return Ok(Moved::Stopped),
-            Err(e) => {
-                return Err(format!(
-                    "it was copied, but not taken away here: {}",
-                    said(&e)
-                ));
-            }
-        }
+    if moving && !take_away(&from, &went, only, progress)? {
+        return Ok(Moved::Stopped);
+    }
+    if !went.odd.is_empty() {
+        return Err(format!("the rest was copied: {}", not_text(&went.odd)));
     }
     Ok(Moved::Done(dest.path().to_owned()))
 }
@@ -909,6 +1046,7 @@ fn copy_tree(
     dest: &Spot,
     ask: Ask,
     progress: &Progress,
+    went: &mut Went,
 ) -> io::Result<bool> {
     if progress.stopped() {
         return Ok(false);
@@ -946,6 +1084,7 @@ fn copy_tree(
             dest.remove_file()?;
         }
         dest.link(&target)?;
+        went.noted.note(from.path(), stamp(meta));
     } else if meta.kind == Kind::Folder {
         let made = match dest.make_folder() {
             Ok(()) => true,
@@ -954,16 +1093,20 @@ fn copy_tree(
                 _ => return Err(e),
             },
         };
-        for name in from.names()? {
+        let (names, odd) = from.names_and_odd()?;
+        went.odd.extend(odd);
+        for name in names {
             let child = from.join(&name);
             progress.set_now(child.path());
             let Some(meta) = child.meta()? else {
                 continue;
             };
-            if !copy_tree(&child, &meta, &dest.join(&name), ask, progress)? {
+            let to = dest.join_checked(&name)?;
+            if !copy_tree(&child, &meta, &to, ask, progress, went)? {
                 return Ok(false);
             }
         }
+        went.noted.note(from.path(), stamp(meta));
         // With a name filter, a folder is only made where a file went.
         if ask.only.is_some() && made && dest.names()?.is_empty() {
             return dest.remove(progress);
@@ -972,7 +1115,11 @@ fn copy_tree(
         // filled, and is as old as the one it was copied from.
         dest.keep(meta);
     } else if meta.kind == Kind::File {
-        return copy_file(from, meta, dest, ask.verify, progress);
+        let whole = copy_file(from, meta, dest, ask.verify, progress)?;
+        if whole {
+            went.noted.note(from.path(), stamp(meta));
+        }
+        return Ok(whole);
     } else {
         return Err(io::Error::other(
             "it is not a file, a folder or a link, so it cannot be copied",

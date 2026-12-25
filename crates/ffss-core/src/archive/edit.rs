@@ -241,6 +241,14 @@ pub(super) fn in_place(
         .map_err(|e| format!("the folder it is in cannot be written to ({e})"))?;
     match write(made) {
         Ok(true) => {
+            // On the disk before it takes the place of the old one, and
+            // before what was moved into it is taken away.
+            (fs::File::options().write(true).open(&temp))
+                .and_then(|made| made.sync_all())
+                .map_err(|e| {
+                    let _ = fs::remove_file(&temp);
+                    say(e)
+                })?;
             // The new archive may be used as the old one could.
             if let Ok(meta) = fs::metadata(file) {
                 let _ = fs::set_permissions(&temp, meta.permissions());
@@ -249,6 +257,9 @@ pub(super) fn in_place(
                 let _ = fs::remove_file(&temp);
                 say(e)
             })?;
+            if let Some(dir) = file.parent() {
+                crate::copy::flush_folder(dir);
+            }
             Ok(true)
         }
         other => {

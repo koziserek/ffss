@@ -409,29 +409,64 @@ type Inner = (PathBuf, Stamp, String);
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
+/// The folder for what this run unpacks to work with, once there is one.
+static TEMP: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// The folder for what ffss unpacks to work with: its own, by the number
-/// of the running program, so that two of them stay apart.
-fn temp_root() -> PathBuf {
-    std::env::temp_dir().join(format!("ffss-{}", std::process::id()))
+/// of the running program, so that two of them stay apart. It is made
+/// new, under a name that cannot be told before, so that nobody else on
+/// this machine can have made it to look in.
+fn temp_root() -> io::Result<PathBuf> {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let mut temp = TEMP.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(dir) = &*temp
+        && dir.is_dir()
+    {
+        return Ok(dir.clone());
+    }
+    let all = std::env::temp_dir();
+    let _ = fs::create_dir_all(&all);
+    loop {
+        let chance = std::hash::RandomState::new().build_hasher().finish();
+        let dir = all.join(format!("ffss-{}-{chance:016x}", std::process::id()));
+        match private().create(&dir) {
+            Ok(()) => {
+                *temp = Some(dir.clone());
+                return Ok(dir);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
-/// A new empty folder for temporary files, that only this user can read.
-pub(crate) fn temp_dir() -> Result<PathBuf, String> {
-    let dir = temp_root().join(NEXT_TEMP.fetch_add(1, Relaxed).to_string());
+/// Makes folders that only this user can read.
+fn private() -> fs::DirBuilder {
+    #[allow(unused_mut)]
     let mut make = fs::DirBuilder::new();
-    make.recursive(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
         make.mode(0o700);
     }
-    (make.create(&dir)).map_err(|e| format!("Could not make a folder for temporary files: {e}"))?;
-    Ok(dir)
+    make
+}
+
+/// A new empty folder for temporary files, that only this user can read.
+pub(crate) fn temp_dir() -> Result<PathBuf, String> {
+    let made = temp_root().and_then(|root| {
+        let dir = root.join(NEXT_TEMP.fetch_add(1, Relaxed).to_string());
+        private().create(&dir).map(|()| dir)
+    });
+    made.map_err(|e| format!("Could not make a folder for temporary files: {e}"))
 }
 
 /// Takes away everything ffss unpacked to work with. For when it closes.
 pub fn clean_up() {
-    let _ = fs::remove_dir_all(temp_root());
+    let temp = TEMP.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(temp) = temp {
+        let _ = fs::remove_dir_all(temp);
+    }
     if let Ok(mut unpacked) = UNPACKED.lock() {
         unpacked.clear();
     }
@@ -586,21 +621,39 @@ impl Archive {
     }
 }
 
-/// Writes the one file `want` of an archive to the disk.
+/// Writes the one file `want` of an archive to the disk, and takes it
+/// away again when it is not whole. It takes at most three quarters of
+/// the room that is free there: a small archive can hold a file that
+/// fills any disk.
 struct ToFile<'a> {
+    /// How many bytes it may still take.
+    room: u64,
     want: &'a str,
-    to: &'a Path,
+    to: PathBuf,
     out: Option<fs::File>,
     found: bool,
 }
 
 impl<'a> ToFile<'a> {
-    fn new(want: &'a str, to: &'a Path) -> Self {
+    fn new(want: &'a str, to: &Path) -> Self {
+        let free = (to.parent())
+            .and_then(crate::disks::space)
+            .map_or(u64::MAX, |space| space.free);
         ToFile {
+            room: free / 4 * 3,
             want,
-            to,
+            to: to.to_owned(),
             out: None,
             found: false,
+        }
+    }
+}
+
+impl Drop for ToFile<'_> {
+    fn drop(&mut self) {
+        if let Some(out) = self.out.take() {
+            drop(out);
+            let _ = fs::remove_file(&self.to);
         }
     }
 }
@@ -610,16 +663,26 @@ impl read::Sink for ToFile<'_> {
         if path != self.want {
             return Ok(false);
         }
-        self.out = Some(fs::File::create(self.to)?);
+        self.out = Some(fs::File::create(&self.to)?);
         Ok(true)
     }
 
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         use std::io::Write as _;
-        match &mut self.out {
-            Some(out) => out.write_all(bytes),
-            None => Ok(()),
+        let Some(out) = &mut self.out else {
+            return Ok(());
+        };
+        match self.room.checked_sub(bytes.len() as u64) {
+            Some(room) => self.room = room,
+            None => {
+                return Err(io::Error::other(format!(
+                    "{} would take most of the room that is free for temporary files. Copy \
+                     it to a disk with more room first",
+                    name_of(self.want)
+                )));
+            }
         }
+        out.write_all(bytes)
     }
 
     fn end(&mut self) -> io::Result<()> {
@@ -769,7 +832,11 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
             ),
         });
     };
-    let entries = inside
+    // A name that is a path on this system, as `C:\x` is on Windows, would
+    // make the path of its entry lead out of the archive.
+    let (inside, odd): (Vec<_>, Vec<_>) =
+        inside.partition(|item| crate::ops::is_one_name(name_of(&item.path)));
+    let entries = (inside.into_iter())
         .map(|item| {
             let name = name_of(&item.path).to_owned();
             Entry {
@@ -791,7 +858,7 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
     Ok(Some(Listing {
         dir: dir.to_owned(),
         entries,
-        unreadable: 0,
+        unreadable: odd.len(),
         complete: true,
         archive: Some(Within {
             file: archive.outermost().to_owned(),
@@ -1017,6 +1084,15 @@ pub(crate) fn unpack(
             let rest = &item.path[want.inner.len()..];
             let to = match rest.trim_start_matches('/') {
                 "" => want.to.clone(),
+                // Windows takes signs for a path that other systems let a
+                // name have, and would leave the folder over them.
+                rest if !rest.split('/').all(crate::ops::is_one_name) => {
+                    errors.push(format!(
+                        "{rest:?} cannot be the name of a file here, so it was left in the \
+                         archive"
+                    ));
+                    continue;
+                }
                 rest => want.to.join(rest),
             };
             match (item.kind, item.link) {

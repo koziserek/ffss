@@ -1508,3 +1508,51 @@ fn setuid_and_setgid_do_not_come_out_of_an_archive() {
     // An archive that says no permissions at all leaves the usual ones.
     assert_eq!(mode_of(&out.join("none")), as_made(at, 0o666));
 }
+
+#[test]
+fn a_file_that_would_fill_the_disk_is_not_unpacked_to_look_into() {
+    use super::read::Sink as _;
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("inner.zip");
+    let mut sink = ToFile::new("inner.zip", &to);
+    sink.room = 10;
+    assert!(sink.begin("inner.zip").unwrap());
+    sink.write(b"12345678").unwrap();
+    let e = sink.write(b"12345678").unwrap_err();
+    assert!(e.to_string().contains("temporary files"), "{e}");
+    drop(sink);
+    assert!(!to.exists(), "what is not whole is taken away");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_folder_for_temporary_files_is_new_and_for_this_user_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = temp_dir().unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(dir.parent().unwrap()), 0o700);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_is_not_moved_into_an_archive_that_is_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    fs::create_dir(at.join("docs")).unwrap();
+    fs::write(at.join("docs/a.txt"), "alpha").unwrap();
+    clean(Job::Pack {
+        from: vec![at.join("docs/a.txt")],
+        to: at.join("docs/all.zip"),
+    });
+    std::os::unix::fs::symlink(at.join("docs"), at.join("link")).unwrap();
+    for path in ["docs", "docs/all.zip"] {
+        let out = done(Job::Move {
+            from: vec![at.join(path)],
+            to: at.join("link/all.zip"),
+            how: Clash::Replace.into(),
+        });
+        assert!(out.errors[0].contains("cannot go into itself"), "{out:?}");
+        assert!(at.join("docs/a.txt").exists() && at.join("docs/all.zip").exists());
+    }
+}

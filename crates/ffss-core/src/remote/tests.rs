@@ -785,3 +785,162 @@ fn a_name_filter_reaches_into_the_folders_of_a_server() {
     assert_eq!(text(f.served.join("docs/deep/d.md")), "delta");
     assert_eq!(text(f.served.join("docs/b.txt")), "beta");
 }
+
+/// A server that means harm: its folder `docs` holds what it calls
+/// `name`.
+struct Hostile(&'static str);
+
+impl Backend for Hostile {
+    fn home(&self) -> String {
+        "/".into()
+    }
+    fn alive(&self) -> bool {
+        true
+    }
+    fn list(&self, dir: &str) -> io::Result<Vec<(String, Meta)>> {
+        let name = if dir == "/docs" { self.0 } else { "docs" };
+        Ok(vec![(name.to_owned(), self.meta(name)?)])
+    }
+    fn meta(&self, path: &str) -> io::Result<Meta> {
+        let folder = matches!(path, "/" | "/docs" | "docs");
+        Ok(Meta {
+            kind: if folder { Kind::Folder } else { Kind::File },
+            link: false,
+            size: 4,
+            modified: None,
+            accessed: None,
+            mode: None,
+            owner: None,
+            group: None,
+        })
+    }
+    fn target(&self, path: &str) -> io::Result<Meta> {
+        self.meta(path)
+    }
+    fn open(&self, _: &str) -> io::Result<Box<dyn Read + Send>> {
+        Ok(Box::new(io::Cursor::new(b"harm")))
+    }
+    fn create(&self, _: &str) -> io::Result<Box<dyn Sink>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn make_folder(&self, _: &str) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn remove_file(&self, path: &str) -> io::Result<()> {
+        assert!(path.starts_with("/docs") && !path.contains("/.."), "{path}");
+        Ok(())
+    }
+    fn remove_folder(&self, path: &str) -> io::Result<()> {
+        assert!(path.starts_with("/docs") && !path.contains("/.."), "{path}");
+        Ok(())
+    }
+    fn rename(&self, _: &str, _: &str) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn replace(&self, _: &str, _: &str) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn read_link(&self, _: &str) -> io::Result<String> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn link(&self, _: &str, _: &str) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn set_mode(&self, _: &str, _: u32) -> io::Result<()> {
+        Ok(())
+    }
+    fn set_modified(&self, _: &str, _: SystemTime) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_name_of_a_server_that_is_a_path_leads_nowhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("a/downloads");
+    fs::create_dir_all(&to).unwrap();
+    let outside = dir.path().join("outside.txt");
+    let absolute: &'static str = String::leak(outside.to_string_lossy().into_owned());
+    for (n, name) in ["../../../outside.txt", absolute].into_iter().enumerate() {
+        let server = Server {
+            scheme: Scheme::Sftp,
+            user: None,
+            host: format!("hostile-{n}.invalid"),
+            port: None,
+        };
+        held(|h| {
+            h.insert(
+                server.clone(),
+                Held {
+                    backend: Arc::new(Hostile(name)),
+                    answers: Answers::default(),
+                },
+            )
+        });
+        let out = done(copy(&[server.path("/docs")], &to, Clash::Replace));
+        assert!(out.errors[0].contains("cannot be the name"), "{out:?}");
+        assert!(!outside.exists());
+        // It is not listed, and deleting the folder reaches nothing else.
+        // `C:\x` can be the name of a file on a server, and goes as that.
+        let listed = super::list(&server.path("/docs")).unwrap().unwrap();
+        assert!(listed.entries.is_empty());
+        assert_eq!(listed.unreadable, 1);
+        fs::write(&outside, "not theirs").unwrap();
+        let out = done(Job::Delete(vec![server.path("/docs")]));
+        assert_eq!(out.is_clean(), !name.contains('/'), "{out:?}");
+        assert_eq!(text(&outside), "not theirs");
+        fs::remove_file(&outside).unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_text_stays_here_and_is_said() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let f = fixture("not-text");
+    let photos = f.disk.join("photos");
+    fs::create_dir(&photos).unwrap();
+    fs::write(photos.join("ok.txt"), "ok").unwrap();
+    let odd = photos.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
+    match fs::write(&odd, "precious") {
+        // A disk can refuse such a name itself, as ZFS does when it is told
+        // to take UTF-8 only: then there is none to lose.
+        Err(e) if e.raw_os_error() == Some(libc::EILSEQ) => return,
+        wrote => wrote.unwrap(),
+    }
+    for moving in [false, true] {
+        let (from, to) = (vec![photos.clone()], f.far.join("home"));
+        let how = Clash::Replace.into();
+        let out = done(match moving {
+            true => Job::Move { from, to, how },
+            false => Job::Copy { from, to, how },
+        });
+        assert!(out.errors[0].contains("is not text"), "{out:?}");
+        assert_eq!(text(f.served.join("home/photos/ok.txt")), "ok");
+        assert_eq!(text(&odd), "precious");
+        assert_eq!(text(photos.join("ok.txt")), "ok");
+    }
+}
+
+#[test]
+fn a_move_onto_the_same_folder_over_a_server_loses_nothing() {
+    // The server is this machine, and another name of it is too.
+    let f = fixture("same-one");
+    let other = serve_folder("same-two", &f.served, None);
+    connect(&other, &Answers::default()).unwrap();
+    for from in [f.served.join("docs"), other.path("/docs")] {
+        let out = done(Job::Move {
+            from: vec![from],
+            to: f.far.clone(),
+            how: Clash::Replace.into(),
+        });
+        assert_eq!((out.done, out.skipped), (0, 1), "{out:?}");
+        assert_eq!(text(f.served.join("docs/deep/c.txt")), "gamma");
+    }
+    assert!(
+        fs::read_dir(&f.served)
+            .unwrap()
+            .flatten()
+            .all(|e| { !e.file_name().to_string_lossy().starts_with(".ffss-same") })
+    );
+}
