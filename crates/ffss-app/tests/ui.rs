@@ -2085,8 +2085,8 @@ fn an_application_of_macos_is_run_from_its_menu_and_by_the_keys() {
     assert_eq!(h.query_by_label("Open as a folder").is_some(), mac);
     h.key_press(Key::Escape);
     h.run_steps(4);
-    // The cursor went to it with the menu.
-    h.key_press_modifiers(CTRL, Key::Enter);
+    // The cursor went to it with the menu. On a Mac the key is Cmd.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     wait_for(
         &mut h,
         match mac {
