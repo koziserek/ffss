@@ -1906,7 +1906,11 @@ mod tests {
         let copier = Copier::new(&progress, false);
         copier.tree(&own, &at.join("own2"), ASK).unwrap();
         // The clone of macOS leaves the mark behind for every copy.
-        let kept = if cfg!(target_os = "macos") { 0o755 } else { 0o4755 };
+        let kept = if cfg!(target_os = "macos") {
+            0o755
+        } else {
+            0o4755
+        };
         assert_eq!(mode(&at.join("own2")), kept);
         if root {
             copier.tree(&other, &at.join("other2"), ASK).unwrap();
