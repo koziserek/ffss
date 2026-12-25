@@ -3,13 +3,21 @@
 //! photos. The user says so in the Relations pane, and the graph then
 //! has one tag for them.
 //!
-//! - **A name belongs to a source** ([`Name`], [`Origin`]): the same
-//!   word in two sources is two names, which are one tag only while
-//!   the rules here say so.
+//! - **A name belongs to a list of a source** ([`Name`], [`Origin`],
+//!   [`Facet`]): the people of a library, its albums, the tags of a
+//!   vault. The same word in two lists is two names, which are one tag
+//!   only while the rules here say so.
 //! - **Equal names are one tag**, whatever their case, as long as
-//!   [`Matching::join_equal`] is on, the source of neither keeps its
-//!   names to itself ([`Matching::separate`]) and neither name was taken
-//!   out by hand ([`Matching::alone`]).
+//!   [`Matching::join_equal`] is on, neither the source nor the list of
+//!   either keeps its names to itself ([`Matching::separate`],
+//!   [`Matching::separate_lists`]) and neither name was taken out by
+//!   hand ([`Matching::alone`]). The lists of one source are joined
+//!   with each other even where the source keeps to itself.
+//! - **Two lists are held against each other** ([`Dimension`],
+//!   [`pair`]): the names of one with the names of the other that are
+//!   the same tag already, or are offered as likely the same by how
+//!   they are written, unless the user refused the two
+//!   ([`Matching::refused`]).
 //! - **Names the user matched are one tag** ([`Same`]), however they are
 //!   written. A matched name that is also joined by its equals brings
 //!   them along: the tag holds all of them.
@@ -25,7 +33,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Source, SourceKind};
+use super::cache::Facet;
+use super::{Graph, Id, Source, SourceKind};
 
 /// The source a name is of: its kind and where it is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -47,19 +56,23 @@ impl Origin {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Name {
     pub origin: Origin,
+    /// Which list of the source it is of.
+    #[serde(default)]
+    pub facet: Facet,
     /// As it is written in the source. Two that differ only in case
     /// are the same name.
     pub name: String,
 }
 
 impl Name {
-    /// Whether it is the name `name` of `origin`, whatever its case.
-    fn is(&self, origin: &Origin, name: &str) -> bool {
-        self.origin == *origin && plain(&self.name) == plain(name)
+    /// Whether it is the name `name` of the list `facet` of `origin`,
+    /// whatever its case.
+    fn is(&self, origin: &Origin, facet: Facet, name: &str) -> bool {
+        self.origin == *origin && self.facet == facet && plain(&self.name) == plain(name)
     }
 
     fn same_as(&self, other: &Name) -> bool {
-        self.is(&other.origin, &other.name)
+        self.is(&other.origin, other.facet, &other.name)
     }
 }
 
@@ -111,12 +124,19 @@ pub struct Matching {
     /// The sources whose names are not joined with the equal names of
     /// the others.
     pub separate: Vec<Origin>,
+    /// The lists whose names are not joined with the equal names of
+    /// other sources.
+    pub separate_lists: Vec<(Origin, Facet)>,
     /// The names that are not joined with their equals.
     pub alone: Vec<Name>,
     /// The names that are one, set by set.
     pub same: Vec<Same>,
     /// What a tag of several names is called.
     pub shown: Shown,
+    /// The lists the user holds against each other, two by two.
+    pub pairs: Vec<(Dimension, Dimension)>,
+    /// The names that were offered as the same and are not.
+    pub refused: Vec<(Name, Name)>,
 }
 
 impl Default for Matching {
@@ -124,9 +144,12 @@ impl Default for Matching {
         Matching {
             join_equal: true,
             separate: Vec::new(),
+            separate_lists: Vec::new(),
             alone: Vec::new(),
             same: Vec::new(),
             shown: Shown::Most,
+            pairs: Vec::new(),
+            refused: Vec::new(),
         }
     }
 }
@@ -198,6 +221,34 @@ impl Matching {
         }
     }
 
+    /// Whether the names of the list `facet` of `origin` are kept to
+    /// themselves.
+    pub fn is_separate_list(&self, origin: &Origin, facet: Facet) -> bool {
+        (self.separate_lists.iter()).any(|(o, f)| o == origin && *f == facet)
+    }
+
+    /// Keeps the names of a list to themselves, or joins them with
+    /// their equals again.
+    pub fn set_separate_list(&mut self, origin: &Origin, facet: Facet, separate: bool) {
+        (self.separate_lists).retain(|(o, f)| !(o == origin && *f == facet));
+        if separate {
+            self.separate_lists.push((origin.clone(), facet));
+        }
+    }
+
+    /// Says that `a` and `b` are not the same, so that the two are not
+    /// offered again.
+    pub fn refuse(&mut self, a: &Name, b: &Name) {
+        if !self.is_refused(a, b) {
+            self.refused.push((a.clone(), b.clone()));
+        }
+    }
+
+    pub fn is_refused(&self, a: &Name, b: &Name) -> bool {
+        (self.refused.iter())
+            .any(|(x, y)| (x.same_as(a) && y.same_as(b)) || (x.same_as(b) && y.same_as(a)))
+    }
+
     /// Whether the names of `origin` are kept to themselves.
     pub fn is_separate(&self, origin: &Origin) -> bool {
         self.separate.contains(origin)
@@ -221,8 +272,9 @@ pub struct Resolver<'a> {
     /// For each set, the first set of those it is joined with through
     /// equal names.
     root: Vec<usize>,
-    /// The set a name of a source is in, by the place of the source.
-    set_of: HashMap<(usize, String), usize>,
+    /// The set a name of a list of a source is in, by the place of the
+    /// source.
+    set_of: HashMap<(usize, Facet, String), usize>,
     /// The set an equal name is joined to, where one of its names is
     /// joined by its equals.
     claimed: HashMap<String, usize>,
@@ -246,9 +298,9 @@ impl<'a> Resolver<'a> {
                     .map(|(place, _)| place)
                     .collect();
                 for place in &places {
-                    resolver.set_of.insert((*place, word.clone()), at);
+                    (resolver.set_of).insert((*place, name.facet, word.clone()), at);
                 }
-                if !places.is_empty() && resolver.joined(&name.origin, &word) {
+                if !places.is_empty() && resolver.joined(&name.origin, name.facet, &word) {
                     match resolver.claimed.get(&word).copied() {
                         Some(other) => resolver.unite(at, other),
                         None => {
@@ -273,11 +325,19 @@ impl<'a> Resolver<'a> {
         self.root[a.max(b)] = a.min(b);
     }
 
-    /// Whether the name `word` of `origin` is one with its equals.
-    fn joined(&self, origin: &Origin, word: &str) -> bool {
+    /// Whether the name `word` of the list `facet` of `origin` is one
+    /// with its equals in other sources.
+    fn joined(&self, origin: &Origin, facet: Facet, word: &str) -> bool {
         self.matching.join_equal
             && !self.matching.is_separate(origin)
-            && !(self.matching.alone.iter()).any(|name| name.is(origin, word))
+            && !self.is_apart(origin, facet, word)
+    }
+
+    /// Whether it is one with nothing but what it was matched with: not
+    /// with its equals in the other lists of its own source either.
+    fn is_apart(&self, origin: &Origin, facet: Facet, word: &str) -> bool {
+        self.matching.is_separate_list(origin, facet)
+            || (self.matching.alone.iter()).any(|name| name.is(origin, facet, word))
     }
 
     fn key_of_set(&self, set: usize) -> String {
@@ -289,15 +349,15 @@ impl<'a> Resolver<'a> {
         format!("#={word}")
     }
 
-    /// The key of the tag that `name` of the source at `source` is, and
-    /// what the user chose to call it.
-    pub fn key(&self, source: usize, name: &str) -> (String, Option<&str>) {
+    /// The key of the tag that `name` of the list `facet` of the source
+    /// at `source` is, and what the user chose to call it.
+    pub fn key(&self, source: usize, facet: Facet, name: &str) -> (String, Option<&str>) {
         let word = plain(name);
         let Some(origin) = self.origins.get(source) else {
             return (format!("#{word}"), None);
         };
-        let set = (self.set_of.get(&(source, word.clone())).copied()).or_else(|| {
-            (self.joined(origin, &word))
+        let set = (self.set_of.get(&(source, facet, word.clone())).copied()).or_else(|| {
+            (self.joined(origin, facet, &word))
                 .then(|| self.claimed.get(&word).copied())
                 .flatten()
         });
@@ -307,18 +367,231 @@ impl<'a> Resolver<'a> {
                 .find_map(|(_, same)| same.shown.as_deref());
             return (self.key_of_set(set), shown);
         }
-        match self.joined(origin, &word) {
-            true => (format!("#{word}"), None),
-            false => (
-                format!("#{word}\u{1f}{:?}:{}", origin.kind, origin.path.display()),
-                None,
-            ),
-        }
+        let of_source = format!("#{word}\u{1f}{:?}:{}", origin.kind, origin.path.display());
+        let key = match (
+            self.joined(origin, facet, &word),
+            self.is_apart(origin, facet, &word),
+        ) {
+            (true, _) => format!("#{word}"),
+            // One with its equals in the other lists of its source.
+            (false, false) => of_source,
+            (false, true) => format!("{of_source}\u{1f}{facet:?}"),
+        };
+        (key, None)
     }
 
     pub fn shown(&self) -> Shown {
         self.matching.shown
     }
+}
+
+/// One list of names of a source: its people, its albums, its tags, or
+/// those of them that lie under a name, as the tags under `people/`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Dimension {
+    pub origin: Origin,
+    pub facet: Facet,
+    /// What the names lie under, in lower case with `/` at its end, or
+    /// nothing for the whole list.
+    #[serde(default)]
+    pub under: String,
+}
+
+impl Dimension {
+    /// What the list is called, without its source: `Tags under
+    /// people/`.
+    pub fn what(&self) -> String {
+        match self.under.is_empty() {
+            true => self.facet.label().to_owned(),
+            false => format!("{} under {}", self.facet.label(), self.under),
+        }
+    }
+}
+
+/// A name of a list, as [`pair`] gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The tag it is.
+    pub tag: Id,
+    pub name: Name,
+    /// The name without what the list lies under: `anna` of the list
+    /// under `people/`.
+    pub shown: String,
+    /// How many things carry it.
+    pub things: usize,
+}
+
+/// How a name of one list stands to the other list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// One tag with a name of the other list.
+    Matched,
+    /// Likely the same as a name of the other list: written the same.
+    Same,
+    /// Likely the same: the only name there that starts with it, or
+    /// that it starts with.
+    Starts,
+    /// Nothing in the other list is like it.
+    Alone,
+}
+
+impl Standing {
+    pub fn is_offer(self) -> bool {
+        matches!(self, Standing::Same | Standing::Starts)
+    }
+
+    /// Why it is offered or matched, in a few words.
+    pub fn why(self) -> &'static str {
+        match self {
+            Standing::Matched => "one tag",
+            Standing::Same => "same name",
+            Standing::Starts => "the only name that starts so",
+            Standing::Alone => "",
+        }
+    }
+}
+
+/// A name of the left list with the name of the right list it goes
+/// with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub left: Entry,
+    pub right: Option<Entry>,
+    pub standing: Standing,
+}
+
+impl Graph {
+    /// The lists of names the sources at `sources` have: for each
+    /// source and kind of name the whole list, and the lists under a
+    /// name that two names or more lie under. With how many names each
+    /// holds.
+    pub fn lists(&self, sources: &[Source]) -> Vec<(Dimension, usize)> {
+        let mut counts: HashMap<(usize, Facet, String), usize> = HashMap::new();
+        for called in self.all_names().map(|(_, called)| called) {
+            let Some(source) = called.source else {
+                continue;
+            };
+            *(counts.entry((source, called.facet, String::new()))).or_default() += 1;
+            let full = format!("{}{}", called.under, called.name).to_lowercase();
+            if let Some((first, _)) = full.split_once('/') {
+                *(counts.entry((source, called.facet, format!("{first}/")))).or_default() += 1;
+            }
+        }
+        let mut lists: Vec<((usize, Facet, String), usize)> = (counts.into_iter())
+            .filter(|((_, _, under), names)| under.is_empty() || *names > 1)
+            .collect();
+        lists.sort();
+        (lists.into_iter())
+            .filter_map(|((source, facet, under), names)| {
+                let origin = Origin::of(sources.get(source)?);
+                Some((
+                    Dimension {
+                        origin,
+                        facet,
+                        under,
+                    },
+                    names,
+                ))
+            })
+            .collect()
+    }
+
+    /// The names of the list `list`, by their letters.
+    pub fn names_in(&self, list: &Dimension, sources: &[Source]) -> Vec<Entry> {
+        let mut found: Vec<Entry> = (self.all_names())
+            .filter_map(|(tag, called)| {
+                let source = sources.get(called.source?)?;
+                if Origin::of(source) != list.origin || called.facet != list.facet {
+                    return None;
+                }
+                let full = format!("{}{}", called.under, called.name);
+                let shown = match list.under.is_empty() {
+                    true => called.name.clone(),
+                    false => {
+                        if !full.to_lowercase().starts_with(&list.under) {
+                            return None;
+                        }
+                        full.get(list.under.len()..)?.to_owned()
+                    }
+                };
+                Some(Entry {
+                    tag,
+                    name: Name {
+                        origin: list.origin.clone(),
+                        facet: called.facet,
+                        name: called.name.clone(),
+                    },
+                    shown,
+                    things: called.things,
+                })
+            })
+            .collect();
+        found.sort_by(|a, b| {
+            (folded(&a.shown).cmp(&folded(&b.shown))).then_with(|| a.name.name.cmp(&b.name.name))
+        });
+        found
+    }
+}
+
+/// Holds the names of `left` against those of `right`: each name of
+/// the left list with the name of the right one that is the same tag,
+/// or that is offered as likely the same and was not refused.
+pub fn pair(
+    graph: &Graph,
+    sources: &[Source],
+    matching: &Matching,
+    left: &Dimension,
+    right: &Dimension,
+) -> Vec<Row> {
+    let lefts = graph.names_in(left, sources);
+    let rights = graph.names_in(right, sources);
+    // A name of the right list that is one tag with a left one is not
+    // offered to another.
+    let taken: Vec<Id> = (rights.iter())
+        .filter(|r| lefts.iter().any(|l| l.tag == r.tag))
+        .map(|r| r.tag)
+        .collect();
+    let folds: Vec<String> = rights.iter().map(|r| folded(&r.shown)).collect();
+    (lefts.into_iter())
+        .map(|l| {
+            let matched = (rights.iter())
+                .filter(|r| r.tag == l.tag && r.name != l.name)
+                .max_by_key(|r| r.things);
+            if let Some(r) = matched {
+                return Row {
+                    left: l,
+                    right: Some(r.clone()),
+                    standing: Standing::Matched,
+                };
+            }
+            let mine = folded(&l.shown);
+            let free = |at: &usize| {
+                !taken.contains(&rights[*at].tag)
+                    && !matching.is_refused(&l.name, &rights[*at].name)
+            };
+            let scored = |want: u8| -> Vec<usize> {
+                (0..rights.len())
+                    .filter(|at| alike_folded(&mine, &folds[*at]) == want)
+                    .filter(free)
+                    .collect()
+            };
+            let same = scored(3);
+            let starts = scored(2);
+            let (right, standing) = match (same.as_slice(), starts.as_slice()) {
+                ([], [one]) => (Some(*one), Standing::Starts),
+                ([], _) => (None, Standing::Alone),
+                (same, _) => (
+                    same.iter().copied().max_by_key(|at| rights[*at].things),
+                    Standing::Same,
+                ),
+            };
+            Row {
+                left: l,
+                right: right.map(|at| rights[at].clone()),
+                standing,
+            }
+        })
+        .collect()
 }
 
 /// A name as it is looked for: in lower case, without the marks over
@@ -348,12 +621,16 @@ pub fn folded(name: &str) -> String {
 /// one is the last part of the other's path, 2 where one is the first
 /// word of the other, 1 where one holds the other, else 0.
 pub fn alike(a: &str, b: &str) -> u8 {
-    let (a, b) = (folded(a), folded(b));
+    alike_folded(&folded(a), &folded(b))
+}
+
+/// As [`alike`], of two names that are folded already.
+fn alike_folded(a: &str, b: &str) -> u8 {
     if a.is_empty() || b.is_empty() {
         return 0;
     }
     let last = |text: &str| text.rsplit('/').next().unwrap_or("").to_owned();
-    let (la, lb) = (last(&a), last(&b));
+    let (la, lb) = (last(a), last(b));
     if la == lb {
         return 3;
     }
@@ -385,6 +662,7 @@ mod tests {
     fn name(kind: SourceKind, path: &str, name: &str) -> Name {
         Name {
             origin: origin(kind, path),
+            facet: Facet::Tag,
             name: name.to_owned(),
         }
     }
@@ -408,7 +686,9 @@ mod tests {
     fn equal_names_are_one_tag_until_told_otherwise() {
         let sources = sources();
         let mut matching = Matching::default();
-        let key = |m: &Matching, source, name: &str| Resolver::new(m, &sources).key(source, name).0;
+        let key = |m: &Matching, source, name: &str| {
+            Resolver::new(m, &sources).key(source, Facet::Tag, name).0
+        };
         assert_eq!(key(&matching, 0, "#Rose"), "#rose");
         assert_eq!(key(&matching, 1, "rose"), "#rose");
         // One name taken out: the two others are still one.
@@ -434,11 +714,11 @@ mod tests {
         let full = name(SourceKind::ApplePhotos, "/apple", "Anna Kowalska");
         matching.join(std::slice::from_ref(&anna), std::slice::from_ref(&full));
         let resolver = Resolver::new(&matching, &sources);
-        let key = resolver.key(0, "#people/Anna").0;
-        assert_eq!(key, resolver.key(1, "anna kowalska").0);
+        let key = resolver.key(0, Facet::Tag, "#people/Anna").0;
+        assert_eq!(key, resolver.key(1, Facet::Tag, "anna kowalska").0);
         // digiKam's equal name comes along, another name does not.
-        assert_eq!(key, resolver.key(2, "Anna Kowalska").0);
-        assert_ne!(key, resolver.key(2, "Anna").0);
+        assert_eq!(key, resolver.key(2, Facet::Tag, "Anna Kowalska").0);
+        assert_ne!(key, resolver.key(2, Facet::Tag, "Anna").0);
         // A third name joins the set, and two sets become one.
         let short = name(SourceKind::DigiKam, "/digikam", "Anna");
         let nick = name(SourceKind::Notes, "/vault", "ania");
@@ -448,23 +728,23 @@ mod tests {
         assert_eq!(matching.same[0].names.len(), 4);
         let resolver = Resolver::new(&matching, &sources);
         assert_eq!(
-            resolver.key(0, "ania").0,
-            resolver.key(1, "Anna Kowalska").0
+            resolver.key(0, Facet::Tag, "ania").0,
+            resolver.key(1, Facet::Tag, "Anna Kowalska").0
         );
         // Called as the user chose.
         matching.call(std::slice::from_ref(&anna), Some("Ania".into()));
         let resolver = Resolver::new(&matching, &sources);
-        assert_eq!(resolver.key(2, "anna").1, Some("Ania"));
+        assert_eq!(resolver.key(2, Facet::Tag, "anna").1, Some("Ania"));
         // Taken out again, and not joined by its equals either.
         matching.take_out(&full, &[]);
         let resolver = Resolver::new(&matching, &sources);
         assert_ne!(
-            resolver.key(1, "Anna Kowalska").0,
-            resolver.key(0, "ania").0
+            resolver.key(1, Facet::Tag, "Anna Kowalska").0,
+            resolver.key(0, Facet::Tag, "ania").0
         );
         assert_ne!(
-            resolver.key(1, "Anna Kowalska").0,
-            resolver.key(2, "Anna Kowalska").0
+            resolver.key(1, Facet::Tag, "Anna Kowalska").0,
+            resolver.key(2, Facet::Tag, "Anna Kowalska").0
         );
     }
 
@@ -487,13 +767,19 @@ mod tests {
             shown: Some("Anna K.".into()),
         });
         let resolver = Resolver::new(&matching, &sources);
-        assert_eq!(resolver.key(0, "ania"), resolver.key(0, "people/anna"));
-        assert_eq!(resolver.key(0, "ania").1, Some("Anna K."));
+        assert_eq!(
+            resolver.key(0, Facet::Tag, "ania"),
+            resolver.key(0, Facet::Tag, "people/anna")
+        );
+        assert_eq!(resolver.key(0, Facet::Tag, "ania").1, Some("Anna K."));
         // A source that is not among those read changes nothing.
         let few = &sources[..1];
         let resolver = Resolver::new(&matching, few);
-        assert_ne!(resolver.key(0, "ania").0, resolver.key(0, "people/anna").0);
-        assert_eq!(resolver.key(7, "Sea").0, "#sea");
+        assert_ne!(
+            resolver.key(0, Facet::Tag, "ania").0,
+            resolver.key(0, Facet::Tag, "people/anna").0
+        );
+        assert_eq!(resolver.key(7, Facet::Tag, "Sea").0, "#sea");
     }
 
     #[test]

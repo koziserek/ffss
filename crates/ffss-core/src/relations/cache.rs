@@ -3,7 +3,9 @@
 //!
 //! - **What a file says** ([`Said`]) is kept as the readers give it:
 //!   the things in it ([`Piece`]), with their tags and the links as
-//!   written. The graph is put together from these each time
+//!   written. A name that is more than a plain tag says which list of
+//!   the source it is of ([`Label`], [`Facet`]): a person, an album, a
+//!   category, or a tag under others. The graph is put together from these each time
 //!   (`relations.rs`), which takes a moment; reading the files is what
 //!   takes long.
 //! - **A file is taken as unchanged** while its size and the time it
@@ -28,7 +30,50 @@ use serde::{Deserialize, Serialize};
 use super::{NodeKind, SourceKind};
 
 /// The version of what is kept. A file of another is not read.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+
+/// Which list of a source a name is of.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub enum Facet {
+    /// A tag or a keyword.
+    #[default]
+    Tag,
+    /// Someone in a photo.
+    Person,
+    /// An album a photo is in.
+    Album,
+    /// A category of an event.
+    Category,
+}
+
+impl Facet {
+    pub const ALL: [Facet; 4] = [Facet::Tag, Facet::Person, Facet::Album, Facet::Category];
+
+    /// What the list of such names is called.
+    pub fn label(self) -> &'static str {
+        match self {
+            Facet::Tag => "Tags",
+            Facet::Person => "People",
+            Facet::Album => "Albums",
+            Facet::Category => "Categories",
+        }
+    }
+}
+
+/// What a name of [`Piece::tags`] is, where it is more than a tag by
+/// itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Label {
+    /// As in [`Piece::tags`], whatever its case.
+    pub name: String,
+    pub facet: Facet,
+    /// The names it lies under in its source, with `/` after each:
+    /// `People/` for digiKam's tag Anna under People. Empty for most.
+    #[serde(default)]
+    pub under: String,
+}
 
 /// One thing a file holds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +94,10 @@ pub struct Piece {
     pub detail: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// What those of the tags are that are more than a tag by itself.
+    /// A name that is in two lists of its source is here twice.
+    #[serde(default)]
+    pub lists: Vec<Label>,
     /// The piece of the same file this one lies in, by its place: a
     /// highlight in its PDF file.
     #[serde(default)]
@@ -69,8 +118,39 @@ impl Piece {
             end: None,
             detail: String::new(),
             tags: Vec::new(),
+            lists: Vec::new(),
             within: None,
             links: Vec::new(),
+        }
+    }
+}
+
+impl Piece {
+    /// Notes that the tag `name` is of the list `facet`, under `under`.
+    pub fn list(&mut self, name: &str, facet: Facet, under: &str) {
+        let name = name.trim();
+        let had = (self.lists.iter()).any(|l| {
+            l.facet == facet && l.under == under && l.name.to_lowercase() == name.to_lowercase()
+        });
+        if !had && !name.is_empty() {
+            self.lists.push(Label {
+                name: name.to_owned(),
+                facet,
+                under: under.to_owned(),
+            });
+        }
+    }
+
+    /// The lists the tag `name` is of: a plain tag where nothing else
+    /// was noted.
+    pub fn lists_of(&self, name: &str) -> Vec<(Facet, &str)> {
+        let found: Vec<(Facet, &str)> = (self.lists.iter())
+            .filter(|l| l.name.to_lowercase() == name.to_lowercase())
+            .map(|l| (l.facet, l.under.as_str()))
+            .collect();
+        match found.is_empty() {
+            true => vec![(Facet::Tag, "")],
+            false => found,
         }
     }
 }
