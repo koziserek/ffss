@@ -782,6 +782,11 @@ pub struct Names {
     wide: bool,
     /// Whether the disks there are are being listed now.
     listing: bool,
+    /// The disks as they were listed last, and when they were asked
+    /// for: a disk that is put in later is read once it is listed, and
+    /// one that was taken out is let go of.
+    listed: Option<Vec<PathBuf>>,
+    listed_at: Option<Instant>,
     /// The roots read as the disks of this machine, where a test names
     /// them: its own folders, not the disks of whoever runs it.
     pub disks: Option<Vec<PathBuf>>,
@@ -2152,6 +2157,10 @@ impl AppState {
                         self.names.reading.remove(&root);
                         self.names.last.insert(root.clone(), Instant::now());
                     }
+                    // Read of a disk that was taken out while it was.
+                    if self.taken_out(&root) {
+                        continue;
+                    }
                     match table {
                         Ok(table) => {
                             self.names.tables.retain(|old| old.root() != root);
@@ -2173,15 +2182,7 @@ impl AppState {
                     }
                 }
                 Arrived::NamesSaid(root, said) => self.names_said(root, said),
-                Arrived::Disks(roots) => {
-                    self.names.listing = false;
-                    for root in roots {
-                        let known = self.names.tables.iter().any(|t| t.root() == root);
-                        if !known {
-                            self.read_names(&root);
-                        }
-                    }
-                }
+                Arrived::Disks(roots) => self.disks_listed(roots),
                 Arrived::ChangedIn(dir, name) => {
                     self.folders.note(&dir, Some(name), &self.wake);
                 }
@@ -2320,6 +2321,7 @@ impl AppState {
                     let at = Instant::now();
                     self.places = Some((at, Arc::new(own), devices, network));
                     self.ask_disks(Arc::new(asked));
+                    self.look_for_disks();
                 }
                 Arrived::Rooms(disks) => {
                     self.disks_asking = false;
@@ -3400,7 +3402,28 @@ impl AppState {
             return;
         }
         self.names.wide = true;
+        self.list_disks();
+    }
+
+    /// Lists the disks of this machine again, once all of them are read,
+    /// unless they were listed a moment ago: a disk that was put in
+    /// since is read, and the table of one that was taken out is let go
+    /// of. Asked each time the places are looked for, and when the
+    /// sizes of a folder are not known.
+    pub fn look_for_disks(&mut self) {
+        let lately = (self.names.listed_at).is_some_and(|at| at.elapsed() < PLACES_FOR);
+        if !lately {
+            self.list_disks();
+        }
+    }
+
+    /// Lists the disks of this machine, in the background.
+    fn list_disks(&mut self) {
+        if !self.names.on || !self.names.wide || self.names.listing {
+            return;
+        }
         self.names.listing = true;
+        self.names.listed_at = Some(Instant::now());
         // A disk that does not answer must not stop the window.
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         let named = self.names.disks.clone();
@@ -3412,8 +3435,55 @@ impl AppState {
         });
     }
 
+    /// Takes in the disks as they were just listed: reads those that are
+    /// new, and lets go of the tables of those that are not there any
+    /// more.
+    fn disks_listed(&mut self, roots: Vec<PathBuf>) {
+        self.names.listing = false;
+        let gone: Vec<PathBuf> = (self.names.listed.iter().flatten())
+            .filter(|root| !roots.contains(root) && self.names.home.as_ref() != Some(*root))
+            .cloned()
+            .collect();
+        for root in &gone {
+            self.forget_names(root);
+        }
+        for root in &roots {
+            let known = self.names.tables.iter().any(|t| t.root() == root);
+            if !known && !self.names.reading.contains_key(root) {
+                self.read_names(root);
+            }
+        }
+        self.names.listed = Some(roots);
+    }
+
+    /// Lets go of the table of `root`, a disk that is not there any more,
+    /// and of what follows it.
+    fn forget_names(&mut self, root: &Path) {
+        let before = self.names.tables.len();
+        self.names.tables.retain(|table| table.root() != root);
+        if self.names.tables.len() != before {
+            self.names.stamp += 1;
+        }
+        if let Some(building) = self.names.reading.remove(root) {
+            building.stop.store(true, Relaxed);
+        }
+        self.names.again.remove(root);
+        self.names.follows.remove(root);
+        self.names.caught_up.remove(root);
+    }
+
+    /// Whether `root` is a disk that was listed once and is not any
+    /// more: what was read of it is not kept.
+    fn taken_out(&self, root: &Path) -> bool {
+        self.names.home.as_deref() != Some(root)
+            && (self.names.listed.as_ref()).is_some_and(|listed| !listed.iter().any(|r| r == root))
+    }
+
     /// Reads the names under every root again: the user asked.
     pub fn read_names_again(&mut self) {
+        // A disk may have been put in or taken out since they were
+        // listed.
+        self.list_disks();
         let roots: HashSet<PathBuf> = (self.names.tables.iter())
             .map(|table| table.root().to_owned())
             .chain(self.names.reading.keys().cloned())

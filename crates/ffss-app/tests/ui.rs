@@ -2860,6 +2860,44 @@ fn a_search_is_switched_between_the_home_folder_and_all_disks() {
 }
 
 #[test]
+fn a_disk_put_in_after_the_disks_were_read_is_read_too() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let first = tempfile::tempdir().unwrap();
+    std::fs::write(first.path().join("anna-on-a-disk.txt"), "Dear Anna").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.names.all = true;
+    h.state_mut().state.names.disks = Some(vec![first.path().to_owned()]);
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "anna");
+    wait_for(&mut h, "2 found");
+    // A disk is put in, and the first one taken out.
+    let second = tempfile::tempdir().unwrap();
+    std::fs::write(second.path().join("anna-on-a-stick.txt"), "Dear Anna").unwrap();
+    h.state_mut().state.names.disks = Some(vec![second.path().to_owned()]);
+    h.state_mut().run(Action::Reload);
+    let roots = |h: &Harness<'static, FfssApp>| -> Vec<PathBuf> {
+        (h.state().state.names.tables().iter())
+            .map(|table| table.root().to_owned())
+            .collect()
+    };
+    for _ in 0..400 {
+        h.run_steps(2);
+        if roots(&h).contains(&second.path().to_owned()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let now = roots(&h);
+    assert!(now.contains(&second.path().to_owned()), "{now:?}");
+    assert!(!now.contains(&first.path().to_owned()), "{now:?}");
+    assert!(now.contains(&at), "{now:?}");
+}
+
+#[test]
 fn the_other_names_of_a_file_are_known_from_the_table_of_names() {
     let dir = sample();
     let at = std::fs::canonicalize(dir.path()).unwrap();

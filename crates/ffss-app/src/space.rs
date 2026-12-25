@@ -1052,6 +1052,7 @@ fn not_known(ui: &mut Ui, dir: &Path, state: &mut AppState) {
         ));
         return;
     }
+    state.look_for_disks();
     if state.names.tables().is_empty() {
         ui.weak("The names of your files were not read, so the sizes of folders are not known.");
         return;
@@ -1181,7 +1182,15 @@ pub fn ui(mut head: Head<'_>, own: TileId, pane: &mut SpacePane, state: &mut App
         return;
     };
     let Some(used) = &found.used else {
-        ui.weak(match ffss_core::archive::is_inside(&dir) {
+        // It may be on a disk that was put in since the disks were
+        // listed: it is read once it is found.
+        state.look_for_disks();
+        let inside = ffss_core::archive::is_inside(&dir);
+        if !inside && state.names.reading().is_some() {
+            not_known(ui, &dir, state);
+            return;
+        }
+        ui.weak(match inside {
             true => format!(
                 "{} is in an archive. The room inside an archive is not drawn.",
                 dir.display()
