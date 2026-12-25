@@ -1526,7 +1526,9 @@ pub(crate) fn search_pane(
         let (Action::ShowInFiles(path) | Action::Open(path)) = &action else {
             return;
         };
-        match ffss_core::archive::exists(path) {
+        let asked = path.clone();
+        let there = crate::state::soon(move || ffss_core::archive::exists(&asked));
+        match there.unwrap_or(true) {
             true => state.request(action),
             false => state.info(format!(
                 "{} is not there any more. Read the folders again (F5) to search what is there now",

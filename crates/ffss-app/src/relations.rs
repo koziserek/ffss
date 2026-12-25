@@ -951,7 +951,9 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                         }
                     }
                     if let Some(source) = add {
-                        if !source.path.exists() {
+                        let asked = source.path.clone();
+                        let there = crate::state::soon(move || asked.exists());
+                        if there == Some(false) {
                             state.error(format!(
                                 "{} is not there. Type the path of a folder or a file that is",
                                 source.path.display()

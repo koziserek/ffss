@@ -414,13 +414,20 @@ fn widget_id(session: u64) -> egui::Id {
     egui::Id::unique(("terminal", session))
 }
 
+/// Whether `dir` is a folder, as far as its disk says so at once: a shell
+/// started in one that does not answer would hang.
+fn is_folder(dir: &Path) -> bool {
+    let dir = dir.to_owned();
+    crate::state::soon(move || dir.is_dir()).unwrap_or(false)
+}
+
 /// The folder a new shell starts in: the one the Files pane last used
 /// shows, or the one its archive is in; else home.
 fn start_dir(state: &AppState) -> PathBuf {
     let within = (state.active_archive.as_ref()).and_then(|a| a.file.parent().map(PathBuf::from));
     within
         .or_else(|| state.active_dir.clone())
-        .filter(|dir| dir.is_dir())
+        .filter(|dir| is_folder(dir))
         .unwrap_or_else(ffss_core::places::start)
 }
 
@@ -511,7 +518,8 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut TerminalPane, state: &mut
         cell: ((cell.x * pixels) as u16, (cell.y * pixels) as u16),
     };
     let mut live = live.take().unwrap_or_else(|| {
-        let dir = (pane.dir.clone().filter(|dir| dir.is_dir())).unwrap_or_else(|| start_dir(state));
+        let dir =
+            (pane.dir.clone().filter(|dir| is_folder(dir))).unwrap_or_else(|| start_dir(state));
         pane.dir = Some(dir.clone());
         let wake = state.wake.clone();
         // A program the user asked to run, also on the system from a

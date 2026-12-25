@@ -81,11 +81,14 @@ name filter takes: the files that match, and the folders that hold one),
 that are mounted, the parts of a path),
 `preview.rs` (the start of a file as text, a picture, or bytes; in
 `preview/`, `decode.rs` tells the kinds of picture apart and reads them,
-`avif.rs` reads an AVIF file, `raw.rs` finds the picture a camera put
+`avif.rs` reads an AVIF file in a second ffss, as the decoder ends the
+whole program over some damaged files, `raw.rs` finds the picture a camera put
 in its raw file, `code.rs` says what each part of a text is in its
 language, `markdown.rs` reads a Markdown file as a page and says where
 its links lead, `xml.rs` reads an XML file as a tree, `pdf.rs` draws
 a page of a PDF file as a picture),
+`guard.rs` (runs a library that reads files others made so that its panic
+over a damaged one is a file that cannot be read),
 `open.rs` (the system's usual program, or one the user names),
 `mime.rs` (the type of a file as the desktops of Linux name it, read
 from their tables), `by_kind.rs` (a table of the user's that says
@@ -262,8 +265,9 @@ saying that two tags are the same one, which is kept once for the app),
 folder under the cursor to type, what its Properties say, and what a photo or music says of itself, read beside
 the window),
 `restore.rs` (the state kept between runs read part by part, so that a
-part that cannot be read does not take the others with it, and a copy
-kept of a file that could not be read in full),
+part that cannot be read does not take the others with it, a copy
+kept of a file that could not be read in full, and the file of the last
+start put back where the newest was not written whole),
 `setup.rs` (the whole setup written to one file and taken from one: the
 format of the file, reading it part by part, and the window for both),
 `files.rs` (the Files pane), `quick.rs` (the quick filter of a Files
@@ -344,6 +348,12 @@ key, of pasted text and of the mouse).
   disk only where it is lost otherwise: before it replaces another, and
   before a move takes away where it came from. Keep that when adding a
   job that writes files.
+- **One job changes an archive at a time.** A job that writes one takes
+  `archive::Hold` first, or two that run together lose the changes of
+  one of them.
+- **The window does not wait for a disk.** What a click has to know from
+  one is asked with `state::soon`, which gives up when the disk does not
+  answer. What takes longer is a thread that sends an `Arrived`.
 - **Order by a key, not by comparing names.** `list::name_key` gives the
   bytes a name is ordered by; work it out once for each entry.
 - **Changes to files** are a `Job` in `ffss-core`'s `ops.rs`, started
@@ -351,7 +361,9 @@ key, of pasted text and of the mouse).
   and can be stopped. Nothing replaces a file without a question first,
   and a file is only ever replaced by a rename of a whole copy over it
   (`part_name` and `put_in_place` in `ops.rs`), never by writing into
-  it. The one exception is a file with other names (hard links) that the
+  it. Where nothing should be there yet, rename with `ops::rename_new`,
+  which fails when something came there meanwhile; `std::fs::rename`
+  replaces it. The one exception is a file with other names (hard links) that the
   user asked to have written into (`How::into`, `copy::write_into`): it
   stays the same file, so that its other names get the new content. The
   whole copy is made beside it first and stays until the file reached

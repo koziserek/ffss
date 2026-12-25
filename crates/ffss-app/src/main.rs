@@ -9,6 +9,12 @@ fn main() -> eframe::Result {
     if let Some(code) = ffss_core::admin::serve(&args) {
         std::process::exit(code);
     }
+    // Started by ffss itself to read a picture that could take the whole
+    // program down with it (see `ffss_core::preview::avif`).
+    if let Some(code) = ffss_core::preview::avif::serve(&args) {
+        std::process::exit(code);
+    }
+    ffss_core::preview::avif::apart();
     // Started by ffss itself, in a Flatpak, to start the shell of a
     // Terminal pane on the system (see `ffss_core::host::shell`): it
     // becomes that program, and returns only when it could not.

@@ -879,7 +879,14 @@ impl FfssApp {
             _ => None,
         };
         match there {
-            Some(there) if there.is_file() => Ok((here, there)),
+            Some(there)
+                if {
+                    let there = there.clone();
+                    state::soon(move || there.is_file()).unwrap_or(true)
+                } =>
+            {
+                Ok((here, there))
+            }
             _ => Err("The cursor of the other Files pane is not on a file"),
         }
     }
@@ -1463,7 +1470,12 @@ impl FfssApp {
                 // What is on a server is taken to be a folder: asking it
                 // here would hold up the window.
                 let far = ffss_core::remote::is_inside(&path);
-                let folder = far || path.is_dir() || ffss_core::archive::is_folder(&path);
+                // Nor is a disk waited for that does not answer.
+                let folder = far || {
+                    let path = path.clone();
+                    let ask = move || path.is_dir() || ffss_core::archive::is_folder(&path);
+                    state::soon(ask).unwrap_or(true)
+                };
                 let (to, on) = match folder {
                     true => (path, None),
                     false => match path.parent() {
@@ -2153,6 +2165,8 @@ impl FfssApp {
                 }
             }
             Action::AskEmptyTrash => self.state.dialog = Some(Dialog::EmptyTrash),
+            Action::Leave => self.state.leave(),
+            Action::LeaveNow => self.state.may_close = true,
             Action::EjectHere => match self.state.active_dir.clone() {
                 Some(dir) => self.state.start(Job::Eject(dir)),
                 None => self
@@ -2473,7 +2487,8 @@ impl FfssApp {
             let msg = format!("Copy {name} to this machine's disk to run it");
             return self.state.info(msg);
         }
-        if !path.is_file() {
+        let asked = path.clone();
+        if state::soon(move || asked.is_file()) == Some(false) {
             return self
                 .state
                 .info(format!("{name} is not a file that can be run"));
@@ -3141,15 +3156,19 @@ pub fn run(
     // A panic leaves a note, and the next start says so: with no
     // terminal the window would only be gone.
     crash::install();
-    // A PDF file that its library cannot cope with is shown as bytes.
-    crash::expect_panics_when(ffss_core::preview::pdf::drawing);
+    // A file that its library cannot cope with is shown as bytes.
+    crash::expect_panics_when(ffss_core::guard::expected);
     windows::keep_windows_apart();
+    let mended = storage_file().and_then(|file| restore::mend(&file));
     let socket = listener.as_ref().map(|l| l.path().to_owned());
     let run = eframe::run_native(
         "ffss",
         options,
         Box::new(|cc| {
             let mut app = FfssApp::from_creation_context(cc);
+            if let Some(said) = mended {
+                app.state.error(said);
+            }
             // The names under the user's own folder are read beside the
             // window, for the search, the sizes of folders and the other
             // names of files.
@@ -3324,7 +3343,11 @@ impl FfssApp {
         let held = ctx.input(|i| i.pointer.primary_down());
         // What is in an archive is not a file another program can take:
         // it stays a drag inside the window.
-        let on_disk = || dragged.paths.iter().all(|p| p.symlink_metadata().is_ok());
+        let on_disk = || {
+            let dragged = dragged.clone();
+            let ask = move || dragged.paths.iter().all(|p| p.symlink_metadata().is_ok());
+            state::soon(ask).unwrap_or(false)
+        };
         if held && on_disk() && wayland.start_drag(dragged.paths.clone()) {
             egui::DragAndDrop::clear_payload(ctx);
             self.let_go = true;
@@ -3333,7 +3356,30 @@ impl FfssApp {
     }
 }
 
+impl FfssApp {
+    /// Closes the window when that was asked for and nothing is lost by
+    /// it, or asks the user first.
+    fn close(&mut self, ctx: &egui::Context) {
+        // Nothing can be asked in a window that cannot be drawn.
+        if crash::graphics_lost() {
+            return;
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !self.state.close_asked() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.request_repaint();
+            }
+        } else if self.state.leaves_now() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
 impl eframe::App for FfssApp {
+    fn on_exit(&mut self) {
+        self.state.save_history_now();
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crash::limit_textures(raw_input);
         // What a pen or a mouse did on Android comes in beside what the
@@ -3356,6 +3402,7 @@ impl eframe::App for FfssApp {
         self.state.diagnostics.begin_frame();
         let polled = self.state.diagnostics.start();
         self.state.poll();
+        self.close(&ctx);
         self.take_handed(&ctx);
         self.state.end_other_names(ctx.cumulative_frame_nr());
         self.state.end_offers(ctx.cumulative_frame_nr());
