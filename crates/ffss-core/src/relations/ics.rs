@@ -164,8 +164,14 @@ pub fn calendar(path: &Path) -> Said {
         ));
     };
     let name = (path.file_stem()).map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    said_of(&text, &path.display().to_string(), &name)
+}
+
+/// The events of the iCalendar `text`, each keyed by `key` and its own
+/// id, and with `name` as the calendar it is in.
+pub fn said_of(text: &str, key: &str, name: &str) -> Said {
     let mut said = Said::default();
-    for (n, event) in events(&text).into_iter().enumerate() {
+    for (n, event) in events(text).into_iter().enumerate() {
         let Some(start) = event.start else { continue };
         let uid = match event.uid.is_empty() {
             true => n.to_string(),
@@ -175,15 +181,11 @@ pub fn calendar(path: &Path) -> Said {
             true => "Event".to_owned(),
             false => event.summary.clone(),
         };
-        let mut piece = Piece::new(
-            NodeKind::Event,
-            format!("{}#{uid}#{start}", path.display()),
-            title,
-        );
+        let mut piece = Piece::new(NodeKind::Event, format!("{key}#{uid}#{start}"), title);
         piece.at = Some(start);
         piece.end = event.end;
         piece.detail = match event.location.is_empty() {
-            true => name.clone(),
+            true => name.to_owned(),
             false => format!("{}, {name}", event.location),
         };
         piece.tags = event.tags;

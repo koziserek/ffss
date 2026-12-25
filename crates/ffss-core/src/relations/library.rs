@@ -50,7 +50,7 @@ pub fn database(kind: SourceKind, path: &Path) -> Option<PathBuf> {
 
 /// The database at `path`, read again a few times while it is being
 /// written: a copy taken then does not add up.
-fn open(path: &Path) -> Result<Db, String> {
+pub(super) fn open(path: &Path) -> Result<Db, String> {
     let journal = PathBuf::from(format!("{}-journal", path.display()));
     let mut last = String::new();
     for attempt in 0..4 {
@@ -75,24 +75,24 @@ fn open(path: &Path) -> Result<Db, String> {
 }
 
 /// The rows of `table` as maps from a column to its value, in lower case.
-struct Rows<'a> {
+pub(super) struct Rows<'a> {
     table: &'a Table,
-    rows: Vec<Vec<Value>>,
+    pub(super) rows: Vec<Vec<Value>>,
 }
 
 impl<'a> Rows<'a> {
-    fn of(db: &'a Db, name: &str) -> Option<Rows<'a>> {
+    pub(super) fn of(db: &'a Db, name: &str) -> Option<Rows<'a>> {
         let table = db.table(name)?;
         let rows = db.rows(table).ok()?;
         Some(Rows { table, rows })
     }
 
-    fn column(&self, name: &str) -> Option<usize> {
+    pub(super) fn column(&self, name: &str) -> Option<usize> {
         self.table.column(name)
     }
 }
 
-fn at(row: &[Value], column: Option<usize>) -> &Value {
+pub(super) fn at(row: &[Value], column: Option<usize>) -> &Value {
     static NULL: Value = Value::Null;
     column.and_then(|c| row.get(c)).unwrap_or(&NULL)
 }
@@ -340,14 +340,14 @@ fn percent_decoded(text: &str) -> String {
 }
 
 /// Seconds since 1970 from `2026-06-14T10:30:00.000`, as it was there.
-fn iso_date(text: &str) -> Option<i64> {
+pub(super) fn iso_date(text: &str) -> Option<i64> {
     let text = text.get(..19)?.replace(' ', "T");
     let time = chrono::NaiveDateTime::parse_from_str(&text, "%Y-%m-%dT%H:%M:%S").ok()?;
     Some(time.and_utc().timestamp())
 }
 
 /// Seconds from 1970 to 2001, where Core Data counts from.
-const FROM_2001: f64 = 978_307_200.0;
+pub(super) const FROM_2001: f64 = 978_307_200.0;
 
 /// What the Apple Photos database at `path` says: a piece for each photo.
 pub fn apple(path: &Path) -> Said {

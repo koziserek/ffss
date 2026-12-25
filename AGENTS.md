@@ -147,13 +147,18 @@ order of what was found and where in a name what was typed is, in
 of what it is, read only; the only module that names `exif` and
 `lofty`),
 `relations.rs` (the Relations pane's graph: photos, notes, PDF
-highlights, events and the photos of digiKam and Apple Photos libraries
-read from the sources the user chose, tied by their tags, their links
+highlights, events, the photos of digiKam and Apple Photos libraries,
+the calendars of calendar programs and of web addresses, and the
+highlights of e-books read from the sources the user chose, tied by their tags, their links
 and their days, kept in memory behind the `Store` trait so that a
 database can take its place; in `relations/`, `notes.rs` reads a vault
 of Markdown notes, `pdf.rs` the highlights and notes added to PDF
 files, `ics.rs` calendar files, `library.rs` the databases of digiKam
-and Apple Photos, `cache.rs` keeps on disk what each file said so that
+and Apple Photos, `calendars.rs` the calendars Thunderbird, Evolution
+and Apple Calendar keep in step with accounts (read from their own
+files, so that no password is asked for) and calendars fetched from an
+address, `books.rs` the highlights calibre, KOReader, Apple Books and
+Kobo readers keep of e-books, `cache.rs` keeps on disk what each file said so that
 only the files that changed are read again, `watch.rs` hears when the
 files of the sources change, `matching.rs` says which names of
 different sources are one tag, as the user matched them, and holds

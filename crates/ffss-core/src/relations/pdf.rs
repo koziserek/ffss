@@ -122,7 +122,7 @@ pub fn date(text: &str) -> Option<i64> {
 }
 
 /// The words of `text` with `#` before them.
-fn hashtags(text: &str) -> Vec<String> {
+pub(super) fn hashtags(text: &str) -> Vec<String> {
     let words = (text.split_whitespace())
         .filter_map(|word| word.strip_prefix('#'))
         .map(|word| word.trim_end_matches(|c: char| !c.is_alphanumeric()))
@@ -175,7 +175,7 @@ pub fn file(path: &Path) -> Said {
     said
 }
 
-fn first_line(text: &str) -> String {
+pub(super) fn first_line(text: &str) -> String {
     let line = text
         .lines()
         .find(|l| !l.trim().is_empty())
