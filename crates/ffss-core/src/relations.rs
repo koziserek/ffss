@@ -1393,17 +1393,17 @@ mod tests {
         let sources = [
             Source {
                 kind: SourceKind::Books,
-                path: fixtures.join("books/calibre"),
+                path: fixtures.join("books").join("calibre"),
                 on: true,
             },
             Source {
                 kind: SourceKind::CalendarApp,
-                path: fixtures.join("sqlite/thunderbird"),
+                path: fixtures.join("sqlite").join("thunderbird"),
                 on: true,
             },
             Source {
                 kind: SourceKind::Books,
-                path: fixtures.join("sqlite/thunderbird"),
+                path: fixtures.join("sqlite").join("thunderbird"),
                 on: true,
             },
             Source {
