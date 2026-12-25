@@ -281,6 +281,9 @@ struct Saved {
     /// search passes over.
     #[serde(default)]
     searches: search::Searches,
+    /// Which names of the sources of the Relations panes are one tag.
+    #[serde(default)]
+    relations_matching: ffss_core::relations::Matching,
     /// Whether two fingers moved sideways go back and forward, and up
     /// and down the folders only with Ctrl held.
     #[serde(default)]
@@ -530,6 +533,7 @@ impl FfssApp {
             state.filter_exact = s.filter_exact;
             state.names.all = s.search_all;
             state.searches = s.searches;
+            state.relations.set_matching(s.relations_matching);
             state.swipe_history = s.swipe_history;
             state.search_reach = s.search_reach;
             state.new_columns = s.new_columns;
@@ -3643,6 +3647,7 @@ impl eframe::App for FfssApp {
             filter_exact: self.state.filter_exact,
             search_all: self.state.names.all,
             searches: self.state.searches.clone(),
+            relations_matching: self.state.relations.matching(),
             swipe_history: self.state.swipe_history,
             search_reach: self.state.search_reach,
             queue: self.state.queue,

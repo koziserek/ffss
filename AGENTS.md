@@ -152,7 +152,10 @@ of Markdown notes, `pdf.rs` the highlights and notes added to PDF
 files, `ics.rs` calendar files, `library.rs` the databases of digiKam
 and Apple Photos, `cache.rs` keeps on disk what each file said so that
 only the files that changed are read again, `watch.rs` hears when the
-files of the sources change),
+files of the sources change, `matching.rs` says which names of
+different sources are one tag, as the user matched them; the graph is
+put together from what was read (`assemble`) apart from the reading
+(`gather`), so that a change of the matching reads no file),
 `sqlite.rs` (reads SQLite database files, and the log beside them,
 written from the file format sqlite.org describes: read only, from a
 copy in memory, never locking or writing the file another program
@@ -253,7 +256,8 @@ the window of its report),
 parts lie, and drawing them),
 `relations.rs` (the Relations pane: the sources it reads, what is tied
 to one thing drawn as two rings around it, everything dated on a
-timeline that can be sliced to some days, and travelling between them),
+timeline that can be sliced to some days, travelling between them, and
+saying that two tags are the same one, which is kept once for the app),
 `metadata.rs` (the Metadata pane: the tags and notes of the file or
 folder under the cursor to type, what its Properties say, and what a photo or music says of itself, read beside
 the window),
