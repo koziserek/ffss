@@ -56,6 +56,20 @@ fn wait_until(h: &mut Harness<'static, FfssApp>, what: &str, done: impl Fn() -> 
     panic!("never happened: {what}");
 }
 
+/// Undoes the last change. The disk has a change a moment before the
+/// window has heard that it is made, and only then can it be undone.
+fn undo(h: &mut Harness<'static, FfssApp>) {
+    for _ in 0..300 {
+        if h.state().state.running() == 0 {
+            h.state_mut().run(ffss_app::state::Action::Undo);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        h.run_steps(3);
+    }
+    panic!("the last change never ended");
+}
+
 /// Types `text` into the box called `name` and leaves it with Enter.
 fn fill(h: &mut Harness<'static, FfssApp>, name: &str, text: &str) {
     let field = h.get_by_role_and_label(Role::TextInput, name);
@@ -136,11 +150,11 @@ fn the_notes_of_a_photo_are_typed_and_music_says_what_it_is() {
         notes().is_some_and(|notes| notes.rating == Some(5))
     });
     // Undo takes the stars back, and then the keywords.
-    h.state_mut().run(ffss_app::state::Action::Undo);
+    undo(&mut h);
     wait_until(&mut h, "no stars", || {
         notes().is_some_and(|notes| notes.rating == Some(0))
     });
-    h.state_mut().run(ffss_app::state::Action::Undo);
+    undo(&mut h);
     wait_until(&mut h, "no keywords", || {
         notes().is_some_and(|notes| notes.keywords.is_empty())
     });
@@ -292,7 +306,7 @@ fn edit_tags_gives_the_selection_a_tag_and_takes_one_off() {
     h.key_press(Key::Escape);
     h.run_steps(3);
     assert!(h.state().state.dialog.is_none());
-    h.state_mut().run(ffss_app::state::Action::Undo);
+    undo(&mut h);
     wait_until(&mut h, "the tag back", || {
         given("b.txt") == ["trip", "Work"]
     });
