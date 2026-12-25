@@ -1415,8 +1415,9 @@ mod tests {
         let kept = tempfile::tempdir().unwrap();
         let (graph, _) = build_kept_in(&sources, &Progress::default(), Some(kept.path()));
         let book = graph.find(
-            &fixtures
-                .join("books/calibre/Anna Writer/The Sea (1)/The Sea - Anna Writer.epub")
+            &(["books", "calibre", "Anna Writer", "The Sea (1)"].iter())
+                .fold(fixtures.clone(), |at, part| at.join(part))
+                .join("The Sea - Anna Writer.epub")
                 .to_string_lossy(),
         );
         let book = book.expect("the book");

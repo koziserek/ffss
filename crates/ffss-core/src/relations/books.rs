@@ -331,8 +331,11 @@ fn calibre(path: &Path) -> Said {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let entry = found.entry(b).or_insert_with(|| {
-            let file = (files.get(&(b, format.clone())))
-                .map(|stem| library.join(&dir).join(format!("{stem}.{format}")));
+            let file = (files.get(&(b, format.clone()))).map(|stem| {
+                // calibre writes the folder with `/` on every system.
+                let folder = (dir.split('/')).fold(library.to_owned(), |at, part| at.join(part));
+                folder.join(format!("{stem}.{format}"))
+            });
             Book {
                 key: match &file {
                     Some(file) => file.to_string_lossy().into_owned(),
@@ -904,7 +907,8 @@ mod tests {
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/books")
+            .join("tests")
+            .join("books")
             .join(name)
     }
 
@@ -927,7 +931,10 @@ mod tests {
             ]
         );
         let book = &said.pieces[0];
-        let file = fixture("calibre/Anna Writer/The Sea (1)/The Sea - Anna Writer.epub");
+        let file = fixture("calibre")
+            .join("Anna Writer")
+            .join("The Sea (1)")
+            .join("The Sea - Anna Writer.epub");
         assert_eq!(book.key, file.to_string_lossy());
         assert_eq!(book.path.as_ref(), Some(&file));
         assert_eq!(book.tags, ["Anna Writer", "travel"]);
