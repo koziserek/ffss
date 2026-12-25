@@ -226,6 +226,8 @@ pub enum Action {
     OpenKinds,
     /// Show what is known about what the cursor is on, and who may use it.
     AskProperties,
+    /// Show the Properties of this path: asked of the Metadata pane.
+    PropertiesOf(PathBuf),
     /// Change what is selected in the Files pane.
     Select(Select),
     /// Change the stars of what is selected in the Files pane.
@@ -303,6 +305,9 @@ pub enum Action {
     ShowTrash,
     /// Bring the Space pane on screen: what takes the room in a folder.
     ShowSpace,
+    /// Bring the Relations pane on screen, with this file in its middle,
+    /// or the file under the cursor where none is named.
+    ShowRelations(Option<PathBuf>),
     /// Ask whether these things of the trash are to be deleted for good.
     AskPurge(Vec<ffss_core::trashed::Item>),
     /// Ask whether everything in the trash is to be deleted for good.
@@ -703,7 +708,7 @@ enum Arrived {
     /// an error.
     Said(String, bool),
     /// The user's own folders and the disks, as they were looked for.
-    Places(Vec<Place>, Vec<Place>),
+    Places(Vec<Place>, places::Mounted),
     /// What is known about each disk among the places.
     Rooms(HashMap<PathBuf, Disk>),
     /// What is known about a path, for its Properties.
@@ -780,6 +785,11 @@ pub struct Names {
     wide: bool,
     /// Whether the disks there are are being listed now.
     listing: bool,
+    /// The disks as they were listed last, and when they were asked
+    /// for: a disk that is put in later is read once it is listed, and
+    /// one that was taken out is let go of.
+    listed: Option<Vec<PathBuf>>,
+    listed_at: Option<Instant>,
     /// The roots read as the disks of this machine, where a test names
     /// them: its own folders, not the disks of whoever runs it.
     pub disks: Option<Vec<PathBuf>>,
@@ -1467,7 +1477,7 @@ impl Wake {
 const PLACES_FOR: Duration = Duration::from_secs(5);
 
 /// A list of places, shared with the pane that shows it.
-type Places = Arc<Vec<Place>>;
+pub type Places = Arc<Vec<Place>>;
 
 /// What is in the trash, or why it cannot be read, shared with the
 /// panes that show it.
@@ -1597,8 +1607,9 @@ pub struct AppState {
     closer_asked: HashSet<(PathBuf, usize)>,
     /// How the Preview panes show their pictures.
     pub views: Views,
-    /// The places of this machine, and when they were looked for.
-    places: Option<(Instant, Places, Places)>,
+    /// The places of this machine: the user's own, the disks and the
+    /// shares of other machines, and when they were looked for.
+    places: Option<(Instant, Places, Places, Places)>,
     /// Whether the places are being looked for, in the background: asking
     /// whether a drive or a network disk is there can take seconds.
     places_looking: bool,
@@ -1726,6 +1737,8 @@ pub struct AppState {
     pub tags: crate::tags::Read,
     /// What photos and music say of themselves: see `metadata`.
     pub facts: crate::metadata::Read,
+    /// The sources of the Relations panes, read beside the window.
+    pub relations: crate::relations::Reading,
     /// Set to put the keys into the text box of the Search pane.
     pub search_asked: bool,
     /// The user's own commands: see `ffss_core::usercmd`.
@@ -1985,6 +1998,7 @@ impl Default for AppState {
             names: Names::default(),
             tags: Default::default(),
             facts: Default::default(),
+            relations: Default::default(),
             search_asked: false,
             user_commands: Vec::new(),
             kept_selection: Vec::new(),
@@ -2149,6 +2163,10 @@ impl AppState {
                         self.names.reading.remove(&root);
                         self.names.last.insert(root.clone(), Instant::now());
                     }
+                    // Read of a disk that was taken out while it was.
+                    if self.taken_out(&root) {
+                        continue;
+                    }
                     match table {
                         Ok(table) => {
                             self.names.tables.retain(|old| old.root() != root);
@@ -2170,15 +2188,7 @@ impl AppState {
                     }
                 }
                 Arrived::NamesSaid(root, said) => self.names_said(root, said),
-                Arrived::Disks(roots) => {
-                    self.names.listing = false;
-                    for root in roots {
-                        let known = self.names.tables.iter().any(|t| t.root() == root);
-                        if !known {
-                            self.read_names(&root);
-                        }
-                    }
-                }
+                Arrived::Disks(roots) => self.disks_listed(roots),
                 Arrived::ChangedIn(dir, name) => {
                     self.folders.note(&dir, Some(name), &self.wake);
                 }
@@ -2309,11 +2319,15 @@ impl AppState {
                         self.folders.unwatched = Some(why);
                     }
                 }
-                Arrived::Places(own, devices) => {
+                Arrived::Places(own, mounted) => {
                     self.places_looking = false;
-                    let devices = Arc::new(devices);
-                    self.places = Some((Instant::now(), Arc::new(own), devices.clone()));
-                    self.ask_disks(devices);
+                    let devices = Arc::new(mounted.disks);
+                    let network = Arc::new(mounted.network);
+                    let asked = (devices.iter().chain(network.iter()).cloned()).collect();
+                    let at = Instant::now();
+                    self.places = Some((at, Arc::new(own), devices, network));
+                    self.ask_disks(Arc::new(asked));
+                    self.look_for_disks();
                 }
                 Arrived::Rooms(disks) => {
                     self.disks_asking = false;
@@ -3394,7 +3408,28 @@ impl AppState {
             return;
         }
         self.names.wide = true;
+        self.list_disks();
+    }
+
+    /// Lists the disks of this machine again, once all of them are read,
+    /// unless they were listed a moment ago: a disk that was put in
+    /// since is read, and the table of one that was taken out is let go
+    /// of. Asked each time the places are looked for, and when the
+    /// sizes of a folder are not known.
+    pub fn look_for_disks(&mut self) {
+        let lately = (self.names.listed_at).is_some_and(|at| at.elapsed() < PLACES_FOR);
+        if !lately {
+            self.list_disks();
+        }
+    }
+
+    /// Lists the disks of this machine, in the background.
+    fn list_disks(&mut self) {
+        if !self.names.on || !self.names.wide || self.names.listing {
+            return;
+        }
         self.names.listing = true;
+        self.names.listed_at = Some(Instant::now());
         // A disk that does not answer must not stop the window.
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         let named = self.names.disks.clone();
@@ -3406,8 +3441,55 @@ impl AppState {
         });
     }
 
+    /// Takes in the disks as they were just listed: reads those that are
+    /// new, and lets go of the tables of those that are not there any
+    /// more.
+    fn disks_listed(&mut self, roots: Vec<PathBuf>) {
+        self.names.listing = false;
+        let gone: Vec<PathBuf> = (self.names.listed.iter().flatten())
+            .filter(|root| !roots.contains(root) && self.names.home.as_ref() != Some(*root))
+            .cloned()
+            .collect();
+        for root in &gone {
+            self.forget_names(root);
+        }
+        for root in &roots {
+            let known = self.names.tables.iter().any(|t| t.root() == root);
+            if !known && !self.names.reading.contains_key(root) {
+                self.read_names(root);
+            }
+        }
+        self.names.listed = Some(roots);
+    }
+
+    /// Lets go of the table of `root`, a disk that is not there any more,
+    /// and of what follows it.
+    fn forget_names(&mut self, root: &Path) {
+        let before = self.names.tables.len();
+        self.names.tables.retain(|table| table.root() != root);
+        if self.names.tables.len() != before {
+            self.names.stamp += 1;
+        }
+        if let Some(building) = self.names.reading.remove(root) {
+            building.stop.store(true, Relaxed);
+        }
+        self.names.again.remove(root);
+        self.names.follows.remove(root);
+        self.names.caught_up.remove(root);
+    }
+
+    /// Whether `root` is a disk that was listed once and is not any
+    /// more: what was read of it is not kept.
+    fn taken_out(&self, root: &Path) -> bool {
+        self.names.home.as_deref() != Some(root)
+            && (self.names.listed.as_ref()).is_some_and(|listed| !listed.iter().any(|r| r == root))
+    }
+
     /// Reads the names under every root again: the user asked.
     pub fn read_names_again(&mut self) {
+        // A disk may have been put in or taken out since they were
+        // listed.
+        self.list_disks();
         let roots: HashSet<PathBuf> = (self.names.tables.iter())
             .map(|table| table.root().to_owned())
             .chain(self.names.reading.keys().cloned())
@@ -4067,23 +4149,24 @@ impl AppState {
         self.closer.clear();
     }
 
-    /// The user's own folders and the disks of this machine. Looked for
-    /// again every few seconds, since a disk may have been put in.
-    pub fn places(&mut self) -> (Arc<Vec<Place>>, Arc<Vec<Place>>) {
+    /// The user's own folders, the disks of this machine and the shares
+    /// of other machines that are mounted. Looked for again every few
+    /// seconds, since a disk may have been put in or a share mounted.
+    pub fn places(&mut self) -> (Places, Places, Places) {
         let stale = (self.places.as_ref()).is_none_or(|(at, ..)| at.elapsed() >= PLACES_FOR);
         if stale && !self.places_looking {
             self.places_looking = true;
             let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
             diagnostics::count_background();
             std::thread::spawn(move || {
-                let _ = tx.send(Arrived::Places(places::own(), places::devices()));
+                let _ = tx.send(Arrived::Places(places::own(), places::mounted()));
                 wake.call();
             });
         }
         // What was found last stays until the new list is there; nothing
         // at first.
         match &self.places {
-            Some((_, own, devices)) => (own.clone(), devices.clone()),
+            Some((_, own, devices, network)) => (own.clone(), devices.clone(), network.clone()),
             None => Default::default(),
         }
     }

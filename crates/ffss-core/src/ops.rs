@@ -1023,8 +1023,31 @@ fn new_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
             "Could not make the folder: {name} is already there. Choose another name"
         ));
     }
-    fs::create_dir(&made).map_err(|e| format!("Could not make the folder {name}: {e}"))?;
+    fs::create_dir(&made)
+        .map_err(|e| format!("Could not make the folder {name}: {e}{}", whose(dir, &e)))?;
     Ok(made)
+}
+
+/// Why the system refused to let something be made in `dir`, when it
+/// refused because `dir` belongs to someone else: said after the
+/// system's own words.
+fn whose(dir: &Path, e: &io::Error) -> String {
+    if e.kind() != io::ErrorKind::PermissionDenied {
+        return String::new();
+    }
+    let Some(owner) = crate::info::owner_if_not_yours(dir) else {
+        return String::new();
+    };
+    let folder = name_of(dir);
+    let mut said =
+        format!(". {folder} belongs to {owner}, so only {owner} may make anything in it");
+    if owner == "root" {
+        said.push_str(
+            ". A disk formatted as btrfs or ext4 belongs to root until it is given to you once, \
+             as with `sudo chown $USER: <where it is mounted>`",
+        );
+    }
+    said
 }
 
 fn new_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
@@ -1039,7 +1062,10 @@ fn new_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(format!(
             "Could not make the file: {name} is already there. Choose another name"
         )),
-        Err(e) => Err(format!("Could not make the file {name}: {e}")),
+        Err(e) => Err(format!(
+            "Could not make the file {name}: {e}{}",
+            whose(dir, &e)
+        )),
     }
 }
 
@@ -2273,6 +2299,27 @@ mod tests {
             only: text.to_owned(),
             ..Clash::Skip.into()
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_someone_else_is_said_to_be_theirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        // Our own folder: the system's words are enough.
+        assert_eq!(whose(dir.path(), &denied), "");
+        // Only the administrator can give a folder away, as the tests
+        // may run.
+        if std::os::unix::fs::chown(dir.path(), Some(65534), None).is_err() {
+            return;
+        }
+        let said = whose(dir.path(), &denied);
+        assert!(said.contains("belongs to"), "{said}");
+        // Another failure is not about who it belongs to.
+        assert_eq!(
+            whose(dir.path(), &io::Error::from(io::ErrorKind::NotFound)),
+            ""
+        );
     }
 
     #[test]

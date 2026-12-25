@@ -77,7 +77,8 @@ In `ffss-core/src`: `list.rs` (a folder's entries and their order),
 `pattern.rs` (a pattern such as `*.jpg` that names are held against, for
 the filter of a list and for selecting), `only.rs` (what a copy with a
 name filter takes: the files that match, and the folders that hold one),
-`places.rs` (home, its folders, the disks, the parts of a path),
+`places.rs` (home, its folders, the disks, the shares of other machines
+that are mounted, the parts of a path),
 `preview.rs` (the start of a file as text, a picture, or bytes; in
 `preview/`, `decode.rs` tells the kinds of picture apart and reads them,
 `avif.rs` reads an AVIF file, `raw.rs` finds the picture a camera put
@@ -142,6 +143,12 @@ order of what was found and where in a name what was typed is, in
 `meta.rs` (what a photo says of how it was taken and a piece of music
 of what it is, read only; the only module that names `exif` and
 `lofty`),
+`relations.rs` (the Relations pane's graph: photos, notes, PDF
+highlights and events read from the sources the user chose, tied by
+their tags, their links and their days, kept in memory behind the
+`Store` trait so that a database can take its place; in `relations/`,
+`notes.rs` reads a vault of Markdown notes, `pdf.rs` the highlights and
+notes added to PDF files, `ics.rs` calendar files),
 `contents.rs` (looking for a text
 inside the files a search found, read from the disk when it is asked
 for), `compare.rs` (two folders held against each other, and the copies
@@ -236,8 +243,11 @@ the tasks of one such copy held together until the last is over, and
 the window of its report),
 `space.rs` (the Space pane: where the rings and the boxes of a folder's
 parts lie, and drawing them),
-`metadata.rs` (the Metadata pane: the tags and notes of the file
-under the cursor to type, and what a photo or music says of itself, read beside
+`relations.rs` (the Relations pane: the sources it reads, what is tied
+to one thing drawn as two rings around it, everything dated on a
+timeline that can be sliced to some days, and travelling between them),
+`metadata.rs` (the Metadata pane: the tags and notes of the file or
+folder under the cursor to type, what its Properties say, and what a photo or music says of itself, read beside
 the window),
 `restore.rs` (the state kept between runs read part by part, so that a
 part that cannot be read does not take the others with it, and a copy

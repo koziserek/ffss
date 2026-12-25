@@ -139,7 +139,7 @@ way to its edge of the window to close it.
 | Files | A folder: name, size and when it was changed. Click a heading to order by it; folders are ordered by how large they are with all that is in them. Drag the edge of a heading to make its column wider or narrower, drag a heading to put its column at another place, and right-click the headings to hide a column or show it again. Folders are listed before the files; View > Files panes > Folders first in this pane puts them among the files for one pane, and Folders first in all panes for every pane that was not told for itself. View > Files panes > Show ".." at the top starts every Files pane with a `..` row that goes up to the folder it is in; the headings' right-click menu has the same tick. A folder in your home folder shows how large it is with all that is in it. A file with hard links lists its other names in its right-click menu. |
 | Parent | The folder above the one the Files pane is in. |
 | Preview | The file under the cursor: code in the colours of its language, a Markdown file as a page, an XML file as a tree, other text as it is, a picture, a page of a PDF file, or its first bytes. The folder or archive under the cursor as a list. |
-| Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and what is mounted from other machines. The right-click menu of a disk that can be taken out ejects it. |
+| Places | The bookmarks, the home folder, its usual folders, the disks with the room each has left, and under Network the shares mounted from other machines (SMB, NFS, WebDAV, SFTP, rclone and the like; GNOME's and KDE's connections to servers; network drives on Windows), each saying where it is from. The right-click menu of a disk that can be taken out ejects it. |
 | Tasks | What is being copied, moved or deleted, how far each is, and how each ended. A running one can be paused, resumed and stopped, and copies can be made to run one at a time. |
 | Messages | What the app said, newest last. |
 | Terminal | Your shell, in the folder the Files pane shows. Programs that fill the screen, such as an editor, run in it. |
@@ -147,7 +147,7 @@ way to its edge of the window to close it.
 | Trash | What is in the trash of the system, what went there last first, to put back where it was or to delete for good. |
 | Space | A picture of what takes the room in the folder the Files pane shows: as rings, as boxes in boxes, or as a list with bars. |
 | Compare | The folders of two Files panes held against each other, to make them the same; or two files, line by line. |
-| Metadata | What is noted about the file under the cursor, to change: its stars and tags, and of a photo its title, description and label. And what the file says of itself: a photo of how it was taken, a piece of music of what it is. |
+| Metadata | What is noted about the file or folder under the cursor, to change: its stars and tags, and of a photo its title, description and label. Its size, dates and who may use it, as the Properties show them. And what the file says of itself: a photo of how it was taken, a piece of music of what it is. |
 
 With several Files panes open, the Parent, Preview, Places, Space and
 Metadata panes go by the one that was used last. The 🔗 button in the header of each locks
@@ -1004,8 +1004,8 @@ itself.
 
 ## The Metadata pane
 
-File > Metadata opens a pane for the file the cursor of the Files pane
-is on. It goes by the Files pane last used, or by the one it is locked
+File > Metadata opens a pane for the file or folder the cursor of the
+Files pane is on. It goes by the Files pane last used, or by the one it is locked
 to, as the Preview pane does, so it can stand beside the list and the
 picture while you go through a folder.
 
@@ -1037,6 +1037,14 @@ as a task that Undo takes back.
 - **In its row** lists the other files of a row that is folded, with their sizes (see
   Files of the same name as one row): stars and notes given in the
   pane are given to them too.
+- **The file** or **The folder** says what the Properties say: its
+  kind, size or how many items it holds, when it was changed, made and
+  read, who may use it and who it belongs to, and where a link leads.
+  They are only shown here, since the pane follows the cursor:
+  **Properties…** opens the Properties to change them.
+
+A folder has its stars, its tags and what is known about it; a title,
+a description and a label are for files.
 
 What a file says of itself is only read. ffss changes nothing in a
 photo or in a piece of music: the tags of music cannot be changed

@@ -64,6 +64,7 @@ pub enum PaneKind {
     Space,
     Compare,
     Metadata,
+    Relations,
 }
 
 impl pane::Kind for PaneKind {
@@ -82,6 +83,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Space,
             PaneKind::Compare,
             PaneKind::Metadata,
+            PaneKind::Relations,
         ]
     }
 
@@ -100,6 +102,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Space => "Space",
             PaneKind::Compare => "Compare",
             PaneKind::Metadata => "Metadata",
+            PaneKind::Relations => "Relations",
         }
     }
 
@@ -118,6 +121,7 @@ impl pane::Kind for PaneKind {
             PaneKind::Space => "◔",
             PaneKind::Compare => "↔",
             PaneKind::Metadata => "🏷",
+            PaneKind::Relations => "🕸",
         }
     }
 }
@@ -715,6 +719,9 @@ pub enum Pane {
     /// What is noted about the file the cursor of that Files pane is
     /// on, and what the file says of itself.
     Metadata(crate::metadata::MetadataPane),
+    /// How photos, notes, PDF highlights and events are tied together:
+    /// by tags, links and days.
+    Relations(crate::relations::RelationsPane),
 }
 
 impl Pane {
@@ -730,6 +737,7 @@ impl Pane {
             Pane::Preview(preview) => Some(preview.link),
             Pane::Space(space) => Some(space.link),
             Pane::Metadata(metadata) => Some(metadata.link),
+            Pane::Relations(relations) => Some(relations.link),
             _ => None,
         }
     }
@@ -740,6 +748,7 @@ impl Pane {
             Pane::Preview(preview) => Some(&mut preview.link),
             Pane::Space(space) => Some(&mut space.link),
             Pane::Metadata(metadata) => Some(&mut metadata.link),
+            Pane::Relations(relations) => Some(&mut relations.link),
             _ => None,
         }
     }
@@ -763,6 +772,7 @@ impl pane::Pane for Pane {
             PaneKind::Space => Pane::Space(SpacePane::default()),
             PaneKind::Compare => Pane::Compare(Default::default()),
             PaneKind::Metadata => Pane::Metadata(Default::default()),
+            PaneKind::Relations => Pane::Relations(Default::default()),
         }
     }
 
@@ -781,6 +791,7 @@ impl pane::Pane for Pane {
             Pane::Space(_) => PaneKind::Space,
             Pane::Compare(_) => PaneKind::Compare,
             Pane::Metadata(_) => PaneKind::Metadata,
+            Pane::Relations(_) => PaneKind::Relations,
         }
     }
 
@@ -833,6 +844,7 @@ impl Host<Pane> for AppState {
             Pane::Space(space) => crate::space::ui(head, tile, space, self),
             Pane::Compare(compare) => crate::compare::ui(head, tile, compare, self),
             Pane::Metadata(metadata) => crate::metadata::ui(head, metadata, self),
+            Pane::Relations(relations) => crate::relations::ui(head, relations, self),
         }
         self.diagnostics.stop(drawn, || {
             use ffss_ui::pane::Pane as _;
@@ -1616,13 +1628,14 @@ fn corner_spinner(ui: &mut egui::Ui, rect: egui::Rect) {
     egui::Spinner::new().paint_at(ui, at);
 }
 
-/// The Places pane: the user's own folders and the disks. A click shows
-/// one in the Files pane last used, or in the one the pane is locked to.
+/// The Places pane: the user's own folders, the disks, and the shares of
+/// other machines that are mounted. A click shows one in the Files pane
+/// last used, or in the one the pane is locked to.
 fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
     link_button(head.bar(), link, state);
     let shows = state.shown_to(*link);
     let ui = &mut head.body();
-    let (own, devices) = state.places();
+    let (own, devices, network) = state.places();
     let here = shows.dir;
     let mut go = None;
     let mut new_pane = None;
@@ -1636,6 +1649,7 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
         .map(|dir| places::Place {
             name: folder_name(dir),
             path: dir.clone(),
+            from: None,
         })
         .collect();
     let bookmarks = std::sync::Arc::new(bookmarks);
@@ -1646,6 +1660,7 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
                 ("Bookmarks", "★", &bookmarks),
                 ("Yours", "📁", &own),
                 ("This machine", "🖴", &devices),
+                ("Network", "🖧", &network),
             ];
             for (heading, icon, places) in groups {
                 if places.is_empty() {
@@ -1654,20 +1669,22 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
                 ui.weak(heading);
                 for place in places.iter() {
                     let on = here.as_deref() == Some(place.path.as_path());
-                    // A disk says how much room it has left.
-                    let disk = match heading == "This machine" {
+                    // A disk or a share says how much room it has left.
+                    let disk = match matches!(heading, "This machine" | "Network") {
                         true => state.disk(&place.path),
                         false => Default::default(),
                     };
-                    let (label, hint) = match disk.space {
-                        Some(space) => (
-                            format!("{icon} {} · {} free", place.name, size::human(space.free)),
-                            format!("{}\n{}", place.path.display(), space.text()),
-                        ),
-                        None => (
-                            format!("{icon} {}", place.name),
-                            place.path.display().to_string(),
-                        ),
+                    // A share says where it is from.
+                    let mut hint = place.path.display().to_string();
+                    if let Some(from) = &place.from {
+                        hint = format!("{from}\n{hint}");
+                    }
+                    let label = match disk.space {
+                        Some(space) => {
+                            hint = format!("{hint}\n{}", space.text());
+                            format!("{icon} {} · {} free", place.name, size::human(space.free))
+                        }
+                        None => format!("{icon} {}", place.name),
                     };
                     let r = ui
                         .add(egui::Button::selectable(on, label).truncate())

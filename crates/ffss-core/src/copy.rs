@@ -229,6 +229,7 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
     let failed: Mutex<Option<io::Error>> = Mutex::new(None);
     let mut walk = Walk {
         copying,
+        top: source,
         ask,
         halt: &halt,
         send: None,
@@ -261,7 +262,7 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
                             Err(e) => {
                                 halt.store(true, Relaxed);
                                 if let Ok(mut failed) = failed.lock() {
-                                    failed.get_or_insert(e);
+                                    failed.get_or_insert(inside(source, &task.from, e));
                                 }
                             }
                         }
@@ -298,7 +299,7 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
                 }
             }
             Err(e) => {
-                failed = Some(e);
+                failed = Some(inside(source, from, e));
                 whole = false;
             }
         }
@@ -316,6 +317,18 @@ fn tree(copying: &Copier, source: &Path, dest: &Path, ask: Ask) -> io::Result<bo
     Ok(walked? && !progress.stopped())
 }
 
+/// `e`, which happened to `path` in the folder `top` that is copied,
+/// said with where in it that is: one file of thousands failed, and the
+/// user has to know which. The kind of the failure stays as it was.
+fn inside(top: &Path, path: &Path, e: io::Error) -> io::Error {
+    match path.strip_prefix(top) {
+        Ok(at) if !at.as_os_str().is_empty() => {
+            io::Error::new(e.kind(), format!("{}: {e}", at.display()))
+        }
+        _ => e,
+    }
+}
+
 /// A file that waits for a worker.
 struct Task {
     from: PathBuf,
@@ -328,6 +341,8 @@ struct Task {
 /// links itself, and hands the files to the workers when there are any.
 struct Walk<'a> {
     copying: &'a Copier<'a>,
+    /// The folder the copy is of: a failure names where in it it was.
+    top: &'a Path,
     ask: Ask,
     /// Set when a worker failed or was stopped: nothing more is started.
     halt: &'a AtomicBool,
@@ -356,11 +371,13 @@ impl Walk<'_> {
         meta: fs::Metadata,
         in_fresh: bool,
     ) -> io::Result<bool> {
+        let top = self.top;
+        let failed = |e| inside(top, source, e);
         // In a folder that was not there, nothing is replaced.
         let fresh = match fs::create_dir(dest) {
             Ok(()) => true,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dest.is_dir() => false,
-            Err(e) => return Err(e),
+            Err(e) => return Err(failed(e)),
         };
         // A new folder is noted once, for all that goes into it.
         if let (Some(keeper), true, false) = (self.copying.keeper, fresh, in_fresh) {
@@ -370,17 +387,17 @@ impl Walk<'_> {
         // The names so far without their case: two of them can be one
         // name on the disk copied to.
         let mut names = HashSet::new();
-        for entry in fs::read_dir(source)? {
+        for entry in fs::read_dir(source).map_err(failed)? {
             if self.copying.progress.stopped() {
                 return Ok(false);
             }
             if self.halt.load(Relaxed) {
                 return Ok(true);
             }
-            let entry = entry?;
+            let entry = entry.map_err(failed)?;
             let (from, to) = (entry.path(), dest.join(entry.file_name()));
             // Asked of the folder that is open, and never follows a link.
-            let meta = entry.metadata()?;
+            let meta = entry.metadata().map_err(|e| inside(top, &from, e))?;
             let folder = meta.is_dir() && !meta.is_symlink();
             if let Some(only) = self.copying.only
                 && !only.takes(&from, folder)
@@ -426,7 +443,8 @@ impl Walk<'_> {
                 }
                 _ => {
                     self.copying.progress.set_now(&from);
-                    if !self.copying.one(&from, &to, &meta, fresh, self.ask)? {
+                    let went = self.copying.one(&from, &to, &meta, fresh, self.ask);
+                    if !went.map_err(|e| inside(top, &from, e))? {
                         return Ok(false);
                     }
                     self.copying.note(&from, &meta);
@@ -1443,8 +1461,9 @@ pub(crate) fn write_into_from(source: &Path, dest: &Path) -> io::Result<()> {
 }
 
 /// What bytes are read into and written from, where the kernel does not
-/// copy them itself.
-struct Buffer(#[cfg_attr(target_os = "linux", allow(dead_code))] Vec<u8>);
+/// copy them itself. On Linux it stays empty for as long as the kernel
+/// does.
+struct Buffer(Vec<u8>);
 
 impl Buffer {
     /// As large as the file, between 8 KiB and 1 MiB: larger gains
@@ -1462,10 +1481,33 @@ impl Buffer {
 
     /// Up to `want` bytes from `read` to `write`: how many it was, and 0
     /// at the end of the file.
+    ///
+    /// The kernel is asked first. Where it refuses in a way the standard
+    /// library does not know to be a refusal, as a portable btrfs disk
+    /// that said "Resource temporarily unavailable", the rest of the
+    /// file is read and written here: a copy fails only where reading or
+    /// writing does.
     #[cfg(target_os = "linux")]
     fn pour(&mut self, read: &mut fs::File, write: &mut fs::File, want: u64) -> io::Result<u64> {
-        // From file to file, this is `copy_file_range` in the kernel.
-        io::copy(&mut read.take(want), write)
+        use std::io::Seek as _;
+        if self.0.is_empty() {
+            let at = read.stream_position()?;
+            // From file to file, this is `copy_file_range` in the kernel.
+            match io::copy(&mut read.take(want), write) {
+                Ok(n) => return Ok(n),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+                Err(_) => {
+                    *self = Buffer::of(want);
+                    // What the kernel copied before it refused: it moves
+                    // both files on by as much, so it is not copied twice.
+                    let copied = read.stream_position()?.saturating_sub(at);
+                    if copied > 0 {
+                        return Ok(copied);
+                    }
+                }
+            }
+        }
+        self.through(read, write, want)
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -1474,7 +1516,6 @@ impl Buffer {
     }
 
     /// As [`Buffer::pour`], through the buffer.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     fn through(
         &mut self,
         read: &mut impl Read,
@@ -1661,14 +1702,26 @@ mod tests {
         // A folder where the file should go, which a file cannot replace.
         fs::create_dir_all(at.join("to/a.txt/in")).unwrap();
         let progress = Progress::default();
-        assert!(
-            plain(&progress)
-                .tree(&at.join("from"), &at.join("to"), ASK)
-                .is_err()
-        );
+        let failed = plain(&progress)
+            .tree(&at.join("from"), &at.join("to"), ASK)
+            .unwrap_err();
+        // It says which file of the folder it was.
+        assert!(failed.to_string().starts_with("a.txt: "), "{failed}");
         assert!(at.join("to/a.txt").is_dir());
         // The copy that could not get its name is not left beside it.
         assert_eq!(fs::read_dir(at.join("to")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_failure_deep_in_a_folder_names_where_and_keeps_its_kind() {
+        let top = Path::new("/home/me/project");
+        let e = io::Error::from(io::ErrorKind::PermissionDenied);
+        let said = inside(top, &top.join("target/debug/app"), e);
+        assert_eq!(said.kind(), io::ErrorKind::PermissionDenied);
+        assert!(said.to_string().starts_with("target/debug/app: "), "{said}");
+        // The folder itself is named by the job already.
+        let e = io::Error::from_raw_os_error(13);
+        assert_eq!(inside(top, top, e).raw_os_error(), Some(13));
     }
 
     #[test]

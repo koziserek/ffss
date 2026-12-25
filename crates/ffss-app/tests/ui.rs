@@ -2860,6 +2860,44 @@ fn a_search_is_switched_between_the_home_folder_and_all_disks() {
 }
 
 #[test]
+fn a_disk_put_in_after_the_disks_were_read_is_read_too() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    let first = tempfile::tempdir().unwrap();
+    std::fs::write(first.path().join("anna-on-a-disk.txt"), "Dear Anna").unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().state.names.all = true;
+    h.state_mut().state.names.disks = Some(vec![first.path().to_owned()]);
+    h.state_mut().state.read_names_of(&at);
+    h.state_mut().run(Action::ShowSearch);
+    wait_for(&mut h, "names under");
+    type_keys(&mut h, "anna");
+    wait_for(&mut h, "2 found");
+    // A disk is put in, and the first one taken out.
+    let second = tempfile::tempdir().unwrap();
+    std::fs::write(second.path().join("anna-on-a-stick.txt"), "Dear Anna").unwrap();
+    h.state_mut().state.names.disks = Some(vec![second.path().to_owned()]);
+    h.state_mut().run(Action::Reload);
+    let roots = |h: &Harness<'static, FfssApp>| -> Vec<PathBuf> {
+        (h.state().state.names.tables().iter())
+            .map(|table| table.root().to_owned())
+            .collect()
+    };
+    for _ in 0..400 {
+        h.run_steps(2);
+        if roots(&h).contains(&second.path().to_owned()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let now = roots(&h);
+    assert!(now.contains(&second.path().to_owned()), "{now:?}");
+    assert!(!now.contains(&first.path().to_owned()), "{now:?}");
+    assert!(now.contains(&at), "{now:?}");
+}
+
+#[test]
 fn the_other_names_of_a_file_are_known_from_the_table_of_names() {
     let dir = sample();
     let at = std::fs::canonicalize(dir.path()).unwrap();
@@ -6330,4 +6368,103 @@ fn copy_to_hard_links_a_folder_as_a_folder_of_hard_links() {
     );
     let ino = |path: &Path| std::fs::metadata(path).unwrap().ino();
     assert_eq!(ino(&here), ino(&there));
+}
+
+/// A photo with keywords in the notes file beside it, a vault of notes
+/// that carry the same tag and link to the photo, and a calendar.
+fn related() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("beach.jpg"), b"not a real picture").unwrap();
+    std::fs::write(
+        at.join("beach.xmp"),
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+   <dc:subject><rdf:Bag><rdf:li>lisbon</rdf:li><rdf:li>sea</rdf:li></rdf:Bag></dc:subject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        at.join("trip.md"),
+        "---\ndate: 2026-06-10\n---\n# Trip\nTo the sea in #lisbon, see [[beach.jpg]].\n",
+    )
+    .unwrap();
+    std::fs::write(
+        at.join("plans.ics"),
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Flight to Lisbon\r\n\
+         DTSTART;VALUE=DATE:20260609\r\nCATEGORIES:lisbon\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// The Relations pane that is open.
+fn relations_of(h: &Harness<'static, FfssApp>) -> ffss_app::relations::RelationsPane {
+    let desk = &h.state().desk;
+    let tree = &desk.workspaces[desk.active].tree;
+    (tree.tiles.tiles())
+        .find_map(|tile| match tile {
+            egui_tiles::Tile::Pane(ffss_app::panes::Pane::Relations(pane)) => Some(pane.clone()),
+            _ => None,
+        })
+        .expect("a Relations pane")
+}
+
+#[test]
+fn the_relations_pane_reads_its_sources_and_travels_by_a_tag() {
+    use ffss_core::relations::SourceKind;
+    let dir = related();
+    let at = dir.path().to_owned();
+    let mut h = harness(&at);
+    wait_for(&mut h, "trip.md");
+    h.state_mut().run(Action::ShowRelations(None));
+    // It starts on the page of sources, and needs one first.
+    wait_for(&mut h, ffss_app::relations::NO_SOURCES);
+    // The folder of the Files pane, read as each kind it holds.
+    let add = format!("Add the folder of the Files pane: {}", at.display());
+    for kind in [SourceKind::Notes, SourceKind::Photos, SourceKind::Calendar] {
+        // The choice of kind is below the sources there are, which are
+        // named by their kind too, and above what was found in the
+        // usual places of this computer's home, which may be too.
+        let before = (relations_of(&h).sources.iter())
+            .filter(|s| s.kind == kind)
+            .count();
+        let choice = h
+            .query_all_by_label(kind.label())
+            .nth(before)
+            .expect("a choice of kind");
+        choice.click();
+        h.run_steps(2);
+        h.get_by_label(&add).click();
+        h.run_steps(2);
+    }
+    let kinds: Vec<SourceKind> = relations_of(&h).sources.iter().map(|s| s.kind).collect();
+    assert_eq!(
+        kinds,
+        [SourceKind::Notes, SourceKind::Photos, SourceKind::Calendar]
+    );
+    h.get_by_label("Show the relations").click();
+    // The tag all three carry is the most given.
+    wait_for(&mut h, "#lisbon 3");
+    h.get_by_label("#lisbon 3").click();
+    wait_for(&mut h, "Photo: beach.jpg");
+    for dot in ["Note: Trip", "Event: Flight to Lisbon", "Tag #sea"] {
+        wait_for(&mut h, dot);
+    }
+    // A click on the photo puts it in the middle: the note links to it.
+    h.get_by_label("Photo: beach.jpg").click();
+    wait_for(&mut h, "Show in Files");
+    assert!(shown(&h, "links to"), "the note's link is not said");
+    // Back goes to the tag.
+    h.get_by_label("⏴ Back").click();
+    wait_for(&mut h, "Tag #lisbon");
+    // The sources are kept with the layout.
+    let kept = serde_json::to_string(&ffss_app::panes::Pane::Relations(relations_of(&h))).unwrap();
+    assert!(
+        kept.contains(r#""kind":"Relations""#) && kept.contains("Calendar"),
+        "{kept}"
+    );
 }

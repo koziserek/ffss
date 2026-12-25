@@ -162,6 +162,66 @@ fn photo(path: &Path) -> Option<Vec<(&'static str, String)>> {
     Some(lines)
 }
 
+/// When and where a photo was taken, as its Exif says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Taken {
+    /// Seconds since 1970 in the time of the camera's clock, which Exif
+    /// gives without a zone.
+    pub at: Option<i64>,
+    /// Degrees north and east.
+    pub place: Option<(f64, f64)>,
+}
+
+/// When and where the photo at `path` was taken. None where the file
+/// says neither.
+pub fn taken(path: &Path) -> Option<Taken> {
+    use exif::{In, Tag, Value};
+    if crate::remote::is_inside(path) || kind_of(path) != Some(Kind::Photo) {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = exif::Reader::new();
+    reader.continue_on_error(true);
+    let exif = reader
+        .read_from_container(&mut std::io::BufReader::new(file))
+        .or_else(|e| e.distill_partial_result(|_| {}))
+        .ok()?;
+    let field = |tag: Tag| {
+        (exif.get_field(tag, In::PRIMARY)).or_else(|| exif.fields().find(|field| field.tag == tag))
+    };
+    let text = |tag: Tag| match &field(tag)?.value {
+        Value::Ascii(texts) => Some(String::from_utf8_lossy(texts.first()?).into_owned()),
+        _ => None,
+    };
+    let when = (text(Tag::DateTimeOriginal).or_else(|| text(Tag::DateTime)))
+        .and_then(|text| {
+            chrono::NaiveDateTime::parse_from_str(
+                text.trim_matches(['\0', ' ']),
+                "%Y:%m:%d %H:%M:%S",
+            )
+            .ok()
+        })
+        .map(|at| at.and_utc().timestamp());
+    let degrees = |tag: Tag, side: Tag, minus: &str| {
+        let Value::Rational(parts) = &field(tag)?.value else {
+            return None;
+        };
+        let part = |at: usize| parts.get(at).map(|part| part.to_f64());
+        let degrees = part(0)? + part(1).unwrap_or(0.0) / 60.0 + part(2).unwrap_or(0.0) / 3600.0;
+        let sign = match text(side).as_deref().map(|s| s.trim_matches(['\0', ' '])) == Some(minus) {
+            true => -1.0,
+            false => 1.0,
+        };
+        degrees.is_finite().then_some(sign * degrees)
+    };
+    let place = degrees(Tag::GPSLatitude, Tag::GPSLatitudeRef, "S").zip(degrees(
+        Tag::GPSLongitude,
+        Tag::GPSLongitudeRef,
+        "W",
+    ));
+    (when.is_some() || place.is_some()).then_some(Taken { at: when, place })
+}
+
 fn music(path: &Path) -> Option<Vec<(&'static str, String)>> {
     use lofty::config::ParseOptions;
     use lofty::prelude::*;

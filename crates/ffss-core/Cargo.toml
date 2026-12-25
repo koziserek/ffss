@@ -24,6 +24,9 @@ delharc = "0.8.0"
 flate2 = "1.1.11"
 # HEIC pictures, with a decoder of its own for HEVC.
 hayro = "0.9.0"
+# The annotations of a PDF file, its highlights and notes, for the Relations
+# pane (see relations/pdf.rs). It is the reader `hayro` is built on.
+hayro-syntax = "0.9.0"
 heic-rs = { version = "0.1.5", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 # JPEG XL pictures.
@@ -98,7 +101,7 @@ rustix = { version = "1.1.6", features = ["event", "fs", "process"] }
 # How many names a file has, and what they are (see hardlinks.rs), and
 # the system's own copy of a file (see copy.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
