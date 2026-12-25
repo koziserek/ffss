@@ -31,6 +31,14 @@
 //!   in every tab. A change puts the graph together again from what
 //!   was read, without reading a file.
 //!
+//! - **Two lists side by side** (Matches in the bar): the people of a
+//!   library against the tags under `people/` of a vault, say. Each
+//!   name of the left list stands with the name of the right one that
+//!   is the same tag, or that is offered as likely the same by how it
+//!   is written; the user takes the offers, refuses them, or chooses a
+//!   name by hand. Which lists are held against each other is kept
+//!   with the matching.
+//!
 //! What it draws, how big and in which colours, is set in its menu (⚙)
 //! and kept with the pane.
 
@@ -163,6 +171,15 @@ struct Look {
     moved: Option<Instant>,
     /// How many more than `inner` the ring shows for this middle.
     more: usize,
+    /// Whether the window of Matches is open, which pair of lists it
+    /// shows, which of its rows, and what is typed to find a name.
+    matches: bool,
+    pair_at: usize,
+    rows_shown: Rows,
+    sought: String,
+    /// The offers the user ticked or unticked, by the name on the left:
+    /// the others are ticked where the two names are written the same.
+    ticks: HashMap<rel::Name, bool>,
     /// The key of the dot whose menu is open, or would be.
     menu: Option<String>,
     /// What is typed to find a name in "Same as…".
@@ -183,6 +200,16 @@ enum Change {
     Call(Vec<rel::Name>, Option<String>),
 }
 
+/// Which rows the window of Matches shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Rows {
+    #[default]
+    All,
+    Offered,
+    Matched,
+    Alone,
+}
+
 /// What the user asked for in one frame: of the app, and of the names
 /// of tags.
 #[derive(Default)]
@@ -197,6 +224,7 @@ fn names_of(graph: &Graph, sources: &[Source], id: Id) -> Vec<rel::Name> {
         .filter_map(|called| {
             Some(rel::Name {
                 origin: rel::Origin::of(sources.get(called.source?)?),
+                facet: called.facet,
                 name: called.name.clone(),
             })
         })
@@ -582,6 +610,16 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
     {
         pane.look.choosing = !choosing;
     }
+    if bar
+        .selectable_label(pane.look.matches, MATCHES)
+        .on_hover_text(
+            "Hold two lists of names against each other, as the people of the photos and \
+             the tags of the notes, and say which names are the same",
+        )
+        .clicked()
+    {
+        pane.look.matches = !pane.look.matches;
+    }
     bar.menu_button("⚙", |ui| settings(ui, pane, state))
         .response
         .on_hover_text("What the pane shows, how big, and in which colours");
@@ -609,7 +647,7 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         && Arc::as_ptr(&graph) as usize != *was
     {
         let source = (pane.sources.iter()).position(|s| rel::Origin::of(s) == name.origin);
-        let tag = source.and_then(|at| graph.tag_called(at, &name.name));
+        let tag = source.and_then(|at| graph.tag_called(at, name.facet, &name.name));
         if let Some(node) = tag.and_then(|id| graph.node(id)) {
             pane.look.center = Some(node.key.clone());
         }
@@ -667,6 +705,9 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         pane.look.center = graph.node(center).map(|node| node.key.clone());
     }
     let mut asked = Asked::default();
+    if pane.look.matches {
+        matches_window(ui, pane, &graph, state);
+    }
     chips(ui, pane, &graph, &filter, &mut asked.changes);
     let room = ui.available_rect_before_wrap();
     let (top, bottom) = match pane.view {
@@ -1725,11 +1766,20 @@ fn known_as(
                 {
                     let name = rel::Name {
                         origin: rel::Origin::of(source),
+                        facet: one.facet,
                         name: one.name.clone(),
                     };
                     changes.push(Change::TakeOut(name, names.clone()));
                 }
-                let from = format!("{} · {}", source.kind.label(), one.things);
+                let from = match one.facet {
+                    rel::Facet::Tag => format!("{} · {}", source.kind.label(), one.things),
+                    facet => format!(
+                        "{} · {} · {}",
+                        source.kind.label(),
+                        facet.label(),
+                        one.things
+                    ),
+                };
                 ui.label(RichText::new(from).small().weak())
                     .on_hover_text(source.path.display().to_string());
             });
@@ -1766,6 +1816,403 @@ fn known_as(
         }
     });
 }
+
+/// What opens the window of two lists side by side.
+pub const MATCHES: &str = "Matches";
+
+/// What takes the ticked offers of that window.
+pub const MATCH_TICKED: &str = "Match the ticked";
+
+/// What a list is called where it is chosen: its source, and which of
+/// the source's names it holds.
+fn list_label(sources: &[Source], list: &rel::Dimension) -> String {
+    let twins = (sources.iter())
+        .filter(|s| s.kind == list.origin.kind)
+        .count();
+    let folder = (list.origin.path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match twins > 1 {
+        true => format!("{} {folder} · {}", list.origin.kind.label(), list.what()),
+        false => format!("{} · {}", list.origin.kind.label(), list.what()),
+    }
+}
+
+/// The two lists a window of Matches starts with: one of people, where
+/// there is one, against a list of another source.
+fn first_pair(lists: &[(rel::Dimension, usize)]) -> Option<(rel::Dimension, rel::Dimension)> {
+    let people = |list: &rel::Dimension| {
+        list.facet == rel::Facet::Person
+            || list.under.starts_with("people")
+            || list.under.starts_with("person")
+    };
+    let left = (lists.iter().map(|(list, _)| list))
+        .find(|list| people(list))
+        .or_else(|| lists.first().map(|(list, _)| list))?;
+    let others = || (lists.iter().map(|(list, _)| list)).filter(|list| list.origin != left.origin);
+    let right = others()
+        .find(|list| people(list))
+        .or_else(|| others().next())?;
+    Some((left.clone(), right.clone()))
+}
+
+/// The window of Matches: two lists side by side, each name of the left
+/// one with the name of the right one it is, or is offered as.
+fn matches_window(ui: &mut Ui, pane: &mut RelationsPane, graph: &Graph, state: &mut AppState) {
+    let before = state.relations.matching();
+    let mut matching = before.clone();
+    let lists = graph.lists(&pane.sources);
+    let mut open = true;
+    egui::Window::new(MATCHES)
+        .id(ui.scope_id().with("matches"))
+        .open(&mut open)
+        .collapsible(false)
+        // Under the bar, so that its button stays in reach.
+        .default_pos(ui.cursor().min + vec2(24.0, 24.0))
+        .default_width(820.0)
+        .default_height(460.0)
+        .show(ui.ctx(), |ui| {
+            if matching.pairs.is_empty() {
+                matching.pairs.extend(first_pair(&lists));
+            }
+            pane.look.pair_at = (pane.look.pair_at).min(matching.pairs.len().saturating_sub(1));
+            let at = pane.look.pair_at;
+            if matching.pairs.is_empty() {
+                ui.label(
+                    "Matches holds the names of two sources against each other. \
+                     Add a second source with tags, people or albums in Sources.",
+                );
+                return;
+            }
+            // Which pair, where there are several.
+            ui.horizontal_wrapped(|ui| {
+                if matching.pairs.len() > 1 {
+                    for (n, (left, right)) in matching.pairs.iter().enumerate() {
+                        let hover = format!(
+                            "{} and {}",
+                            list_label(&pane.sources, left),
+                            list_label(&pane.sources, right)
+                        );
+                        if ui
+                            .selectable_label(n == at, format!("Pair {}", n + 1))
+                            .on_hover_text(hover)
+                            .clicked()
+                        {
+                            pane.look.pair_at = n;
+                        }
+                    }
+                }
+                if ui
+                    .button("+ Another pair of lists")
+                    .on_hover_text("Hold two other lists against each other, and keep this pair")
+                    .clicked()
+                {
+                    let again = matching.pairs[at].clone();
+                    matching.pairs.push(again);
+                    pane.look.pair_at = matching.pairs.len() - 1;
+                }
+                if matching.pairs.len() > 1
+                    && ui
+                        .button("Forget this pair")
+                        .on_hover_text("The names matched in it stay matched")
+                        .clicked()
+                {
+                    matching.pairs.remove(at);
+                    pane.look.pair_at = 0;
+                }
+            });
+            let at = (pane.look.pair_at).min(matching.pairs.len() - 1);
+            // The two lists.
+            for side in 0..2 {
+                ui.horizontal(|ui| {
+                    let lead = match side {
+                        0 => "The names of",
+                        _ => "are the same as",
+                    };
+                    ui.allocate_ui_with_layout(
+                        vec2(110.0, ui.spacing().interact_size.y),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| ui.weak(lead),
+                    );
+
+                    let chosen = match side {
+                        0 => matching.pairs[at].0.clone(),
+                        _ => matching.pairs[at].1.clone(),
+                    };
+                    let mut pick = None;
+                    egui::ComboBox::from_id_salt(("relations-list", side))
+                        .selected_text(list_label(&pane.sources, &chosen))
+                        .width(300.0)
+                        .show_ui(ui, |ui| {
+                            for (list, names) in &lists {
+                                let text =
+                                    format!("{} · {names} names", list_label(&pane.sources, list));
+                                if ui.selectable_label(*list == chosen, text).clicked() {
+                                    pick = Some(list.clone());
+                                }
+                            }
+                        });
+                    if let Some(list) = pick {
+                        match side {
+                            0 => matching.pairs[at].0 = list,
+                            _ => matching.pairs[at].1 = list,
+                        }
+                    }
+                    let mut own = matching.is_separate_list(&chosen.origin, chosen.facet);
+                    if ui
+                        .checkbox(&mut own, OWN_NAMES)
+                        .on_hover_text(format!(
+                            "The {} of this source are not joined with the equal names of other \
+                             sources: only with what you match here",
+                            chosen.facet.label().to_lowercase()
+                        ))
+                        .changed()
+                    {
+                        matching.set_separate_list(&chosen.origin, chosen.facet, own);
+                    }
+                });
+            }
+            let (left, right) = matching.pairs[at].clone();
+            let rows = rel::matching::pair(graph, &pane.sources, &before, &left, &right);
+            let count = |want: Rows| rows.iter().filter(|row| shows(want, row.standing)).count();
+            ui.horizontal_wrapped(|ui| {
+                for (rows, label) in [
+                    (Rows::All, "All"),
+                    (Rows::Offered, "Offered"),
+                    (Rows::Matched, "Matched"),
+                    (Rows::Alone, "Without a match"),
+                ] {
+                    let text = format!("{label} {}", count(rows));
+                    ui.selectable_value(&mut pane.look.rows_shown, rows, text);
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut pane.look.sought)
+                        .hint_text("Find a name")
+                        .desired_width(180.0),
+                );
+            });
+            ui.separator();
+            let sought = rel::matching::folded(&pane.look.sought);
+            let shown: Vec<&rel::matching::Row> = (rows.iter())
+                .filter(|row| shows(pane.look.rows_shown, row.standing))
+                .filter(|row| {
+                    sought.is_empty()
+                        || rel::matching::folded(&row.left.shown).contains(&sought)
+                        || (row.right.as_ref())
+                            .is_some_and(|r| rel::matching::folded(&r.shown).contains(&sought))
+                })
+                .collect();
+            if shown.is_empty() {
+                ui.weak(match rows.is_empty() {
+                    true => "The list on the left has no names",
+                    false => "No row is of this kind",
+                });
+            }
+            let ticked = |look: &Look, row: &rel::matching::Row| {
+                (look.ticks.get(&row.left.name).copied())
+                    .unwrap_or(row.standing == rel::matching::Standing::Same)
+            };
+            let height = ui.spacing().interact_size.y;
+            let (left_color, right_color) = (
+                pane.color(ui, kind_of(left.origin.kind)),
+                pane.color(ui, kind_of(right.origin.kind)),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("relations-matches")
+                .auto_shrink([false, false])
+                .max_height((ui.available_height() - 40.0).max(120.0))
+                .show_rows(ui, height, shown.len(), |ui, range| {
+                    for row in &shown[range] {
+                        ui.horizontal(|ui| {
+                            let offer = row.standing.is_offer();
+                            // The tick of an offer.
+                            ui.allocate_ui(vec2(22.0, height), |ui| {
+                                if offer {
+                                    let mut on = ticked(&pane.look, row);
+                                    if ui.checkbox(&mut on, "").changed() {
+                                        pane.look.ticks.insert(row.left.name.clone(), on);
+                                    }
+                                }
+                            });
+                            name_cell(ui, &row.left, left_color, 230.0);
+                            let sign = match row.standing {
+                                rel::matching::Standing::Matched => "=",
+                                rel::matching::Standing::Alone => "·",
+                                _ => "?",
+                            };
+                            ui.allocate_ui(vec2(16.0, height), |ui| ui.weak(sign));
+                            match &row.right {
+                                Some(entry) => name_cell(ui, entry, right_color, 230.0),
+                                None => {
+                                    ui.allocate_ui(vec2(230.0, height), |ui| {
+                                        choose(ui, pane, graph, &right, row, &mut matching);
+                                    });
+                                }
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    match (&row.right, row.standing) {
+                                        (Some(entry), rel::matching::Standing::Matched) => {
+                                            if ui
+                                                .button("Take apart")
+                                                .on_hover_text("They are two tags again")
+                                                .clicked()
+                                            {
+                                                let with =
+                                                    names_of(graph, &pane.sources, entry.tag);
+                                                matching.take_out(&row.left.name, &with);
+                                            }
+                                        }
+                                        (Some(entry), _) => {
+                                            if ui
+                                                .button("Not the same")
+                                                .on_hover_text("The two are not offered again")
+                                                .clicked()
+                                            {
+                                                matching.refuse(&row.left.name, &entry.name);
+                                            }
+                                            if ui.button("Same").clicked() {
+                                                join(
+                                                    graph,
+                                                    pane,
+                                                    &mut matching,
+                                                    row.left.tag,
+                                                    entry.tag,
+                                                );
+                                            }
+                                        }
+                                        (None, _) => {}
+                                    }
+                                    ui.label(RichText::new(row.standing.why()).small().weak());
+                                },
+                            );
+                        });
+                    }
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                let offers: Vec<&rel::matching::Row> = (rows.iter())
+                    .filter(|row| row.standing.is_offer() && ticked(&pane.look, row))
+                    .collect();
+                if ui
+                    .add_enabled(
+                        !offers.is_empty(),
+                        egui::Button::new(format!("{MATCH_TICKED} ({})", offers.len())),
+                    )
+                    .on_hover_text(
+                        "Each ticked name on the left is one tag with the name beside it",
+                    )
+                    .clicked()
+                {
+                    for row in &offers {
+                        if let Some(entry) = &row.right {
+                            join(graph, pane, &mut matching, row.left.tag, entry.tag);
+                        }
+                    }
+                    pane.look.ticks.clear();
+                }
+                ui.weak("Kept by the app. Nothing is written to a source.");
+            });
+        });
+    if !open {
+        pane.look.matches = false;
+    }
+    if matching != before {
+        state.relations.set_matching(matching);
+    }
+}
+
+/// Whether a row of this standing is among the rows `want`.
+fn shows(want: Rows, standing: rel::matching::Standing) -> bool {
+    use rel::matching::Standing;
+    match want {
+        Rows::All => true,
+        Rows::Offered => standing.is_offer(),
+        Rows::Matched => standing == Standing::Matched,
+        Rows::Alone => standing == Standing::Alone,
+    }
+}
+
+/// The kind of thing a source of `kind` mostly holds: for its colour.
+fn kind_of(kind: SourceKind) -> NodeKind {
+    match kind {
+        SourceKind::Notes => NodeKind::Note,
+        SourceKind::Pdfs => NodeKind::Pdf,
+        SourceKind::Calendar => NodeKind::Event,
+        SourceKind::Photos | SourceKind::DigiKam | SourceKind::ApplePhotos => NodeKind::Photo,
+    }
+}
+
+/// Says that the tags `a` and `b` are one, with all their names.
+fn join(graph: &Graph, pane: &RelationsPane, matching: &mut rel::Matching, a: Id, b: Id) {
+    matching.join(
+        &names_of(graph, &pane.sources, a),
+        &names_of(graph, &pane.sources, b),
+    );
+}
+
+/// A name of a list in a row of Matches, with how many things carry it.
+fn name_cell(ui: &mut Ui, entry: &rel::matching::Entry, color: Color32, width: f32) {
+    let height = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(
+        vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.label(RichText::new("⏺").color(color));
+            ui.label(short(&entry.shown, 22))
+                .on_hover_text(&entry.name.name);
+            ui.label(RichText::new(entry.things.to_string()).small().weak())
+                .on_hover_text("How many things carry this name");
+        },
+    );
+}
+
+/// What a row without a match offers: any name of the right list, found
+/// by what is typed.
+fn choose(
+    ui: &mut Ui,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    right: &rel::Dimension,
+    row: &rel::matching::Row,
+    matching: &mut rel::Matching,
+) {
+    use egui::containers::menu::{MenuButton, MenuConfig};
+    let stays = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    (MenuButton::new(CHOOSE).config(stays)).ui(ui, |ui| {
+        ui.set_min_width(260.0);
+        ui.set_max_width(300.0);
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut pane.look.finding)
+                .hint_text("Find a name")
+                .desired_width(260.0),
+        );
+        // The menu holds nothing else to type in.
+        if !field.has_focus() {
+            field.request_focus();
+        }
+        let typed = rel::matching::folded(&pane.look.finding);
+        let names = graph.names_in(right, &pane.sources);
+        let found = (names.iter())
+            .filter(|entry| entry.tag != row.left.tag)
+            .filter(|entry| {
+                typed.is_empty() || rel::matching::folded(&entry.shown).contains(&typed)
+            })
+            .take(12);
+        for entry in found {
+            if ui.button(&entry.shown).clicked() {
+                join(graph, pane, matching, row.left.tag, entry.tag);
+                pane.look.finding.clear();
+                ui.close();
+            }
+        }
+    });
+}
+
+/// What a row without a match chooses a name with.
+pub const CHOOSE: &str = "Choose a name";
 
 /// What chooses the name a tag of several is called by.
 pub const SHOWN_AS: &str = "Shown as";

@@ -6626,3 +6626,93 @@ fn closing_asks_first_while_a_task_runs() {
         assert!(!name.to_string_lossy().contains("ffss-part"), "{name:?}");
     }
 }
+
+#[test]
+fn two_lists_of_names_are_matched_side_by_side() {
+    use ffss_app::relations::{CHOOSE, MATCH_TICKED, MATCHES, OWN_NAMES};
+    use ffss_core::relations::{Source, SourceKind};
+    let dir = tempfile::tempdir().unwrap();
+    let (notes, diary) = (dir.path().join("notes"), dir.path().join("diary"));
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(&diary).unwrap();
+    std::fs::write(
+        notes.join("a.md"),
+        "# A\n#people/anna #people/tomek #people/ola\n",
+    )
+    .unwrap();
+    std::fs::write(notes.join("b.md"), "# B\n#people/anna\n").unwrap();
+    std::fs::write(diary.join("c.md"), "# C\n#Anna-Kowalska #Tomek\n").unwrap();
+    let mut h = harness(dir.path());
+    h.state_mut().run(Action::ShowRelations(None));
+    wait_for(&mut h, ffss_app::relations::NO_SOURCES);
+    {
+        let app = h.state_mut();
+        let tree = &mut app.desk.workspaces[app.desk.active].tree;
+        for tile in tree.tiles.tiles_mut() {
+            if let egui_tiles::Tile::Pane(ffss_app::panes::Pane::Relations(pane)) = tile {
+                pane.sources = [&notes, &diary]
+                    .map(|path| Source {
+                        kind: SourceKind::Notes,
+                        path: path.clone(),
+                        on: true,
+                    })
+                    .to_vec();
+            }
+        }
+    }
+    wait_for(&mut h, "#people/anna 2");
+    let matching = |h: &Harness<'static, FfssApp>| h.state().state.relations.matching();
+    // The window starts with the people of the notes against the other
+    // vault: one name is written the same, one starts the same.
+    h.get_by_label(MATCHES).click();
+    wait_for(&mut h, "Offered 2");
+    assert!(shown(&h, "Without a match 1") && shown(&h, "Matched 0"));
+    assert_eq!(matching(&h).pairs.len(), 1);
+    assert_eq!(matching(&h).pairs[0].0.under, "people/");
+    // The one written the same is ticked, and taken with the others
+    // that are.
+    h.get_by_label(&format!("{MATCH_TICKED} (1)")).click();
+    wait_for(&mut h, "Matched 1");
+    assert_eq!(matching(&h).same.len(), 1);
+    // The other offer is refused, and not made again.
+    h.get_by_label("Not the same").click();
+    wait_for(&mut h, "Offered 0");
+    assert_eq!(matching(&h).refused.len(), 1);
+    // A name without a match is given one by hand.
+    h.get_by_label("Without a match 2").click();
+    h.run_steps(3);
+    let choose = h.query_all_by_label(CHOOSE).next().expect("a choice");
+    choose.click();
+    wait_for(&mut h, "Anna-Kowalska");
+    // What is typed goes to its field at once, and narrows the names.
+    let others = h.query_all_by_label("Tomek").count();
+    h.event(egui::Event::Text("kow".into()));
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Tomek").count() + 1, others);
+    h.get_by_label("Anna-Kowalska").click();
+    wait_for(&mut h, "Matched 2");
+    assert_eq!(matching(&h).same.len(), 2);
+    // And taken apart again.
+    h.get_by_label("Matched 2").click();
+    h.run_steps(3);
+    let apart = h.query_all_by_label("Take apart").next().expect("a row");
+    apart.click();
+    wait_for(&mut h, "Matched 1");
+    // A list keeps its names to itself; pairs of lists come and go.
+    let own = h.query_all_by_label(OWN_NAMES).next().expect("a list");
+    own.click();
+    h.run_steps(3);
+    assert_eq!(matching(&h).separate_lists.len(), 1);
+    h.get_by_label("+ Another pair of lists").click();
+    wait_for(&mut h, "Pair 2");
+    assert_eq!(matching(&h).pairs.len(), 2);
+    h.get_by_label("Forget this pair").click();
+    h.run_steps(3);
+    assert_eq!(matching(&h).pairs.len(), 1);
+    // The button of the bar closes the window again.
+    let bar = h.query_all_by_label(MATCHES).next().expect("the button");
+    bar.click();
+    // The window fades as it goes.
+    h.run_steps(40);
+    assert!(!shown(&h, "Offered 0"), "the window is still open");
+}

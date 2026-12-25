@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use super::cache::{Piece, Said};
+use super::cache::{Facet, Piece, Said};
 use super::{DAY, NodeKind, local};
 
 /// One event of a calendar.
@@ -24,6 +24,8 @@ pub struct Event {
     pub end: Option<i64>,
     pub location: String,
     pub tags: Vec<String>,
+    /// Those of the tags that are its categories.
+    pub categories: Vec<String>,
 }
 
 /// The lines of an iCalendar text, the folded ones put together.
@@ -111,9 +113,12 @@ pub fn events(text: &str) -> Vec<Event> {
                 }
             }
             "DTEND" => event.end = time(value).map(|(at, _)| at),
-            "CATEGORIES" => event
-                .tags
-                .extend(value.split(',').map(|t| unescape(t.trim()))),
+            "CATEGORIES" => {
+                let categories: Vec<String> =
+                    value.split(',').map(|t| unescape(t.trim())).collect();
+                event.tags.extend(categories.iter().cloned());
+                event.categories.extend(categories);
+            }
             "DESCRIPTION" => {
                 let text = unescape(value);
                 let tags = (text.split_whitespace())
@@ -163,6 +168,9 @@ pub fn calendar(path: &Path) -> Said {
             false => format!("{}, {name}", event.location),
         };
         piece.tags = event.tags;
+        for category in &event.categories {
+            piece.list(category, Facet::Category, "");
+        }
         said.pieces.push(piece);
     }
     said
@@ -189,6 +197,7 @@ mod tests {
         assert_eq!(events[0].start, day_of("2026-06-12"));
         assert_eq!(events[0].end, day_of("2026-06-19"));
         assert_eq!(events[0].tags, vec!["family", "travel", "camera", "sea"]);
+        assert_eq!(events[0].categories, vec!["family", "travel"]);
         let call = day_of("2026-07-01").unwrap() + 9 * 3600;
         assert_eq!(
             (events[1].start, events[1].end),
