@@ -832,7 +832,11 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
             ),
         });
     };
-    let entries = inside
+    // A name that is a path on this system, as `C:\x` is on Windows, would
+    // make the path of its entry lead out of the archive.
+    let (inside, odd): (Vec<_>, Vec<_>) =
+        inside.partition(|item| crate::ops::is_one_name(name_of(&item.path)));
+    let entries = (inside.into_iter())
         .map(|item| {
             let name = name_of(&item.path).to_owned();
             Entry {
@@ -854,7 +858,7 @@ pub fn list(dir: &Path) -> Result<Option<Listing>, String> {
     Ok(Some(Listing {
         dir: dir.to_owned(),
         entries,
-        unreadable: 0,
+        unreadable: odd.len(),
         complete: true,
         archive: Some(Within {
             file: archive.outermost().to_owned(),

@@ -881,6 +881,7 @@ fn a_name_of_a_server_that_is_a_path_leads_nowhere() {
         // It is not listed, and deleting the folder reaches nothing else.
         let listed = super::list(&server.path("/docs")).unwrap().unwrap();
         assert!(listed.entries.is_empty());
+        assert_eq!(listed.unreadable, 1);
         let out = done(Job::Delete(vec![server.path("/docs")]));
         assert_eq!(out.errors.len(), 1, "{out:?}");
     }

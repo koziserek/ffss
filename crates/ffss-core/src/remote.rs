@@ -458,12 +458,14 @@ pub fn list(dir: &Path) -> Option<Result<Listing, String>> {
         let listed = backend
             .list(&inner)
             .map_err(|e| crate::list::could_not_read(dir, &e))?;
+        // What is a path here and no name is not shown: with it, the path
+        // of an entry would lead out of the folder, and on Windows, where
+        // it can be `C:\x`, to a file of this machine.
+        let (listed, odd): (Vec<_>, Vec<_>) = (listed.into_iter())
+            .filter(|(name, _)| name != "." && name != "..")
+            .partition(|(name, _)| crate::ops::is_one_name(name));
         let entries = listed
             .into_iter()
-            // Nor what is a path and no name: only a server that means
-            // harm has one.
-            .filter(|(name, _)| !matches!(name.as_str(), "" | "." | ".."))
-            .filter(|(name, _)| !name.contains(['/', '\0']))
             .map(|(name, meta)| {
                 // A link is listed as what it leads to, which is asked.
                 let led = match meta.link {
@@ -493,7 +495,7 @@ pub fn list(dir: &Path) -> Option<Result<Listing, String>> {
         Ok(Listing {
             dir: dir.to_owned(),
             entries,
-            unreadable: 0,
+            unreadable: odd.len(),
             archive: None,
             complete: true,
         })
