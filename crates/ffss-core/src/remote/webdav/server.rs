@@ -104,6 +104,11 @@ fn talk(stream: TcpStream, root: &Path, wanted: Option<&str>) -> io::Result<()> 
             write!(out, "{name}: {value}\r\n")?;
         }
         out.write_all(b"\r\n")?;
+        // A server that goes silent in the middle of a file.
+        if request.method == "GET" && request.path.ends_with("stalls.bin") {
+            out.write_all(&body[..body.len() / 2])?;
+            std::thread::sleep(std::time::Duration::from_secs(600));
+        }
         out.write_all(&body)?;
         out.flush()?;
     }

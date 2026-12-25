@@ -1556,3 +1556,73 @@ fn a_folder_is_not_moved_into_an_archive_that_is_in_it() {
         assert!(at.join("docs/a.txt").exists() && at.join("docs/all.zip").exists());
     }
 }
+
+#[test]
+fn files_moved_into_one_archive_at_once_all_arrive() {
+    for name in ["new.zip", "new.tar.gz", "new.7z"] {
+        let dir = work();
+        let at = dir.path();
+        let archive = packed_as(at, name);
+        let files: Vec<_> = (0..6).map(|n| at.join(format!("{n}.txt"))).collect();
+        std::thread::scope(|scope| {
+            for file in &files {
+                fs::write(file, file.to_string_lossy().repeat(5000)).unwrap();
+                let archive = &archive;
+                scope.spawn(move || {
+                    clean(Job::Move {
+                        from: vec![file.clone()],
+                        to: archive.clone(),
+                        how: Clash::Skip.into(),
+                    })
+                });
+            }
+        });
+        for file in &files {
+            assert!(!file.exists());
+            assert!(exists(&archive.join(file.file_name().unwrap())), "{file:?}");
+        }
+        assert!(exists(&archive.join("docs/tax/2026.csv")));
+    }
+}
+
+#[test]
+fn a_job_that_waits_for_an_archive_can_be_stopped() {
+    let dir = work();
+    let archive = packed(dir.path());
+    let job = Job::NewFolder {
+        dir: archive.clone(),
+        name: "new".into(),
+    };
+    let progress = Progress::default();
+    let held = Hold::of([archive.as_path()].into_iter(), &progress).unwrap();
+    progress.stop.store(true, Relaxed);
+    assert!(ops::run(&job, &progress).stopped);
+    drop(held);
+    clean(job);
+    assert!(exists(&archive.join("new")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_archive_stays_and_a_link_without_an_end_is_said() {
+    let dir = work();
+    let at = dir.path();
+    let archive = packed(at);
+    let link = at.join("out/link.zip");
+    std::os::unix::fs::symlink(&archive, &link).unwrap();
+    clean(Job::Copy {
+        from: vec![at.join("b.txt")],
+        to: link.clone(),
+        how: Clash::Skip.into(),
+    });
+    assert!(link.is_symlink());
+    assert!(exists(&archive.join("b.txt")));
+
+    std::os::unix::fs::symlink(at.join("docs"), at.join("docs/tax/round")).unwrap();
+    let said = refused(Job::Pack {
+        from: vec![at.join("docs")],
+        to: at.join("round.zip"),
+    });
+    assert!(said.contains("has no end"), "{said}");
+    assert!(!at.join("round.zip").exists());
+}

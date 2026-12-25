@@ -13,6 +13,7 @@ use std::time::SystemTime;
 
 use super::{Answers, Ask, Backend, Meta, Need, Scheme, Server, Sink};
 use crate::list::Kind;
+use crate::ops::Progress;
 
 /// A folder that is served.
 struct Served {
@@ -165,7 +166,7 @@ impl Write for Writer {
 }
 
 impl Sink for Writer {
-    fn done(self: Box<Self>) -> io::Result<()> {
+    fn done(self: Box<Self>, _: &Progress) -> io::Result<()> {
         self.0.sync_all()
     }
 }

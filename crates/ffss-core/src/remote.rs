@@ -35,6 +35,7 @@ use std::time::SystemTime;
 
 use crate::info::Info;
 use crate::list::{Entry, Kind, Listing};
+use crate::ops::Progress;
 
 pub(crate) use jobs::run;
 pub use test_server::serve_folder;
@@ -224,9 +225,10 @@ pub(crate) struct Meta {
 }
 
 /// A file on a server that is being written. It is only whole once
-/// [`Sink::done`] said so: a server may refuse the last bytes.
+/// [`Sink::done`] said so: a server may refuse the last bytes. Where that
+/// is when the file is sent, `progress` is asked whether to stop.
 pub(crate) trait Sink: Write + Send {
-    fn done(self: Box<Self>) -> io::Result<()>;
+    fn done(self: Box<Self>, progress: &Progress) -> io::Result<()>;
 }
 
 /// One way of talking to a server, and a connection to one. Every path

@@ -7,13 +7,9 @@
 //! [`SCALE`] pixels for each point (a 72nd of an inch).
 //!
 //! `hayro` is young, and a file it cannot cope with may make it panic.
-//! That is caught here, and the file is then shown as the bytes it is,
-//! as a picture that cannot be read is. While a page is drawn,
-//! [`drawing`] says so, for whatever reports panics to leave this one
-//! alone.
+//! That is caught ([`crate::guard`]), and the file is then shown as the
+//! bytes it is, as a picture that cannot be read is.
 
-use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
@@ -51,16 +47,6 @@ impl Unread {
     }
 }
 
-thread_local! {
-    static DRAWING: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Whether this thread is drawing a page now: a panic then is caught,
-/// and is no fault of the app's.
-pub fn drawing() -> bool {
-    DRAWING.with(Cell::get)
-}
-
 /// Whether a file that starts with `head` is a PDF file.
 pub(super) fn is_pdf(head: &[u8]) -> bool {
     memchr::memmem::find(&head[..head.len().min(SEEK)], b"%PDF-").is_some()
@@ -71,10 +57,8 @@ pub(super) fn is_pdf(head: &[u8]) -> bool {
 /// longer than `side`.
 pub(super) fn page(path: &Path, at: usize, most: u64, side: u32) -> Result<Picture, Unread> {
     let data = std::fs::read(path).map_err(|e| Unread::Other(e.to_string()))?;
-    DRAWING.with(|d| d.set(true));
-    let drawn = catch_unwind(AssertUnwindSafe(|| draw(data, at, most, side)));
-    DRAWING.with(|d| d.set(false));
-    drawn.unwrap_or_else(|_| Err(Unread::Other("the PDF could not be drawn".into())))
+    let drawn = crate::guard::caught(|| draw(data, at, most, side));
+    drawn.unwrap_or_else(|| Err(Unread::Other("the PDF could not be drawn".into())))
 }
 
 fn draw(data: Vec<u8>, at: usize, most: u64, side: u32) -> Result<Picture, Unread> {

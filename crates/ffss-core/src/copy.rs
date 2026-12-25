@@ -67,7 +67,7 @@ use std::time::{Duration, Instant};
 use crate::kept::Keeper;
 use crate::noted::{Noted, Stamp};
 use crate::only::Only;
-use crate::ops::{Progress, name_of, newer, part_numbered};
+use crate::ops::{Progress, name_of, newer, part_numbered, rename_new};
 
 /// How much of a file is copied at first before the job says how far it
 /// is and looks whether it was asked to stop.
@@ -517,7 +517,13 @@ impl Copier<'_> {
             (Some(keeper), true) => keeper.keep(dest),
             _ => None,
         };
-        match (fs::rename(part, dest), self.keeper) {
+        // Nothing was there when the copy began, so nobody said that what
+        // came there since can be replaced.
+        let went = match there {
+            true => fs::rename(part, dest),
+            false => rename_new(part, dest),
+        };
+        match (went, self.keeper) {
             (Ok(()), Some(keeper)) => match kept {
                 Some(kept) => keeper.replaced(kept),
                 None if !there && !fresh => keeper.made(dest),

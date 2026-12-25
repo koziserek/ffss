@@ -60,10 +60,10 @@ pub fn of(path: &Path) -> Option<Facts> {
         return None;
     }
     let kind = kind_of(path)?;
-    let lines = match kind {
-        Kind::Photo => photo(path)?,
-        Kind::Music => music(path)?,
-    };
+    let lines = crate::guard::caught(|| match kind {
+        Kind::Photo => photo(path),
+        Kind::Music => music(path),
+    })??;
     (!lines.is_empty()).then_some(Facts { kind, lines })
 }
 
@@ -175,10 +175,14 @@ pub struct Taken {
 /// When and where the photo at `path` was taken. None where the file
 /// says neither.
 pub fn taken(path: &Path) -> Option<Taken> {
-    use exif::{In, Tag, Value};
     if crate::remote::is_inside(path) || kind_of(path) != Some(Kind::Photo) {
         return None;
     }
+    crate::guard::caught(|| taken_of(path))?
+}
+
+fn taken_of(path: &Path) -> Option<Taken> {
+    use exif::{In, Tag, Value};
     let file = std::fs::File::open(path).ok()?;
     let mut reader = exif::Reader::new();
     reader.continue_on_error(true);

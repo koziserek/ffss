@@ -10,9 +10,22 @@
 //! Only this file names the AV1 decoder (`rav1d`, the decoder dav1d as
 //! Rust). It is built without its assembly, so that no C compiler and no
 //! assembler is needed, and it is called the way dav1d is from C.
+//!
+//! Being made to be called from C, the decoder ends the whole program
+//! where it stumbles over a damaged file, and nothing can catch that. So
+//! ffss starts itself a second time to read such a file ([`serve`]), and
+//! what ends then is only that. A program that does not say it can be
+//! started so ([`apart`]), as a test, and Android, where a program cannot
+//! start itself, read the file themselves.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
+use std::io::{Read as _, Write as _};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::ptr::NonNull;
+use std::sync::{Mutex, OnceLock, mpsc};
+use std::time::Duration;
 
 use image::{GrayImage, RgbaImage};
 use rav1d::include::dav1d::data::Dav1dData;
@@ -26,8 +39,125 @@ use rav1d::src::lib as dav1d;
 /// The most pixels a picture may have to be decoded.
 const MOST_PIXELS: u64 = 1 << 28;
 
+/// The word the program is started with to read one AVIF file and end.
+const FLAG: &str = "--read-avif";
+
+/// How long the second program has for a file.
+const LONGEST: Duration = Duration::from_secs(120);
+
+/// The program that reads a file apart from this one.
+static APART: OnceLock<PathBuf> = OnceLock::new();
+
+/// Says that this program, started once more, asks [`serve`] what to do:
+/// from now on AVIF files are read there.
+pub fn apart() {
+    if cfg!(target_os = "android") {
+        return;
+    }
+    // On Linux this names the program that runs also after an update put
+    // another one in its place.
+    let me = match cfg!(target_os = "linux") {
+        true => Ok(PathBuf::from("/proc/self/exe")),
+        false => std::env::current_exe(),
+    };
+    if let Ok(me) = me {
+        apart_by(me);
+    }
+}
+
+/// As [`apart`], with the program named.
+pub fn apart_by(program: PathBuf) {
+    let _ = APART.set(program);
+}
+
+/// Reads the file that comes in, when `args` say that the program was
+/// started for that, and gives the code to end with. The picture goes
+/// out as its width, its height and its pixels, or as a width of 0 and
+/// why there is none.
+pub fn serve(args: &[OsString]) -> Option<i32> {
+    if args.first()? != FLAG {
+        return None;
+    }
+    let mut file = Vec::new();
+    let read = (std::io::stdin().lock().read_to_end(&mut file))
+        .map_err(|e| e.to_string())
+        .and_then(|_| decode_here(&file));
+    let mut out = std::io::stdout().lock();
+    let wrote = match &read {
+        Ok(picture) => (out.write_all(&picture.width().to_le_bytes()))
+            .and_then(|()| out.write_all(&picture.height().to_le_bytes()))
+            .and_then(|()| out.write_all(picture.as_raw())),
+        Err(why) => (out.write_all(&[0; 8])).and_then(|()| out.write_all(why.as_bytes())),
+    };
+    Some(i32::from(wrote.and_then(|()| out.flush()).is_err()))
+}
+
 /// The picture in the AVIF file whose bytes are `file`.
 pub(super) fn decode(file: &[u8]) -> Result<RgbaImage, String> {
+    match APART.get() {
+        Some(program) => decode_by(program, file),
+        None => decode_here(file),
+    }
+}
+
+/// Has `program` read `file`: see [`serve`].
+fn decode_by(program: &std::path::Path, file: &[u8]) -> Result<RgbaImage, String> {
+    let failed = |e: std::io::Error| format!("it could not be read apart from ffss: {e}");
+    let mut command = Command::new(program);
+    (command.arg(FLAG))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // No window of a terminal.
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(failed)?;
+    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let child = Mutex::new(child);
+    let end = || {
+        if let Ok(mut child) = child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    };
+    let answer = std::thread::scope(|scope| {
+        let (over, wait) = mpsc::channel::<()>();
+        let end = &end;
+        scope.spawn(move || {
+            if wait.recv_timeout(LONGEST) == Err(mpsc::RecvTimeoutError::Timeout) {
+                end();
+            }
+        });
+        scope.spawn(move || {
+            // One that ended before it took all has said why.
+            let _ = stdin.map(|mut stdin| stdin.write_all(file));
+        });
+        let mut answer = Vec::new();
+        let most = MOST_PIXELS * 4 + 8;
+        let read = stdout.map(|stdout| stdout.take(most).read_to_end(&mut answer));
+        drop(over);
+        match read {
+            Some(Err(e)) => Err(failed(e)),
+            _ => Ok(answer),
+        }
+    });
+    end();
+    let mut answer = answer?;
+    let number = |at: usize| Some(u32::from_le_bytes(answer.get(at..at + 4)?.try_into().ok()?));
+    // One that ended without a word stumbled over the file.
+    let (width, height) = number(0).zip(number(4)).ok_or("it is damaged")?;
+    let rest = answer.split_off(8);
+    match width {
+        0 => Err(String::from_utf8_lossy(&rest).into_owned()),
+        _ => RgbaImage::from_raw(width, height, rest).ok_or_else(|| "it is damaged".into()),
+    }
+}
+
+/// [`decode`], in this program.
+fn decode_here(file: &[u8]) -> Result<RgbaImage, String> {
     let meta = Meta::read(file).ok_or("its list of items cannot be read")?;
     let item = meta
         .primary

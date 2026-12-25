@@ -49,8 +49,8 @@ use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime};
 
 use crate::list::{Entry, Kind, Listing};
 use crate::ops::Progress;
@@ -388,6 +388,57 @@ fn stamp(file: &Path) -> io::Result<Stamp> {
     Ok((meta.modified().ok(), meta.len()))
 }
 
+/// What is said of an archive that a library could not cope with.
+const DAMAGED: &str = "it is damaged, or packed in a way ffss does not know";
+
+/// The archives that a job changes now, by their files on the disk.
+static HELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Told whenever a job lets go of archives.
+static LET_GO: Condvar = Condvar::new();
+
+/// Archives that only one job changes: a change writes an archive anew
+/// from what it held when the change began, so that of two at once, the
+/// later one would lose what the first put in.
+struct Hold(Vec<PathBuf>);
+
+impl Hold {
+    /// Waits until no other job changes any of the archives that `paths`
+    /// lead into, or are. `None` when it was asked to stop meanwhile.
+    fn of<'a>(paths: impl Iterator<Item = &'a Path>, progress: &Progress) -> Option<Hold> {
+        let mut files: Vec<PathBuf> = paths
+            .filter_map(|path| match fs::metadata(path) {
+                Ok(meta) => meta.is_file().then_some(path),
+                Err(_) => outermost(path).map(|(file, _)| file),
+            })
+            .map(|file| fs::canonicalize(file).unwrap_or_else(|_| file.to_owned()))
+            .collect();
+        files.sort();
+        files.dedup();
+        // All of them at once, so that two jobs never wait for each other.
+        while !files.is_empty() {
+            let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+            if !files.iter().any(|file| held.contains(file)) {
+                held.extend(files.iter().cloned());
+                break;
+            }
+            drop(LET_GO.wait_timeout(held, Duration::from_millis(200)));
+            if progress.stopped() {
+                return None;
+            }
+        }
+        Some(Hold(files))
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|file| !self.0.contains(file));
+        LET_GO.notify_all();
+    }
+}
+
 /// How many archives are kept listed.
 const KEPT: usize = 12;
 
@@ -524,7 +575,7 @@ impl Archive {
         let failed = |e: &dyn std::fmt::Display| format!("Could not read {}: {e}", self.name());
         let stamp = stamp(&self.file).map_err(|e| failed(&e))?;
         let kept = {
-            let mut listed = LISTED.lock().map_err(|e| failed(&e))?;
+            let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
             let kept = match listed.iter().position(|l| l.0 == self.file) {
                 Some(at) => listed.remove(at).1,
                 None => Kept::default(),
@@ -535,7 +586,7 @@ impl Archive {
             }
             kept
         };
-        let mut kept = kept.lock().map_err(|e| failed(&e))?;
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((of, index)) = &*kept
             && *of == stamp
         {
@@ -551,7 +602,8 @@ impl Archive {
     /// it.
     fn items(&self) -> Result<Vec<Item>, String> {
         let lock = Lock::of(&self.at);
-        let items = read::items(&self.file, self.format, &lock);
+        let items =
+            crate::guard::caught_or(DAMAGED, || read::items(&self.file, self.format, &lock));
         lock.settle(&self.at);
         items
     }
@@ -560,7 +612,8 @@ impl Archive {
     /// that is known for it.
     fn each(&self, sink: &mut dyn read::Sink) -> Result<(), String> {
         let lock = Lock::of(&self.at);
-        let read = read::each(&self.file, self.format, sink, &lock);
+        let read =
+            crate::guard::caught_or(DAMAGED, || read::each(&self.file, self.format, sink, &lock));
         lock.settle(&self.at);
         read
     }
@@ -579,9 +632,14 @@ impl Archive {
             stamp(&self.file).map_err(|e| e.to_string())?,
             inner.to_owned(),
         );
-        let mut unpacked = UNPACKED.lock().map_err(|e| e.to_string())?;
-        let kept = unpacked.iter().find(|u| u.0 == key).map(|u| u.1.clone());
-        let file = match kept.filter(|file| file.is_file()) {
+        // Not held while the archive is unpacked, which can take long:
+        // others look into it meanwhile.
+        let unpacked = || UNPACKED.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = || {
+            let kept = unpacked().iter().find(|u| u.0 == key).map(|u| u.1.clone());
+            kept.filter(|file| file.is_file())
+        };
+        let file = match kept() {
             Some(file) => file,
             None => {
                 let file = temp_dir()?.join(name_of(inner));
@@ -594,9 +652,20 @@ impl Archive {
                         at.display()
                     ));
                 }
-                unpacked.retain(|u| u.0.0 != key.0 || u.0.2 != key.2);
-                unpacked.push((key, file.clone()));
-                file
+                // Another thread may have unpacked it meanwhile: there is
+                // one copy, so that a change to it is seen by all.
+                match kept() {
+                    Some(first) => {
+                        let _ = file.parent().map(fs::remove_dir_all);
+                        first
+                    }
+                    None => {
+                        let mut unpacked = unpacked();
+                        unpacked.retain(|u| u.0.0 != key.0 || u.0.2 != key.2);
+                        unpacked.push((key, file.clone()));
+                        file
+                    }
+                }
             }
         };
         let format = Format::of_file(&file).ok_or_else(not_one)?;
@@ -700,19 +769,7 @@ impl read::Sink for ToFile<'_> {
 /// for a path that is on the disk, or nowhere. A path that names an
 /// archive itself is on the disk, as the file it is: see [`open`].
 pub fn inside(path: &Path) -> Result<Option<(Archive, String)>, String> {
-    // What is on the disk is not in an archive.
-    if fs::symlink_metadata(path).is_ok() {
-        return Ok(None);
-    }
-    // The nearest thing on the way that is on the disk: an archive, if
-    // the path leads into one.
-    let Some(file) = (path.ancestors().skip(1)).find(|a| fs::symlink_metadata(a).is_ok()) else {
-        return Ok(None);
-    };
-    if !fs::metadata(file).is_ok_and(|m| m.is_file()) {
-        return Ok(None);
-    }
-    let Some(format) = Format::of_file(file) else {
+    let Some((file, format)) = outermost(path) else {
         return Ok(None);
     };
     let mut archive = Archive {
@@ -801,9 +858,26 @@ pub fn read_only(path: &Path) -> Option<String> {
     inside(path).ok()??.0.read_only()
 }
 
-/// Whether `path` is in an archive that is opened as a folder.
+/// Whether `path` is in an archive that is opened as a folder. The
+/// archive itself is not read for that.
 pub fn is_inside(path: &Path) -> bool {
-    matches!(inside(path), Ok(Some(_)))
+    outermost(path).is_some()
+}
+
+/// The archive on the disk that `path` leads into, and its kind. `None`
+/// for a path that is on the disk, or nowhere.
+fn outermost(path: &Path) -> Option<(&Path, Format)> {
+    // What is on the disk is not in an archive.
+    if fs::symlink_metadata(path).is_ok() {
+        return None;
+    }
+    // The nearest thing on the way that is on the disk: an archive, if
+    // the path leads into one.
+    let file = (path.ancestors().skip(1)).find(|a| fs::symlink_metadata(a).is_ok())?;
+    if !fs::metadata(file).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    Format::of_file(file).map(|format| (file, format))
 }
 
 /// About the archive a folder is in, for whoever shows the folder.
@@ -959,7 +1033,9 @@ struct ToDisk<'a> {
     #[cfg_attr(not(unix), allow(dead_code))]
     modes: HashMap<String, u32>,
     left: usize,
-    out: Option<(fs::File, PathBuf, String)>,
+    /// The file that is written, its hidden name, its path in the
+    /// archive, and whether it takes the place of another.
+    out: Option<(fs::File, PathBuf, String, bool)>,
     progress: &'a Progress,
     stopped: bool,
     /// Writing to the disk failed, which the next file would too.
@@ -971,7 +1047,7 @@ struct ToDisk<'a> {
 impl ToDisk<'_> {
     /// Takes away the file that was being written, which is not whole.
     fn give_up(&mut self) {
-        if let Some((out, part, _)) = self.out.take() {
+        if let Some((out, part, ..)) = self.out.take() {
             drop(out);
             let _ = fs::remove_file(part);
         }
@@ -1006,7 +1082,8 @@ impl read::Sink for ToDisk<'_> {
             open.mode(mode & 0o777);
         }
         let file = open.open(&part)?;
-        self.out = Some((file, part, path.to_owned()));
+        let replaces = fs::symlink_metadata(to).is_ok();
+        self.out = Some((file, part, path.to_owned(), replaces));
         Ok(true)
     }
 
@@ -1017,7 +1094,7 @@ impl read::Sink for ToDisk<'_> {
             self.give_up();
             return Err(io::Error::other(ENOUGH));
         }
-        if let Some((out, _, _)) = &mut self.out
+        if let Some((out, ..)) = &mut self.out
             && let Err(e) = out.write_all(bytes)
         {
             self.broken = true;
@@ -1029,7 +1106,7 @@ impl read::Sink for ToDisk<'_> {
     }
 
     fn end(&mut self) -> io::Result<()> {
-        if let Some((out, part, path)) = self.out.take() {
+        if let Some((out, part, path, replaces)) = self.out.take() {
             // The file is as old as the archive says it is.
             if let Some(modified) = self.modified.get(&path) {
                 let _ = out.set_modified(*modified);
@@ -1037,9 +1114,17 @@ impl read::Sink for ToDisk<'_> {
             let whole = out.sync_all();
             drop(out);
             if let Some(to) = self.files.get(&path)
-                && let Err(e) = whole.and_then(|()| fs::rename(&part, to))
+                && let Err(e) = whole.and_then(|()| match replaces {
+                    true => fs::rename(&part, to),
+                    // What came there meanwhile was not asked about.
+                    false => crate::ops::rename_new(&part, to),
+                })
             {
                 let _ = fs::remove_file(&part);
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    self.failed(&path, &e.to_string());
+                    return Ok(());
+                }
                 self.broken = true;
                 return Err(e);
             }

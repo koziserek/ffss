@@ -55,6 +55,18 @@ fn coming(from: &Path, to: &str, all: &mut Vec<Coming>) -> Result<(), String> {
     // What a link leads to comes in: an archive holds no links to the
     // disk it was made on.
     let meta = fs::metadata(from).map_err(failed)?;
+    if meta.is_dir()
+        && from.is_symlink()
+        && from
+            .parent()
+            .is_some_and(|dir| crate::ops::is_in(dir, from))
+    {
+        return Err(format!(
+            "{} is a link to a folder that it is in, so what it leads to has no end. Leave it \
+             out, or take the link away first",
+            from.display()
+        ));
+    }
     all.push(Coming {
         from: from.to_owned(),
         to: to.to_owned(),
@@ -221,8 +233,8 @@ pub(super) fn bring_in(
 
 /// A file beside `file` that is not there yet, for the new archive.
 fn beside(file: &Path) -> PathBuf {
-    let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
-    let name = name.unwrap_or_default();
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let name = crate::ops::cut_for_part(&name);
     (1..)
         .map(|n| file.with_file_name(format!(".{name}.ffss-{}-{n}", std::process::id())))
         .find(|p| fs::symlink_metadata(p).is_err())
@@ -236,6 +248,9 @@ pub(super) fn in_place(
     file: &Path,
     write: impl FnOnce(fs::File) -> Result<bool, String>,
 ) -> Result<bool, String> {
+    // Where a link leads to the archive, the archive is what changes.
+    let file = &fs::canonicalize(file).map_err(say)?;
+    let before = super::stamp(file).map_err(say)?;
     let temp = beside(file);
     let made = fs::File::create_new(&temp)
         .map_err(|e| format!("the folder it is in cannot be written to ({e})"))?;
@@ -252,6 +267,12 @@ pub(super) fn in_place(
             // The new archive may be used as the old one could.
             if let Ok(meta) = fs::metadata(file) {
                 let _ = fs::set_permissions(&temp, meta.permissions());
+            }
+            // What another program wrote into it since is not in the new
+            // one.
+            if super::stamp(file).ok() != Some(before) {
+                let _ = fs::remove_file(&temp);
+                return Err("another program changed it meanwhile. Try again".into());
             }
             fs::rename(&temp, file).map_err(|e| {
                 let _ = fs::remove_file(&temp);
