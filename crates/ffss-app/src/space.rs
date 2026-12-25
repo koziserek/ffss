@@ -1101,7 +1101,7 @@ fn look(
         // The table can be behind the disk: only what is still there is
         // gone to.
         Some(_) if gone(&to) => state.info(format!(
-            "{} is not there any more. Read the folders again (F5) to see what is there now",
+            "{} is not there any more. Read the folders again (Ctrl+R) to see what is there now",
             to.display()
         )),
         Some(tile) => state.request(Action::Go {
@@ -1204,7 +1204,7 @@ pub fn ui(mut head: Head<'_>, own: TileId, pane: &mut SpacePane, state: &mut App
             ),
             false => format!(
                 "{} is not among the names that were read, so its sizes are not known. \
-                 Read the folders again (F5) to see what is there now.",
+                 Read the folders again (Ctrl+R) to see what is there now.",
                 dir.display()
             ),
         });
@@ -1234,7 +1234,7 @@ pub fn ui(mut head: Head<'_>, own: TileId, pane: &mut SpacePane, state: &mut App
         // gone to.
         Some(Asked::InFiles(path, _)) if gone(&path) => {
             state.info(format!(
-                "{} is not there any more. Read the folders again (F5) to see what is there now",
+                "{} is not there any more. Read the folders again (Ctrl+R) to see what is there now",
                 path.display()
             ));
         }

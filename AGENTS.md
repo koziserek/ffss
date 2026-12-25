@@ -99,7 +99,7 @@ files: the programs that open their kind, and the actions of KDE
 Plasma's service menus),
 `host.rs` (running a program on the system from inside a Flatpak),
 `run.rs` (a file that is a program, and what a Terminal pane starts
-to run it),
+to run it, and starting an application of macOS),
 `shells.rs` (what the shell of a Terminal pane is doing: the folder it
 is in and the program in front, asked of `/proc` or, from a Flatpak, of
 the system),

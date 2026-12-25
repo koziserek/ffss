@@ -106,6 +106,12 @@ pub fn mounted() -> Mounted {
                 None => {}
             }
         }
+        // A share connected to without a drive, as `net use \\nas\photos`
+        // or a password typed in the Explorer, is a place too.
+        found
+            .network
+            .extend(windows_connected().iter().map(|share| windows_unc(share)));
+        found.network.dedup_by(|a, b| a.path == b.path);
         found
     }
     #[cfg(not(windows))]
@@ -197,6 +203,106 @@ fn windows_drive(drive: &str, share: &str) -> Place {
         path: PathBuf::from(drive),
         from: (!share.is_empty()).then(|| share.to_owned()),
     }
+}
+
+/// A share of Windows connected to without a drive, as `\\nas\photos`:
+/// named `photos on nas`, and gone to at `\\nas\photos\`.
+#[cfg(any(windows, test))]
+fn windows_unc(share: &str) -> Place {
+    let address = (share.replace('\\', "/"))
+        .replace("@SSL", "")
+        .replace("/DavWWWRoot", "");
+    let root = format!("{}\\", share.trim_end_matches('\\'));
+    Place {
+        name: share_where(&address).unwrap_or_else(|| share.to_owned()),
+        path: PathBuf::from(root),
+        from: Some(share.to_owned()),
+    }
+}
+
+/// The shares of other machines that Windows is connected to without a
+/// drive: `\\nas\photos`, each once. Those with a drive are found by
+/// their drive ([`windows_share`]).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_connected() -> Vec<String> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::NetworkManagement::WNet::{
+        NETRESOURCEW, RESOURCE_CONNECTED, RESOURCETYPE_DISK, WNetCloseEnum, WNetEnumResourceW,
+        WNetOpenEnumW,
+    };
+    const MORE_DATA: u32 = 234;
+    /// A text the system wrote, ended by a nul; None for a null.
+    ///
+    /// SAFETY: `at` is null or points at a nul-ended text that lives as
+    /// long as the buffer it was written into, which the caller holds.
+    unsafe fn text(at: *const u16) -> Option<String> {
+        if at.is_null() {
+            return None;
+        }
+        let mut length = 0;
+        // SAFETY: the text ends with a nul, which is read last.
+        while unsafe { *at.add(length) } != 0 {
+            length += 1;
+        }
+        // SAFETY: the `length` characters before the nul were just read.
+        let wide = unsafe { std::slice::from_raw_parts(at, length) };
+        Some(String::from_utf16_lossy(wide))
+    }
+    let mut found: Vec<String> = Vec::new();
+    let mut list: HANDLE = std::ptr::null_mut();
+    // SAFETY: a null names no container, which with RESOURCE_CONNECTED
+    // asks for all the connections; `list` is ours to write.
+    let opened = unsafe {
+        WNetOpenEnumW(
+            RESOURCE_CONNECTED,
+            RESOURCETYPE_DISK,
+            0,
+            std::ptr::null(),
+            &mut list,
+        )
+    };
+    if opened != 0 {
+        return found;
+    }
+    // Kept as u64 so that the records written into it lie as they must.
+    let mut buffer: Vec<u64> = vec![0; 2048];
+    loop {
+        let mut count = u32::MAX;
+        let mut size = (buffer.len() * 8) as u32;
+        // SAFETY: `buffer` has room for `size` bytes, which the call
+        // writes no more than; `list` is open until it is closed below.
+        let said =
+            unsafe { WNetEnumResourceW(list, &mut count, buffer.as_mut_ptr().cast(), &mut size) };
+        match said {
+            0 => {
+                let records = buffer.as_ptr().cast::<NETRESOURCEW>();
+                for at in 0..count as usize {
+                    // SAFETY: the call wrote `count` records at the start
+                    // of `buffer`, and the texts they point at after them.
+                    let record = unsafe { &*records.add(at) };
+                    // SAFETY: the texts are in `buffer`, which is held.
+                    let local = unsafe { text(record.lpLocalName) };
+                    // SAFETY: as above.
+                    let remote = unsafe { text(record.lpRemoteName) };
+                    if let (None | Some(""), Some(remote)) = (local.as_deref(), remote)
+                        && remote.starts_with("\\\\")
+                        && !found.iter().any(|f| f.eq_ignore_ascii_case(&remote))
+                    {
+                        found.push(remote);
+                    }
+                }
+            }
+            // One record needs more room than there is: `size` says how
+            // much.
+            MORE_DATA => buffer.resize((size as usize).div_ceil(8).max(buffer.len() * 2), 0),
+            // No more records (259), or an error.
+            _ => break,
+        }
+    }
+    // SAFETY: `list` was opened above and is closed once.
+    unsafe { WNetCloseEnum(list) };
+    found
 }
 
 /// The share a drive of Windows is, as `\\nas\photos`: None for a
@@ -910,6 +1016,20 @@ kio-fuse /run/user/1000/kio-fuse-AbCdEf fuse.kio-fuse rw 0 0
             assert_eq!(place.path, PathBuf::from(drive));
             assert_eq!(place.from.is_some(), !share.is_empty());
         }
+    }
+
+    #[test]
+    fn a_share_of_windows_without_a_drive_is_named_by_where_it_is() {
+        let place = windows_unc("\\\\nas\\photos");
+        assert_eq!(place.name, "photos on nas");
+        assert_eq!(place.path, PathBuf::from("\\\\nas\\photos\\"));
+        assert_eq!(place.from.as_deref(), Some("\\\\nas\\photos"));
+        let dav = windows_unc("\\\\cloud.example.com@SSL\\DavWWWRoot");
+        assert_eq!(dav.name, "cloud.example.com");
+        assert_eq!(
+            dav.path,
+            PathBuf::from("\\\\cloud.example.com@SSL\\DavWWWRoot\\")
+        );
     }
 
     #[test]

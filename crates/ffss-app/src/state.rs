@@ -149,7 +149,8 @@ pub enum Action {
     /// What Enter does on a file: run it in a Terminal pane when it is a
     /// program (`ffss_core::run::on_enter`), else open it as [`Action::Open`].
     Enter(PathBuf),
-    /// Run the file, a program, in a new Terminal pane in its folder.
+    /// Run the file, a program, in a new Terminal pane in its folder, or
+    /// start the application of macOS that the folder is.
     Run(PathBuf),
     /// Run what the cursor is on, as [`Action::Run`].
     RunPicked,
@@ -1794,7 +1795,7 @@ pub struct AppState {
     /// How often and how lately each folder was shown, for the jump to
     /// a folder.
     pub visits: ffss_core::frecency::Visits,
-    /// Goes up at each F5 and each task that ends: a Files pane that
+    /// Goes up at each reload and each task that ends: a Files pane that
     /// lists many folders at once reads them again then (`flat.rs`).
     pub flat_round: u64,
     /// The searches the user saved and used lately, and the folders a
@@ -2074,6 +2075,20 @@ impl AppState {
         });
     }
 
+    /// Starts the application of macOS in the folder `path`, and says on
+    /// the status line when the system could not. On a thread, as the
+    /// system may look through a new application first.
+    pub fn start_app(&mut self, path: PathBuf) {
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        self.info(format!("Starting {}", crate::panes::folder_name(&path)));
+        std::thread::spawn(move || {
+            if let Err(why) = ffss_core::run::start_app(&path) {
+                let _ = tx.send(Arrived::Said(why, true));
+                wake.call();
+            }
+        });
+    }
+
     pub fn request(&mut self, action: Action) {
         self.pending.push(action);
     }
@@ -2179,7 +2194,7 @@ impl AppState {
             // watching is not tried again.
             if !why.is_empty() {
                 self.info(format!(
-                    "Folders are not watched for changes here ({why}). F5 reads them again"
+                    "Folders are not watched for changes here ({why}). Ctrl+R reads them again"
                 ));
             }
             self.folders.unwatched = Some(String::new());
