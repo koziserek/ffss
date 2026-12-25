@@ -6433,7 +6433,12 @@ fn a_calendar_on_the_web_is_added_by_its_address() {
         .type_text("webcal://p01-calendars.icloud.com/published/2/abc");
     h.run_steps(3);
     wait_for(&mut h, "Secret address in iCal format");
-    h.get_by_label("Add").click();
+    // The first "Add" is the one beside the field: those of what was
+    // found on this computer follow it.
+    h.query_all_by_label("Add")
+        .next()
+        .expect("the button beside the field")
+        .click();
     h.run_steps(3);
     let sources = relations_of(&h).sources;
     assert_eq!(sources.len(), 1);
