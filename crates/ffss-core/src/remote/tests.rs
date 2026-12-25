@@ -902,7 +902,12 @@ fn a_name_that_is_not_text_stays_here_and_is_said() {
     fs::create_dir(&photos).unwrap();
     fs::write(photos.join("ok.txt"), "ok").unwrap();
     let odd = photos.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
-    fs::write(&odd, "precious").unwrap();
+    match fs::write(&odd, "precious") {
+        // A disk can refuse such a name itself, as ZFS does when it is told
+        // to take UTF-8 only: then there is none to lose.
+        Err(e) if e.raw_os_error() == Some(libc::EILSEQ) => return,
+        wrote => wrote.unwrap(),
+    }
     for moving in [false, true] {
         let (from, to) = (vec![photos.clone()], f.far.join("home"));
         let how = Clash::Replace.into();
