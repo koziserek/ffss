@@ -308,6 +308,9 @@ pub enum Action {
     /// Bring the Relations pane on screen, with this file in its middle,
     /// or the file under the cursor where none is named.
     ShowRelations(Option<PathBuf>),
+    /// Bring a Relations pane on screen with the cursor in its search
+    /// box.
+    SearchRelations,
     /// Ask whether these things of the trash are to be deleted for good.
     AskPurge(Vec<ffss_core::trashed::Item>),
     /// Ask whether everything in the trash is to be deleted for good.

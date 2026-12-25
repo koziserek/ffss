@@ -124,7 +124,7 @@ pub struct SearchPane {
 
 /// Something shared that is the same only as itself: what a pane holds
 /// of a search is not compared part by part.
-struct Same<T>(Arc<T>);
+pub(crate) struct Same<T>(pub(crate) Arc<T>);
 
 impl<T> Clone for Same<T> {
     fn clone(&self) -> Self {
@@ -813,7 +813,7 @@ fn marked_name(
 
 /// How a part of a text that was looked for is written: on the colour
 /// of what is picked, thinned so that the letters stay as they are.
-fn marked_format(ui: &Ui, plain: &egui::TextFormat) -> egui::TextFormat {
+pub(crate) fn marked_format(ui: &Ui, plain: &egui::TextFormat) -> egui::TextFormat {
     egui::TextFormat {
         background: ui.visuals().selection.bg_fill.gamma_multiply(0.55),
         ..plain.clone()

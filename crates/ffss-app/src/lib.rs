@@ -1993,6 +1993,12 @@ impl FfssApp {
                 let new = || Pane::Trash(Default::default());
                 (self.desk).show_pane(&mut self.state.shell, is, new);
             }
+            Action::SearchRelations => {
+                self.state.relations.find = true;
+                let is = |p: &Pane| matches!(p, Pane::Relations(_)).then_some(0);
+                let new = || Pane::Relations(Default::default());
+                (self.desk).show_pane(&mut self.state.shell, is, new);
+            }
             Action::ShowRelations(path) => {
                 let path =
                     path.or_else(|| self.state.picked.as_ref().map(|(path, _)| path.clone()));
@@ -2555,6 +2561,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::ShowMetadata, "Metadata");
                 menu_item(ui, s, Cmd::ShowSpace, "Space used in this folder");
                 menu_item(ui, s, Cmd::ShowRelations, "Relations of this file");
+                menu_item(ui, s, Cmd::SearchRelations, "Search the relations…");
                 menu_item(
                     ui,
                     s,

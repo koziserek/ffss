@@ -402,11 +402,12 @@ fn command_line(words: &[String]) -> String {
 
 /// Whether a shortcut still runs its command while a Terminal pane has
 /// the keys: one with Ctrl and Shift, but for the two the pane uses
-/// itself, to copy and to paste.
+/// itself, to copy and to paste. And F12 by itself, which focus mode
+/// is left with: few programs of a shell use it.
 pub fn leaves(key: &egui::KeyboardShortcut) -> bool {
     let m = key.modifiers;
     let own = matches!(key.logical_key, egui::Key::C | egui::Key::V) && !m.alt;
-    m.command && m.shift && !own
+    (m.command && m.shift && !own) || (key.logical_key == egui::Key::F12 && m.is_none())
 }
 
 /// The id of the grid of a session, which is what has the keys.

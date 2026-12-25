@@ -17,7 +17,7 @@
 /// The plain letters `c` is searched as, in lower case. None for a
 /// character that stays as it is, and nothing for a mark that goes on
 /// the letter before it.
-fn plain(c: char) -> Option<&'static str> {
+pub(super) fn plain(c: char) -> Option<&'static str> {
     Some(match c as u32 {
         // Marks that go on the letter before them.
         0x300..=0x36f => "",

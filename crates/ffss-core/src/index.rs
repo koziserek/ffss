@@ -61,6 +61,12 @@ mod query;
 pub use look::{By, Hit, Hits, Order, Want, find};
 pub use query::Query;
 
+/// The plain letters a search may type for `c`, a letter in lower case
+/// with a mark on it: see `fold.rs`. None for one that stays as it is.
+pub(crate) fn without_mark(c: char) -> Option<&'static str> {
+    fold::plain(c)
+}
+
 mod change;
 mod follow;
 #[cfg(target_os = "linux")]

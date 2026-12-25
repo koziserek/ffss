@@ -9,6 +9,8 @@
 //! of its path (`Places/Hel` is `Hel`), digiKam's own tags (under
 //! `_Digikam_Internal_Tags_`) are left out, and the album a photo is
 //! in is one of its tags too. A photo in digiKam's trash is left out.
+//! Its title and its caption (`ImageComments`) are kept as what is
+//! written about it, for a search.
 //!
 //! **Apple Photos** keeps `database/Photos.sqlite` in its
 //! `.photoslibrary` folder (Photos 5 and later). Its tables are those
@@ -17,7 +19,9 @@
 //! found by the names of their columns. A photo (`ZASSET`, or
 //! `ZGENERICASSET` before) has its keywords (`ZKEYWORD`), the albums the
 //! user made (`ZGENERICALBUM`) and the people in it (`ZPERSON` through
-//! `ZDETECTEDFACE`) as its tags, and lies under `originals/`. One that
+//! `ZDETECTEDFACE`) as its tags, and lies under `originals/`. Its
+//! title and its caption (`ZTITLE`, and `ZLONGDESCRIPTION` of
+//! `ZASSETDESCRIPTION`) are kept as what is written about it. One that
 //! is only in iCloud is still read, and is opened from there once
 //! Photos brought it back.
 //!
@@ -231,6 +235,26 @@ fn read_digikam(db: &Db) -> Option<Said> {
             }
         }
     }
+    // What is written about each photo: its title, then its caption.
+    let mut written: HashMap<i64, Vec<(i64, String)>> = HashMap::new();
+    if let Some(comments) = Rows::of(db, "ImageComments") {
+        let (image, kind, text) = (
+            comments.column("imageid"),
+            comments.column("type"),
+            comments.column("comment"),
+        );
+        for row in &comments.rows {
+            // 1 is a caption, 2 a headline, 3 a title.
+            if let (Some(i), Some(kind), Some(text)) = (
+                at(row, image).int(),
+                at(row, kind).int(),
+                at(row, text).text().map(str::trim),
+            ) && !text.is_empty()
+            {
+                written.entry(i).or_default().push((-kind, text.to_owned()));
+            }
+        }
+    }
     let mut said = Said::default();
     let (id, album, name, status) = (
         images.column("id"),
@@ -272,6 +296,12 @@ fn read_digikam(db: &Db) -> Option<Said> {
             piece.list(&name, Facet::Tag, &under);
         }
         piece.list(album_name, Facet::Album, "");
+        if let Some(mut lines) = written.remove(&n) {
+            lines.sort();
+            lines.dedup();
+            let lines: Vec<String> = lines.into_iter().map(|(_, text)| text).collect();
+            piece.text = super::search::kept(&lines.join("\n"));
+        }
         piece.path = Some(path);
         said.pieces.push(piece);
     }
@@ -409,12 +439,15 @@ fn read_apple(db: &Db, library: &Path) -> Option<Said> {
     let mut original: HashMap<i64, String> = HashMap::new();
     let mut offset: HashMap<i64, i64> = HashMap::new();
     let mut attributes_of: HashMap<i64, i64> = HashMap::new();
+    // What is written about each photo: its title, then its caption.
+    let mut written: HashMap<i64, Vec<String>> = HashMap::new();
     if let Some(more) = Rows::of(db, "ZADDITIONALASSETATTRIBUTES") {
-        let (apk, asset, name, zone) = (
+        let (apk, asset, name, zone, title) = (
             more.column("Z_PK"),
             more.column("ZASSET"),
             more.column("ZORIGINALFILENAME"),
             more.column("ZTIMEZONEOFFSET"),
+            more.column("ZTITLE"),
         );
         for row in &more.rows {
             let Some(a) = at(row, asset).int() else {
@@ -428,6 +461,28 @@ fn read_apple(db: &Db, library: &Path) -> Option<Said> {
             }
             if let Some(z) = at(row, zone).int() {
                 offset.insert(a, z);
+            }
+            if let Some(title) = at(row, title).text().map(str::trim)
+                && !title.is_empty()
+            {
+                written.entry(a).or_default().push(title.to_owned());
+            }
+        }
+    }
+    if let Some(captions) = Rows::of(db, "ZASSETDESCRIPTION") {
+        let (attributes, text) = (
+            captions.column("ZASSETATTRIBUTES"),
+            captions.column("ZLONGDESCRIPTION"),
+        );
+        for row in &captions.rows {
+            if let (Some(a), Some(text)) = (
+                at(row, attributes)
+                    .int()
+                    .and_then(|p| attributes_of.get(&p)),
+                at(row, text).text().map(str::trim),
+            ) && !text.is_empty()
+            {
+                written.entry(*a).or_default().push(text.to_owned());
             }
         }
     }
@@ -576,6 +631,9 @@ fn read_apple(db: &Db, library: &Path) -> Option<Said> {
                 piece.list(name, Facet::Tag, "");
             }
         }
+        if let Some(lines) = written.remove(&n) {
+            piece.text = super::search::kept(&lines.join("\n"));
+        }
         piece.path = Some(path);
         said.pieces.push(piece);
     }
@@ -619,6 +677,8 @@ mod tests {
             super::super::day_of("2026-06-14").map(|d| d + 37_800)
         );
         assert_eq!(first.detail, "54.6000, 18.8000");
+        assert_eq!(&*first.text, "Hel harbour\nFishing boats at dusk");
+        assert_eq!(&*said.pieces[1].text, "");
         assert_eq!(said.pieces[1].tags, ["Anna", "Trip"]);
     }
 
@@ -631,6 +691,10 @@ mod tests {
         assert_eq!(said.pieces.len(), 2, "the photo in the trash is left out");
         let first = &said.pieces[0];
         assert_eq!(first.title, "IMG_0001.HEIC");
+        assert_eq!(
+            &*first.text,
+            "On the pier\nAnna with the kite, before the storm"
+        );
         assert_eq!(
             first.path.as_deref(),
             Some(library.join("originals/A/1A2B.heic").as_path())
