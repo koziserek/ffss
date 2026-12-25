@@ -918,10 +918,15 @@ mod tests {
         let graph = build(&sources, &Progress::default());
         assert_eq!(graph.problems.len(), 1);
         let daily = graph
-            .find(&dir.join("vault/Daily/2026-06-14.md").to_string_lossy())
+            .find(
+                &dir.join("vault")
+                    .join("Daily")
+                    .join("2026-06-14.md")
+                    .to_string_lossy(),
+            )
             .unwrap();
         let hel = graph
-            .find(&dir.join("vault/Hel.md").to_string_lossy())
+            .find(&dir.join("vault").join("Hel.md").to_string_lossy())
             .unwrap();
         assert!(graph.neighbors(daily).contains(&(hel, EdgeKind::Links)));
         assert!(graph.find("#trip").is_some() && graph.find("#sea").is_some());
