@@ -54,6 +54,15 @@ fn has_app_name(name: &str) -> bool {
 /// the system has started it, or said why it cannot, which may take as
 /// long as the system needs to check an application that is new to it.
 pub fn start_app(path: &Path) -> Result<(), String> {
+    // `open` may show a folder that is only named as one in the Finder,
+    // and say that all went well. An app made for the iPad has its parts
+    // in `Wrapper`.
+    if !path.join("Contents/Info.plist").exists() && !path.join("Wrapper").exists() {
+        return Err(format!(
+            "Could not run {}: there is no whole app in it. Open it as a folder to see what it holds",
+            path.display()
+        ));
+    }
     let said = std::process::Command::new("open")
         .arg(path)
         .stdin(std::process::Stdio::null())
@@ -214,9 +223,16 @@ mod tests {
         assert_eq!(is_app("Safari.app"), cfg!(target_os = "macos"));
     }
 
+    #[test]
+    fn a_folder_that_is_only_named_as_an_application_is_not_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = start_app(dir.path()).unwrap_err();
+        assert!(said.contains("no whole app"), "{said}");
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
-    fn an_application_is_started_and_one_that_cannot_be_says_so() {
+    fn an_application_is_started() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("Ffss Test.app");
@@ -242,8 +258,6 @@ mod tests {
             assert!(start.elapsed().as_secs() < 60, "it was not started");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let gone = start_app(&dir.path().join("Gone.app")).unwrap_err();
-        assert!(gone.contains("Gone.app"), "{gone}");
     }
 
     #[cfg(unix)]
