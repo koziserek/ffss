@@ -1,0 +1,875 @@
+//! What ties the user's things together: photos, notes, the highlights
+//! in PDF files and the events of a calendar, joined by the tags they
+//! share, the links between them and the days they happened on. The
+//! Relations pane of the app draws it.
+//!
+//! - **Sources** ([`Source`]) are what the user chose to have read: a
+//!   folder of photos, a vault of notes (Obsidian, Logseq or plain
+//!   Markdown), a folder of PDF files, and a calendar file or a folder
+//!   of them. Nothing is ever written to a source here.
+//! - **The graph** ([`Graph`]) holds a node for each thing and for each
+//!   tag ([`Node`], [`NodeKind`]), and an edge for each tie between two
+//!   ([`EdgeKind`]): a thing carries a tag, a note links to something, a
+//!   highlight is in a PDF file, something happened during an event, or
+//!   on the day of a daily note. The last two are worked out from the
+//!   dates, not read.
+//! - **It is read from the sources** ([`build`]), on a thread of its
+//!   own, which says how far it is and can be stopped ([`Progress`]),
+//!   and is kept in memory only: it is made again from the sources
+//!   whenever they are read again, so it is never the only copy of
+//!   anything. What the pane asks of it goes through [`Store`], so that
+//!   a store on disk can take its place without a change to the pane.
+//! - **What the pane draws** is asked for in one call: the things
+//!   around one node ([`Graph::around`]), the tags (`tags`), and the
+//!   dated things in a span of time ([`Graph::dated`]), each through a
+//!   [`Filter`] of the kinds and the span the user switched on.
+//!
+//! Each kind of source has a reader of its own: the photos are read
+//! here, with the tags of `tags.rs` and the date of `meta.rs`; notes in
+//! `relations/notes.rs`, PDF files in `relations/pdf.rs` and calendars
+//! in `relations/ics.rs`.
+
+mod ics;
+mod notes;
+mod pdf;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+/// A number that names a node of a [`Graph`].
+pub type Id = u32;
+
+/// One day, in seconds.
+pub const DAY: i64 = 86_400;
+
+/// What kind of things a source holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SourceKind {
+    /// A folder of photos, read with their tags, stars and dates.
+    Photos,
+    /// A vault of notes in Markdown.
+    Notes,
+    /// A folder of PDF files, read for their highlights and notes.
+    Pdfs,
+    /// A calendar file (`.ics`) or a folder of them.
+    Calendar,
+}
+
+impl SourceKind {
+    pub const ALL: [SourceKind; 4] = [
+        SourceKind::Photos,
+        SourceKind::Notes,
+        SourceKind::Pdfs,
+        SourceKind::Calendar,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SourceKind::Photos => "Folder of photos",
+            SourceKind::Notes => "Vault of notes",
+            SourceKind::Pdfs => "Folder of PDF files",
+            SourceKind::Calendar => "Calendar",
+        }
+    }
+
+    /// What is read from such a source.
+    pub fn what(self) -> &'static str {
+        match self {
+            SourceKind::Photos => "Photos with their tags, stars, date taken and place",
+            SourceKind::Notes => "Notes in Markdown (Obsidian, Logseq): links, tags, daily notes",
+            SourceKind::Pdfs => "The highlights and notes in PDF files, with their dates",
+            SourceKind::Calendar => "Events of .ics files: when, where and their categories",
+        }
+    }
+}
+
+/// A place the user chose to have read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    pub kind: SourceKind,
+    pub path: PathBuf,
+    /// Whether it is read: a source can be switched off without being
+    /// forgotten.
+    #[serde(default = "yes")]
+    pub on: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What a node stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeKind {
+    Photo,
+    Note,
+    Pdf,
+    Highlight,
+    Event,
+    Tag,
+}
+
+impl NodeKind {
+    /// Every kind, in the order the pane lists them.
+    pub const ALL: [NodeKind; 6] = [
+        NodeKind::Photo,
+        NodeKind::Note,
+        NodeKind::Highlight,
+        NodeKind::Pdf,
+        NodeKind::Event,
+        NodeKind::Tag,
+    ];
+
+    /// What a group of them is called.
+    pub fn label(self) -> &'static str {
+        match self {
+            NodeKind::Photo => "Photos",
+            NodeKind::Note => "Notes",
+            NodeKind::Pdf => "PDF files",
+            NodeKind::Highlight => "Highlights",
+            NodeKind::Event => "Events",
+            NodeKind::Tag => "Tags",
+        }
+    }
+
+    /// What one of them is called.
+    pub fn one(self) -> &'static str {
+        match self {
+            NodeKind::Photo => "Photo",
+            NodeKind::Note => "Note",
+            NodeKind::Pdf => "PDF file",
+            NodeKind::Highlight => "Highlight",
+            NodeKind::Event => "Event",
+            NodeKind::Tag => "Tag",
+        }
+    }
+
+    /// Its place in [`NodeKind::ALL`], for a table by kind.
+    pub fn index(self) -> usize {
+        NodeKind::ALL.iter().position(|k| *k == self).unwrap_or(0)
+    }
+}
+
+/// A thing, or a tag.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    pub kind: NodeKind,
+    /// What tells it from every other node: its path, a path and a
+    /// number for a highlight or an event, `#` and the name in lower
+    /// case for a tag.
+    pub key: String,
+    /// What it is called where it is shown.
+    pub title: String,
+    /// The file it is, or is in. None for a tag.
+    pub path: Option<PathBuf>,
+    /// When it happened, as seconds since 1970 by the clock of where it
+    /// happened (the time of the camera, the note, the calendar), so
+    /// that a day is the day it was there.
+    pub at: Option<i64>,
+    /// When it ended, for an event.
+    pub end: Option<i64>,
+    /// A line more: the folder, the page, the place.
+    pub detail: String,
+    /// Where it was found, by its place among the sources.
+    pub source: Option<usize>,
+}
+
+impl Node {
+    fn thing(kind: NodeKind, key: String, title: String, path: &Path, source: usize) -> Node {
+        Node {
+            kind,
+            key,
+            title,
+            path: Some(path.to_owned()),
+            at: None,
+            end: None,
+            detail: String::new(),
+            source: Some(source),
+        }
+    }
+
+    /// When it ended, or when it happened for what takes no time.
+    pub fn until(&self) -> Option<i64> {
+        self.end.or(self.at)
+    }
+}
+
+/// How two nodes are tied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EdgeKind {
+    /// The thing carries the tag.
+    Tagged,
+    /// The note links to it or shows it.
+    Links,
+    /// The highlight is in the PDF file.
+    In,
+    /// It happened while the event went on.
+    During,
+    /// It happened on the day of the daily note.
+    SameDay,
+}
+
+impl EdgeKind {
+    /// What the tie is called, from the side of what it starts at.
+    pub fn label(self) -> &'static str {
+        match self {
+            EdgeKind::Tagged => "tagged",
+            EdgeKind::Links => "links to",
+            EdgeKind::In => "in",
+            EdgeKind::During => "during",
+            EdgeKind::SameDay => "same day",
+        }
+    }
+}
+
+/// What a pane asks of a graph, whatever keeps it.
+pub trait Store: Send + Sync {
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn node(&self, id: Id) -> Option<&Node>;
+    /// The node of this key, as [`Node::key`] has it.
+    fn find(&self, key: &str) -> Option<Id>;
+    /// Every node tied to this one, and how.
+    fn neighbors(&self, id: Id) -> Vec<(Id, EdgeKind)>;
+}
+
+/// Which nodes are shown: by their kind and by when they happened.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Filter {
+    /// By [`NodeKind::index`]. A tag is always shown.
+    pub kinds: [bool; 6],
+    /// Only what happened between these, where set. What has no date
+    /// is shown only while neither is set.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+}
+
+impl Default for Filter {
+    fn default() -> Filter {
+        Filter {
+            kinds: [true; 6],
+            from: None,
+            to: None,
+        }
+    }
+}
+
+impl Filter {
+    pub fn shows(&self, node: &Node) -> bool {
+        if node.kind == NodeKind::Tag {
+            return true;
+        }
+        if !self.kinds[node.kind.index()] {
+            return false;
+        }
+        if self.from.is_none() && self.to.is_none() {
+            return true;
+        }
+        let (Some(at), Some(until)) = (node.at, node.until()) else {
+            return false;
+        };
+        self.from.is_none_or(|from| until >= from) && self.to.is_none_or(|to| at <= to)
+    }
+}
+
+/// The nodes around one, for the pane to lay out in two rings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Around {
+    /// What is tied to it, with how; the tags first, then by kind and
+    /// date.
+    pub inner: Vec<(Id, EdgeKind)>,
+    /// What is a step further: for a tag, the tags most often given
+    /// with it; for a thing, the things that share the most of its
+    /// tags. With how strongly, the strongest first.
+    pub outer: Vec<(Id, f32)>,
+    /// How many were tied in all, before `limit` cut the inner ring.
+    pub all: usize,
+}
+
+/// The graph, kept in memory.
+#[derive(Debug, Default)]
+pub struct Graph {
+    nodes: Vec<Node>,
+    keys: HashMap<String, Id>,
+    /// For each node, the nodes it is tied to, and how.
+    ties: Vec<Vec<(Id, EdgeKind)>>,
+    edges: usize,
+    /// What went wrong while reading, one line each: a source that is
+    /// not there, a file that could not be read.
+    pub problems: Vec<String>,
+}
+
+impl Store for Graph {
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    fn node(&self, id: Id) -> Option<&Node> {
+        self.nodes.get(id as usize)
+    }
+
+    fn find(&self, key: &str) -> Option<Id> {
+        self.keys.get(key).copied()
+    }
+
+    fn neighbors(&self, id: Id) -> Vec<(Id, EdgeKind)> {
+        self.ties.get(id as usize).cloned().unwrap_or_default()
+    }
+}
+
+/// The key of a tag: what tells it from the others whatever its case.
+pub fn tag_key(name: &str) -> String {
+    format!("#{}", name.trim().trim_start_matches('#').to_lowercase())
+}
+
+impl Graph {
+    /// How many ties there are.
+    pub fn edges(&self) -> usize {
+        self.edges
+    }
+
+    /// Adds `node`, or gives the one of its key that is there already.
+    pub fn add(&mut self, node: Node) -> Id {
+        if let Some(id) = self.keys.get(&node.key) {
+            return *id;
+        }
+        let id = self.nodes.len() as Id;
+        self.keys.insert(node.key.clone(), id);
+        self.nodes.push(node);
+        self.ties.push(Vec::new());
+        id
+    }
+
+    /// The node of the tag `name`, made the first time.
+    pub fn tag(&mut self, name: &str) -> Option<Id> {
+        let name = name.trim().trim_start_matches('#').trim();
+        if name.is_empty() {
+            return None;
+        }
+        Some(self.add(Node {
+            kind: NodeKind::Tag,
+            key: tag_key(name),
+            title: name.to_owned(),
+            path: None,
+            at: None,
+            end: None,
+            detail: String::new(),
+            source: None,
+        }))
+    }
+
+    /// Ties `a` and `b`, once.
+    pub fn tie(&mut self, a: Id, b: Id, how: EdgeKind) {
+        if a == b || self.ties[a as usize].iter().any(|(to, _)| *to == b) {
+            return;
+        }
+        self.ties[a as usize].push((b, how));
+        self.ties[b as usize].push((a, how));
+        self.edges += 1;
+    }
+
+    /// Gives `thing` the tags `names`.
+    pub fn tag_all(&mut self, thing: Id, names: &[String]) {
+        for name in names {
+            if let Some(tag) = self.tag(name) {
+                self.tie(thing, tag, EdgeKind::Tagged);
+            }
+        }
+    }
+
+    /// Every tag with how many shown things carry it, the most first.
+    pub fn tags(&self, filter: &Filter) -> Vec<(Id, usize)> {
+        let mut tags: Vec<(Id, usize)> = (self.nodes.iter().enumerate())
+            .filter(|(_, node)| node.kind == NodeKind::Tag)
+            .map(|(id, _)| {
+                let count = (self.ties[id].iter())
+                    .filter(|(to, _)| filter.shows(&self.nodes[*to as usize]))
+                    .count();
+                (id as Id, count)
+            })
+            .filter(|(_, count)| *count > 0)
+            .collect();
+        tags.sort_by(|a, b| {
+            (b.1.cmp(&a.1)).then_with(|| {
+                self.nodes[a.0 as usize]
+                    .title
+                    .cmp(&self.nodes[b.0 as usize].title)
+            })
+        });
+        tags
+    }
+
+    /// The shown things that happened between `from` and `to`, in the
+    /// order they happened.
+    pub fn dated(&self, filter: &Filter, from: i64, to: i64) -> Vec<Id> {
+        let mut found: Vec<Id> = (self.nodes.iter().enumerate())
+            .filter(|(_, node)| node.kind != NodeKind::Tag && filter.kinds[node.kind.index()])
+            .filter(|(_, node)| matches!((node.at, node.until()), (Some(at), Some(until)) if until >= from && at <= to))
+            .map(|(id, _)| id as Id)
+            .collect();
+        found.sort_by_key(|id| self.nodes[*id as usize].at);
+        found
+    }
+
+    /// When the first and the last dated thing happened.
+    pub fn span(&self) -> Option<(i64, i64)> {
+        let at = self.nodes.iter().filter_map(|node| node.at);
+        let first = at.clone().min()?;
+        let last = (self.nodes.iter().filter_map(Node::until)).max()?;
+        Some((first, last))
+    }
+
+    /// The first node that is a thing and not a tag, by date: where a
+    /// pane with nothing chosen starts. The tag given most is better.
+    pub fn start(&self, filter: &Filter) -> Option<Id> {
+        self.tags(filter).first().map(|(id, _)| *id).or_else(|| {
+            (self.nodes.iter().enumerate())
+                .find(|(_, node)| filter.shows(node))
+                .map(|(id, _)| id as Id)
+        })
+    }
+
+    /// The nodes around `id` that `filter` shows: at most `limit` in
+    /// the inner ring and `outer` in the outer one.
+    pub fn around(&self, id: Id, filter: &Filter, limit: usize, outer: usize) -> Around {
+        let Some(center) = self.nodes.get(id as usize) else {
+            return Around::default();
+        };
+        let mut inner: Vec<(Id, EdgeKind)> = (self.ties[id as usize].iter())
+            .filter(|(to, _)| filter.shows(&self.nodes[*to as usize]))
+            .copied()
+            .collect();
+        inner.sort_by(|a, b| {
+            let (na, nb) = (&self.nodes[a.0 as usize], &self.nodes[b.0 as usize]);
+            (nb.kind == NodeKind::Tag)
+                .cmp(&(na.kind == NodeKind::Tag))
+                .then_with(|| na.kind.index().cmp(&nb.kind.index()))
+                .then_with(|| na.at.cmp(&nb.at))
+                .then_with(|| na.title.cmp(&nb.title))
+        });
+        let all = inner.len();
+        let near: HashSet<Id> = inner.iter().map(|(to, _)| *to).chain([id]).collect();
+        let mut scores: HashMap<Id, f32> = HashMap::new();
+        match center.kind {
+            // The tags that the things of this tag carry too.
+            NodeKind::Tag => {
+                for (thing, _) in &inner {
+                    for (tag, how) in &self.ties[*thing as usize] {
+                        if *how == EdgeKind::Tagged && *tag != id {
+                            *scores.entry(*tag).or_default() += 1.0;
+                        }
+                    }
+                }
+            }
+            // The things that share its tags, a tag that few things
+            // carry counting for more than one that many do.
+            _ => {
+                for (tag, how) in &self.ties[id as usize] {
+                    if *how != EdgeKind::Tagged {
+                        continue;
+                    }
+                    let many = self.ties[*tag as usize].len() as f32;
+                    let weight = 1.0 / (1.0 + many).ln();
+                    for (thing, _) in &self.ties[*tag as usize] {
+                        if !near.contains(thing) && filter.shows(&self.nodes[*thing as usize]) {
+                            *scores.entry(*thing).or_default() += weight;
+                        }
+                    }
+                }
+            }
+        }
+        let mut far: Vec<(Id, f32)> = scores.into_iter().collect();
+        far.sort_by(|a, b| {
+            (b.1.total_cmp(&a.1)).then_with(|| {
+                self.nodes[a.0 as usize]
+                    .title
+                    .cmp(&self.nodes[b.0 as usize].title)
+            })
+        });
+        far.truncate(outer);
+        inner.truncate(limit);
+        Around {
+            inner,
+            outer: far,
+            all,
+        }
+    }
+
+    /// Ties what happened during an event to it, and what happened on
+    /// the day of a daily note to the note.
+    fn tie_by_date(&mut self) {
+        let mut dated: Vec<(i64, Id)> = (self.nodes.iter().enumerate())
+            .filter(|(_, node)| {
+                matches!(
+                    node.kind,
+                    NodeKind::Photo | NodeKind::Note | NodeKind::Highlight
+                )
+            })
+            .filter_map(|(id, node)| Some((node.at?, id as Id)))
+            .collect();
+        dated.sort();
+        let within = |from: i64, to: i64| -> Vec<Id> {
+            let first = dated.partition_point(|(at, _)| *at < from);
+            (dated[first..].iter())
+                .take_while(|(at, _)| *at < to)
+                .map(|(_, id)| *id)
+                .collect()
+        };
+        let mut ties: Vec<(Id, Id, EdgeKind)> = Vec::new();
+        for (id, node) in self.nodes.iter().enumerate() {
+            let Some(at) = node.at else { continue };
+            match node.kind {
+                NodeKind::Event => {
+                    let end = node.end.unwrap_or(at + 3600).max(at + 1);
+                    for thing in within(at, end) {
+                        ties.push((thing, id as Id, EdgeKind::During));
+                    }
+                }
+                NodeKind::Note if notes::is_daily(node) => {
+                    let day = at.div_euclid(DAY) * DAY;
+                    for thing in within(day, day + DAY) {
+                        if thing as usize != id && self.nodes[thing as usize].kind != NodeKind::Note
+                        {
+                            ties.push((thing, id as Id, EdgeKind::SameDay));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (a, b, how) in ties {
+            self.tie(a, b, how);
+        }
+    }
+}
+
+/// How far a reading of the sources is, and a way to stop it.
+#[derive(Debug, Default)]
+pub struct Progress {
+    /// How many files were looked at.
+    pub files: AtomicUsize,
+    /// The source being read.
+    pub now: Mutex<String>,
+    stop: AtomicBool,
+}
+
+impl Progress {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    fn reading(&self, what: String) {
+        if let Ok(mut now) = self.now.lock() {
+            *now = what;
+        }
+    }
+}
+
+/// How many files of one source are read at most: a folder past that
+/// is read in part, and says so.
+const MOST: usize = 200_000;
+
+/// The files under `dir` whose names end in one of `endings`, without
+/// what is hidden. A file is given as itself.
+fn files_under(dir: &Path, endings: &[&str], progress: &Progress) -> Vec<PathBuf> {
+    let fits = |path: &Path| {
+        (path.extension().and_then(|e| e.to_str()))
+            .is_some_and(|e| endings.iter().any(|want| want.eq_ignore_ascii_case(e)))
+    };
+    if dir.is_file() {
+        return match fits(dir) {
+            true => vec![dir.to_owned()],
+            false => Vec::new(),
+        };
+    }
+    let mut found = Vec::new();
+    let mut left = vec![dir.to_owned()];
+    while let Some(dir) = left.pop() {
+        if progress.stopped() || found.len() >= MOST {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                left.push(path);
+            } else if kind.is_file() && fits(&path) {
+                progress.files.fetch_add(1, Ordering::Relaxed);
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// When a file was last changed, as the clock here showed it.
+pub fn changed(path: &Path) -> Option<i64> {
+    let time = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(local(time))
+}
+
+/// A time as seconds since 1970 by the clock here.
+pub fn local(time: SystemTime) -> i64 {
+    chrono::DateTime::<chrono::Local>::from(time)
+        .naive_local()
+        .and_utc()
+        .timestamp()
+}
+
+/// Reads `sources` into a graph. What cannot be read is noted in
+/// [`Graph::problems`] and does not stop the rest.
+pub fn build(sources: &[Source], progress: &Progress) -> Graph {
+    let mut graph = Graph::default();
+    let mut notes_seen: Vec<(usize, &Source)> = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        if !source.on || progress.stopped() {
+            continue;
+        }
+        if !source.path.exists() {
+            graph.problems.push(format!(
+                "{} is not there. Choose it again in the sources of the Relations pane",
+                source.path.display()
+            ));
+            continue;
+        }
+        progress.reading(format!(
+            "{}: {}",
+            source.kind.label(),
+            source.path.display()
+        ));
+        match source.kind {
+            SourceKind::Photos => photos(&mut graph, at, &source.path, progress),
+            // Notes link to photos by name: they are read last.
+            SourceKind::Notes => notes_seen.push((at, source)),
+            SourceKind::Pdfs => pdf::read(&mut graph, at, &source.path, progress),
+            SourceKind::Calendar => ics::read(&mut graph, at, &source.path, progress),
+        }
+    }
+    for (at, source) in notes_seen {
+        if progress.stopped() {
+            break;
+        }
+        progress.reading(format!(
+            "{}: {}",
+            source.kind.label(),
+            source.path.display()
+        ));
+        notes::read(&mut graph, at, &source.path, progress);
+    }
+    graph.tie_by_date();
+    graph
+}
+
+fn photos(graph: &mut Graph, source: usize, dir: &Path, progress: &Progress) {
+    const ENDINGS: &[&str] = &[
+        "jpg", "jpeg", "jpe", "tif", "tiff", "heic", "heif", "avif", "png", "webp", "jxl", "arw",
+        "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
+    ];
+    for path in files_under(dir, ENDINGS, progress) {
+        if progress.stopped() {
+            return;
+        }
+        let name =
+            (path.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let key = path.to_string_lossy().into_owned();
+        let mut node = Node::thing(NodeKind::Photo, key, name, &path, source);
+        let taken = crate::meta::taken(&path);
+        node.at = taken.and_then(|(when, _)| when).or_else(|| changed(&path));
+        node.detail = match taken.and_then(|(_, place)| place) {
+            Some((lat, lon)) => format!("{lat:.4}, {lon:.4}"),
+            None => (path.parent()).map_or_else(String::new, |p| p.display().to_string()),
+        };
+        let given = crate::tags::of(&path).given();
+        let id = graph.add(node);
+        graph.tag_all(id, &given);
+    }
+}
+
+/// A date and a time as text, from seconds since 1970: `2026-06-14
+/// 10:30`, without the time when it is midnight.
+pub fn when(at: i64) -> String {
+    match chrono::DateTime::from_timestamp(at, 0) {
+        Some(time) if at.rem_euclid(DAY) == 0 => time.format("%Y-%m-%d").to_string(),
+        Some(time) => time.format("%Y-%m-%d %H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+/// Seconds since 1970 at the start of a day written `2026-06-14`.
+pub fn day_of(text: &str) -> Option<i64> {
+    let date = chrono::NaiveDate::parse_from_str(text.get(..10)?, "%Y-%m-%d").ok()?;
+    Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thing(graph: &mut Graph, kind: NodeKind, key: &str, at: Option<&str>) -> Id {
+        graph.add(Node {
+            kind,
+            key: key.to_owned(),
+            title: key.to_owned(),
+            path: None,
+            at: at.and_then(day_of),
+            end: None,
+            detail: String::new(),
+            source: None,
+        })
+    }
+
+    #[test]
+    fn a_tag_gathers_what_carries_it_and_the_tags_given_with_it() {
+        let mut graph = Graph::default();
+        let photo = thing(&mut graph, NodeKind::Photo, "a.jpg", Some("2026-06-14"));
+        let note = thing(&mut graph, NodeKind::Note, "trip.md", Some("2026-06-10"));
+        let other = thing(&mut graph, NodeKind::Photo, "b.jpg", Some("2026-07-01"));
+        graph.tag_all(photo, &["Hel".into(), "sea".into()]);
+        graph.tag_all(note, &["hel".into(), "family".into(), "sea".into()]);
+        graph.tag_all(other, &["family".into()]);
+        let hel = graph.find("#hel").unwrap();
+        assert_eq!(
+            graph.node(hel).unwrap().title,
+            "Hel",
+            "the first case seen is kept"
+        );
+        let around = graph.around(hel, &Filter::default(), 50, 6);
+        let inner: Vec<Id> = around.inner.iter().map(|(id, _)| *id).collect();
+        assert_eq!(inner, vec![photo, note], "photos before notes");
+        let sea = graph.find("#sea").unwrap();
+        assert_eq!(
+            around.outer.first().map(|(id, _)| *id),
+            Some(sea),
+            "sea is with both"
+        );
+        // Only June: the July photo goes, and so would its tag's count.
+        let june = Filter {
+            from: day_of("2026-06-01"),
+            to: day_of("2026-06-30"),
+            ..Filter::default()
+        };
+        let family = graph.find("#family").unwrap();
+        let counted: HashMap<Id, usize> = graph.tags(&june).into_iter().collect();
+        assert_eq!(counted.get(&family), Some(&1));
+    }
+
+    #[test]
+    fn things_that_share_rare_tags_are_nearer() {
+        let mut graph = Graph::default();
+        let me = thing(&mut graph, NodeKind::Photo, "me.jpg", None);
+        let rare = thing(&mut graph, NodeKind::Note, "rare.md", None);
+        let common = thing(&mut graph, NodeKind::Note, "common.md", None);
+        graph.tag_all(me, &["lighthouse".into(), "2026".into()]);
+        graph.tag_all(rare, &["lighthouse".into()]);
+        graph.tag_all(common, &["2026".into()]);
+        for n in 0..20 {
+            let more = thing(&mut graph, NodeKind::Photo, &format!("{n}.jpg"), None);
+            graph.tag_all(more, &["2026".into()]);
+        }
+        let around = graph.around(me, &Filter::default(), 50, 3);
+        assert_eq!(around.outer.first().map(|(id, _)| *id), Some(rare));
+        assert_eq!(around.inner.len(), 2, "its two tags");
+    }
+
+    #[test]
+    fn what_happened_during_an_event_or_on_a_daily_note_is_tied_to_it() {
+        let mut graph = Graph::default();
+        let trip = graph.add(Node {
+            kind: NodeKind::Event,
+            key: "cal#trip".into(),
+            title: "Hel trip".into(),
+            path: None,
+            at: day_of("2026-06-12"),
+            end: day_of("2026-06-19"),
+            detail: String::new(),
+            source: None,
+        });
+        let photo = thing(&mut graph, NodeKind::Photo, "a.jpg", Some("2026-06-14"));
+        let late = thing(&mut graph, NodeKind::Photo, "b.jpg", Some("2026-06-20"));
+        let daily = graph.add(Node {
+            kind: NodeKind::Note,
+            key: "/v/2026-06-14.md".into(),
+            title: "2026-06-14".into(),
+            path: Some(PathBuf::from("/v/2026-06-14.md")),
+            at: day_of("2026-06-14"),
+            end: None,
+            detail: String::new(),
+            source: None,
+        });
+        graph.tie_by_date();
+        let of = |id: Id| -> Vec<Id> { graph.neighbors(id).iter().map(|(to, _)| *to).collect() };
+        assert!(of(trip).contains(&photo));
+        assert!(
+            of(trip).contains(&daily),
+            "the note was written during the trip"
+        );
+        assert!(!of(trip).contains(&late));
+        assert!(of(daily).contains(&photo));
+        assert_eq!(
+            graph.span(),
+            Some((day_of("2026-06-12").unwrap(), day_of("2026-06-20").unwrap()))
+        );
+    }
+
+    #[test]
+    fn a_source_that_is_not_there_is_a_problem_and_not_a_stop() {
+        let dir = std::env::temp_dir().join(format!("ffss-rel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("vault/Daily")).unwrap();
+        std::fs::write(
+            dir.join("vault/Daily/2026-06-14.md"),
+            "Went to [[Hel]] #trip\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("vault/Hel.md"),
+            "---\ntags: [place, sea]\n---\n# Hel\n",
+        )
+        .unwrap();
+        let sources = [
+            Source {
+                kind: SourceKind::Photos,
+                path: dir.join("missing"),
+                on: true,
+            },
+            Source {
+                kind: SourceKind::Notes,
+                path: dir.join("vault"),
+                on: true,
+            },
+        ];
+        let graph = build(&sources, &Progress::default());
+        assert_eq!(graph.problems.len(), 1);
+        let daily = graph
+            .find(&dir.join("vault/Daily/2026-06-14.md").to_string_lossy())
+            .unwrap();
+        let hel = graph
+            .find(&dir.join("vault/Hel.md").to_string_lossy())
+            .unwrap();
+        assert!(graph.neighbors(daily).contains(&(hel, EdgeKind::Links)));
+        assert!(graph.find("#trip").is_some() && graph.find("#sea").is_some());
+        assert_eq!(graph.node(hel).unwrap().title, "Hel");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
