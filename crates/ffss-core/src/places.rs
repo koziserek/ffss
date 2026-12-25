@@ -1,20 +1,38 @@
 //! The places of a machine that a file manager offers to go to: the
-//! user's own folders, and the roots of what is mounted.
+//! user's own folders, the roots of the disks that are mounted, and the
+//! shares of other machines that are mounted (SMB, NFS, WebDAV, SFTP and
+//! the like), each named for people.
 
 use std::path::{Path, PathBuf};
 
 /// A place to go to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Place {
     pub name: String,
     pub path: PathBuf,
+    /// Where a share of another machine is from, for people: `photos on
+    /// nas (SMB)`. None for what is on this machine, and where the name
+    /// already says it.
+    pub from: Option<String>,
 }
 
 fn place(name: &str, path: impl Into<PathBuf>) -> Place {
     Place {
         name: name.to_owned(),
         path: path.into(),
+        from: None,
     }
+}
+
+/// What the machine has mounted, as places to go to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Mounted {
+    /// The roots of the disks of this machine: `/` and the disks under
+    /// it on Linux and macOS, the drives on Windows.
+    pub disks: Vec<Place>,
+    /// The shares of other machines: SMB, NFS, WebDAV, SFTP and what
+    /// else is mounted from a server, wherever it is mounted.
+    pub network: Vec<Place>,
 }
 
 /// The user's home folder, if the system names one.
@@ -70,56 +88,156 @@ pub fn own() -> Vec<Place> {
     places
 }
 
-/// The roots of what the machine has mounted: `/` and the disks and
-/// shares under it on Linux and macOS, the drives on Windows. On Linux
-/// also what is mounted from other machines, wherever it is mounted, and
-/// the shares that GNOME's files (gvfs) are connected to.
-pub fn devices() -> Vec<Place> {
+/// The disks and the shares of other machines that are mounted. On
+/// Linux by `/proc/mounts`, with the shares that GNOME's files (gvfs) and
+/// KDE's (kio-fuse) are connected to; on macOS by what `mount` says, and
+/// what is in `/Volumes`; on Windows by the drives, a network drive among
+/// the shares. This can take long where a share does not answer: call it
+/// on a thread.
+pub fn mounted() -> Mounted {
     #[cfg(windows)]
     {
-        (b'A'..=b'Z')
-            .map(|letter| format!("{}:\\", letter as char))
-            .filter(|drive| Path::new(drive).exists())
-            .map(|drive| place(&drive, &drive))
-            .collect()
+        let mut found = Mounted::default();
+        for letter in b'A'..=b'Z' {
+            let drive = format!("{}:\\", letter as char);
+            match windows_share(&drive) {
+                Some(share) => found.network.push(windows_drive(&drive, &share)),
+                None if Path::new(&drive).exists() => found.disks.push(place(&drive, &drive)),
+                None => {}
+            }
+        }
+        found
     }
     #[cfg(not(windows))]
     {
-        let mut places = vec![place("/", "/")];
+        let mut found = Mounted {
+            disks: vec![place("/", "/")],
+            network: Vec::new(),
+        };
         #[cfg(target_os = "linux")]
         if let Ok(mounts) = std::fs::read_to_string("/proc/mounts") {
             // A home that is itself on another machine is listed as Home.
             let home = home();
             let holds_home = |p: &Place| home.as_ref().is_some_and(|h| h.starts_with(&p.path));
-            places.extend(linux_mounts(&mounts).into_iter().filter(|p| !holds_home(p)));
+            let Mounted { disks, network } = linux_mounts(&mounts);
+            found.disks.extend(disks);
+            found
+                .network
+                .extend(network.into_iter().filter(|p| !holds_home(p)));
             for at in gvfs_roots(&mounts) {
                 let Ok(shares) = std::fs::read_dir(&at) else {
                     continue;
                 };
-                let mut found: Vec<Place> = shares
-                    .flatten()
-                    .map(|s| place(&gvfs_name(&s.file_name().to_string_lossy()), s.path()))
-                    .collect();
-                found.sort_by(|a, b| crate::list::by_name(&a.name, &b.name));
-                places.extend(found);
+                found.network.extend(
+                    (shares.flatten())
+                        .map(|s| place(&gvfs_name(&s.file_name().to_string_lossy()), s.path())),
+                );
+            }
+            for at in kio_roots(&mounts) {
+                found.network.extend(kio_shares(&at));
             }
         }
         #[cfg(target_os = "macos")]
-        if let Ok(volumes) = std::fs::read_dir("/Volumes") {
-            let mut found: Vec<Place> = volumes
-                .flatten()
-                .filter(|v| v.path().is_dir())
-                .map(|v| place(&v.file_name().to_string_lossy(), v.path()))
-                .collect();
-            found.sort_by(|a, b| crate::list::by_name(&a.name, &b.name));
-            places.extend(found);
+        {
+            let said = std::process::Command::new("/sbin/mount")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output();
+            let shares = match said {
+                Ok(said) => mac_shares(&String::from_utf8_lossy(&said.stdout)),
+                Err(_) => Vec::new(),
+            };
+            if let Ok(volumes) = std::fs::read_dir("/Volumes") {
+                let mut disks: Vec<Place> = volumes
+                    .flatten()
+                    .filter(|v| !shares.iter().any(|s| s.path == v.path()))
+                    .filter(|v| v.path().is_dir())
+                    .map(|v| place(&v.file_name().to_string_lossy(), v.path()))
+                    .collect();
+                disks.sort_by(|a, b| crate::list::by_name(&a.name, &b.name));
+                found.disks.extend(disks);
+            }
+            found.network.extend(shares);
         }
         // The storage of the device itself is home (see `home`); a card
         // or a stick is a folder of its own under /storage.
         #[cfg(target_os = "android")]
-        places.extend(android_volumes(std::path::Path::new("/storage")));
-        places
+        found
+            .disks
+            .extend(android_volumes(std::path::Path::new("/storage")));
+        found
+            .network
+            .sort_by(|a, b| crate::list::by_name(&a.name, &b.name));
+        found.network.dedup_by(|a, b| a.path == b.path);
+        found
     }
+}
+
+/// The roots of the disks the machine has mounted: [`Mounted::disks`].
+pub fn devices() -> Vec<Place> {
+    mounted().disks
+}
+
+/// A network drive of Windows, as `Z:\`, that is the share `share`:
+/// named by the share, `photos on nas (Z:)`. An empty share is one that
+/// Windows cannot name.
+#[cfg(any(windows, test))]
+fn windows_drive(drive: &str, share: &str) -> Place {
+    // `\\nas\photos` as `//nas/photos`; a WebDAV server is
+    // `\\cloud@SSL\DavWWWRoot\files`.
+    let address = (share.replace('\\', "/"))
+        .replace("@SSL", "")
+        .replace("/DavWWWRoot", "");
+    let letter = drive.trim_end_matches('\\');
+    Place {
+        name: match share_where(&address) {
+            Some(at) => format!("{at} ({letter})"),
+            None => drive.to_owned(),
+        },
+        path: PathBuf::from(drive),
+        from: (!share.is_empty()).then(|| share.to_owned()),
+    }
+}
+
+/// The share a drive of Windows is, as `\\nas\photos`: None for a
+/// drive of this machine, and an empty text where Windows cannot say
+/// which share it is.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_share(drive: &str) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    /// What `GetDriveTypeW` says of a drive of another machine.
+    const DRIVE_REMOTE: u32 = 4;
+    let root: Vec<u16> = std::ffi::OsStr::new(drive)
+        .encode_wide()
+        .chain([0])
+        .collect();
+    // SAFETY: `root` ends with a nul, and the call only reads it.
+    if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_REMOTE {
+        return None;
+    }
+    // The drive is named without its `\`: `Z:`.
+    let local: Vec<u16> = std::ffi::OsStr::new(drive.trim_end_matches('\\'))
+        .encode_wide()
+        .chain([0])
+        .collect();
+    let mut remote = vec![0u16; 1024];
+    let mut length = remote.len() as u32;
+    // SAFETY: `local` ends with a nul; `remote` has room for `length`
+    // characters, which the call writes no more than, nul included.
+    let said = unsafe { WNetGetConnectionW(local.as_ptr(), remote.as_mut_ptr(), &mut length) };
+    let share = match said {
+        0 => {
+            let end = remote.iter().position(|c| *c == 0).unwrap_or(remote.len());
+            String::from_utf16_lossy(&remote[..end])
+        }
+        // Another machine's, though Windows cannot say which (`subst` of
+        // a share, or one it lost).
+        _ => String::new(),
+    };
+    Some(share)
 }
 
 /// The cards and sticks that Android shows under `storage`: each folder
@@ -217,9 +335,10 @@ fn mounts(text: &str) -> impl Iterator<Item = (String, &str)> {
 
 /// The kinds of file system that hold the files of another machine and
 /// are mounted by a user for their files, wherever that is: shares of
-/// Windows and NFS, WebDAV, and what `sshfs`, `rclone mount` and the like
-/// mount.
-pub(crate) const REMOTE: [&str; 15] = [
+/// Windows and NFS, WebDAV, AFP, the folders a virtual machine is given
+/// by its host, what `sshfs`, `rclone mount` and the like mount, and
+/// KDE's kio-fuse.
+pub(crate) const REMOTE: [&str; 23] = [
     "cifs",
     "smb3",
     "smbfs",
@@ -235,6 +354,14 @@ pub(crate) const REMOTE: [&str; 15] = [
     "fuse.gcsfuse",
     "fuse.mount.cifs",
     "fuse.smbnetfs",
+    "fuse.kio-fuse",
+    "afpfs",
+    "fuse.afpfs",
+    "ceph",
+    "fuse.ceph-fuse",
+    "glusterfs",
+    "fuse.glusterfs",
+    "fuse.juicefs",
 ];
 
 /// The kinds of file system that hold files on the disks of this
@@ -303,24 +430,185 @@ pub(crate) const GVFS: &str = "fuse.gvfsd-fuse";
 
 /// The mounts of `/proc/mounts` that hold a user's files: disks and
 /// shares mounted where people look for them, and what is mounted from
-/// another machine wherever it is, but not the system's own.
-pub fn linux_mounts(text: &str) -> Vec<Place> {
+/// another machine wherever it is, but not the system's own. What is
+/// from another machine is a share, named by the folder it is mounted
+/// at, and says where it is from.
+pub fn linux_mounts(text: &str) -> Mounted {
     const WHERE: [&str; 4] = ["/media/", "/mnt/", "/run/media/", "/Volumes/"];
-    let mut places: Vec<Place> = mounts(text)
-        .filter(|(at, kind)| {
-            WHERE.iter().any(|w| at.starts_with(w)) || (REMOTE.contains(kind) && at != "/")
-        })
-        .map(|(at, _)| {
-            let name = Path::new(&at)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| at.clone());
-            place(&name, &at)
-        })
+    let mut found = Mounted::default();
+    for (what, at, kind) in mount_lines(text) {
+        // The folder of kio-fuse holds the servers, each a share of
+        // its own (`kio_shares`).
+        if kind == KIO {
+            continue;
+        }
+        let remote = REMOTE.contains(&kind);
+        if !(WHERE.iter().any(|w| at.starts_with(w)) || remote && at != "/") {
+            continue;
+        }
+        let name = Path::new(&at)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| at.clone());
+        let mut place = place(&name, &at);
+        match remote {
+            true => {
+                place.from = Some(share_name(what, kind));
+                found.network.push(place);
+            }
+            false => found.disks.push(place),
+        }
+    }
+    for places in [&mut found.disks, &mut found.network] {
+        places.sort_by(|a, b| a.path.cmp(&b.path));
+        places.dedup_by(|a, b| a.path == b.path);
+    }
+    found
+}
+
+/// What a share mounted from `what`, a file system of the kind `kind`,
+/// is, for people: `//nas/photos` of `cifs` is `photos on nas (SMB)`,
+/// `nas:/volume1/photos` of `nfs4` is `photos on nas (NFS)`, and
+/// `https://cloud.example.com/remote.php/dav` of `davfs` is
+/// `cloud.example.com (WebDAV)`. The kinds are those of Linux and macOS.
+pub fn share_name(what: &str, kind: &str) -> String {
+    let kind = match kind {
+        "cifs" | "smb3" | "smbfs" | "smb" | "fuse.mount.cifs" | "fuse.smbnetfs" => "SMB",
+        "nfs" | "nfs4" => "NFS",
+        "davfs" | "fuse.davfs2" | "webdav" => "WebDAV",
+        "fuse.sshfs" | "sshfs" => "SFTP",
+        "fuse.curlftpfs" | "ftp" => "FTP",
+        "afpfs" => "AFP",
+        "fuse.rclone" => "rclone",
+        "fuse.s3fs" | "fuse.goofys" => "S3",
+        "fuse.gcsfuse" => "Google Cloud Storage",
+        "ceph" | "fuse.ceph-fuse" => "Ceph",
+        "glusterfs" | "fuse.glusterfs" => "GlusterFS",
+        other => other.strip_prefix("fuse.").unwrap_or(other),
+    };
+    match share_where(what) {
+        Some(at) => format!("{at} ({kind})"),
+        None => kind.to_owned(),
+    }
+}
+
+/// The folder and the server of a share's address, for people: `photos
+/// on nas` for `//anna@nas/photos`. None when the address names neither.
+fn share_where(what: &str) -> Option<String> {
+    // The server and the folder on it, by how the address is written:
+    // `//server/share` (SMB), `scheme://server/…` (WebDAV), or
+    // `server:/folder` (NFS, SFTP, a remote of rclone).
+    let (host, folder) = if let Some(rest) = what.strip_prefix("//") {
+        let (host, share) = rest.split_once('/').unwrap_or((rest, ""));
+        (host, share)
+    } else if let Some((_, rest)) = what.split_once("://") {
+        (rest.split('/').next().unwrap_or(rest), "")
+    } else if let Some(rest) = what.strip_prefix('[') {
+        // An address of IPv6: `[fe80::1]:/export`.
+        let (host, rest) = rest.split_once(']').unwrap_or((rest, ""));
+        (host, rest.trim_start_matches(':'))
+    } else if let Some((host, folder)) = what.split_once(':') {
+        (host, folder)
+    } else {
+        ("", what)
+    };
+    // Who signs in is not where: `anna@nas`, `WORKGROUP;anna@nas`. A Mac
+    // names a server it found by Bonjour as `nas._smb._tcp.local`.
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split("._").next().unwrap_or(host);
+    let host = percent_decoded(host);
+    // The last folder says the most: `photos` of `/volume1/photos`.
+    let folder = percent_decoded(folder.trim_end_matches('/'))
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    match (folder.is_empty(), host.is_empty()) {
+        (false, false) => Some(format!("{folder} on {host}")),
+        (true, false) => Some(host),
+        (false, true) => Some(folder),
+        (true, true) => None,
+    }
+}
+
+/// The shares `mount` says a Mac has mounted: the lines of a kind that
+/// is on another machine, as `//anna@nas/photos on /Volumes/photos
+/// (smbfs, nodev, nosuid, mounted by anna)`. What the Finder does not
+/// show (`nobrowse`) is left out.
+#[cfg(any(target_os = "macos", test))]
+fn mac_shares(said: &str) -> Vec<Place> {
+    const KINDS: [&str; 6] = ["smbfs", "nfs", "webdav", "afpfs", "ftp", "cifs"];
+    let mut found = Vec::new();
+    for line in said.lines() {
+        let Some((what, rest)) = line.split_once(" on ") else {
+            continue;
+        };
+        let Some((at, how)) = rest.rsplit_once(" (") else {
+            continue;
+        };
+        let mut how = how.trim_end_matches(')').split(", ");
+        let kind = how.next().unwrap_or_default();
+        if !KINDS.contains(&kind) || how.any(|word| word == "nobrowse") {
+            continue;
+        }
+        let name = Path::new(at)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| at.to_owned());
+        found.push(Place {
+            name,
+            path: PathBuf::from(at),
+            from: Some(share_name(what, kind)),
+        });
+    }
+    found
+}
+
+/// The kind of file system of kio-fuse, which shows what KDE's programs
+/// are connected to as folders.
+pub(crate) const KIO: &str = "fuse.kio-fuse";
+
+/// Where kio-fuse shows the servers KDE's programs went to, by
+/// `/proc/mounts`: `/run/user/1000/kio-fuse-AbCdEf`.
+pub fn kio_roots(text: &str) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = mounts(text)
+        .filter(|(_, kind)| *kind == KIO)
+        .map(|(at, _)| PathBuf::from(at))
         .collect();
-    places.sort_by(|a, b| a.path.cmp(&b.path));
-    places.dedup();
-    places
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
+/// The servers in a folder of kio-fuse: it holds a folder for each kind
+/// of address (`smb`, `sftp`) and in that one for each server, as
+/// `anna@nas`.
+#[cfg(any(target_os = "linux", test))]
+fn kio_shares(root: &Path) -> Vec<Place> {
+    let Ok(schemes) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for scheme in schemes.flatten() {
+        let Ok(servers) = std::fs::read_dir(scheme.path()) else {
+            continue;
+        };
+        let scheme = scheme.file_name().to_string_lossy().into_owned();
+        let kind = match scheme.as_str() {
+            "smb" => "SMB".to_owned(),
+            "sftp" | "fish" => "SFTP".to_owned(),
+            "webdav" | "webdavs" => "WebDAV".to_owned(),
+            "ftp" | "ftps" => "FTP".to_owned(),
+            "nfs" => "NFS".to_owned(),
+            other => other.to_owned(),
+        };
+        for server in servers.flatten() {
+            let name = server.file_name().to_string_lossy().into_owned();
+            let host = name.rsplit('@').next().unwrap_or(&name);
+            found.push(place(&format!("{host} ({kind})"), server.path()));
+        }
+    }
+    found
 }
 
 /// Where gvfs shows the shares it is connected to, by `/proc/mounts`:
@@ -505,6 +793,13 @@ mod tests {
         assert!(android_volumes(&storage.path().join("not there")).is_empty());
     }
 
+    /// The names and paths of places, and where each is from.
+    fn named(places: &[Place]) -> Vec<(&str, &str, Option<&str>)> {
+        (places.iter())
+            .map(|p| (p.name.as_str(), p.path.to_str().unwrap(), p.from.as_deref()))
+            .collect()
+    }
+
     #[test]
     fn mounts_of_disks_and_shares_are_places_and_the_systems_own_are_not() {
         let mounts = "\
@@ -515,18 +810,19 @@ proc /proc proc rw 0 0
 tmpfs /run/user/1000 tmpfs rw 0 0
 /dev/sdb1 /media/anna/USB\\040Stick vfat rw 0 0
 ";
-        let places = linux_mounts(mounts);
-        let found: Vec<_> = (places.iter())
-            .map(|p| (p.name.as_str(), p.path.to_str().unwrap()))
-            .collect();
+        let found = linux_mounts(mounts);
         assert_eq!(
-            found,
-            [("USB Stick", "/media/anna/USB Stick"), ("nas", "/mnt/nas")]
+            named(&found.disks),
+            [("USB Stick", "/media/anna/USB Stick", None)]
+        );
+        assert_eq!(
+            named(&found.network),
+            [("nas", "/mnt/nas", Some("share on nas (SMB)"))]
         );
     }
 
     #[test]
-    fn what_is_mounted_from_another_machine_is_a_place_wherever_it_is() {
+    fn what_is_mounted_from_another_machine_is_a_share_wherever_it_is() {
         let mounts = "\
 /dev/sda2 / ext4 rw 0 0
 anna@nas:/srv /home/anna/nas fuse.sshfs rw 0 0
@@ -534,27 +830,142 @@ cloud: /home/anna/My\\040cloud fuse.rclone rw 0 0
 portal /run/user/1000/doc fuse.portal rw 0 0
 gvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw 0 0
 server:/export /srv/shared nfs4 rw 0 0
+https://cloud.example.com/remote.php/dav/files/anna /home/anna/Cloud davfs rw 0 0
+kio-fuse /run/user/1000/kio-fuse-AbCdEf fuse.kio-fuse rw 0 0
 ";
-        let places = linux_mounts(mounts);
-        let found: Vec<_> = (places.iter())
-            .map(|p| (p.name.as_str(), p.path.to_str().unwrap()))
-            .collect();
+        let found = linux_mounts(mounts);
+        assert!(found.disks.is_empty());
         assert_eq!(
-            found,
+            named(&found.network),
             [
-                ("My cloud", "/home/anna/My cloud"),
-                ("nas", "/home/anna/nas"),
-                ("shared", "/srv/shared")
+                (
+                    "Cloud",
+                    "/home/anna/Cloud",
+                    Some("cloud.example.com (WebDAV)")
+                ),
+                ("My cloud", "/home/anna/My cloud", Some("cloud (rclone)")),
+                ("nas", "/home/anna/nas", Some("srv on nas (SFTP)")),
+                ("shared", "/srv/shared", Some("export on server (NFS)")),
             ]
         );
         assert_eq!(gvfs_roots(mounts), [PathBuf::from("/run/user/1000/gvfs")]);
+        let kio = PathBuf::from("/run/user/1000/kio-fuse-AbCdEf");
+        assert_eq!(kio_roots(mounts), [kio]);
         let remote = |path: &str| linux_remote(mounts, Path::new(path));
         assert!(remote("/home/anna/nas"));
         assert!(remote("/home/anna/nas/photos/2026"));
         assert!(remote("/run/user/1000/gvfs/sftp:host=nas"));
+        assert!(remote("/run/user/1000/kio-fuse-AbCdEf/smb/nas/photos"));
         assert!(!remote("/home/anna"));
         assert!(!remote("/home/anna/nassau"));
         assert!(!remote("/run/user/1000/doc"));
+    }
+
+    #[test]
+    fn a_share_says_where_it_is_from_for_people() {
+        let named = [
+            ("//nas/photos", "cifs", "photos on nas (SMB)"),
+            ("//anna@nas/photos/2026/", "smb3", "2026 on nas (SMB)"),
+            ("//nas", "cifs", "nas (SMB)"),
+            ("nas:/volume1/photos", "nfs4", "photos on nas (NFS)"),
+            ("[fe80::1]:/export", "nfs", "export on fe80::1 (NFS)"),
+            ("anna@nas:", "fuse.sshfs", "nas (SFTP)"),
+            (
+                "gdrive:Photos/2026",
+                "fuse.rclone",
+                "2026 on gdrive (rclone)",
+            ),
+            (
+                "https://anna@cloud.example.com:8443/dav",
+                "davfs",
+                "cloud.example.com:8443 (WebDAV)",
+            ),
+            (
+                "//anna@nas._smb._tcp.local/my%20files",
+                "smbfs",
+                "my files on nas (SMB)",
+            ),
+            ("s3fs", "fuse.s3fs", "s3fs (S3)"),
+            ("", "fuse.unknownfs", "unknownfs"),
+        ];
+        for (what, kind, name) in named {
+            assert_eq!(share_name(what, kind), name, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_network_drive_of_windows_is_named_by_its_share() {
+        let drives = [
+            ("Z:\\", "\\\\nas\\photos", "photos on nas (Z:)"),
+            (
+                "Y:\\",
+                "\\\\cloud.example.com@SSL\\DavWWWRoot",
+                "cloud.example.com (Y:)",
+            ),
+            ("X:\\", "", "X:\\"),
+        ];
+        for (drive, share, name) in drives {
+            let place = windows_drive(drive, share);
+            assert_eq!(place.name, name);
+            assert_eq!(place.path, PathBuf::from(drive));
+            assert_eq!(place.from.is_some(), !share.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_mac_lists_the_shares_the_finder_shows() {
+        let said = "\
+/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+devfs on /dev (devfs, local, nobrowse)
+/dev/disk5s1 on /Volumes/USB Stick (msdos, local, nodev, nosuid, noowners)
+//anna@nas._smb._tcp.local/photos on /Volumes/photos (smbfs, nodev, nosuid, mounted by anna)
+https://cloud.example.com/remote.php/webdav/ on /Volumes/webdav (webdav, nodev, noexec, nosuid, mounted by anna)
+nas:/export on /Users/anna/nfs (nfs, nodev, nosuid, mounted by anna)
+map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
+//nas/hidden on /Volumes/hidden (smbfs, nobrowse)
+";
+        assert_eq!(
+            named(&mac_shares(said)),
+            [
+                ("photos", "/Volumes/photos", Some("photos on nas (SMB)")),
+                (
+                    "webdav",
+                    "/Volumes/webdav",
+                    Some("cloud.example.com (WebDAV)")
+                ),
+                ("nfs", "/Users/anna/nfs", Some("export on nas (NFS)")),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_servers_kde_went_to_are_shares() {
+        let root = tempfile::tempdir().unwrap();
+        for server in [
+            "smb/nas",
+            "sftp/anna@box.local",
+            "webdavs/cloud.example.com",
+        ] {
+            std::fs::create_dir_all(root.path().join(server)).unwrap();
+        }
+        std::fs::write(root.path().join("a file"), "").unwrap();
+        let mut found: Vec<_> = (kio_shares(root.path()).into_iter())
+            .map(|p| (p.name, p.path.strip_prefix(root.path()).unwrap().to_owned()))
+            .collect();
+        found.sort();
+        let at = PathBuf::from;
+        assert_eq!(
+            found,
+            [
+                ("box.local (SFTP)".to_owned(), at("sftp/anna@box.local")),
+                (
+                    "cloud.example.com (WebDAV)".to_owned(),
+                    at("webdavs/cloud.example.com")
+                ),
+                ("nas (SMB)".to_owned(), at("smb/nas")),
+            ]
+        );
+        assert!(kio_shares(&root.path().join("not there")).is_empty());
     }
 
     #[test]

@@ -1628,13 +1628,14 @@ fn corner_spinner(ui: &mut egui::Ui, rect: egui::Rect) {
     egui::Spinner::new().paint_at(ui, at);
 }
 
-/// The Places pane: the user's own folders and the disks. A click shows
-/// one in the Files pane last used, or in the one the pane is locked to.
+/// The Places pane: the user's own folders, the disks, and the shares of
+/// other machines that are mounted. A click shows one in the Files pane
+/// last used, or in the one the pane is locked to.
 fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
     link_button(head.bar(), link, state);
     let shows = state.shown_to(*link);
     let ui = &mut head.body();
-    let (own, devices) = state.places();
+    let (own, devices, network) = state.places();
     let here = shows.dir;
     let mut go = None;
     let mut new_pane = None;
@@ -1648,6 +1649,7 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
         .map(|dir| places::Place {
             name: folder_name(dir),
             path: dir.clone(),
+            from: None,
         })
         .collect();
     let bookmarks = std::sync::Arc::new(bookmarks);
@@ -1658,6 +1660,7 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
                 ("Bookmarks", "★", &bookmarks),
                 ("Yours", "📁", &own),
                 ("This machine", "🖴", &devices),
+                ("Network", "🖧", &network),
             ];
             for (heading, icon, places) in groups {
                 if places.is_empty() {
@@ -1666,20 +1669,22 @@ fn places_pane(mut head: Head<'_>, link: &mut Link, state: &mut AppState) {
                 ui.weak(heading);
                 for place in places.iter() {
                     let on = here.as_deref() == Some(place.path.as_path());
-                    // A disk says how much room it has left.
-                    let disk = match heading == "This machine" {
+                    // A disk or a share says how much room it has left.
+                    let disk = match matches!(heading, "This machine" | "Network") {
                         true => state.disk(&place.path),
                         false => Default::default(),
                     };
-                    let (label, hint) = match disk.space {
-                        Some(space) => (
-                            format!("{icon} {} · {} free", place.name, size::human(space.free)),
-                            format!("{}\n{}", place.path.display(), space.text()),
-                        ),
-                        None => (
-                            format!("{icon} {}", place.name),
-                            place.path.display().to_string(),
-                        ),
+                    // A share says where it is from.
+                    let mut hint = place.path.display().to_string();
+                    if let Some(from) = &place.from {
+                        hint = format!("{from}\n{hint}");
+                    }
+                    let label = match disk.space {
+                        Some(space) => {
+                            hint = format!("{hint}\n{}", space.text());
+                            format!("{icon} {} · {} free", place.name, size::human(space.free))
+                        }
+                        None => format!("{icon} {}", place.name),
                     };
                     let r = ui
                         .add(egui::Button::selectable(on, label).truncate())
