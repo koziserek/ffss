@@ -153,7 +153,9 @@ fn the_tag_and_the_stars_keep_what_has_them_together_with_the_text() {
 
     h.state_mut().run(Cmd::OnlyTag(Some(true)).action());
     wait_shown(&mut h, "IMG_3.JPG", false);
-    assert!(shown(&h, "IMG_1.JPG") && shown(&h, "IMG_2.JPG"));
+    // Nothing is listed until the tags are read.
+    wait_shown(&mut h, "IMG_1.JPG", true);
+    assert!(shown(&h, "IMG_2.JPG"));
     // A folder has none. A notes file has the tags written in it, so
     // it stays beside its photo.
     assert!(!shown(&h, "sub_x"), "a folder");
