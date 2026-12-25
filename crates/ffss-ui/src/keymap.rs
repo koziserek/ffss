@@ -215,6 +215,15 @@ impl Keymap {
         ids.len()
     }
 
+    /// Whether every command has the same shortcuts here as in `other`,
+    /// however each of the two came to them: what one keeps as a change
+    /// may be what the other has from the start.
+    pub fn same_keys<C: Command>(&self, other: &Keymap) -> bool {
+        self == other
+            || (self.through == other.through
+                && (C::all().into_iter()).all(|c| self.shortcuts(c) == other.shortcuts(c)))
+    }
+
     pub fn is_changed<C: Command>(&self, cmd: C) -> bool {
         let id = cmd.id();
         self.changed.contains_key(&id)
@@ -458,7 +467,7 @@ pub fn every_preset<C: Command>(own: &Presets) -> Vec<(Preset, bool)> {
 /// first, if any has them.
 pub fn current_preset<C: Command>(keymap: &Keymap, own: &Presets) -> Option<String> {
     let all = every_preset::<C>(own);
-    let found = (all.iter().rev()).find(|(p, _)| p.keys == *keymap);
+    let found = (all.iter().rev()).find(|(p, _)| p.keys.same_keys::<C>(keymap));
     found.map(|(p, _)| p.name.clone())
 }
 

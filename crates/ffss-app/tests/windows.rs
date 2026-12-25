@@ -266,16 +266,16 @@ fn keys(h: &Harness<'static, FfssApp>, cmd: Cmd) -> Vec<KeyboardShortcut> {
     h.state().state.keymap.bindings(cmd)
 }
 
-/// The button called `label` in the row of Rename, the one after its F2:
+/// The button called `label` in the row of Rename, the one after its keys:
 /// the filter leaves other commands whose names have its letters.
 fn rename_row<'a>(h: &'a Harness<'static, FfssApp>, label: &str) -> egui_kittest::Node<'a> {
     (h.query_all_by_role(Role::Button))
-        .skip_while(|n| n.accesskit_node().label().as_deref() != Some("F2"))
+        .skip_while(|n| n.accesskit_node().label().as_deref() != Some("Shift+F6"))
         .find(|n| n.accesskit_node().label().as_deref() == Some(label))
         .expect("the row of Rename")
 }
 
-const F2: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F2);
+const SHIFT_F6: KeyboardShortcut = KeyboardShortcut::new(Modifiers::SHIFT, Key::F6);
 
 #[test]
 fn the_filter_leaves_only_the_commands_that_match() {
@@ -290,16 +290,16 @@ fn the_filter_leaves_only_the_commands_that_match() {
 fn a_shortcut_is_changed_by_pressing_new_keys_and_esc_cancels() {
     let (_dir, mut h) = shortcuts();
     filter(&mut h, "Rename");
-    assert_eq!(keys(&h, Cmd::Rename), vec![F2]);
-    click(&mut h, "F2");
+    assert_eq!(keys(&h, Cmd::Rename), vec![SHIFT_F6]);
+    click(&mut h, "Shift+F6");
     assert!(shown(&h, "Press keys…"));
     // Esc leaves it as it was.
     h.key_press(Key::Escape);
     h.run_steps(3);
     assert!(!shown(&h, "Press keys…"));
-    assert_eq!(keys(&h, Cmd::Rename), vec![F2]);
+    assert_eq!(keys(&h, Cmd::Rename), vec![SHIFT_F6]);
 
-    click(&mut h, "F2");
+    click(&mut h, "Shift+F6");
     h.key_press(Key::F4);
     h.run_steps(3);
     let f4 = KeyboardShortcut::new(Modifiers::NONE, Key::F4);
@@ -312,7 +312,7 @@ fn a_shortcut_is_changed_by_pressing_new_keys_and_esc_cancels() {
         .unwrap();
     reset.click();
     h.run_steps(3);
-    assert_eq!(keys(&h, Cmd::Rename), vec![F2]);
+    assert_eq!(keys(&h, Cmd::Rename), vec![SHIFT_F6]);
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn a_key_another_command_has_is_taken_from_it_and_that_is_said() {
     let comma = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     h.run_steps(3);
-    assert_eq!(keys(&h, Cmd::Rename), vec![F2, comma]);
+    assert_eq!(keys(&h, Cmd::Rename), vec![SHIFT_F6, comma]);
     assert!(!keys(&h, Cmd::Shortcuts).contains(&comma));
     assert!(shown(&h, "was removed from \"Keyboard shortcuts…\""));
     // The window stays open: the keys went to the shortcut, not to the
@@ -336,7 +336,7 @@ fn a_key_another_command_has_is_taken_from_it_and_that_is_said() {
     // Reset all gives every command its keys back.
     click(&mut h, "Reset all");
     assert!(shown(&h, "All shortcuts reset"));
-    assert_eq!(keys(&h, Cmd::Rename), vec![F2]);
+    assert_eq!(keys(&h, Cmd::Rename), vec![SHIFT_F6]);
     assert!(keys(&h, Cmd::Shortcuts).contains(&comma));
     assert!(h.get_by_label("Reset all").accesskit_node().is_disabled());
 }
@@ -377,7 +377,7 @@ fn a_mouse_button_held_with_the_right_one_becomes_a_shortcut() {
     h.run_steps(3);
     let chord = MouseShortcut::new(Modifiers::NONE, Extra2).holding_right();
     let all = h.state().state.keymap.shortcuts(Cmd::Rename);
-    assert_eq!(all, vec![Shortcut::Key(F2), Shortcut::Mouse(chord)]);
+    assert_eq!(all, vec![Shortcut::Key(SHIFT_F6), Shortcut::Mouse(chord)]);
     // Mouse 5 alone is still going forward's.
     assert!(!h.state().state.keymap.mouse(Cmd::GoForward).is_empty());
     assert!(shown(&h, "Hold right+Mouse 5"));
@@ -391,14 +391,14 @@ fn a_shortcut_is_removed_with_its_cross() {
     rename_row(&h, "✖").click();
     h.run_steps(3);
     assert!(keys(&h, Cmd::Rename).is_empty());
-    assert!(!shown(&h, "F2"));
+    assert!(!shown(&h, "Shift+F6"));
 }
 
 #[test]
 fn the_shortcuts_window_closes_as_it_opened() {
     let (_dir, mut h) = shortcuts();
     filter(&mut h, "Rename");
-    click(&mut h, "F2");
+    click(&mut h, "Shift+F6");
     h.state_mut().run(Action::OpenShortcuts);
     h.run_steps(3);
     assert!(!h.state().shortcuts_window.open);
@@ -406,7 +406,7 @@ fn the_shortcuts_window_closes_as_it_opened() {
     // A key pressed now is not taken for a shortcut.
     h.key_press(Key::F4);
     h.run_steps(3);
-    assert_eq!(keys(&h, Cmd::Rename), vec![F2]);
+    assert_eq!(keys(&h, Cmd::Rename), vec![SHIFT_F6]);
 }
 
 #[test]

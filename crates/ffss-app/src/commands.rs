@@ -918,10 +918,10 @@ impl Command for Cmd {
             Cmd::Recent => vec![ks(cmd, Key::E)],
             // As `z` and `j` jump in the shells that rank folders so.
             Cmd::Jump => vec![ks(cmd, Key::J)],
-            Cmd::FlatView => vec![ks(cmd | Modifiers::SHIFT, Key::B)],
+            Cmd::FlatView => vec![ks(Modifiers::NONE, Key::F1)],
             Cmd::Bookmark => vec![ks(cmd, Key::B), ks(cmd, Key::D)],
-            Cmd::Bookmarks => vec![ks(cmd, Key::G)],
-            Cmd::Reload => vec![ks(Modifiers::NONE, Key::F5), ks(cmd, Key::R)],
+            Cmd::Bookmarks => vec![ks(cmd, Key::G), ks(Modifiers::NONE, Key::F2)],
+            Cmd::Reload => vec![ks(cmd, Key::R)],
             Cmd::ToggleHidden => vec![ks(cmd, Key::H)],
             // A desktop window hands these three over as clipboard events,
             // not as keys: see `shortcuts` in `lib.rs`.
@@ -930,10 +930,20 @@ impl Command for Cmd {
             // The second one works when the clipboard of the system
             // holds no text, and Ctrl+V does not arrive.
             Cmd::Paste => vec![ks(cmd, Key::V), ks(cmd | Modifiers::SHIFT, Key::V)],
-            Cmd::Trash => vec![ks(Modifiers::NONE, Key::Delete)],
+            Cmd::Trash => vec![
+                ks(Modifiers::NONE, Key::Delete),
+                ks(Modifiers::NONE, Key::F8),
+            ],
             Cmd::Delete => vec![ks(Modifiers::SHIFT, Key::Delete)],
-            Cmd::Rename => vec![ks(Modifiers::NONE, Key::F2)],
-            Cmd::NewFolder => vec![ks(cmd | Modifiers::SHIFT, Key::N)],
+            // F5 to F8 as in the file managers with two panes, but that
+            // the first two ask where to. Rename is on their key too.
+            Cmd::CopyTo => vec![ks(Modifiers::NONE, Key::F5)],
+            Cmd::MoveTo => vec![ks(Modifiers::NONE, Key::F6)],
+            Cmd::Rename => vec![ks(Modifiers::SHIFT, Key::F6)],
+            Cmd::NewFolder => vec![
+                ks(cmd | Modifiers::SHIFT, Key::N),
+                ks(Modifiers::NONE, Key::F7),
+            ],
             Cmd::NewFile => vec![ks(cmd | alt, Key::N)],
             Cmd::Undo => vec![ks(cmd, Key::Z)],
             Cmd::Redo => vec![ks(cmd | Modifiers::SHIFT, Key::Z), ks(cmd, Key::Y)],
@@ -1087,7 +1097,7 @@ pub fn commander() -> Keymap {
         (Cmd::CopyToOther, ks(none, Key::F5)),
         (Cmd::Pack, ks(alt, Key::F5)),
         (Cmd::MoveToOther, ks(none, Key::F6)),
-        (Cmd::Rename, ks(shift, Key::F6)),
+        (Cmd::Rename, ks(none, Key::F2)),
         (Cmd::NewFolder, ks(none, Key::F7)),
         (Cmd::SearchNames, ks(alt, Key::F7)),
         // To the trash, as the Delete key: Shift for good, as with it.
@@ -1097,6 +1107,8 @@ pub fn commander() -> Keymap {
     ] {
         keys.assign(cmd, None, key);
     }
+    // F2 first: it is the one the menus show.
+    keys.set(Cmd::Rename, vec![ks(none, Key::F2), ks(shift, Key::F6)]);
     keys
 }
 
@@ -1326,6 +1338,25 @@ mod tests {
         }
         assert_eq!(Cmd::presets()[0].name, COMMANDER);
         assert_eq!(Cmd::CopyToOther.short(), "Copy");
+    }
+
+    #[test]
+    fn the_commander_preset_kept_by_an_older_version_is_still_the_same() {
+        // What was written when F2, F5, F6 and F7 had other commands:
+        // Copy to… and the bookmarks are not in it.
+        let mut old = commander();
+        for cmd in [Cmd::CopyTo, Cmd::MoveTo, Cmd::Bookmarks] {
+            assert!(old.is_changed(cmd), "{cmd:?}");
+            old.reset(cmd);
+        }
+        assert_ne!(old, commander());
+        let f5 = KeyboardShortcut::new(Modifiers::NONE, Key::F5);
+        let f2 = KeyboardShortcut::new(Modifiers::NONE, Key::F2);
+        assert_eq!(old.owner::<Cmd>(&f5), Some(Cmd::CopyToOther));
+        assert_eq!(old.owner::<Cmd>(&f2), Some(Cmd::Rename));
+        let own = ffss_ui::keymap::Presets::default();
+        let named = ffss_ui::keymap::current_preset::<Cmd>(&old, &own);
+        assert_eq!(named.as_deref(), Some(COMMANDER));
     }
 
     #[test]

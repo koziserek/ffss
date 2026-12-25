@@ -779,14 +779,14 @@ fn copies_wait_for_one_another_and_a_task_is_paused_and_resumed() {
 }
 
 #[test]
-fn f2_renames_what_the_cursor_is_on() {
+fn shift_f6_renames_what_the_cursor_is_on() {
     let dir = sample();
     let at = dir.path().to_owned();
     let mut h = harness(&at);
     wait_for(&mut h, "budget.csv");
     h.key_press(Key::End);
     h.run_steps(2);
-    h.key_press(Key::F2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F6);
     wait_for(&mut h, "New name for notes.txt:");
     // The name without its ending is selected, so typing keeps ".txt".
     h.get_by_label("Name").type_text("shopping");
@@ -1720,7 +1720,7 @@ fn an_archive_that_can_only_be_read_says_so() {
     // A rename is asked for, and answered with why it cannot be.
     h.key_press(Key::End);
     h.run_steps(2);
-    h.key_press(Key::F2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F6);
     wait_for(&mut h, "New name for hello.txt:");
     h.get_by_label("Name").type_text("bye");
     h.run_steps(2);
@@ -1936,7 +1936,7 @@ fn keys_are_the_shell_s_while_a_terminal_has_them_but_for_ctrl_and_shift() {
     // It is started by the shell, which finds it wherever the system
     // keeps it: only `/bin/sh` is at the same path everywhere.
     open_terminal(&mut h, "/bin/sh", &["-c", "exec cat -v"]);
-    // F2 renames in a Files pane, Delete moves to the trash, Ctrl+L asks
+    // F2 lists the bookmarks in a Files pane, Delete moves to the trash, Ctrl+L asks
     // for a path and the arrows move the cursor. Here they are keys for
     // the program, which writes out what it was sent.
     h.key_press(Key::F2);
@@ -2193,7 +2193,7 @@ fn many_selected_files_are_renamed_at_once_and_undone() {
         h.key_press(Key::Space);
         h.run_steps(2);
     }
-    h.key_press(Key::F2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F6);
     wait_for(&mut h, "New names for these 2 items.");
     h.get_by_label("Replace with").click();
     h.run_steps(2);
@@ -5548,7 +5548,7 @@ fn the_function_key_bar_shows_what_the_keys_do_and_a_click_runs_one() {
     wait_for(&mut h, "budget.csv");
     // It is left out until it is asked for.
     assert!(h.state().state.shell.hidden.is(Bar::Keys));
-    assert!(!shown(&h, "F2 Rename"));
+    assert!(!shown(&h, "F2 Bookmarks"));
     h.get_by_label("View").click();
     h.run_steps(3);
     h.get_by_label("Show or hide").hover();
@@ -5557,22 +5557,52 @@ fn the_function_key_bar_shows_what_the_keys_do_and_a_click_runs_one() {
     h.run_steps(3);
     h.key_press(Key::Escape);
     h.run_steps(3);
-    for key in ["F2 Rename", "F3 Commands", "F5 Reload"] {
+    for key in [
+        "F1 Flat",
+        "F2 Bookmarks",
+        "F3 Commands",
+        "F5 Copy to",
+        "F6 Move to",
+        "F7 New folder",
+        "F8 Trash",
+    ] {
         assert!(shown(&h, key), "{key} is not on the bar");
     }
     // A key that does nothing is there too, with only its name.
-    assert_eq!(h.query_all_by_label("F8").count(), 1);
+    assert_eq!(h.query_all_by_label("F9").count(), 1);
     // A changed key shows where it went.
-    let f8 = egui::KeyboardShortcut::new(Modifiers::NONE, Key::F8);
+    let f9 = egui::KeyboardShortcut::new(Modifiers::NONE, Key::F9);
     let cmd = ffss_app::commands::Cmd::NewFolder;
-    h.state_mut().state.keymap.assign(cmd, None, f8);
+    h.state_mut().state.keymap.assign(cmd, None, f9);
     h.run_steps(2);
-    assert!(shown(&h, "F8 New folder"));
+    assert!(shown(&h, "F9 New folder"));
     // A click does what the key does.
     h.key_press(Key::End);
     h.run_steps(2);
-    h.get_by_label("F2 Rename").click();
-    wait_for(&mut h, "New name for notes.txt:");
+    h.get_by_label("F7 New folder").click();
+    wait_for(&mut h, "Name of the new folder in");
+}
+
+#[test]
+fn f5_and_f6_ask_where_to_and_f2_lists_the_bookmarks() {
+    let dir = sample();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "budget.csv");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    for (key, moving) in [(Key::F5, false), (Key::F6, true)] {
+        h.key_press(key);
+        let verb = if moving { "Move" } else { "Copy" };
+        wait_for(&mut h, "To the folders of these panes");
+        let does = h.query_all_by_label(verb).count();
+        assert!(does > 0, "{key:?} does not offer to {verb}");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert!(h.state().state.dialog.is_none());
+    }
+    h.key_press(Key::F2);
+    h.run_steps(3);
+    assert!(h.state().bookmark_list.open);
 }
 
 #[test]
@@ -5758,7 +5788,7 @@ fn many_files_are_renamed_by_a_regex_or_one_name_to_a_line() {
     h.state_mut()
         .run(Action::Select(ffss_app::state::Select::All));
     h.run_steps(3);
-    h.key_press(Key::F2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F6);
     wait_for(&mut h, "New names for these 2 items.");
     h.get_by_label("Regex").click();
     h.get_by_label("Find").click();
@@ -5901,7 +5931,7 @@ fn the_flat_view_lists_the_files_of_every_folder_below() {
     std::fs::write(at.join("letters/old/to-ben.txt"), "Dear Ben,\n").unwrap();
     let mut h = harness(&at);
     wait_for(&mut h, "budget.csv");
-    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    h.key_press(Key::F1);
     wait_for(&mut h, "letters/old/to-ben.txt");
     assert!(shown(&h, "letters/to-anna.txt"));
     assert!(shown(&h, "Flat view ✖"));

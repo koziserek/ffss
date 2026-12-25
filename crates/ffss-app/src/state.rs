@@ -1794,7 +1794,7 @@ pub struct AppState {
     /// How often and how lately each folder was shown, for the jump to
     /// a folder.
     pub visits: ffss_core::frecency::Visits,
-    /// Goes up at each F5 and each task that ends: a Files pane that
+    /// Goes up at each reload and each task that ends: a Files pane that
     /// lists many folders at once reads them again then (`flat.rs`).
     pub flat_round: u64,
     /// The searches the user saved and used lately, and the folders a
@@ -2179,7 +2179,7 @@ impl AppState {
             // watching is not tried again.
             if !why.is_empty() {
                 self.info(format!(
-                    "Folders are not watched for changes here ({why}). F5 reads them again"
+                    "Folders are not watched for changes here ({why}). Ctrl+R reads them again"
                 ));
             }
             self.folders.unwatched = Some(String::new());
