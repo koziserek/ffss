@@ -53,7 +53,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -98,10 +98,21 @@ impl View {
 /// terminal colours, and the accent.
 const ACCENT: u8 = 255;
 
-/// The colours of the kinds, in the order of `NodeKind::ALL`, until the
-/// user chooses others: bright blue, magenta, yellow, red and cyan of
-/// the theme, and its accent for the tags.
-const HUES: [u8; 6] = [12, 13, 11, 9, 14, ACCENT];
+/// The colours of the kinds, by `NodeKind::index`, until the user
+/// chooses others: bright blue, magenta, yellow, red and cyan of the
+/// theme, its accent for the tags, and bright green for the books.
+const HUES: [u8; 7] = [12, 13, 11, 9, 14, ACCENT, 10];
+
+/// The colours as kept, where a pane kept before a kind was added has
+/// fewer: the kinds it had not are given theirs.
+fn kept_hues<'de, D: serde::Deserializer<'de>>(from: D) -> Result<[u8; 7], D::Error> {
+    let kept: Vec<u8> = Vec::deserialize(from)?;
+    let mut hues = HUES;
+    for (hue, was) in hues.iter_mut().zip(kept) {
+        *hue = was;
+    }
+    Ok(hues)
+}
 
 /// The colours that can be chosen for a kind.
 const CHOICES: [u8; 13] = [12, 4, 13, 5, 11, 3, 9, 1, 14, 6, 10, 2, ACCENT];
@@ -117,9 +128,10 @@ pub struct RelationsPane {
     pub view: View,
     /// The kinds that are not shown.
     pub hidden: Vec<NodeKind>,
-    /// The colour of each kind, in the order of `NodeKind::ALL`: a slot
-    /// of the theme's terminal colours, or 255 for its accent.
-    pub hues: [u8; 6],
+    /// The colour of each kind, by `NodeKind::index`: a slot of the
+    /// theme's terminal colours, or 255 for its accent.
+    #[serde(deserialize_with = "kept_hues")]
+    pub hues: [u8; 7],
     /// Whether the file under the cursor of the Files pane goes to the
     /// middle.
     pub follow: bool,
@@ -422,7 +434,7 @@ fn same_as(
 
 impl RelationsPane {
     fn filter(&self) -> Filter {
-        let mut kinds = [true; 6];
+        let mut kinds = [true; 7];
         for kind in &self.hidden {
             kinds[kind.index()] = false;
         }
@@ -589,6 +601,9 @@ impl Drop for Read {
 /// again: a program that writes many files makes one reading.
 const SETTLE: Duration = Duration::from_millis(1500);
 
+/// How often the calendars on the web are fetched again.
+const FETCH_AGAIN: Duration = Duration::from_secs(30 * 60);
+
 impl Reading {
     /// The graph of `sources` as far as it was read, and how far a
     /// reading is while one goes on and no graph is shown yet.
@@ -610,6 +625,7 @@ impl Reading {
                 let _ = heard.send(Heard::Source);
             });
             let matching = self.matching.clone();
+            let web = (sources.iter()).any(|s| s.on && s.kind == SourceKind::CalendarWeb);
             let (sources, p, d, u, c, wake) = (
                 sources.to_vec(),
                 progress.clone(),
@@ -641,10 +657,20 @@ impl Reading {
                         }
                         u.store(false, Ordering::Relaxed);
                         wake.call();
-                        match changes.recv() {
+                        // A calendar on the web tells of no change: it
+                        // is fetched again by the clock.
+                        let heard = match web {
+                            true => match changes.recv_timeout(FETCH_AGAIN) {
+                                Ok(heard) => Ok(heard),
+                                Err(mpsc::RecvTimeoutError::Timeout) => Ok(Heard::Source),
+                                Err(mpsc::RecvTimeoutError::Disconnected) => Err(()),
+                            },
+                            false => changes.recv().map_err(|_| ()),
+                        };
+                        match heard {
                             Ok(Heard::Matching) => continue,
                             Ok(Heard::Source) => break,
-                            Err(_) => return,
+                            Err(()) => return,
                         }
                     }
                     // Wait for the changes to settle.
@@ -1091,7 +1117,8 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                         });
                         ui.add_space(4.0);
                         ui.label(
-                    "Relations shows how your photos, notes, PDF highlights and events are tied \
+                    "Relations shows how your photos, notes, highlights in PDF files and e-books, \
+                 and events are tied \
                  together: by the tags they share, the links between them and the days they \
                  happened on. Choose what it reads. Nothing is written to them; they are \
                  read beside the window. What they say, with the text of notes, captions and \
@@ -1152,11 +1179,19 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                                 .on_hover_text(choice.what());
                         }
                     });
+                    // An address typed is a calendar on the web.
+                    if rel::is_address(Path::new(pane.look.typed.trim())) {
+                        *kind = SourceKind::CalendarWeb;
+                    }
                     let kind = *kind;
+                    let web = kind == SourceKind::CalendarWeb;
                     let mut add: Option<Source> = None;
                     ui.horizontal(|ui| {
                         let edit = egui::TextEdit::singleline(&mut pane.look.typed)
-                            .hint_text("Path of a folder or a file")
+                            .hint_text(match web {
+                                true => "Address of a calendar: https://… or webcal://…",
+                                false => "Path of a folder or a file",
+                            })
                             .desired_width(ui.available_width() - 70.0);
                         let r = ui.add(edit);
                         let typed = PathBuf::from(pane.look.typed.trim());
@@ -1171,7 +1206,14 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                             });
                         }
                     });
-                    if let Some(dir) = &shows.dir {
+                    if web {
+                        ui.weak(
+                            "Google Calendar: Settings of the calendar > Secret address in \
+                             iCal format. iCloud: share the calendar as public. Outlook: \
+                             Settings > Calendar > Shared calendars > Publish.",
+                        );
+                    }
+                    if let Some(dir) = shows.dir.as_ref().filter(|_| !web) {
                         let label = format!("Add the folder of the Files pane: {}", dir.display());
                         if ui
                             .button(label)
@@ -1189,7 +1231,7 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                     ui.label(RichText::new("Found on this computer").strong());
                     match &found {
                         None => {
-                            ui.weak("Looking for photos, vaults of notes and calendars…");
+                            ui.weak("Looking for photos, vaults of notes, calendars and e-books…");
                         }
                         Some(found) => {
                             let new: Vec<&Source> = (found.iter())
@@ -1226,8 +1268,17 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                     }
                     if let Some(source) = add {
                         let asked = source.path.clone();
-                        let there = crate::state::soon(move || asked.exists());
-                        if there == Some(false) {
+                        let there = match source.kind {
+                            SourceKind::CalendarWeb => Some(rel::is_address(&asked)),
+                            _ => crate::state::soon(move || asked.exists()),
+                        };
+                        if there == Some(false) && source.kind == SourceKind::CalendarWeb {
+                            state.error(format!(
+                                "{} is no address of a calendar. Copy the one that starts with \
+                                 https:// or webcal:// from the calendar's settings",
+                                source.path.display()
+                            ));
+                        } else if there == Some(false) {
                             state.error(format!(
                                 "{} is not there. Type the path of a folder or a file that is",
                                 source.path.display()
@@ -1402,7 +1453,7 @@ fn chips(
     filter: &Filter,
     changes: &mut Vec<Change>,
 ) {
-    let mut counts = [0usize; 6];
+    let mut counts = [0usize; 7];
     for id in 0..graph.len() as Id {
         if let Some(node) = graph.node(id)
             && filter.shows(node)
@@ -1907,6 +1958,7 @@ fn glyph(kind: NodeKind) -> &'static str {
         NodeKind::Highlight => "🔖",
         NodeKind::Event => "📅",
         NodeKind::Tag => "#",
+        NodeKind::Book => "📖",
     }
 }
 
@@ -2681,7 +2733,8 @@ fn kind_of(kind: SourceKind) -> NodeKind {
     match kind {
         SourceKind::Notes => NodeKind::Note,
         SourceKind::Pdfs => NodeKind::Pdf,
-        SourceKind::Calendar => NodeKind::Event,
+        SourceKind::Calendar | SourceKind::CalendarApp | SourceKind::CalendarWeb => NodeKind::Event,
+        SourceKind::Books => NodeKind::Book,
         SourceKind::Photos | SourceKind::DigiKam | SourceKind::ApplePhotos => NodeKind::Photo,
     }
 }
@@ -2870,6 +2923,7 @@ fn timeline(
         NodeKind::Note,
         NodeKind::Highlight,
         NodeKind::Pdf,
+        NodeKind::Book,
         NodeKind::Event,
     ]
     .into_iter()
@@ -3103,7 +3157,7 @@ mod tests {
                 on: true,
             }],
             hidden: vec![NodeKind::Pdf],
-            hues: [1, 2, 3, 4, 5, 255],
+            hues: [1, 2, 3, 4, 5, 255, 6],
             view: View::Timeline,
             inner: 40,
             ..RelationsPane::default()
@@ -3115,6 +3169,13 @@ mod tests {
         // value.
         let old: crate::panes::Pane = ron::from_str(r#"{"kind":"Relations"}"#).unwrap();
         assert_eq!(old, crate::panes::Pane::Relations(RelationsPane::default()));
+        // Colours kept before the books were a kind: theirs is added.
+        let six: crate::panes::Pane =
+            ron::from_str(r#"{"kind":"Relations","hues":[1,2,3,4,5,255]}"#).unwrap();
+        let crate::panes::Pane::Relations(six) = six else {
+            panic!("a Relations pane")
+        };
+        assert_eq!(six.hues, [1, 2, 3, 4, 5, 255, HUES[6]]);
     }
 
     #[test]

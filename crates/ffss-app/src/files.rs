@@ -1306,7 +1306,13 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
                     // An archive opens as the folder it is, and still
                     // has a program of its own.
                     let archive = opens_as_folder(entry, &pane.dir) && !entry.is_folder();
-                    if (entry.is_folder() || archive) && ui.button("Open").clicked() {
+                    // An application of macOS is a folder that is run.
+                    let app = entry.is_folder() && ffss_core::run::is_app(&entry.name);
+                    if app && on_disk && widgets::menu_item(ui, "Run the app", key_of(Cmd::Run)) {
+                        asked.push(Action::Run(path.clone()));
+                    }
+                    let open = if app { "Open as a folder" } else { "Open" };
+                    if (entry.is_folder() || archive) && ui.button(open).clicked() {
                         enter = Some(i);
                     }
                     if (entry.is_folder() || archive) && ui.button("Open in a new pane").clicked() {

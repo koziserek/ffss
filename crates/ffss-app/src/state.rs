@@ -149,7 +149,8 @@ pub enum Action {
     /// What Enter does on a file: run it in a Terminal pane when it is a
     /// program (`ffss_core::run::on_enter`), else open it as [`Action::Open`].
     Enter(PathBuf),
-    /// Run the file, a program, in a new Terminal pane in its folder.
+    /// Run the file, a program, in a new Terminal pane in its folder, or
+    /// start the application of macOS that the folder is.
     Run(PathBuf),
     /// Run what the cursor is on, as [`Action::Run`].
     RunPicked,
@@ -2071,6 +2072,20 @@ impl AppState {
         self.info(format!("Running {line}"));
         ffss_core::usercmd::start(&line, dir, move |went| {
             if let Err(why) = went {
+                let _ = tx.send(Arrived::Said(why, true));
+                wake.call();
+            }
+        });
+    }
+
+    /// Starts the application of macOS in the folder `path`, and says on
+    /// the status line when the system could not. On a thread, as the
+    /// system may look through a new application first.
+    pub fn start_app(&mut self, path: PathBuf) {
+        let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
+        self.info(format!("Starting {}", crate::panes::folder_name(&path)));
+        std::thread::spawn(move || {
+            if let Err(why) = ffss_core::run::start_app(&path) {
                 let _ = tx.send(Arrived::Said(why, true));
                 wake.call();
             }

@@ -1739,7 +1739,7 @@ impl FfssApp {
                 Some((path, _)) => self.run(Action::Run(path)),
                 None => self.state.info("The cursor is on nothing to run"),
             },
-            Action::Run(path) => self.run_in_terminal(path),
+            Action::Run(path) => self.run_file(path),
             Action::OpenAsFolder => match self.state.picked.clone() {
                 Some((path, _)) => self.run(Action::Go {
                     tile: None,
@@ -2485,13 +2485,18 @@ impl FfssApp {
     }
 
     /// Runs the file at `path` in a new Terminal pane, in its folder, so
-    /// that what it writes can be read and what it asks answered.
-    fn run_in_terminal(&mut self, path: PathBuf) {
+    /// that what it writes can be read and what it asks answered. An
+    /// application of macOS is started by the system instead.
+    fn run_file(&mut self, path: PathBuf) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         let name = name.unwrap_or_else(|| path.display().to_string());
         if ffss_core::remote::is_inside(&path) || ffss_core::archive::is_inside(&path) {
             let msg = format!("Copy {name} to this machine's disk to run it");
             return self.state.info(msg);
+        }
+        let asked = path.clone();
+        if ffss_core::run::is_app(&name) && state::soon(move || asked.is_dir()) != Some(false) {
+            return self.state.start_app(path);
         }
         let asked = path.clone();
         if state::soon(move || asked.is_file()) == Some(false) {
@@ -2542,7 +2547,7 @@ impl FfssApp {
                 menu_item(ui, s, Cmd::TerminalHere, "Open a terminal here");
                 menu_item(ui, s, Cmd::LeaveTerminal, "Leave the terminal");
                 menu_item(ui, s, Cmd::OpenWith, "Open with…");
-                menu_item(ui, s, Cmd::Run, "Run in a terminal");
+                menu_item(ui, s, Cmd::Run, commands::RUN);
                 let mut on = s.keep_terminal_text;
                 let r = ui
                     .checkbox(&mut on, "Keep terminal text across restarts")

@@ -2120,6 +2120,32 @@ fn a_shell_script_that_is_not_marked_as_a_program_is_run_by_sh() {
     wait_for(&mut h, "photos is not a file that can be run");
 }
 
+#[test]
+fn an_application_of_macos_is_run_from_its_menu_and_by_the_keys() {
+    let mac = cfg!(target_os = "macos");
+    let dir = sample();
+    // It has nothing in it, so that the test starts no program.
+    std::fs::create_dir(dir.path().join("Empty.app")).unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "Empty.app");
+    h.get_by_label_contains("Empty.app").click_secondary();
+    h.run_steps(4);
+    // Elsewhere it is a folder like any other.
+    assert_eq!(h.query_by_label_contains("Run the app").is_some(), mac);
+    assert_eq!(h.query_by_label("Open as a folder").is_some(), mac);
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    // The cursor went to it with the menu. On a Mac the key is Cmd.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    wait_for(
+        &mut h,
+        match mac {
+            true => "Could not run",
+            false => "Empty.app is not a file that can be run",
+        },
+    );
+}
+
 /// How many Terminal panes there are.
 #[cfg(unix)]
 fn terminal_panes(h: &Harness<'static, FfssApp>) -> usize {
@@ -6493,6 +6519,45 @@ fn relations_of(h: &Harness<'static, FfssApp>) -> ffss_app::relations::Relations
             _ => None,
         })
         .expect("a Relations pane")
+}
+
+#[test]
+fn a_calendar_on_the_web_is_added_by_its_address() {
+    use egui::accesskit::Role;
+    use ffss_core::relations::SourceKind;
+    let dir = related();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "trip.md");
+    h.state_mut().run(Action::ShowRelations(None));
+    wait_for(&mut h, ffss_app::relations::NO_SOURCES);
+    // The kinds of calendars and the books are offered.
+    for kind in [SourceKind::CalendarApp, SourceKind::Books] {
+        assert!(shown(&h, kind.label()), "{} is not offered", kind.label());
+    }
+    // An address typed makes the source a calendar on the web.
+    // The field of the page comes after the search box of the bar.
+    let field = h.get_all_by_role(Role::TextInput).last();
+    field.expect("no field for a path or an address").focus();
+    h.run_steps(3);
+    let field = h.get_all_by_role(Role::TextInput).last();
+    (field.expect("no field for a path or an address"))
+        .type_text("webcal://p01-calendars.icloud.com/published/2/abc");
+    h.run_steps(3);
+    wait_for(&mut h, "Secret address in iCal format");
+    // The first "Add" is the one beside the field: those of what was
+    // found on this computer follow it.
+    h.query_all_by_label("Add")
+        .next()
+        .expect("the button beside the field")
+        .click();
+    h.run_steps(3);
+    let sources = relations_of(&h).sources;
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].kind, SourceKind::CalendarWeb);
+    assert_eq!(
+        sources[0].path,
+        std::path::PathBuf::from("webcal://p01-calendars.icloud.com/published/2/abc")
+    );
 }
 
 #[test]

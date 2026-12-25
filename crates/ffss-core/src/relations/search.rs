@@ -207,7 +207,7 @@ impl Ask {
                         Some(kind) => ask.kinds.push(kind),
                         None => {
                             return Err(format!(
-                                "{word} is no kind: photo, note, highlight, pdf, event or tag"
+                                "{word} is no kind: photo, note, highlight, pdf, book, event or tag"
                             ));
                         }
                     }

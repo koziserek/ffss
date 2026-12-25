@@ -219,9 +219,9 @@ impl Mark {
             })
         };
         let mut mark = one(path)?;
-        if kind.is_library()
-            && let Some(log) = one(Path::new(&format!("{}-wal", path.display())))
-        {
+        // A database's log holds changes that are not in it yet.
+        let _ = kind;
+        if let Some(log) = one(Path::new(&format!("{}-wal", path.display()))) {
             mark.size = mark.size.wrapping_add(log.size);
             mark.written = mark.written.max(log.written);
         }

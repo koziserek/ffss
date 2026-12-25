@@ -20,6 +20,12 @@ use crate::picture::{Turn, Zoom};
 use crate::state::{Action, Rate, Select};
 use ffss_core::tags::Grade;
 
+/// What [`Cmd::Run`] is called: on macOS it starts applications too.
+pub const RUN: &str = match cfg!(target_os = "macos") {
+    true => "Run the app, or the program in a terminal",
+    false => "Run in a terminal",
+};
+
 /// A command that can be given keyboard shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
@@ -721,7 +727,7 @@ impl Command for Cmd {
             Cmd::MoveTo => {
                 "Move to…: choose the panes, and what happens to names that are there".into()
             }
-            Cmd::Run => "Run in a terminal".into(),
+            Cmd::Run => RUN.into(),
             Cmd::Properties => "Properties: size, dates and who may use it…".into(),
             Cmd::OpenAsFolder => "Open the file as a folder, if it is an archive".into(),
             Cmd::Pack => "Pack the selected files into an archive…".into(),
