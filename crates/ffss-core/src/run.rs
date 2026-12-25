@@ -10,6 +10,10 @@
 //! as one formatted for Windows does when Linux reads it, a picture must
 //! still open as a picture.
 //!
+//! An application of macOS is a folder whose name ends in `.app`. It has
+//! windows of its own, so it is started by the system ([`start_app`])
+//! and not in a Terminal pane.
+//!
 //! From a Flatpak the program runs on the system, as the shell of a
 //! Terminal pane does: see [`host`](crate::host).
 
@@ -30,6 +34,40 @@ pub fn is_windows_program(name: &str) -> bool {
     lower
         .rsplit_once('.')
         .is_some_and(|(_, ext)| WINDOWS.contains(&ext))
+}
+
+/// Whether a folder of this name is an application that this system can
+/// start: on macOS, one that ends in `.app`. Elsewhere it is a folder
+/// like any other.
+pub fn is_app(name: &str) -> bool {
+    cfg!(target_os = "macos") && has_app_name(name)
+}
+
+/// Whether the name is one that macOS gives an application.
+fn has_app_name(name: &str) -> bool {
+    (name.rsplit_once('.'))
+        .is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("app"))
+}
+
+/// Starts the application in the folder `path`, as a double click in the
+/// Finder does: one that already runs comes to the front. Returns when
+/// the system has started it, or said why it cannot, which may take as
+/// long as the system needs to check an application that is new to it.
+pub fn start_app(path: &Path) -> Result<(), String> {
+    let said = std::process::Command::new("open")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not run {}: {e}", path.display()))?;
+    if said.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&said.stderr);
+    let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    Err(match why.is_empty() {
+        true => format!("Could not run {}", path.display()),
+        false => format!("Could not run {}: {why}", path.display()),
+    })
 }
 
 /// Whether a file whose details are `meta` is marked as a program its
@@ -164,6 +202,48 @@ mod tests {
         assert!(is_windows_program("build.bat"));
         assert!(!is_windows_program("notes.txt"));
         assert!(!is_windows_program("exe"));
+    }
+
+    #[test]
+    fn an_application_is_told_by_its_name() {
+        assert!(has_app_name("Safari.app"));
+        assert!(has_app_name("Old Game.APP"));
+        assert!(!has_app_name(".app"));
+        assert!(!has_app_name("app"));
+        assert!(!has_app_name("Safari.app.zip"));
+        assert_eq!(is_app("Safari.app"), cfg!(target_os = "macos"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_application_is_started_and_one_that_cannot_be_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Ffss Test.app");
+        let inside = app.join("Contents/MacOS");
+        std::fs::create_dir_all(&inside).unwrap();
+        // It has no window and no icon in the Dock, and ends at once.
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+             <key>CFBundleExecutable</key><string>go</string>\
+             <key>CFBundleIdentifier</key><string>io.github.koziserek.ffss.test</string>\
+             <key>CFBundlePackageType</key><string>APPL</string>\
+             <key>LSUIElement</key><true/></dict></plist>\n",
+        )
+        .unwrap();
+        let ran = dir.path().join("ran");
+        let go = inside.join("go");
+        std::fs::write(&go, format!("#!/bin/sh\n: > '{}'\n", ran.display())).unwrap();
+        std::fs::set_permissions(&go, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(start_app(&app), Ok(()));
+        let start = std::time::Instant::now();
+        while !ran.exists() {
+            assert!(start.elapsed().as_secs() < 60, "it was not started");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let gone = start_app(&dir.path().join("Gone.app")).unwrap_err();
+        assert!(gone.contains("Gone.app"), "{gone}");
     }
 
     #[cfg(unix)]

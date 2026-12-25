@@ -2070,6 +2070,32 @@ fn a_shell_script_that_is_not_marked_as_a_program_is_run_by_sh() {
     wait_for(&mut h, "photos is not a file that can be run");
 }
 
+#[test]
+fn an_application_of_macos_is_run_from_its_menu_and_by_the_keys() {
+    let mac = cfg!(target_os = "macos");
+    let dir = sample();
+    // It has nothing in it, so that the test starts no program.
+    std::fs::create_dir(dir.path().join("Empty.app")).unwrap();
+    let mut h = harness(dir.path());
+    wait_for(&mut h, "Empty.app");
+    h.get_by_label_contains("Empty.app").click_secondary();
+    h.run_steps(4);
+    // Elsewhere it is a folder like any other.
+    assert_eq!(h.query_by_label_contains("Run the app").is_some(), mac);
+    assert_eq!(h.query_by_label("Open as a folder").is_some(), mac);
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    // The cursor went to it with the menu.
+    h.key_press_modifiers(CTRL, Key::Enter);
+    wait_for(
+        &mut h,
+        match mac {
+            true => "Could not run",
+            false => "Empty.app is not a file that can be run",
+        },
+    );
+}
+
 /// How many Terminal panes there are.
 #[cfg(unix)]
 fn terminal_panes(h: &Harness<'static, FfssApp>) -> usize {

@@ -259,6 +259,7 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | --- | --- |
 | Arrows, Page Up, Page Down, Home, End | Move the cursor |
 | Enter | Go into the folder or the archive, or open the file with its usual program |
+| Ctrl+Enter | Run the program under the cursor in a terminal; on a Mac (⌘ Enter) also start the app under it |
 | Backspace, Alt+Up | Go to the parent folder |
 | Alt+Left, Alt+Right | Back and forward |
 | The mouse's back and forward buttons | Back and forward, in the Files pane under the pointer |
@@ -768,6 +769,9 @@ be pasted in any other, also in another workspace or window.
   as Dolphin does. Not listed: a program that runs in a terminal, and
   the actions that Dolphin gets from plugins instead of such files, as
   Ark's Compress and Extract are.
+- On a Mac an app (`Safari.app`) is a folder, and Enter goes into it.
+  ⌘ Enter starts it, and so does **Run the app** in the menu of its
+  row. An app in an archive has to be copied to the disk first.
 - On Linux a name need not be UTF-8. Such a name is shown with `�`
   where it cannot be read, and is copied, moved and renamed as the disk
   has it.
