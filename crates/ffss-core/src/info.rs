@@ -125,6 +125,23 @@ fn owners(_meta: &fs::Metadata) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
+/// Who `path` belongs to, when that is someone else than the user this
+/// program runs as: why the system may refuse to let it be changed.
+#[cfg(unix)]
+pub(crate) fn owner_if_not_yours(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = fs::metadata(path).ok()?;
+    if meta.uid() == rustix::process::geteuid().as_raw() {
+        return None;
+    }
+    owners(&meta).0
+}
+
+#[cfg(not(unix))]
+pub(crate) fn owner_if_not_yours(_path: &Path) -> Option<String> {
+    None
+}
+
 /// The name of the number `id` in a file of lines like those of
 /// `/etc/passwd` and `/etc/group`: `name:x:id:…`.
 #[cfg_attr(not(unix), allow(dead_code))]
