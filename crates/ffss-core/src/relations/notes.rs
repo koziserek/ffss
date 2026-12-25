@@ -19,11 +19,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{EdgeKind, Graph, Node, NodeKind, Progress, Store, changed, day_of, files_under};
+use super::cache::{Piece, Said};
+use super::{EdgeKind, Graph, Id, Node, NodeKind, Store, changed, day_of};
 
 /// What one note says of itself.
 #[derive(Debug, Default, PartialEq)]
-pub struct Said {
+pub struct Says {
     pub title: Option<String>,
     pub tags: Vec<String>,
     /// What it links to, as written: a name, or a path.
@@ -41,8 +42,8 @@ pub fn is_daily(node: &Node) -> bool {
 }
 
 /// Reads what the text of a note says.
-pub fn said(text: &str) -> Said {
-    let mut said = Said::default();
+pub fn says(text: &str) -> Says {
+    let mut said = Says::default();
     let mut body = text;
     if let Some(rest) = text
         .strip_prefix("---\n")
@@ -75,7 +76,7 @@ pub fn said(text: &str) -> Said {
     said
 }
 
-fn front(text: &str, said: &mut Said) {
+fn front(text: &str, said: &mut Says) {
     let mut in_tags = false;
     for line in text.lines() {
         let trimmed = line.trim();
@@ -174,85 +175,73 @@ fn links(line: &str, found: &mut Vec<String>) {
     }
 }
 
-pub fn read(graph: &mut Graph, source: usize, dir: &Path, progress: &Progress) {
-    let files = files_under(dir, &["md", "markdown"], progress);
-    // A note is found by its name, whatever its case and folder.
-    let mut by_name: HashMap<String, PathBuf> = HashMap::new();
-    for path in &files {
+/// What the note at `path`, in the vault `dir`, says.
+pub fn note(path: &Path, dir: &Path) -> Said {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Said::problem(format!("{} could not be read as text", path.display()));
+    };
+    let says = says(&text);
+    let stem = (path.file_stem()).map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let mut piece = Piece::new(
+        NodeKind::Note,
+        path.to_string_lossy().into_owned(),
+        says.title.clone().unwrap_or_else(|| stem.clone()),
+    );
+    let daily = stem.len() == 10 && day_of(&stem).is_some();
+    piece.at = match daily {
+        true => day_of(&stem),
+        false => says.date.or_else(|| changed(path)),
+    };
+    piece.detail = (path.strip_prefix(dir).ok())
+        .and_then(Path::parent)
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    piece.tags = says.tags;
+    piece.links = says.links;
+    Said {
+        pieces: vec![piece],
+        problem: None,
+    }
+}
+
+/// Ties each note of `notes` to what it links to: a note by its name,
+/// whatever its case and folder, a file beside it by its path, or any
+/// photo or PDF file of the graph by its name.
+pub fn tie_links(graph: &mut Graph, notes: &[(Id, PathBuf, Vec<String>)]) {
+    let mut by_name: HashMap<String, Id> = HashMap::new();
+    for (id, path, _) in notes {
         if let Some(stem) = path.file_stem() {
             by_name
                 .entry(stem.to_string_lossy().to_lowercase())
-                .or_insert_with(|| path.clone());
+                .or_insert(*id);
         }
     }
-    // Any file already in the graph is found by its name too.
-    let mut files_by_name: HashMap<String, super::Id> = HashMap::new();
+    let mut files_by_name: HashMap<String, Id> = HashMap::new();
     for (id, node) in graph.nodes.iter().enumerate() {
         if matches!(node.kind, NodeKind::Photo | NodeKind::Pdf)
             && let Some(name) = node.path.as_deref().and_then(Path::file_name)
         {
             files_by_name
                 .entry(name.to_string_lossy().to_lowercase())
-                .or_insert(id as super::Id);
+                .or_insert(id as Id);
         }
     }
-    let mut pending: Vec<(super::Id, PathBuf, Vec<String>)> = Vec::new();
-    for path in &files {
-        if progress.stopped() {
-            return;
-        }
-        let Ok(text) = std::fs::read_to_string(path) else {
-            graph
-                .problems
-                .push(format!("{} could not be read as text", path.display()));
-            continue;
-        };
-        let said = said(&text);
-        let stem =
-            (path.file_stem()).map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-        let mut node = Node::thing(
-            NodeKind::Note,
-            path.to_string_lossy().into_owned(),
-            said.title.clone().unwrap_or_else(|| stem.clone()),
-            path,
-            source,
-        );
-        let daily = stem.len() == 10 && day_of(&stem).is_some();
-        node.at = match daily {
-            true => day_of(&stem),
-            false => said.date.or_else(|| changed(path)),
-        };
-        node.detail = (path.strip_prefix(dir).ok())
-            .and_then(Path::parent)
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        let id = graph.add(node);
-        graph.tag_all(id, &said.tags);
-        pending.push((id, path.clone(), said.links));
-    }
-    for (id, path, targets) in pending {
+    for (id, path, targets) in notes {
         for target in targets {
-            let named = Path::new(&target);
+            let named = Path::new(target);
             let note = named.extension().is_none() || target.to_lowercase().ends_with(".md");
             let to = match note {
-                true => {
-                    let stem = named
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().to_lowercase());
-                    stem.and_then(|stem| by_name.get(&stem))
-                        .and_then(|found| graph.find(&found.to_string_lossy()))
-                }
+                true => (named.file_stem())
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .and_then(|stem| by_name.get(&stem).copied()),
                 false => {
                     // A path beside the note, else a file of that name.
                     let beside = path.parent().map(|p| p.join(named));
-                    let near = beside
-                        .as_ref()
+                    let near = (beside.as_ref())
                         .and_then(|p| p.canonicalize().ok())
                         .and_then(|p| graph.find(&p.to_string_lossy()))
                         .or_else(|| {
-                            beside
-                                .as_ref()
-                                .and_then(|p| graph.find(&p.to_string_lossy()))
+                            (beside.as_ref()).and_then(|p| graph.find(&p.to_string_lossy()))
                         });
                     near.or_else(|| {
                         let name = named.file_name()?.to_string_lossy().to_lowercase();
@@ -261,7 +250,7 @@ pub fn read(graph: &mut Graph, source: usize, dir: &Path, progress: &Progress) {
                 }
             };
             if let Some(to) = to {
-                graph.tie(id, to, EdgeKind::Links);
+                graph.tie(*id, to, EdgeKind::Links);
             }
         }
     }
@@ -278,7 +267,7 @@ mod tests {
                     ```\n#not-a-tag [[NotALink]]\n```\n\
                     See [[Hel lighthouse|the tower]] and ![[IMG_2041.jpg]], \
                     [map](../maps/hel%20spit.png) and [web](https://example.org). `#code`\n";
-        let said = said(text);
+        let said = says(text);
         assert_eq!(said.title.as_deref(), Some("Trip"));
         assert_eq!(said.tags, vec!["sea", "family", "camera", "places/hel"]);
         assert_eq!(
@@ -290,7 +279,7 @@ mod tests {
 
     #[test]
     fn tags_in_one_line_of_front_matter() {
-        let said = said("---\ntags: [Hel, \"sea\"]\n---\nNo heading here\n");
+        let said = says("---\ntags: [Hel, \"sea\"]\n---\nNo heading here\n");
         assert_eq!(said.tags, vec!["Hel", "sea"]);
         assert_eq!(said.title, None);
     }
