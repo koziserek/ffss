@@ -12,6 +12,7 @@
 //! in a copy of the file beside it ([`keep_copy`]), which the next save
 //! does not touch.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -111,6 +112,40 @@ pub fn keep_copy(file: &Path) -> Option<PathBuf> {
     Some(copy)
 }
 
+/// Keeps a copy of the file of the kept state for the start after this
+/// one, before anything reads it; or, where the file cannot be read, puts
+/// the copy of the last start in its place, and says so.
+///
+/// eframe writes the file in place, so that a full disk, or a computer
+/// that goes off meanwhile, leaves a part of it, which it takes for
+/// nothing at all.
+pub fn mend(file: &Path) -> Option<String> {
+    let mut name = file.file_name()?.to_os_string();
+    name.push(".last");
+    let last = file.with_file_name(name);
+    let reads = |text: &str| ron::from_str::<HashMap<String, String>>(text).is_ok();
+    // One that is not there was taken away on purpose, or never was.
+    let bytes = std::fs::read(file).ok()?;
+    if std::str::from_utf8(&bytes).is_ok_and(reads) {
+        if std::fs::read(&last).ok().as_ref() != Some(&bytes) {
+            let _ = ffss_core::ops::write_whole(&last, &bytes);
+        }
+        return None;
+    }
+    let kept = std::fs::read_to_string(&last).ok().filter(|t| reads(t))?;
+    let copy = keep_copy(file);
+    ffss_core::ops::write_whole(file, kept.as_bytes()).ok()?;
+    let said = "The layout, shortcuts and settings were not written whole when ffss last \
+                closed. They are as they were when it started before that";
+    Some(match copy {
+        Some(copy) => format!(
+            "{said}. A copy of the damaged file is kept in {}.",
+            copy.display()
+        ),
+        None => format!("{said}."),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +158,26 @@ mod tests {
         dark: bool,
         name: String,
         size: Option<u8>,
+    }
+
+    #[test]
+    fn a_file_that_was_not_written_whole_is_as_it_was_at_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("app.ron");
+        assert_eq!(mend(&file), None);
+        let whole = r#"{"ffss": "(dark:true)", "window": "(size:3)"}"#;
+        std::fs::write(&file, whole).unwrap();
+        assert_eq!(mend(&file), None);
+        for damaged in ["", &whole[..20]] {
+            std::fs::write(&file, damaged).unwrap();
+            let said = mend(&file).expect("it says so");
+            assert!(said.contains(".unread-"), "{said}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), whole);
+        }
+        // One that is taken away stays away.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(mend(&file), None);
+        assert!(!file.exists());
     }
 
     #[test]

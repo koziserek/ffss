@@ -28,12 +28,17 @@ use ureq::{Agent, Body};
 
 use super::{Answers, Ask, Backend, Meta, Need, Scheme, Server, Sink};
 use crate::list::Kind;
+use crate::ops::Progress;
 
 /// How long a server has to take a connection.
 const REACH: Duration = Duration::from_secs(30);
 
 /// How long a server has to start its answer.
 const ANSWER: Duration = Duration::from_secs(60);
+
+/// How long a server may send nothing, or take nothing, in the middle of
+/// a file or a listing.
+const SILENT: Duration = Duration::from_secs(60);
 
 /// The most a listing of a folder is read of: the names of some hundred
 /// thousand files.
@@ -135,6 +140,8 @@ fn agent() -> Agent {
             .max_redirects(0)
             .timeout_connect(Some(REACH))
             .timeout_recv_response(Some(ANSWER))
+            .timeout_per_read(Some(SILENT))
+            .timeout_per_write(Some(SILENT))
             .user_agent("ffss")
             .tls_config(tls.build())
             .build(),
@@ -469,13 +476,40 @@ impl Write for Writer {
     }
 }
 
+/// The bytes of a file as they are sent, for as long as the job is not
+/// asked to stop.
+struct Sent<'a> {
+    file: &'a File,
+    progress: &'a Progress,
+}
+
+impl Read for Sent<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        match self.progress.stopped() {
+            true => Err(io::Error::other("it was stopped")),
+            false => self.file.read(into),
+        }
+    }
+}
+
 impl Sink for Writer {
-    fn done(mut self: Box<Self>) -> io::Result<()> {
+    fn done(mut self: Box<Self>, progress: &Progress) -> io::Result<()> {
         let Some((mut file, spooled)) = self.spooled.take() else {
             return Ok(());
         };
         let sent = file.rewind().and_then(|()| {
-            let answer = (self.inner).send(Asked::plain("PUT"), &self.path, &file)?;
+            // Told how long it is: see above.
+            let length = file.metadata()?.len().to_string();
+            let asked = Asked {
+                headers: vec![("Content-Length", length)],
+                ..Asked::plain("PUT")
+            };
+            let mut body = Sent {
+                file: &file,
+                progress,
+            };
+            let body = ureq::SendBody::from_reader(&mut body);
+            let answer = (self.inner).send(asked, &self.path, body)?;
             self.inner.checked(answer).map(drop)
         });
         drop(file);

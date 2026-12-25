@@ -13,8 +13,8 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use super::edit::Edit;
 use super::{
-    Archive, Format, Unpack, change, folder, folder_of, inside, join, lock, name_of, temp_dir,
-    unpack,
+    Archive, Format, Hold, Unpack, change, folder, folder_of, inside, join, lock, name_of,
+    temp_dir, unpack,
 };
 use crate::list::Kind;
 use crate::noted::{self, Noted};
@@ -24,6 +24,11 @@ use crate::ops::{self, Clash, How, Job, Outcome, Progress};
 /// on the disk.
 pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
     let mut out = Outcome::default();
+    // From before the archives are looked at until they are changed.
+    let Some(_hold) = Hold::of(changed(job).into_iter(), progress) else {
+        out.stopped = true;
+        return Some(out);
+    };
     match job {
         Job::Copy { from, to, how } => transfer(from, to, how, false, progress, &mut out)?,
         Job::Move { from, to, how } => transfer(from, to, how, true, progress, &mut out)?,
@@ -106,6 +111,28 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
         | Job::Eject(_) => return None,
     }
     Some(out)
+}
+
+/// The paths of `job` that lead into the archives it may change. A path
+/// of the disk is among them where it may be an archive itself, that
+/// something is put into.
+fn changed(job: &Job) -> Vec<&Path> {
+    fn in_archives(paths: &[PathBuf]) -> Vec<&Path> {
+        (paths.iter().map(PathBuf::as_path))
+            .filter(|path| fs::symlink_metadata(path).is_err())
+            .collect()
+    }
+    // Of the many files of one folder, one leads to the archive.
+    let mut all = match job {
+        Job::Copy { to, .. } | Job::Pack { to, .. } => vec![to.as_path()],
+        Job::Move { from, to, .. } => [in_archives(from), vec![to.as_path()]].concat(),
+        Job::Delete(paths) => in_archives(paths),
+        Job::Rename { path, .. } => in_archives(std::slice::from_ref(path)),
+        Job::NewFolder { dir, .. } => vec![dir.as_path()],
+        _ => Vec::new(),
+    };
+    all.dedup_by_key(|path| path.parent());
+    all
 }
 
 /// Where each of `paths` leads. `None` when all are on the disk.

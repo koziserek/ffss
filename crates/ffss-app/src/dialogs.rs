@@ -103,6 +103,8 @@ pub enum Dialog {
     },
     /// Delete everything in the trash for good?
     EmptyTrash,
+    /// Close ffss, though tasks run or changed files were not put back?
+    Leave,
     /// The system refused this user `job`, and said `why`: do it as the
     /// administrator?
     AsAdmin { job: Job, why: String },
@@ -455,6 +457,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         Dialog::Tag { .. } => "Tags",
         Dialog::Delete(_) | Dialog::Purge(_) => "Delete for good",
         Dialog::EmptyTrash => "Empty the trash",
+        Dialog::Leave => "Close ffss",
         Dialog::Kept { .. } => "Kept files and history",
         Dialog::AsAdmin { .. } => "As the administrator",
         Dialog::Unlock { .. } => "Locked archive",
@@ -545,6 +548,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 } => properties(ui, path, info, mode, edits),
                 Dialog::Purge(items) => purge(ui, items),
                 Dialog::EmptyTrash => empty_trash(ui),
+                Dialog::Leave => leave(ui, state.running(), &state.unsaved(), state.leaving),
                 Dialog::Kept {
                     gigabytes,
                     percent,
@@ -658,6 +662,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 plan: Some(plan),
                 ..
             } => state.leave_planned(plan.batch, &to),
+            // It stays open: what was asked to stop stops all the same.
+            Dialog::Leave => state.leaving = false,
             Dialog::NoRoom(_, checked) => {
                 if let Some(plan) = &checked.plan {
                     state.leave_planned(plan.batch, &checked.to)
@@ -690,6 +696,12 @@ fn tags_among(
         }
     }
     had
+}
+
+/// Whether something is at `path`, as far as its disk says so at once.
+fn is_there(path: &Path) -> bool {
+    let path = path.to_owned();
+    crate::state::soon(move || ffss_core::archive::exists(&path)).unwrap_or(true)
 }
 
 /// Asks for a tag to give `paths`, and offers to take off each of the
@@ -1036,7 +1048,8 @@ fn go_to(
             let path = typed_path(from, text);
             // What is on a server is seen once the folder shows: asking
             // here would hold up the window.
-            match remote::is_inside(&path) || ffss_core::archive::exists(&path) {
+            // Nor is a disk waited for that does not answer.
+            match remote::is_inside(&path) || is_there(&path) {
                 true => answer = Answer::Do(Action::GoToPath(path)),
                 false => {
                     *wrong = Some(format!("There is nothing at {}", path.display()));
@@ -1815,6 +1828,70 @@ fn empty_trash(ui: &mut Ui) -> Answer {
             answer = Answer::Do(Action::Start(Job::EmptyTrash));
         }
         if ui.button("Cancel").clicked() {
+            answer = Answer::Cancel;
+        }
+    });
+    answer
+}
+
+/// Asks whether to close while `running` tasks run, or with these files
+/// `unsaved`. Once the user said so (`leaving`), says what it waits for.
+fn leave(ui: &mut Ui, running: usize, unsaved: &[PathBuf], leaving: bool) -> Answer {
+    let tasks = match running {
+        1 => "1 task".to_owned(),
+        n => format!("{n} tasks"),
+    };
+    let mut answer = Answer::Open;
+    if leaving {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(format!("ffss closes once {tasks} stopped."));
+        });
+        ui.add_space(4.0);
+        ui.weak("Closed now, a file that is being copied can be left half copied.");
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let now = RichText::new("Close now").color(ui.visuals().error_fg_color);
+            if ui.button(now).clicked() {
+                answer = Answer::Do(Action::LeaveNow);
+            }
+            if ui.button("Stay open").clicked() {
+                answer = Answer::Cancel;
+            }
+        });
+        return answer;
+    }
+    if running > 0 {
+        ui.label(format!(
+            "{tasks} not done yet. Closing stops what runs: what was copied whole stays, and \
+             the rest is not done."
+        ));
+        ui.add_space(4.0);
+    }
+    if !unsaved.is_empty() {
+        ui.label(
+            "These files were changed by the program they were opened with, and not put back \
+             where they came from. Closing ffss deletes the changed files:",
+        );
+        for path in unsaved.iter().take(8) {
+            ui.weak(path.display().to_string());
+        }
+        if unsaved.len() > 8 {
+            ui.weak(format!("and {} more", unsaved.len() - 8));
+        }
+        ui.add_space(4.0);
+    }
+    ui.horizontal(|ui| {
+        let close = match (running, unsaved.is_empty()) {
+            (0, true) => "Close",
+            (0, false) => "Close without the changes",
+            _ => "Stop and close",
+        };
+        let close = RichText::new(close).color(ui.visuals().error_fg_color);
+        if ui.button(close).clicked() {
+            answer = Answer::Do(Action::Leave);
+        }
+        if ui.button("Stay open").clicked() {
             answer = Answer::Cancel;
         }
     });

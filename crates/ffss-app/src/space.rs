@@ -1077,6 +1077,13 @@ fn not_known(ui: &mut Ui, dir: &Path, state: &mut AppState) {
     }
 }
 
+/// Whether nothing is at `path` any more, as far as its disk says so at
+/// once.
+fn gone(path: &Path) -> bool {
+    let path = path.to_owned();
+    crate::state::soon(move || !ffss_core::archive::exists(&path)).unwrap_or(false)
+}
+
 /// Shows the folder `to` in the pane. A pane locked to a Files pane and
 /// that pane show one folder, so it is that pane that goes there, and
 /// this one follows it. A pane that is not locked looks on its own.
@@ -1093,7 +1100,7 @@ fn look(
         None => pane.at = Some(to),
         // The table can be behind the disk: only what is still there is
         // gone to.
-        Some(_) if !ffss_core::archive::exists(&to) => state.info(format!(
+        Some(_) if gone(&to) => state.info(format!(
             "{} is not there any more. Read the folders again (F5) to see what is there now",
             to.display()
         )),
@@ -1225,7 +1232,7 @@ pub fn ui(mut head: Head<'_>, own: TileId, pane: &mut SpacePane, state: &mut App
         Some(Asked::NewPane(path)) => state.request(Action::GoInNewPane(path)),
         // The table can be behind the disk: only what is still there is
         // gone to.
-        Some(Asked::InFiles(path, _)) if !ffss_core::archive::exists(&path) => {
+        Some(Asked::InFiles(path, _)) if gone(&path) => {
             state.info(format!(
                 "{} is not there any more. Read the folders again (F5) to see what is there now",
                 path.display()

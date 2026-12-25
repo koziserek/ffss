@@ -29,6 +29,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::{Answers, Ask, Backend, Meta, Need, Server, Sink, ssh_config};
 use crate::list::Kind;
+use crate::ops::Progress;
 
 /// How long a server has to answer the sign-in.
 const SIGN_IN: Duration = Duration::from_secs(30);
@@ -456,7 +457,7 @@ impl Write for Writer {
 }
 
 impl Sink for Writer {
-    fn done(mut self: Box<Self>) -> io::Result<()> {
+    fn done(mut self: Box<Self>, _: &Progress) -> io::Result<()> {
         // Waits for the server to say it has every byte.
         runtime().block_on(self.0.shutdown())
     }

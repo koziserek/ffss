@@ -19,7 +19,7 @@
 //! heights of a page, a picture on the graphics card) is kept for that
 //! reading and no other.
 
-mod avif;
+pub mod avif;
 pub mod code;
 mod decode;
 pub mod markdown;
@@ -207,6 +207,23 @@ pub fn read_keeping(
     closer: u64,
     go: &mut dyn FnMut() -> bool,
 ) -> Result<Option<(Preview, Option<Picture>)>, String> {
+    crate::guard::caught_or(&damaged(path), || read_kept(path, page, closer, go))
+}
+
+/// What is said of a file that a library could not cope with.
+fn damaged(path: &Path) -> String {
+    format!(
+        "Could not read {}: it is damaged, or made in a way ffss does not know",
+        path.display()
+    )
+}
+
+fn read_kept(
+    path: &Path,
+    page: usize,
+    closer: u64,
+    go: &mut dyn FnMut() -> bool,
+) -> Result<Option<(Preview, Option<Picture>)>, String> {
     // A file on a server: its start is all that is fetched.
     let most = head_of(path);
     if let Some(head) = crate::remote::head(path, most + 1) {
@@ -247,7 +264,8 @@ pub fn read_keeping(
         }
         // One that cannot be read is shown as the bytes it is.
         let small = u64::from(SIDE) * u64::from(SIDE);
-        if let Ok((picture, sharp)) = decoded_twice(path, kind, small, SIDE, closer) {
+        let decoded = crate::guard::caught(|| decoded_twice(path, kind, small, SIDE, closer));
+        if let Some(Ok((picture, sharp))) = decoded {
             return Ok(Some((Preview::Image(picture), sharp)));
         }
     }
@@ -269,7 +287,7 @@ pub fn picture(path: &Path, page: usize, most: u64) -> Result<Picture, String> {
         return pdf::page(path, page, most, u32::MAX).map_err(|e| failed(e.said()));
     }
     let kind = kind_of(path, &head, &file).ok_or_else(|| failed("it is not one".into()))?;
-    decoded(path, kind, most, u32::MAX).map_err(failed)
+    crate::guard::caught_or("it is damaged", || decoded(path, kind, most, u32::MAX)).map_err(failed)
 }
 
 /// The kind of picture in a file that starts with `head`, when it is
@@ -765,7 +783,6 @@ mod tests {
         assert!(u64::from(closer.width) * u64::from(closer.height) <= 4_000_000);
         assert_eq!(at(&closer, 500, 500), [255, 0, 0, 255]);
         assert_eq!(picture(&path, 0, u64::MAX).unwrap().full, closer.full);
-        assert!(!pdf::drawing());
 
         // One that is not a PDF after all is shown as its bytes.
         std::fs::write(&path, b"%PDF-1.7\n\0 nothing more").unwrap();

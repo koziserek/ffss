@@ -6567,6 +6567,66 @@ fn names_of_two_sources_are_matched_by_hand_and_taken_apart() {
     assert_eq!(matching.shown, Shown::Longest);
 }
 
+/// Asks the window to close, as its button does.
+fn close_window(h: &mut Harness<'static, FfssApp>) {
+    let root = h.input_mut().viewports.entry(egui::ViewportId::ROOT);
+    let events = &mut root.or_default().events;
+    events.push(egui::ViewportEvent::Close);
+    h.step();
+    for viewport in h.input_mut().viewports.values_mut() {
+        viewport.events.clear();
+    }
+}
+
+#[test]
+fn closing_asks_first_while_a_task_runs() {
+    let dir = sample();
+    let at = dir.path().to_owned();
+    std::fs::create_dir(at.join("many")).unwrap();
+    for n in 0..4000 {
+        std::fs::write(at.join(format!("many/{n}")), "x").unwrap();
+    }
+    let mut h = harness(&at);
+    wait_for(&mut h, "budget.csv");
+    h.state_mut().run(Action::Start(ffss_core::ops::Job::Copy {
+        from: vec![at.join("many")],
+        to: at.join("photos"),
+        how: ffss_core::ops::Clash::Skip.into(),
+    }));
+    assert_eq!(h.state().state.running(), 1);
+    close_window(&mut h);
+    wait_for(&mut h, "Closing stops what runs");
+    assert!(!h.state().state.may_close);
+
+    // Staying leaves the task alone, and closing is asked about again.
+    h.get_by_label("Stay open").click();
+    h.run_steps(2);
+    assert!(!shown(&h, "Closing stops what runs"));
+    assert!(!h.state().state.leaving);
+    if h.state().state.running() > 0 {
+        close_window(&mut h);
+        h.run_steps(2);
+    }
+    if let Some(stop) = h.query_by_label("Stop and close") {
+        stop.click();
+    }
+    for _ in 0..400 {
+        h.run_steps(2);
+        if h.state().state.running() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.state().state.running(), 0);
+    // Nothing is left half copied.
+    let left = std::fs::read_dir(at.join("photos/many"))
+        .into_iter()
+        .flatten();
+    for name in left.flatten().map(|e| e.file_name()) {
+        assert!(!name.to_string_lossy().contains("ffss-part"), "{name:?}");
+    }
+}
+
 #[test]
 fn two_lists_of_names_are_matched_side_by_side() {
     use ffss_app::relations::{CHOOSE, MATCH_TICKED, MATCHES, OWN_NAMES};

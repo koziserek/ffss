@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::{Duration, Instant};
 
 use super::super::{Answers, Ask, Need, connect, typed};
 use super::server::serve;
@@ -148,4 +150,29 @@ fn a_webdav_server_without_a_name_says_to_give_one_when_it_wants_one() {
         panic!("signed in without a name");
     };
     assert!(why.contains("dav://name@127.0.0.1"), "{why}");
+}
+
+#[test]
+fn a_copy_from_a_server_that_went_silent_is_stopped() {
+    let (_kept, root, disk, far) = served(None);
+    fs::write(root.join("stalls.bin"), vec![1; 600_000]).unwrap();
+    let job = Job::Copy {
+        from: vec![far.join("stalls.bin")],
+        to: disk.clone(),
+        how: Clash::Skip.into(),
+    };
+    let progress = Progress::default();
+    std::thread::scope(|scope| {
+        let copy = scope.spawn(|| ops::run(&job, &progress));
+        while progress.bytes.load(Relaxed) == 0 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        progress.stop.store(true, Relaxed);
+        let asked = Instant::now();
+        let out = copy.join().unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(10));
+        assert!(out.stopped && out.errors.is_empty(), "{out:?}");
+    });
+    // Nothing is left of what came.
+    assert_eq!(names(&disk), ["local.txt"]);
 }

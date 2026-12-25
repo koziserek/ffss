@@ -1027,7 +1027,7 @@ pub fn ui(mut head: Head<'_>, tile: TileId, pane: &mut FilesPane, state: &mut Ap
     let mut offers_of: Option<Vec<PathBuf>> = None;
     let offers_now = (state.offered.as_ref()).map(|o| (o.files.clone(), o.found.clone()));
     // The desktop's programs cannot reach into an archive or a server.
-    let on_disk = !archive::is_inside(&pane.dir) && !ffss_core::remote::is_inside(&pane.dir);
+    let on_disk = listing.archive.is_none() && !ffss_core::remote::is_inside(&pane.dir);
     let has_desktop = on_disk && state.desktop.is_there();
     let has_actions = state.actions_row;
     let row = row_height(ui);

@@ -312,6 +312,10 @@ pub enum Action {
     AskPurge(Vec<ffss_core::trashed::Item>),
     /// Ask whether everything in the trash is to be deleted for good.
     AskEmptyTrash,
+    /// Stop every task and close ffss once they are over.
+    Leave,
+    /// Close ffss now, whatever still runs.
+    LeaveNow,
     /// Make the disk that the folder of the Files pane is on ready to
     /// be taken out.
     EjectHere,
@@ -643,6 +647,43 @@ pub struct Unpacked {
     pub from: PathBuf,
     /// When the unpacked file was changed last, as far as was seen.
     seen: Option<std::time::SystemTime>,
+    /// Whether it was changed since it was unpacked or put back.
+    changed: bool,
+}
+
+impl Unpacked {
+    fn new(temp: PathBuf, from: PathBuf) -> Unpacked {
+        let seen = Unpacked::last_changed(&temp);
+        Unpacked {
+            temp,
+            from,
+            seen,
+            changed: false,
+        }
+    }
+
+    fn last_changed(temp: &Path) -> Option<std::time::SystemTime> {
+        std::fs::metadata(temp).and_then(|m| m.modified()).ok()
+    }
+
+    /// Whether it is there with changes that are nowhere else.
+    fn unsaved(&self) -> bool {
+        let now = Unpacked::last_changed(&self.temp);
+        now.is_some() && (self.changed || now != self.seen)
+    }
+}
+
+/// How long the window waits for a disk to answer a question that came
+/// of a click.
+const PATIENCE: Duration = Duration::from_millis(400);
+
+/// What `ask` finds out from the disk, when it does so at once. None when
+/// the disk takes long, as one of another machine that does not answer:
+/// the window goes on without it.
+pub fn soon<T: Send + 'static>(ask: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || tx.send(ask()));
+    rx.recv_timeout(PATIENCE).ok()
 }
 
 /// What arrives from the threads that read.
@@ -1570,6 +1611,11 @@ pub struct AppState {
     pub active_archive: Option<ffss_core::archive::Within>,
     /// The files of archives that were opened by other programs.
     pub unpacked: Vec<Unpacked>,
+    /// Set once the user said to close: ffss closes when the tasks that
+    /// were asked to stop are over.
+    pub leaving: bool,
+    /// Set when nothing holds the window open any more.
+    pub may_close: bool,
     /// The entry the cursor of that pane is on: what the Preview pane
     /// shows.
     pub picked: Option<(PathBuf, ffss_core::Entry)>,
@@ -1930,6 +1976,8 @@ impl Default for AppState {
             active_filter_exact: None,
             active_archive: None,
             unpacked: Vec::new(),
+            leaving: false,
+            may_close: false,
             picked: None,
             around: Vec::new(),
             sources: Sources::default(),
@@ -2701,6 +2749,10 @@ impl AppState {
     fn open_how(&mut self, path: PathBuf, run: bool, edit: bool) {
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         let (openers, desktop) = (self.kinds.opener_table(), self.desktop.clone());
+        // One that was changed and not put back is opened as it is now.
+        let changed = (self.unpacked.iter())
+            .find(|u| u.from == path && u.unsaved())
+            .map(|u| u.temp.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
             let local = !remote::is_inside(&path) && !ffss_core::archive::is_inside(&path);
@@ -2715,6 +2767,7 @@ impl AppState {
             };
             // A file on a server or in an archive is fetched first.
             let fetched = match remote::is_inside(&path) {
+                _ if changed.is_some() => changed.map(Ok),
                 true => Some(remote::fetch(&path)),
                 false => {
                     (ffss_core::archive::is_inside(&path)).then(|| ffss_core::archive::fetch(&path))
@@ -2724,12 +2777,7 @@ impl AppState {
                 None => open(&path).map(|()| None),
                 Some(fetched) => fetched.and_then(|temp| {
                     open(&temp)?;
-                    let seen = std::fs::metadata(&temp).and_then(|m| m.modified()).ok();
-                    Ok(Some(Unpacked {
-                        temp,
-                        from: path,
-                        seen,
-                    }))
+                    Ok(Some(Unpacked::new(temp, path)))
                 }),
             };
             let _ = tx.send(Arrived::Opened(opened));
@@ -2745,7 +2793,12 @@ impl AppState {
         if let Some(dir) = unpacked.temp.parent() {
             self.folders.watch(dir, &self.wake);
         }
-        self.unpacked.retain(|u| u.from != unpacked.from);
+        // Opened once more as it is: what is known of it stays.
+        if self.unpacked.iter().any(|u| u.temp == unpacked.temp) {
+            return;
+        }
+        self.unpacked
+            .retain(|u| u.from != unpacked.from || u.unsaved());
         self.unpacked.push(unpacked);
     }
 
@@ -2756,35 +2809,93 @@ impl AppState {
         let Some(at) = (self.unpacked.iter()).position(|u| u.temp == path) else {
             return;
         };
-        let now = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        let now = Unpacked::last_changed(path);
         // Gone for a moment while it is written anew, or only read.
         if now.is_none() || now == self.unpacked[at].seen {
             return;
         }
         self.unpacked[at].seen = now;
+        self.unpacked[at].changed = true;
         let unpacked = self.unpacked[at].clone();
         // An archive that can only be read cannot take it back.
-        if let Some(why) = ffss_core::archive::read_only(&unpacked.from) {
+        let from = unpacked.from.clone();
+        if let Some(why) = soon(move || ffss_core::archive::read_only(&from)).flatten() {
             return self.error(format!(
                 "{} was changed, but {why}. The changed file is at {}",
                 crate::panes::folder_name(&unpacked.from),
                 unpacked.temp.display()
             ));
         }
-        match &self.dialog {
-            // Asked about already, or something else is being asked: it
-            // is said instead, and the file stays where it was unpacked.
-            Some(Dialog::PutBack { temp, .. }) if *temp == unpacked.temp => {}
-            Some(_) => self.info(format!(
-                "{} was changed. Open it from its archive again to put the changed file in",
-                crate::panes::folder_name(&unpacked.from)
-            )),
-            None => {
-                self.dialog = Some(Dialog::PutBack {
-                    temp: unpacked.temp,
-                    to: unpacked.from,
-                })
+        // Once, and after what is being asked now.
+        let same = |dialog: &Dialog| matches!(dialog, Dialog::PutBack { temp, .. } if *temp == unpacked.temp);
+        if self.dialog.iter().chain(&self.asks).any(same) {
+            return;
+        }
+        let ask = Dialog::PutBack {
+            temp: unpacked.temp,
+            to: unpacked.from,
+        };
+        match self.dialog {
+            Some(_) => self.asks.push_back(ask),
+            None => self.dialog = Some(ask),
+        }
+    }
+
+    /// The files of archives and servers that were changed on this
+    /// computer and not put back, by where they came from: they are
+    /// taken away when ffss closes.
+    pub fn unsaved(&self) -> Vec<PathBuf> {
+        (self.unpacked.iter().filter(|u| u.unsaved()))
+            .map(|u| u.from.clone())
+            .collect()
+    }
+
+    /// Whether the window may close now. Where that would cut off a task
+    /// or lose a change, the user is asked first.
+    pub fn close_asked(&mut self) -> bool {
+        if self.may_close || (self.running() == 0 && self.unsaved().is_empty()) {
+            return true;
+        }
+        if self.dialog != Some(Dialog::Leave) {
+            // What was being asked is asked again after this.
+            if let Some(before) = self.dialog.replace(Dialog::Leave) {
+                self.asks.push_front(before);
             }
+        }
+        false
+    }
+
+    /// Asks every task to stop, for ffss to close once they are over: a
+    /// file that is half copied is then taken away.
+    pub fn leave(&mut self) {
+        self.leaving = true;
+        self.bound_for = None;
+        let ids: Vec<u64> = (self.tasks.iter())
+            .filter(|t| t.outcome.is_none())
+            .map(|t| t.id)
+            .collect();
+        // Those that wait go first, so that none starts for one that ends.
+        let (waiting, running): (Vec<u64>, Vec<u64>) =
+            (ids.into_iter()).partition(|id| self.tasks.iter().any(|t| t.id == *id && t.waiting));
+        for id in waiting.into_iter().chain(running) {
+            self.stop_task(id);
+        }
+        // Stays in sight until the last is over.
+        self.dialog = (self.running() > 0).then_some(Dialog::Leave);
+    }
+
+    /// Whether ffss is to close now, as the user said it should once the
+    /// tasks are over.
+    pub fn leaves_now(&mut self) -> bool {
+        self.may_close |= self.leaving && self.running() == 0;
+        self.may_close
+    }
+
+    /// Writes the history for the next run before ffss ends, when the
+    /// user has it kept.
+    pub fn save_history_now(&self) {
+        if self.keep_history {
+            journal::save(&self.history, journal::turn());
         }
     }
 
@@ -3192,10 +3303,10 @@ impl AppState {
         let (tx, wake) = (self.folders.tx.clone(), self.wake.clone());
         diagnostics::count_background();
         std::thread::spawn(move || {
-            let outcome = match admin {
+            let outcome = ended(|| match admin {
                 true => ffss_core::admin::run(&job, &progress),
                 false => ops::run(&job, &progress),
-            };
+            });
             // What the system refused this user can be tried as the
             // administrator; what it refused the administrator cannot.
             let again = match admin {
@@ -4039,6 +4150,16 @@ impl AppState {
         // steps were undone before it.
         let job = &self.tasks[at].job;
         let changed = outcome.done > 0 || !outcome.made.is_empty();
+        // A folder that was copied in part is not among what was done,
+        // but the files it replaced can be had back.
+        let undoes = changed || outcome.undo.is_some();
+        if outcome.is_clean()
+            && let Job::Copy { from, .. } = job
+        {
+            for unpacked in &mut self.unpacked {
+                unpacked.changed &= !from.contains(&unpacked.temp);
+            }
+        }
         match self.moving.take_if(|(task, ..)| *task == id) {
             Some((_, step, way)) => {
                 (self.history).finished(step, way, changed, outcome.undo.clone());
@@ -4054,7 +4175,7 @@ impl AppState {
                     self.bound_for = None;
                 }
             }
-            None if changed && !matches!(job, Job::Eject(_)) => {
+            None if undoes && !matches!(job, Job::Eject(_)) => {
                 self.history.record(job.title(), outcome.undo.clone());
                 self.bound_for = None;
             }
@@ -4184,6 +4305,20 @@ impl AppState {
             ],
         }
     }
+}
+
+/// How `job` ended, also when it panicked: that is a mistake in ffss, and
+/// a task that never ended would hold up those that wait for it.
+fn ended(job: impl FnOnce() -> Outcome) -> Outcome {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|_| Outcome {
+        errors: vec![
+            "ffss made a mistake while it did this and stopped halfway. Look at what was \
+             done before you do it again. Help > Report issue or idea… can send what \
+             happened"
+                .to_owned(),
+        ],
+        ..Outcome::default()
+    })
 }
 
 /// The job that copies or moves `from` into `to`.
@@ -4823,24 +4958,27 @@ mod tests {
         let from = zip.join("notes.txt");
         // What opening it does, without starting a program.
         let temp = std::fs::canonicalize(ffss_core::archive::fetch(&from).unwrap()).unwrap();
-        let seen = std::fs::metadata(&temp).and_then(|m| m.modified()).ok();
         let mut state = AppState::default();
-        state.watch_unpacked(Unpacked {
-            temp: temp.clone(),
-            from: from.clone(),
-            seen,
-        });
+        state.watch_unpacked(Unpacked::new(temp.clone(), from.clone()));
+        assert!(state.unsaved().is_empty());
         // Watched on a thread of its own: from when it says so.
         let beside = temp.parent().unwrap().to_owned();
         settle(&mut state, |s| s.folders.is_watched(&beside));
         assert!(state.dialog.is_none());
-        // The program saves the file.
+        // The program saves the file, while something else is asked.
+        state.dialog = Some(Dialog::EmptyTrash);
         std::fs::write(&temp, "buy milk and bread").unwrap();
         let later = std::time::SystemTime::now() + Duration::from_secs(5);
         let file = std::fs::File::options().write(true).open(&temp).unwrap();
         file.set_modified(later).unwrap();
         drop(file);
-        settle(&mut state, |s| s.dialog.is_some());
+        settle(&mut state, |s| !s.asks.is_empty());
+        assert_eq!(state.unsaved(), std::slice::from_ref(&from));
+        assert!(!state.close_asked());
+        assert_eq!(state.dialog.take(), Some(Dialog::Leave));
+        state.poll();
+        assert_eq!(state.dialog.take(), Some(Dialog::EmptyTrash));
+        state.poll();
         let Some(Dialog::PutBack { temp: asked, to }) = state.dialog.take() else {
             panic!("a question about the changed file");
         };
@@ -4858,7 +4996,78 @@ mod tests {
         });
         settle(&mut state, |s| s.running() == 0);
         assert_eq!(read(&from), "buy milk and bread");
+        assert!(state.unsaved().is_empty() && state.close_asked());
         let _ = std::fs::remove_dir_all(temp.parent().unwrap());
+    }
+
+    #[test]
+    fn a_task_that_panics_is_over_and_says_so() {
+        let out = ended(|| panic!("a mistake"));
+        assert!(!out.is_clean() && out.errors[0].contains("mistake"));
+        let fine = ended(|| Outcome {
+            done: 1,
+            ..Outcome::default()
+        });
+        assert_eq!(fine.done, 1);
+    }
+
+    #[test]
+    fn a_folder_copied_in_part_can_be_undone() {
+        let mut state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        state.start(Job::Copy {
+            from: vec![dir.path().join("gone")],
+            to: dir.path().to_owned(),
+            how: Clash::Replace.into(),
+        });
+        let id = state.tasks[0].id;
+        let undo = Job::Restore(vec![(dir.path().join("a"), dir.path().join("b"))]);
+        state.finished(
+            id,
+            Outcome {
+                errors: vec!["the disk is full".into()],
+                undo: Some(undo.clone()),
+                ..Outcome::default()
+            },
+            None,
+        );
+        assert_eq!(state.history.steps().len(), 2);
+    }
+
+    #[test]
+    fn closing_waits_for_the_tasks_it_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        std::fs::create_dir(at.join("to")).unwrap();
+        std::fs::write(at.join("big"), vec![1u8; 32 << 20]).unwrap();
+        let mut state = AppState::default();
+        assert!(state.close_asked());
+        state.start(Job::Copy {
+            from: vec![at.join("big")],
+            to: at.join("to"),
+            how: How {
+                verify: true,
+                ..Clash::Skip.into()
+            },
+        });
+        assert!(!state.close_asked() && !state.leaves_now());
+        assert_eq!(state.dialog, Some(Dialog::Leave));
+        state.leave();
+        settle(&mut state, |s| s.leaves_now());
+        assert!(state.close_asked());
+        // Whole or not there: nothing is left half copied.
+        let left: Vec<_> = (std::fs::read_dir(at.join("to")).unwrap().flatten())
+            .map(|e| e.file_name())
+            .collect();
+        assert!(left.is_empty() || left == ["big"], "{left:?}");
+    }
+
+    #[test]
+    fn a_disk_that_does_not_answer_does_not_hold_up_the_window() {
+        assert_eq!(soon(|| 7), Some(7));
+        let asked = Instant::now();
+        assert_eq!(soon(|| std::thread::sleep(Duration::from_secs(20))), None);
+        assert!(asked.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

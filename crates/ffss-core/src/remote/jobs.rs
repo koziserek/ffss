@@ -15,8 +15,9 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use super::{Backend, Meta, Server, at, backend, join, real, said};
 use crate::list::Kind;
@@ -204,6 +205,16 @@ impl Spot {
         }
     }
 
+    /// As [`Spot::open`], for a job that can be stopped while a server
+    /// sends nothing.
+    fn open_for<'a>(&self, progress: &'a Progress) -> io::Result<Box<dyn Read + 'a>> {
+        let read = self.open()?;
+        Ok(match self {
+            Spot::Disk(_) => read,
+            Spot::Far { .. } => Box::new(Ahead::new(read, progress)),
+        })
+    }
+
     fn make_folder(&self) -> io::Result<()> {
         match self {
             Spot::Disk(path) => fs::create_dir(path),
@@ -247,7 +258,7 @@ impl Spot {
     /// on the disk, or on one server.
     fn rename(&self, to: &Spot) -> io::Result<()> {
         match (self, to) {
-            (Spot::Disk(from), Spot::Disk(to)) => fs::rename(from, to),
+            (Spot::Disk(from), Spot::Disk(to)) => ops::rename_new(from, to),
             (
                 Spot::Far { backend, inner, .. },
                 Spot::Far {
@@ -473,7 +484,9 @@ pub(crate) fn run(job: &Job, progress: &Progress) -> Option<Outcome> {
         Job::NewFile { dir, name } => {
             at(dir)?;
             let empty = |spot: &Spot| match spot {
-                Spot::Far { backend, inner, .. } => backend.create(inner)?.done(),
+                Spot::Far { backend, inner, .. } => {
+                    backend.create(inner)?.done(&Progress::default())
+                }
                 Spot::Disk(path) => fs::File::create(path).map(|_| ()),
             };
             match new(dir, name, "file", empty) {
@@ -1150,7 +1163,7 @@ fn part_of(dest: &Spot) -> Spot {
     if let Spot::Disk(path) = dest {
         return Spot::Disk(ops::part_name(path));
     }
-    let base = format!(".{}.ffss-part", dest.name());
+    let base = format!(".{}.ffss-part", ops::cut_for_part(&dest.name()));
     let mut part = dest.beside(&base);
     let mut n = 2;
     while part.exists() {
@@ -1173,7 +1186,8 @@ fn copy_file(
     verify: bool,
     progress: &Progress,
 ) -> io::Result<bool> {
-    let mut read = from.open()?;
+    let there = dest.exists();
+    let mut read = from.open_for(progress)?;
     let part = part_of(dest);
     let give_up = |e: Option<io::Error>| {
         let _ = part.remove_file();
@@ -1199,7 +1213,7 @@ fn copy_file(
                 if !pieces(&mut read, &mut write, &mut piece, progress)? {
                     return Ok(false);
                 }
-                write.done()?;
+                write.done(progress)?;
             }
         }
         Ok(true)
@@ -1207,6 +1221,8 @@ fn copy_file(
     match written {
         Ok(true) => {}
         Ok(false) => return give_up(None),
+        // What was cut off by the user is no failure.
+        Err(_) if progress.stopped() => return give_up(None),
         Err(e) => return give_up(Some(e)),
     }
     if verify {
@@ -1222,12 +1238,16 @@ fn copy_file(
                 ))));
             }
             Ok(None) => return give_up(None),
+            Err(_) if progress.stopped() => return give_up(None),
             Err(e) => return give_up(Some(e)),
         }
     }
     // The copy is as old as the file, and may be used as it may.
     part.keep(meta);
     let placed = match (&part, dest) {
+        // Nothing was there when the copy began, so nobody said that what
+        // came there since can be replaced.
+        _ if !there => part.rename(dest),
         (Spot::Disk(part), Spot::Disk(dest)) => std::fs::rename(part, dest),
         (
             Spot::Far { backend, inner, .. },
@@ -1243,11 +1263,85 @@ fn copy_file(
     }
 }
 
+/// How many pieces of a file a server may send ahead of what is written.
+const AHEAD: usize = 4;
+
+/// A file of a server, read on a thread of its own: a server that stopped
+/// sending holds up that thread, which ends when the server is given up,
+/// and not the job, which looks meanwhile whether it was asked to stop.
+struct Ahead<'a> {
+    pieces: mpsc::Receiver<io::Result<Vec<u8>>>,
+    /// What came and is not read yet.
+    now: io::Cursor<Vec<u8>>,
+    /// The file ended.
+    over: bool,
+    progress: &'a Progress,
+}
+
+impl Ahead<'_> {
+    fn new(mut read: Box<dyn Read + Send>, progress: &Progress) -> Ahead<'_> {
+        let (send, pieces) = mpsc::sync_channel(AHEAD);
+        std::thread::spawn(move || {
+            loop {
+                let mut piece = vec![0u8; PIECE];
+                let went = match read.read(&mut piece) {
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Ok(n) => {
+                        piece.truncate(n);
+                        Ok(piece)
+                    }
+                    Err(e) => Err(e),
+                };
+                // The end is an empty piece.
+                let over = went.as_ref().map_or(true, Vec::is_empty);
+                if send.send(went).is_err() || over {
+                    return;
+                }
+            }
+        });
+        Ahead {
+            pieces,
+            now: io::Cursor::default(),
+            over: false,
+            progress,
+        }
+    }
+}
+
+impl Read for Ahead<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if self.over {
+            return Ok(0);
+        }
+        while self.now.position() == self.now.get_ref().len() as u64 {
+            match self.pieces.recv_timeout(Duration::from_millis(200)) {
+                Ok(piece) => {
+                    let piece = piece?;
+                    if piece.is_empty() {
+                        self.over = true;
+                        return Ok(0);
+                    }
+                    self.now = io::Cursor::new(piece);
+                }
+                // It ended without the end of the file.
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) if self.progress.stopped() => {
+                    return Err(io::Error::other("it was stopped"));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+        self.now.read(into)
+    }
+}
+
 /// Reads the file at `from` and its copy at `part` again, and says
 /// whether they are the same, byte for byte. None when it was asked to
 /// stop.
 fn same(from: &Spot, part: &Spot, progress: &Progress) -> io::Result<Option<bool>> {
-    let (mut file, mut copy) = (from.open()?, part.open()?);
+    let (mut file, mut copy) = (from.open_for(progress)?, part.open_for(progress)?);
     let (mut a, mut b) = (vec![0u8; PIECE], vec![0u8; PIECE]);
     loop {
         if progress.stopped() {

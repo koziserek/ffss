@@ -21,6 +21,7 @@
 //! ([`Progress::pause`]): it waits where it would look whether it was
 //! asked to stop, so nothing is left half done by the wait.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -998,21 +999,78 @@ fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
     if to == path {
         return Ok(to);
     }
-    // Where the case of letters does not count, a name that differs only
-    // in case finds the file itself, and that is not in the way. Then the
-    // folder does not list the new name.
-    let listed = || {
-        let names = path.parent().and_then(|dir| fs::read_dir(dir).ok());
-        names.is_none_or(|names| names.flatten().any(|e| e.file_name() == name))
-    };
-    let only_case = old.to_lowercase() == name.to_lowercase();
-    if fs::symlink_metadata(&to).is_ok() && (!only_case || listed()) {
-        return Err(format!(
+    match rename_new(path, &to) {
+        Ok(()) => Ok(to),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(format!(
             "Could not rename {old}: {name} is already there. Choose another name"
-        ));
+        )),
+        Err(e) => Err(format!("Could not rename {old}: {e}")),
     }
-    fs::rename(path, &to).map_err(|e| format!("Could not rename {old}: {e}"))?;
-    Ok(to)
+}
+
+/// Gives what is at `from` the path `to`, where nothing is. What is at
+/// `to` after all, as it may have come there a moment ago, is never
+/// replaced: that is an error of the kind `AlreadyExists`.
+pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    match rename_where_free(from, to) {
+        // Where the case of letters does not count, a name that differs
+        // only in case finds the file itself, which is not in the way.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && finds_itself(from, to) => {
+            fs::rename(from, to)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "something named {} is there now, so it was left alone",
+                name_of(to)
+            ),
+        )),
+        went => went,
+    }
+}
+
+/// Whether `to` is another spelling of the name `from`, and there only
+/// as that: the folder does not list `to` as a name of its own.
+fn finds_itself(from: &Path, to: &Path) -> bool {
+    let listed = || {
+        let names = from.parent().and_then(|dir| fs::read_dir(dir).ok());
+        names.is_none_or(|mut names| {
+            names.any(|e| e.is_ok_and(|e| Some(e.file_name().as_os_str()) == to.file_name()))
+        })
+    };
+    from != to
+        && from.parent() == to.parent()
+        && name_of(from).to_lowercase() == name_of(to).to_lowercase()
+        && !listed()
+}
+
+/// The rename behind [`rename_new`]: the system looks whether the name is
+/// free and takes it in one step, so nothing can come in between.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_where_free(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    // What a disk says that cannot do that.
+    let cannot = [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP];
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Err(e) if cannot.contains(&e) => look_and_rename(from, to),
+        went => went.map_err(io::Error::from),
+    }
+}
+
+/// Android ends a program that asks for a call it does not know, and
+/// Windows has none that the standard library reaches.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_where_free(from: &Path, to: &Path) -> io::Result<()> {
+    look_and_rename(from, to)
+}
+
+/// As [`rename_where_free`], in two steps that follow each other at once.
+fn look_and_rename(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(_) => fs::rename(from, to),
+    }
 }
 
 fn new_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
@@ -1120,8 +1178,10 @@ pub fn new_names(paths: &[PathBuf], find: &str, with: &str) -> Vec<(PathBuf, Str
         .collect()
 }
 
-/// Renames each of `names`. Each first gets a hidden name of its own, and
-/// then the one it was asked for, so that names can change places.
+/// Renames each of `names`, each once the name it is to have is free. Only
+/// where names change places in a circle does one of them wait under a
+/// hidden name. One that fails keeps its old name, and so does each that
+/// was to have that name.
 fn rename_many(names: &[(PathBuf, String)], progress: &Progress, out: &mut Outcome) {
     let names: Vec<_> = (names.iter())
         .filter(|(path, name)| path.file_name() != Some(std::ffi::OsStr::new(name)))
@@ -1131,42 +1191,117 @@ fn rename_many(names: &[(PathBuf, String)], progress: &Progress, out: &mut Outco
         out.errors.push(format!("Could not rename: {e}"));
         return;
     }
-    let mut aside = Vec::new();
-    for (path, name) in &names {
-        let part = part_name(path);
-        match fs::rename(path, &part) {
-            Ok(()) => aside.push((path.clone(), part, name.clone())),
-            Err(e) => out
-                .errors
-                .push(format!("Could not rename {}: {e}", name_of(path))),
+    // Who has the name that another is to have, as the disk tells names
+    // apart.
+    let folded: Vec<bool> = names.iter().map(|(path, _)| folds_case(path)).collect();
+    let key = |path: &Path, folds: bool| match folds {
+        true => path.with_file_name(name_of(path).to_lowercase()),
+        false => path.to_owned(),
+    };
+    let to: Vec<PathBuf> = (names.iter())
+        .map(|(path, name)| path.with_file_name(name))
+        .collect();
+    let has: HashMap<PathBuf, usize> = (names.iter().zip(&folded).enumerate())
+        .map(|(at, ((path, _), folds))| (key(path, *folds), at))
+        .collect();
+    let in_the_way = |at: usize| {
+        let other = has.get(&key(&to[at], folded[at])).copied();
+        other.filter(|other| *other != at)
+    };
+    // The one that waits for the name each has.
+    let mut waiter = vec![None; names.len()];
+    for at in 0..names.len() {
+        if let Some(other) = in_the_way(at) {
+            waiter[other] = Some(at);
+        }
+    }
+    let mut went: Vec<Option<Result<(), String>>> = vec![None; names.len()];
+    // First those whose names are free, each followed by the one that
+    // waits for the name it had; what is left then are circles.
+    let free = (0..names.len()).filter(|at| in_the_way(*at).is_none());
+    for first in free.chain(0..names.len()) {
+        if went[first].is_some() {
+            continue;
+        }
+        if progress.stopped() {
+            out.stopped = true;
+            break;
+        }
+        let mut chain = vec![first];
+        while let Some(next) = waiter[chain[chain.len() - 1]].filter(|next| *next != first) {
+            chain.push(next);
+        }
+        let circle = in_the_way(first).is_some();
+        for (at, result) in rename_chain(&names, &to, &chain, circle, progress) {
+            went[at] = Some(result);
+            progress.items.fetch_add(1, Relaxed);
         }
     }
     let mut back = Vec::new();
-    for (path, part, name) in aside {
-        progress.set_now(&path);
-        let to = path.with_file_name(&name);
-        match fs::rename(&part, &to) {
-            Ok(()) => {
-                back.push((to.clone(), path));
-                out.made.push(to);
+    for (((path, _), to), went) in names.iter().zip(&to).zip(went) {
+        match went {
+            Some(Ok(())) => {
+                back.push((to.clone(), name_of(path)));
+                out.made.push(to.clone());
                 out.done += 1;
             }
-            Err(e) => {
-                // It gets its old name back, which is free again.
-                let _ = fs::rename(&part, &path);
-                out.errors
-                    .push(format!("Could not rename {}: {e}", name_of(&path)));
-            }
+            Some(Err(e)) => (out.errors).push(format!("Could not rename {}: {e}", name_of(path))),
+            None => {}
         }
-        progress.items.fetch_add(1, Relaxed);
     }
     if !back.is_empty() {
-        out.undo = Some(Job::RenameMany(
-            back.into_iter()
-                .map(|(now, was)| (now, name_of(&was)))
-                .collect(),
-        ));
+        out.undo = Some(Job::RenameMany(back));
     }
+}
+
+/// Renames those of `names` that `chain` lists, each of which gets the
+/// name that the one before it had. In a `circle` the first gets the name
+/// of the last: it waits under a hidden name for it, and all of them keep
+/// their old names when one fails.
+fn rename_chain(
+    names: &[(PathBuf, String)],
+    to: &[PathBuf],
+    chain: &[usize],
+    circle: bool,
+    progress: &Progress,
+) -> Vec<(usize, Result<(), String>)> {
+    if !circle {
+        let one = |at: &usize| {
+            progress.set_now(&names[*at].0);
+            let went = rename_new(&names[*at].0, &to[*at]);
+            (*at, went.map_err(|e| e.to_string()))
+        };
+        return chain.iter().map(one).collect();
+    }
+    let all = |e: String| chain.iter().map(|at| (*at, Err(e.clone()))).collect();
+    let first = &names[chain[0]].0;
+    let part = part_name(first);
+    if let Err(e) = rename_new(first, &part) {
+        return all(e.to_string());
+    }
+    let mut done: Vec<(&Path, &Path)> = Vec::new();
+    let steps = (chain[1..].iter())
+        .map(|at| (names[*at].0.as_path(), to[*at].as_path()))
+        .chain([(part.as_path(), to[chain[0]].as_path())]);
+    for (from, to) in steps {
+        progress.set_now(from);
+        let Err(e) = rename_new(from, to) else {
+            done.push((from, to));
+            continue;
+        };
+        for (from, to) in done.into_iter().rev() {
+            let _ = rename_new(to, from);
+        }
+        return match rename_new(&part, first) {
+            Ok(()) => all(e.to_string()),
+            Err(back) => all(format!(
+                "{e}. {} is named {} now, since it could not get its name back: {back}",
+                name_of(first),
+                name_of(&part)
+            )),
+        };
+    }
+    chain.iter().map(|at| (*at, Ok(()))).collect()
 }
 
 /// Puts each first path back at the second, without replacing anything
@@ -1196,7 +1331,7 @@ fn restore_each(paths: &[(PathBuf, PathBuf)], progress: &Progress, out: &mut Out
         progress.set_now(back);
         let went = match fs::symlink_metadata(back) {
             Ok(_) => Err(format!("{} is there again", name_of(back))),
-            Err(_) => match fs::rename(now, back) {
+            Err(_) => match rename_new(now, back) {
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
                     let ask = copy::Ask {
                         flush_each: !copy::FLUSHES_DISK,
@@ -1412,7 +1547,7 @@ fn link_one(
     // A link to a folder leads to all of it: with a name filter, a
     // folder like it is made, with a link to each file that is taken.
     let folder = (hard || only.is_some()) && meta.is_dir();
-    if folder && to.starts_with(source) {
+    if folder && is_in(to, source) {
         return Err("a folder cannot go into itself".into());
     }
     if folder && hard && !same_disk(&meta, to) {
@@ -1998,7 +2133,11 @@ fn transfer_one(
                 .inspect(|_| keeper.lose()),
             false => {
                 let kept = if replaces { keeper.keep(&dest) } else { None };
-                match fs::rename(source, &dest) {
+                let went = match replaces {
+                    true => fs::rename(source, &dest),
+                    false => rename_new(source, &dest),
+                };
+                match went {
                     Ok(()) => {
                         if let Some(kept) = kept {
                             keeper.set_aside(kept);
@@ -2217,8 +2356,9 @@ fn move_into(source: &Path, dest: &Path, ask: Into<'_>, progress: &Progress) -> 
                 copy::write_into_from(&from, &to)?;
                 fs::remove_file(&from)?
             }
-            // Not there, or a file there that a rename replaces.
-            _ => fs::rename(&from, &to)?,
+            // A file there that a rename replaces.
+            Ok(_) => fs::rename(&from, &to)?,
+            Err(_) => rename_new(&from, &to)?,
         }
     }
     if !stays {
@@ -2229,14 +2369,28 @@ fn move_into(source: &Path, dest: &Path, ask: Into<'_>, progress: &Progress) -> 
 
 /// The hidden name beside `dest` for a copy that is not whole yet, the
 /// `n`th of them: `.notes.txt.ffss-part`, then `.notes.txt.ffss-part-2`.
+/// A name so long that the disk would not take more is cut.
 pub(crate) fn part_numbered(dest: &Path, n: u32) -> PathBuf {
     let mut name = std::ffi::OsString::from(".");
-    name.push(dest.file_name().unwrap_or_default());
+    let own = dest.file_name().unwrap_or_default();
+    match own.len() > PART_ROOM {
+        true => name.push(cut_for_part(&own.to_string_lossy())),
+        false => name.push(own),
+    }
     name.push(".ffss-part");
     if n > 1 {
         name.push(format!("-{n}"));
     }
     dest.with_file_name(name)
+}
+
+/// How many bytes of a name fit into the hidden name of its copy: a disk
+/// takes 255 in all, and `.`, `.ffss-part` and a number go with it.
+const PART_ROOM: usize = 230;
+
+/// As much of `name` as fits into the hidden name of its copy.
+pub(crate) fn cut_for_part(name: &str) -> &str {
+    &name[..name.floor_char_boundary(PART_ROOM)]
 }
 
 /// A hidden name beside `dest` that is free, for a copy that is not
@@ -3211,6 +3365,103 @@ mod tests {
         assert!(out.is_clean(), "{out:?}");
         assert_eq!(text(at.join("a.txt")), "alpha");
         assert!(at.join("docs").is_dir() && !at.join("papers").exists());
+    }
+
+    #[test]
+    fn a_rename_of_many_that_fails_halfway_replaces_nothing() {
+        let long = "x".repeat(300);
+        let dir = sample();
+        let at = dir.path();
+        // `b.txt` is to have the name that `a.txt` cannot give up.
+        let out = done(Job::RenameMany(vec![
+            (at.join("a.txt"), long.clone()),
+            (at.join("b.txt"), "a.txt".into()),
+            (at.join("docs"), "b.txt".into()),
+            (at.join("to"), "from".into()),
+        ]));
+        assert_eq!((out.done, out.errors.len()), (1, 3), "{out:?}");
+        assert_eq!(text(at.join("a.txt")), "alpha");
+        assert_eq!(text(at.join("b.txt")), "beta");
+        assert!(at.join("docs").is_dir() && at.join("from").is_dir());
+        // Names in a row, given in the order that is in the way.
+        let out = done(Job::RenameMany(vec![
+            (at.join("a.txt"), "b.txt".into()),
+            (at.join("b.txt"), "c.txt".into()),
+        ]));
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(out.made, [at.join("b.txt"), at.join("c.txt")]);
+        assert_eq!(text(at.join("b.txt")), "alpha");
+        assert_eq!(text(at.join("c.txt")), "beta");
+        // Three in a circle, and back.
+        fs::write(at.join("a.txt"), "third").unwrap();
+        let circle = Job::RenameMany(vec![
+            (at.join("a.txt"), "b.txt".into()),
+            (at.join("b.txt"), "c.txt".into()),
+            (at.join("c.txt"), "a.txt".into()),
+        ]);
+        let out = done(circle);
+        assert!(out.is_clean(), "{out:?}");
+        assert_eq!(text(at.join("a.txt")), "beta");
+        assert_eq!(text(at.join("b.txt")), "third");
+        assert_eq!(text(at.join("c.txt")), "alpha");
+        done(out.undo.expect("an undo"));
+        assert_eq!(text(at.join("a.txt")), "third");
+        // No hidden name is left.
+        assert_eq!(fs::read_dir(at).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn a_file_with_a_name_as_long_as_the_disk_takes_is_copied() {
+        let dir = sample();
+        let at = dir.path();
+        for name in ["n".repeat(255), "\u{436}".repeat(125)] {
+            let long = at.join(&name);
+            // Some disks take shorter names only.
+            if fs::write(&long, "long").is_err() {
+                continue;
+            }
+            let copy = |clash: Clash| Job::Copy {
+                from: vec![long.clone()],
+                to: at.join("to"),
+                how: clash.into(),
+            };
+            let out = done(copy(Clash::Skip));
+            assert!(out.is_clean(), "{out:?}");
+            assert_eq!(text(at.join("to").join(&name)), "long");
+            let out = done(copy(Clash::Replace));
+            assert!(out.is_clean(), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn what_came_where_a_copy_goes_while_it_was_made_is_not_replaced() {
+        let dir = sample();
+        let at = dir.path();
+        fs::write(at.join("big"), vec![7u8; 48 << 20]).unwrap();
+        let to = at.join("to");
+        // Read again after the copy, so that there is time to be late.
+        let how = How {
+            verify: true,
+            ..Clash::Skip.into()
+        };
+        let job = Job::Copy {
+            from: vec![at.join("big")],
+            to: to.clone(),
+            how,
+        };
+        let progress = Progress::default();
+        let out = std::thread::scope(|scope| {
+            let copy = scope.spawn(|| run(&job, &progress));
+            while fs::read_dir(&to).unwrap().next().is_none() {
+                std::thread::yield_now();
+            }
+            fs::write(to.join("big"), "of another program").unwrap();
+            copy.join().unwrap()
+        });
+        assert_eq!((out.done, out.errors.len()), (0, 1), "{out:?}");
+        assert!(out.errors[0].contains("is there now"), "{out:?}");
+        assert_eq!(text(to.join("big")), "of another program");
+        assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
     }
 
     #[test]
