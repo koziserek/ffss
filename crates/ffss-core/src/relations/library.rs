@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::cache::{Piece, Said};
+use super::cache::{Facet, Piece, Said};
 use super::{NodeKind, SourceKind, local};
 use crate::sqlite::{Db, Table, Value};
 
@@ -150,6 +150,8 @@ fn read_digikam(db: &Db) -> Option<Said> {
     }
     // The tags, by their last name, without digiKam's own.
     let mut tag_name: HashMap<i64, String> = HashMap::new();
+    // The tags a tag lies under, as `People/`.
+    let mut tag_under: HashMap<i64, String> = HashMap::new();
     if let Some(tags) = Rows::of(db, "Tags") {
         let (id, pid, name) = (tags.column("id"), tags.column("pid"), tags.column("name"));
         let mut parent: HashMap<i64, i64> = HashMap::new();
@@ -162,30 +164,41 @@ fn read_digikam(db: &Db) -> Option<Said> {
         for (n, name) in &names {
             let mut up = *n;
             let mut internal = false;
+            let mut above: Vec<&str> = Vec::new();
             for _ in 0..64 {
                 if names.get(&up).is_some_and(|t| t.starts_with("_Digikam_")) {
                     internal = true;
                     break;
                 }
                 match parent.get(&up) {
-                    Some(p) if *p != 0 && *p != up => up = *p,
+                    Some(p) if *p != 0 && *p != up => {
+                        up = *p;
+                        above.extend(names.get(&up).map(String::as_str));
+                    }
                     _ => break,
                 }
             }
             if !internal && !name.is_empty() {
                 tag_name.insert(*n, name.clone());
+                if !above.is_empty() {
+                    above.reverse();
+                    tag_under.insert(*n, format!("{}/", above.join("/")));
+                }
             }
         }
     }
     let mut tags_of: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut under_of: HashMap<i64, Vec<(String, String)>> = HashMap::new();
     if let Some(links) = Rows::of(db, "ImageTags") {
         let (image, tag) = (links.column("imageid"), links.column("tagid"));
         for row in &links.rows {
-            if let (Some(i), Some(name)) = (
-                at(row, image).int(),
-                at(row, tag).int().and_then(|t| tag_name.get(&t)),
-            ) {
+            let t = at(row, tag).int();
+            if let (Some(i), Some(name)) = (at(row, image).int(), t.and_then(|t| tag_name.get(&t)))
+            {
                 tags_of.entry(i).or_default().push(name.clone());
+                if let Some(under) = t.and_then(|t| tag_under.get(&t)) {
+                    (under_of.entry(i).or_default()).push((name.clone(), under.clone()));
+                }
             }
         }
     }
@@ -255,6 +268,10 @@ fn read_digikam(db: &Db) -> Option<Said> {
             tags.push(album_name.clone());
         }
         piece.tags = crate::tags::cleaned(tags.iter().map(String::as_str));
+        for (name, under) in under_of.remove(&n).unwrap_or_default() {
+            piece.list(&name, Facet::Tag, &under);
+        }
+        piece.list(album_name, Facet::Album, "");
         piece.path = Some(path);
         said.pieces.push(piece);
     }
@@ -415,6 +432,9 @@ fn read_apple(db: &Db, library: &Path) -> Option<Said> {
         }
     }
     let mut tags_of: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut keywords_of: HashMap<i64, Vec<String>> = HashMap::new();
+    // Which of them are albums and people, not keywords.
+    let mut lists_of: HashMap<i64, Vec<(String, Facet)>> = HashMap::new();
     // Keywords, tied to the attributes of a photo.
     if let Some(keywords) = Rows::of(db, "ZKEYWORD") {
         let (kpk, title) = (keywords.column("Z_PK"), keywords.column("ZTITLE"));
@@ -433,6 +453,7 @@ fn read_apple(db: &Db, library: &Path) -> Option<Said> {
                 if let (Some(asset), Some(word)) = (attr.and_then(|a| attributes_of.get(&a)), word)
                 {
                     tags_of.entry(*asset).or_default().push(word.clone());
+                    keywords_of.entry(*asset).or_default().push(word.clone());
                 }
             }
         }
@@ -463,6 +484,7 @@ fn read_apple(db: &Db, library: &Path) -> Option<Said> {
                 let album = at(&row, Some(cols[0])).int().and_then(|a| names.get(&a));
                 if let (Some(album), Some(asset)) = (album, at(&row, Some(cols[1])).int()) {
                     tags_of.entry(asset).or_default().push(album.clone());
+                    (lists_of.entry(asset).or_default()).push((album.clone(), Facet::Album));
                 }
             }
         }
@@ -497,6 +519,7 @@ fn read_apple(db: &Db, library: &Path) -> Option<Said> {
             ) && seen.insert((a, name.clone()))
             {
                 tags_of.entry(a).or_default().push(name.clone());
+                (lists_of.entry(a).or_default()).push((name.clone(), Facet::Person));
             }
         }
     }
@@ -539,6 +562,20 @@ fn read_apple(db: &Db, library: &Path) -> Option<Said> {
         };
         let tags = tags_of.remove(&n).unwrap_or_default();
         piece.tags = crate::tags::cleaned(tags.iter().map(String::as_str));
+        // A keyword that is also the name of an album is both.
+        let listed = lists_of.remove(&n).unwrap_or_default();
+        let keywords = keywords_of.remove(&n).unwrap_or_default();
+        for (name, facet) in &listed {
+            piece.list(name, *facet, "");
+        }
+        for name in &keywords {
+            if listed
+                .iter()
+                .any(|(l, _)| l.to_lowercase() == name.to_lowercase())
+            {
+                piece.list(name, Facet::Tag, "");
+            }
+        }
         piece.path = Some(path);
         said.pieces.push(piece);
     }
@@ -569,6 +606,14 @@ mod tests {
         );
         // A tag by its last name, the album, and none of digiKam's own.
         assert_eq!(first.tags, ["Hel", "sea", "Trip"]);
+        // Which lists they are of: a tag under another, and the album.
+        let lists: Vec<(&str, Facet, &str)> = (first.lists.iter())
+            .map(|l| (l.name.as_str(), l.facet, l.under.as_str()))
+            .collect();
+        assert_eq!(
+            lists,
+            [("Hel", Facet::Tag, "Places/"), ("Trip", Facet::Album, "")]
+        );
         assert_eq!(
             first.at,
             super::super::day_of("2026-06-14").map(|d| d + 37_800)
@@ -591,6 +636,15 @@ mod tests {
             Some(library.join("originals/A/1A2B.heic").as_path())
         );
         assert_eq!(first.tags, ["beach", "Summer 2026", "Anna"]);
+        let lists: Vec<(&str, Facet)> = (first.lists.iter())
+            .map(|l| (l.name.as_str(), l.facet))
+            .collect();
+        assert_eq!(
+            lists,
+            [("Summer 2026", Facet::Album), ("Anna", Facet::Person)]
+        );
+        assert_eq!(first.lists_of("ANNA"), [(Facet::Person, "")]);
+        assert_eq!(first.lists_of("beach"), [(Facet::Tag, "")]);
         // 2026-06-14 10:30 UTC, taken two hours east of it.
         assert_eq!(first.at, Some(1_781_433_000 + 7_200));
         assert_eq!(said.pieces[1].detail, "Apple Photos");

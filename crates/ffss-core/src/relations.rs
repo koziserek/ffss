@@ -45,7 +45,8 @@ mod notes;
 mod pdf;
 mod watch;
 
-pub use matching::{Matching, Name, Origin, Resolver, Shown};
+pub use cache::Facet;
+pub use matching::{Dimension, Matching, Name, Origin, Resolver, Shown};
 pub use watch::Watch;
 
 use cache::{Mark, Said};
@@ -324,6 +325,10 @@ pub struct Called {
     /// The source it is of, by its place among the sources. None for a
     /// name given without one.
     pub source: Option<usize>,
+    /// Which list of its source it is of.
+    pub facet: Facet,
+    /// The names it lies under there, as `People/`.
+    pub under: String,
     /// As it was written the first time.
     pub name: String,
     /// How many things carry it.
@@ -404,8 +409,7 @@ impl Graph {
         self.label(thing, None, names, None);
     }
 
-    /// Gives `thing` of the source at `source` the tags `names`, each
-    /// the tag that `resolver` says it is.
+    /// Gives `thing` the tags `names`, each a plain tag of no source.
     fn label(
         &mut self,
         thing: Id,
@@ -414,42 +418,66 @@ impl Graph {
         resolver: Option<&Resolver>,
     ) {
         for name in names {
-            let name = name.trim().trim_start_matches('#').trim();
-            if name.is_empty() {
-                continue;
-            }
-            let (key, shown) = match (resolver, source) {
-                (Some(resolver), Some(source)) => resolver.key(source, name),
-                _ => (tag_key(name), None),
-            };
-            let tag = self.add(Node {
-                kind: NodeKind::Tag,
-                key,
-                title: shown.unwrap_or(name).to_owned(),
-                path: None,
-                at: None,
-                end: None,
-                detail: String::new(),
-                source: None,
-            });
-            if shown.is_some() {
-                self.chosen.insert(tag);
-            }
-            self.tie(thing, tag, EdgeKind::Tagged);
-            let word = matching::plain(name);
-            let called = self.called.entry(tag).or_default();
-            let at = (called.iter())
-                .position(|c| c.source == source && matching::plain(&c.name) == word)
-                .unwrap_or_else(|| {
-                    called.push(Called {
-                        source,
-                        name: name.to_owned(),
-                        things: 0,
-                    });
-                    called.len() - 1
-                });
-            called[at].things += 1;
+            self.name(thing, source, (Facet::Tag, ""), name, resolver);
         }
+    }
+
+    /// Gives `thing` of the source at `source` the name `name` of the
+    /// list `list` (with what it lies under there), as the tag that
+    /// `resolver` says it is.
+    fn name(
+        &mut self,
+        thing: Id,
+        source: Option<usize>,
+        list: (Facet, &str),
+        name: &str,
+        resolver: Option<&Resolver>,
+    ) {
+        let (facet, under) = list;
+        let name = name.trim().trim_start_matches('#').trim();
+        if name.is_empty() {
+            return;
+        }
+        let (key, shown) = match (resolver, source) {
+            (Some(resolver), Some(source)) => resolver.key(source, facet, name),
+            _ => (tag_key(name), None),
+        };
+        let tag = self.add(Node {
+            kind: NodeKind::Tag,
+            key,
+            title: shown.unwrap_or(name).to_owned(),
+            path: None,
+            at: None,
+            end: None,
+            detail: String::new(),
+            source: None,
+        });
+        if shown.is_some() {
+            self.chosen.insert(tag);
+        }
+        self.tie(thing, tag, EdgeKind::Tagged);
+        let word = matching::plain(name);
+        let called = self.called.entry(tag).or_default();
+        let at = (called.iter())
+            .position(|c| {
+                c.source == source && c.facet == facet && matching::plain(&c.name) == word
+            })
+            .unwrap_or_else(|| {
+                called.push(Called {
+                    source,
+                    facet,
+                    under: under.to_owned(),
+                    name: name.to_owned(),
+                    things: 0,
+                });
+                called.len() - 1
+            });
+        called[at].things += 1;
+    }
+
+    /// Every name of every tag.
+    fn all_names(&self) -> impl Iterator<Item = (Id, &Called)> {
+        (self.called.iter()).flat_map(|(id, called)| called.iter().map(|c| (*id, c)))
     }
 
     /// The names the tag `id` was made of, with the source of each.
@@ -457,15 +485,15 @@ impl Graph {
         self.called.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// The tag that the name `name` of the source at `source` is.
-    pub fn tag_called(&self, source: usize, name: &str) -> Option<Id> {
+    /// The tag that the name `name` of the list `facet` of the source
+    /// at `source` is.
+    pub fn tag_called(&self, source: usize, facet: Facet, name: &str) -> Option<Id> {
         let word = matching::plain(name);
-        (self.called.iter())
-            .find(|(_, called)| {
-                (called.iter())
-                    .any(|c| c.source == Some(source) && matching::plain(&c.name) == word)
+        (self.all_names())
+            .find(|(_, c)| {
+                c.source == Some(source) && c.facet == facet && matching::plain(&c.name) == word
             })
-            .map(|(id, _)| *id)
+            .map(|(id, _)| id)
     }
 
     /// Calls each tag of several names by one of them, as `shown` says.
@@ -490,7 +518,7 @@ impl Graph {
                 let better = match shown {
                     Shown::Most => things(&other.name) > things(&best.name),
                     Shown::Longest => other.name.chars().count() > best.name.chars().count(),
-                    Shown::First => other.source < best.source,
+                    Shown::First => (other.source, other.facet) < (best.source, best.facet),
                 };
                 if better {
                     best = other;
@@ -683,7 +711,11 @@ impl Graph {
                 detail: piece.detail.clone(),
                 source: Some(source),
             });
-            self.label(id, Some(source), &piece.tags, Some(resolver));
+            for name in &piece.tags {
+                for list in piece.lists_of(name) {
+                    self.name(id, Some(source), list, name, Some(resolver));
+                }
+            }
             if let Some(within) = piece.within.and_then(|w| ids.get(w).copied()) {
                 self.tie(id, within, EdgeKind::In);
             }
@@ -1203,6 +1235,7 @@ mod tests {
         // most things.
         let name = |at: usize, name: &str| Name {
             origin: Origin::of(&sources[at]),
+            facet: Facet::Tag,
             name: name.to_owned(),
         };
         matching.join(&[name(0, "people/anna")], &[name(1, "Anna-Kowalska")]);
@@ -1227,14 +1260,126 @@ mod tests {
         matching.call(&[name(0, "people/anna")], Some("Ania".into()));
         let graph = assemble(&pieces, &sources, &matching);
         assert_eq!(graph.node(anna).unwrap().title, "Ania");
-        assert_eq!(graph.tag_called(1, "#anna-kowalska"), Some(anna));
-        assert_eq!(graph.tag_called(0, "anna-kowalska"), None);
+        assert_eq!(
+            graph.tag_called(1, Facet::Tag, "#anna-kowalska"),
+            Some(anna)
+        );
+        assert_eq!(graph.tag_called(0, Facet::Tag, "anna-kowalska"), None);
         // A source that keeps its names to itself has a sea of its own.
         matching.set_separate(&Origin::of(&sources[1]), true);
         let graph = assemble(&pieces, &sources, &matching);
         let sea = graph.find("#sea").unwrap();
         assert_eq!(graph.neighbors(sea).len(), 1);
         assert_eq!(graph.tags(&Filter::default()).len(), 5);
+    }
+
+    #[test]
+    fn two_lists_are_held_against_each_other() {
+        use matching::{Standing, pair};
+        let dir = tempfile::tempdir().unwrap();
+        let (vault, other) = (dir.path().join("vault"), dir.path().join("other"));
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            vault.join("a.md"),
+            "#people/anna #people/tomek #people/ola #people/ewa #sea\n",
+        )
+        .unwrap();
+        std::fs::write(vault.join("b.md"), "#people/anna\n").unwrap();
+        std::fs::write(
+            other.join("c.md"),
+            "#Anna-Kowalska #Tomek #Ewa-Lis #Ewa-Nowak #Sea\n",
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("plans.ics"),
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Trip\r\n\
+             DTSTART;VALUE=DATE:20260609\r\nCATEGORIES:Sea,travel\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+        .unwrap();
+        let source = |kind, path: &Path| Source {
+            kind,
+            path: path.to_owned(),
+            on: true,
+        };
+        let sources = [
+            source(SourceKind::Notes, &vault),
+            source(SourceKind::Notes, &other),
+            source(SourceKind::Calendar, &other),
+        ];
+        let (pieces, _) = gather_kept_in(&sources, &Progress::default(), None);
+        let mut matching = Matching::default();
+        let graph = assemble(&pieces, &sources, &matching);
+        // The lists: all tags of each vault, those under people/, and
+        // the categories of the calendar.
+        let lists = graph.lists(&sources);
+        let said: Vec<(usize, String, usize)> = (lists.iter())
+            .map(|(list, names)| {
+                let at = (sources.iter()).position(|s| Origin::of(s) == list.origin);
+                (at.unwrap(), list.what(), *names)
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (0, "Tags".to_owned(), 5),
+                (0, "Tags under people/".to_owned(), 4),
+                (1, "Tags".to_owned(), 5),
+                (2, "Categories".to_owned(), 2),
+            ]
+        );
+        let (people, theirs) = (&lists[1].0, &lists[2].0);
+        let rows = pair(&graph, &sources, &matching, people, theirs);
+        let told: Vec<(&str, Option<&str>, Standing)> = (rows.iter())
+            .map(|r| {
+                let right = r.right.as_ref().map(|e| e.shown.as_str());
+                (r.left.shown.as_str(), right, r.standing)
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("anna", Some("Anna-Kowalska"), Standing::Starts),
+                // Two names start with it: neither is offered.
+                ("ewa", None, Standing::Alone),
+                ("ola", None, Standing::Alone),
+                ("tomek", Some("Tomek"), Standing::Same),
+            ]
+        );
+        assert_eq!(rows[0].left.things, 2);
+        assert!(rows[3].standing.is_offer() && !rows[1].standing.is_offer());
+        // An offer taken is a match; one refused is not made again.
+        let (anna, tomek) = (&rows[0], &rows[3]);
+        matching.join(
+            std::slice::from_ref(&anna.left.name),
+            std::slice::from_ref(&anna.right.as_ref().unwrap().name),
+        );
+        matching.refuse(&tomek.left.name, &tomek.right.as_ref().unwrap().name);
+        matching.refuse(&tomek.right.as_ref().unwrap().name, &tomek.left.name);
+        assert_eq!(matching.refused.len(), 1);
+        let graph = assemble(&pieces, &sources, &matching);
+        let rows = pair(&graph, &sources, &matching, people, theirs);
+        assert_eq!(rows[0].standing, Standing::Matched);
+        assert_eq!(rows[0].standing.why(), "one tag");
+        assert_eq!(rows[3].standing, Standing::Alone);
+        // The category Sea is the tag sea of the notes, until the list
+        // of categories keeps its names to itself.
+        let sea = graph.find("#sea").unwrap();
+        assert_eq!(graph.names(sea).len(), 3);
+        let calendar = &lists[3].0;
+        matching.set_separate_list(&calendar.origin, calendar.facet, true);
+        assert!(matching.is_separate_list(&calendar.origin, Facet::Category));
+        let graph = assemble(&pieces, &sources, &matching);
+        let sea = graph.find("#sea").unwrap();
+        assert_eq!(graph.names(sea).len(), 2);
+        assert_eq!(
+            graph
+                .tag_called(2, Facet::Category, "sea")
+                .map(|id| graph.names(id).len()),
+            Some(1)
+        );
+        matching.set_separate_list(&calendar.origin, calendar.facet, false);
+        assert!(matching.separate_lists.is_empty());
     }
 
     #[test]
