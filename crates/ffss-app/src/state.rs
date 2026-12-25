@@ -226,6 +226,8 @@ pub enum Action {
     OpenKinds,
     /// Show what is known about what the cursor is on, and who may use it.
     AskProperties,
+    /// Show the Properties of this path: asked of the Metadata pane.
+    PropertiesOf(PathBuf),
     /// Change what is selected in the Files pane.
     Select(Select),
     /// Change the stars of what is selected in the Files pane.
