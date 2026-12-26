@@ -1,0 +1,10 @@
+[Flatpak Ref]
+Title=ffss
+Name=io.github.koziserek.ffss
+Branch=stable
+Url=https://koziserek.github.io/ffss/repo
+SuggestRemoteName=ffss
+Homepage=https://github.com/koziserek/ffss
+IsRuntime=false
+RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+GPGKey=mDMEawtPTxYJKwYBBAHaRw8BAQdAXnV3qokhFcsDxoiX4d3SDZRSV3GQgleQhhXngMgcbGO0F2Zmc3MgRmxhdHBhayByZXBvc2l0b3J5iJAEExYKADgWIQSS/gvP7ach2FNr/D+ETAuRFWUpGgUCawtPTwIbAwULCQgHAgYVCgkICwIEFgIDAQIeAQIXgAAKCRCETAuRFWUpGsSkAQCXHsNoFMF96cyUcz3CYlPJpf61dBkPzazKgTerh7F6ygD/e5aM6+MCiaSUZuKsWnyM2dS6sRs2M+icMmpx22GjhAo=
