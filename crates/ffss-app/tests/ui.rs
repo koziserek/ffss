@@ -6509,6 +6509,15 @@ fn related() -> tempfile::TempDir {
     dir
 }
 
+/// Clicks the button under the page of sources. The page is as long as
+/// what was found in the home of this computer, so the button is
+/// brought into view first.
+fn show_the_relations(h: &mut Harness<'static, FfssApp>) {
+    h.get_by_label("Show the relations").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Show the relations").click();
+}
+
 /// The Relations pane that is open.
 fn relations_of(h: &Harness<'static, FfssApp>) -> ffss_app::relations::RelationsPane {
     let desk = &h.state().desk;
@@ -6593,7 +6602,7 @@ fn the_relations_pane_reads_its_sources_and_travels_by_a_tag() {
         kinds,
         [SourceKind::Notes, SourceKind::Photos, SourceKind::Calendar]
     );
-    h.get_by_label("Show the relations").click();
+    show_the_relations(&mut h);
     // The tag all three carry is the most given.
     wait_for(&mut h, "#lisbon 3");
     h.get_by_label("#lisbon 3").click();
@@ -6773,7 +6782,7 @@ fn names_of_two_sources_are_matched_by_hand_and_taken_apart() {
     own.click();
     h.run_steps(2);
     assert_eq!(h.state().state.relations.matching().separate.len(), 1);
-    h.get_by_label("Show the relations").click();
+    show_the_relations(&mut h);
     wait_for(&mut h, "#Sea 1");
     assert!(shown(&h, "#sea 1"));
     // The menu says whether equal names are joined, and what a tag of
