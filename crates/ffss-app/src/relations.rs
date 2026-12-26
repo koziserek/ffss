@@ -39,10 +39,20 @@
 //!   name by hand. Which lists are held against each other is kept
 //!   with the matching.
 //!
+//! - **A search** (the box in the bar): what is typed goes to the
+//!   middle in place of a thing, with what has those words on the ring
+//!   round it and what is only tied to those on the outer ring. The
+//!   column beside it lists all that was found, the best first, each
+//!   with the line that has the words or with the tie it was found by.
+//!   The things are looked through beside the window ([`Job`]), and
+//!   what was found before stays until the new answer is there. Back
+//!   and the trail treat what was typed as any other middle.
+//!
 //! What it draws, how big and in which colours, is set in its menu (⚙)
 //! and kept with the pane.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -58,7 +68,9 @@ use ffss_ui::shell::Head;
 use ffss_ui::theme;
 use serde::{Deserialize, Serialize};
 
+use crate::commands::Cmd;
 use crate::panes::{Link, link_button};
+use crate::search::Same;
 use crate::state::{Action, AppState, Wake};
 
 /// Which of its two pictures a Relations pane draws.
@@ -132,6 +144,9 @@ pub struct RelationsPane {
     pub outer: usize,
     /// How tall the timeline is, in points, where both are drawn.
     pub timeline: f32,
+    /// Whether a search also finds what is only tied to a thing that
+    /// has the words.
+    pub related: bool,
     #[serde(skip)]
     look: Look,
 }
@@ -150,6 +165,7 @@ impl Default for RelationsPane {
             inner: 24,
             outer: 8,
             timeline: 190.0,
+            related: true,
             look: Look::default(),
         }
     }
@@ -158,8 +174,14 @@ impl Default for RelationsPane {
 /// Where the user is in the pane: not kept between runs.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Look {
-    /// The key of the node in the middle.
+    /// The key of the node in the middle, or `?` and what is typed in
+    /// the search box: a search is a middle like any other, with its
+    /// place on the trail.
     center: Option<String>,
+    /// The search that runs beside the window, and what the last one
+    /// found.
+    job: Option<Same<Job>>,
+    found: Option<Same<Sought>>,
     /// The keys of the nodes gone through to get here, the last last.
     trail: Vec<String>,
     /// The days the pane is kept to.
@@ -201,6 +223,79 @@ struct Look {
     /// has another key after its names were matched or taken apart.
     wanted: Option<(rel::Name, usize)>,
 }
+
+/// What a search is asked: the same while what was typed, what is
+/// shown and the graph are.
+#[derive(Debug, Clone, PartialEq)]
+struct Wanted {
+    text: String,
+    filter: Filter,
+    related: bool,
+    /// The graph, by where it is kept.
+    graph: usize,
+}
+
+/// A search that runs beside the window. Letting go of it stops it.
+struct Job {
+    wanted: Wanted,
+    run: Arc<Run>,
+}
+
+/// What a [`Job`] shares with its thread.
+#[derive(Default)]
+struct Run {
+    stop: AtomicBool,
+    found: Mutex<Option<Result<rel::Found, String>>>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.run.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Job {
+    /// Starts looking through `graph` for what is `wanted`. `wake` is
+    /// called when the answer is there.
+    fn start(wanted: Wanted, graph: Arc<Graph>, wake: Wake) -> Job {
+        let run = Arc::new(Run::default());
+        let (theirs, what) = (run.clone(), wanted.clone());
+        ffss_ui::diagnostics::count_background();
+        std::thread::spawn(move || {
+            let found = match rel::Ask::parse(&what.text) {
+                Ok(ask) => graph
+                    .search(&ask, &what.filter, what.related, &theirs.stop)
+                    .map(Ok),
+                Err(why) => Some(Err(why)),
+            };
+            // One that was stopped has no answer anybody waits for.
+            if let Some(found) = found {
+                *theirs.found.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+                wake.call();
+            }
+        });
+        Job { wanted, run }
+    }
+
+    /// What it found, once, when it is done.
+    fn take(&self) -> Option<Result<rel::Found, String>> {
+        (self.run.found.lock())
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+}
+
+/// What a search found, with what it was asked.
+struct Sought {
+    wanted: Wanted,
+    ask: rel::Ask,
+    /// What was found, or what is wrong with what was typed.
+    found: Result<rel::Found, String>,
+}
+
+/// The id that stands for what is typed in the search box where a
+/// node is in the middle otherwise: no node has it.
+const ASKED: Id = Id::MAX;
 
 /// What the user said of the names of tags in one frame.
 enum Change {
@@ -354,6 +449,66 @@ impl RelationsPane {
         hue(ui, self.hues[kind.index()])
     }
 
+    /// What is typed in the search box, while a search is in the
+    /// middle.
+    fn query(&self) -> Option<&str> {
+        self.look.center.as_deref()?.strip_prefix('?')
+    }
+
+    /// Puts a search for `text` in the middle, or changes the one that
+    /// is there. With nothing typed, what was there before comes back.
+    pub fn ask(&mut self, text: &str) {
+        match (text.trim().is_empty(), self.query().is_some()) {
+            (true, true) if self.look.trail.is_empty() => {
+                self.look.center = None;
+                self.look.more = 0;
+            }
+            (true, true) => self.back(),
+            (true, false) => {}
+            (false, true) => {
+                self.look.center = Some(format!("?{text}"));
+                self.look.more = 0;
+            }
+            (false, false) => self.travel(format!("?{text}")),
+        }
+    }
+
+    /// What the search for `text` found among what `filter` shows of
+    /// `graph`, asked for beside the window where it is not there yet.
+    /// Until it is, what the search before found.
+    fn sought(
+        &mut self,
+        text: &str,
+        filter: &Filter,
+        graph: &Arc<Graph>,
+        wake: &Wake,
+    ) -> Option<Same<Sought>> {
+        let wanted = Wanted {
+            text: text.trim().to_owned(),
+            filter: *filter,
+            related: self.related,
+            graph: Arc::as_ptr(graph) as usize,
+        };
+        if let Some(job) = &self.look.job
+            && let Some(found) = job.take()
+        {
+            let sought = Sought {
+                wanted: job.wanted.clone(),
+                ask: rel::Ask::parse(&job.wanted.text).unwrap_or_default(),
+                found,
+            };
+            self.look.found = Some(Same(Arc::new(sought)));
+            self.look.job = None;
+        }
+        let there = (self.look.found.as_ref()).is_some_and(|found| found.wanted == wanted);
+        let coming = (self.look.job.as_ref()).is_some_and(|job| job.wanted == wanted);
+        if !there && !coming {
+            let job = Job::start(wanted, graph.clone(), wake.clone());
+            self.look.job = Some(Same(Arc::new(job)));
+        }
+        self.look.found.clone()
+    }
+
     /// Puts the node of `key` in the middle, and the one that was there
     /// on the trail.
     fn travel(&mut self, key: String) {
@@ -407,6 +562,9 @@ pub struct Reading {
     looked: bool,
     /// A file a command asked to see the relations of.
     pub asked: Option<PathBuf>,
+    /// A command asked for the search box of a Relations pane: the
+    /// next one drawn gives it the keys.
+    pub find: bool,
 }
 
 struct Read {
@@ -622,6 +780,16 @@ pub const JOIN_EQUAL: &str = "Equal names of different sources are one tag";
 /// What it says before it has any.
 pub const NO_SOURCES: &str = "Relations needs sources first";
 
+/// The button of the Sources page that takes away what is kept on the
+/// disk of what was read.
+pub const DELETE_KEPT: &str = "Delete what is kept of the sources";
+
+/// The name of the search box, and what it says while it is empty.
+pub const SEARCH: &str = "Search the relations";
+
+/// The tick that also finds what is only tied to what has the words.
+pub const RELATED_TOO: &str = "Related too";
+
 pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
     let bar = head.bar();
     link_button(bar, &mut pane.link, state);
@@ -649,13 +817,39 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
     bar.menu_button("⚙", |ui| settings(ui, pane, state))
         .response
         .on_hover_text("What the pane shows, how big, and in which colours");
-    if !pane.look.trail.is_empty()
-        && bar
-            .button("⏴ Back")
-            .on_hover_text("Go back to what was in the middle before")
-            .clicked()
+    // Always there, so that the search box beside it stays where it is
+    // while the first letter typed puts something on the trail.
+    if bar
+        .add_enabled(!pane.look.trail.is_empty(), egui::Button::new("⏴ Back"))
+        .on_hover_text("Go back to what was in the middle before")
+        .clicked()
     {
         pane.back();
+    }
+    let mut typed = pane.query().unwrap_or_default().to_owned();
+    let keys = state.keymap.text(Cmd::SearchRelations);
+    let hint = match keys.is_empty() {
+        true => "Search".to_owned(),
+        false => format!("Search ({keys})"),
+    };
+    let edit = egui::TextEdit::singleline(&mut typed)
+        .hint_text(hint)
+        .desired_width(bar.available_width().clamp(110.0, 230.0));
+    let search = bar.add(edit).on_hover_text(
+        "Finds what has these words: in its name, its tags, and what is written in a note, \
+         a description, a caption or a highlight. All of the words, whatever their case. \
+         \"two words\" as one, -word to leave out, a|b for either, tag:sea or #sea for a tag, \
+         kind:note for one kind. Esc empties it",
+    );
+    search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, SEARCH));
+    if std::mem::take(&mut state.relations.find) && !choosing {
+        search.request_focus();
+    }
+    if search.changed() {
+        pane.ask(&typed);
+    }
+    if search.lost_focus() && bar.input(|i| i.key_pressed(egui::Key::Escape)) {
+        pane.ask("");
     }
     let ui = &mut head.body();
     if choosing {
@@ -718,9 +912,19 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         }
     }
     let filter = pane.filter();
-    let center = (pane.look.center.as_deref())
-        .and_then(|key| graph.find(key))
-        .or_else(|| graph.start(&filter));
+    // A search in the middle: what it found, as far as it is there.
+    let query = pane.query().map(str::to_owned);
+    let sought =
+        (query.as_deref()).and_then(|text| pane.sought(text, &filter, &graph, &state.wake));
+    let found = (sought.as_ref())
+        .filter(|_| query.is_some())
+        .and_then(|sought| sought.found.as_ref().ok());
+    let center = match query {
+        Some(_) => Some(ASKED),
+        None => (pane.look.center.as_deref())
+            .and_then(|key| graph.find(key))
+            .or_else(|| graph.start(&filter)),
+    };
     let Some(center) = center else {
         ui.add_space(12.0);
         ui.weak("Nothing was found in the sources. Choose others in Sources.");
@@ -749,11 +953,16 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         View::Timeline => (None, Some(room)),
     };
     let mut center = center;
-    let mut around = graph.around(center, &filter, pane.inner + pane.look.more, pane.outer);
+    let mut around = match (&query, found) {
+        (Some(_), Some(found)) => found.around(pane.inner + pane.look.more, pane.outer),
+        (Some(_), None) => rel::Around::default(),
+        (None, _) => graph.around(center, &filter, pane.inner + pane.look.more, pane.outer),
+    };
     // Days were chosen in which nothing is tied to the middle: the tag
     // given most in those days takes its place, so that the picture is
     // never empty. Back goes to the one before.
     if around.all == 0
+        && query.is_none()
         && pane.look.slice.is_some()
         && let Some((busiest, _)) = graph.tags(&filter).into_iter().next()
         && busiest != center
@@ -765,7 +974,12 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
     }
     if let Some(top) = top {
         let wide = top.width() > 640.0;
-        let side = 250.0;
+        // What a search found is listed with a line each, which takes
+        // more room than the names of what is tied to a thing.
+        let side = match query {
+            Some(_) => (top.width() * 0.42).min(360.0),
+            None => 250.0,
+        };
         let sky = match wide {
             true => Rect::from_min_max(top.min, pos2(top.max.x - side, top.max.y)),
             false => top,
@@ -774,19 +988,36 @@ pub fn ui(mut head: Head<'_>, pane: &mut RelationsPane, state: &mut AppState) {
         if wide {
             let card = Rect::from_min_max(pos2(top.max.x - side + 8.0, top.min.y), top.max);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card));
-            details(
-                &mut child,
-                pane,
-                &graph,
-                center,
-                &around,
-                &mut asked.actions,
-                &mut asked.changes,
-            );
+            if let Some(text) = &query {
+                let waits = pane.look.job.is_some();
+                found_list(
+                    &mut child,
+                    pane,
+                    &graph,
+                    text,
+                    sought.as_deref(),
+                    waits,
+                    &mut asked.actions,
+                );
+            } else {
+                details(
+                    &mut child,
+                    pane,
+                    &graph,
+                    center,
+                    &around,
+                    &mut asked.actions,
+                    &mut asked.changes,
+                );
+            }
         }
     }
     if let Some(bottom) = bottom {
-        timeline(ui, bottom, pane, &graph, center, &around, &filter);
+        // The timeline lights all that a search found, not only what
+        // the rings have room for.
+        let all = found.map(|found| found.around(usize::MAX, usize::MAX));
+        let lit = all.as_ref().unwrap_or(&around);
+        timeline(ui, bottom, pane, &graph, center, lit, &filter);
     }
     ui.allocate_rect(room, Sense::hover());
     let Asked { actions, changes } = asked;
@@ -890,7 +1121,9 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                  and events are tied \
                  together: by the tags they share, the links between them and the days they \
                  happened on. Choose what it reads. Nothing is written to them; they are \
-                 read beside the window and kept in memory.",
+                 read beside the window. What they say, with the text of notes, captions and \
+                 highlights for the search, is kept in memory and in a file of ffss's own, \
+                 so that only what changed is read the next time.",
                 );
                     });
                     ui.add_space(12.0);
@@ -1065,6 +1298,41 @@ fn sources(ui: &mut Ui, pane: &mut RelationsPane, state: &mut AppState) {
                     }
                     let _ = changed;
                     ui.add_space(16.0);
+                    if let Some(root) = rel::cache::root() {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .button(DELETE_KEPT)
+                                .on_hover_text(format!(
+                                    "Deletes the files in {} that hold what was read of every \
+                                     source: names, tags, dates and the text of notes, captions \
+                                     and highlights. The sources themselves are not touched. \
+                                     They are written again the next time sources are read",
+                                    root.display()
+                                ))
+                                .clicked()
+                            {
+                                let at = root.clone();
+                                let cleared = crate::state::soon(move || rel::cache::clear(&at));
+                                match cleared {
+                                    Some(Ok(0)) => state.info("Nothing was kept of the sources"),
+                                    Some(Ok(files)) => state.info(format!(
+                                        "What was read of the sources is deleted: {files} files \
+                                         in {}",
+                                        root.display()
+                                    )),
+                                    Some(Err(e)) => state.error(format!(
+                                        "What is kept in {} could not be deleted: {e}",
+                                        root.display()
+                                    )),
+                                    None => state.error(format!(
+                                        "The disk of {} does not answer. Try again in a moment",
+                                        root.display()
+                                    )),
+                                }
+                            }
+                        });
+                        ui.add_space(8.0);
+                    }
                     let any = pane.sources.iter().any(|s| s.on);
                     if ui
                         .add_enabled(
@@ -1302,6 +1570,9 @@ fn constellation(
     around: &rel::Around,
     asked: &mut Asked,
 ) {
+    // What is looked for, when that is the middle.
+    let query = pane.query().map(str::to_owned);
+    let query = query.as_deref();
     let Asked {
         actions: asked,
         changes,
@@ -1316,7 +1587,11 @@ fn constellation(
     let place = |at: (f32, f32)| pos2(mid.x + at.0 * half.x, mid.y + at.1 * half.y);
     // The rings, faint, and a glow round the middle.
     let center_node = graph.node(center).cloned();
-    let center_color = center_node.as_ref().map_or(ink, |n| pane.color(ui, n.kind));
+    let accent = theme::colors(ui.ctx()).accent;
+    let center_color = match query {
+        Some(_) => accent,
+        None => center_node.as_ref().map_or(ink, |n| pane.color(ui, n.kind)),
+    };
     for (share, alpha) in [(0.62, 26u8), (0.91, 14u8)] {
         let ring = (0..=96).map(|i| {
             let a = (i as f32 / 96.0) * std::f32::consts::TAU;
@@ -1336,6 +1611,17 @@ fn constellation(
     let more = around.all > around.inner.len();
     let laid = lay(around, more);
     let mut dots: Vec<Dot> = Vec::new();
+    if let Some(text) = query {
+        // What was typed is the middle: a dot that is no node.
+        dots.push(Dot {
+            id: ASKED,
+            key: format!("?{text}"),
+            at: laid[0].0,
+            radius: 22.0,
+            ring: 0,
+            how: None,
+        });
+    }
     let mut push = |id: Id, how: Option<EdgeKind>, (at, ring): ((f32, f32), u8)| {
         if let Some(node) = graph.node(id) {
             let radius = match ring {
@@ -1462,6 +1748,28 @@ fn constellation(
     let font = egui::TextStyle::Small.resolve(ui.style());
     let body = egui::TextStyle::Body.resolve(ui.style());
     for (at, dot) in ordered {
+        if let (0, Some(text)) = (dot.ring, query) {
+            painter.circle_filled(*at, dot.radius + 5.0, accent.gamma_multiply(0.14));
+            painter.circle(
+                *at,
+                dot.radius,
+                mix(panel, accent, 0.22),
+                Stroke::new(2.5, accent),
+            );
+            painter.text(
+                *at,
+                egui::Align2::CENTER_CENTER,
+                "🔍",
+                egui::FontId::proportional(16.0),
+                accent,
+            );
+            let galley = painter.layout_no_wrap(short(text.trim(), 40), body.clone(), ink);
+            let below = pos2(at.x - galley.size().x / 2.0, at.y + dot.radius + 4.0);
+            let plate = Rect::from_min_size(below, galley.size()).expand2(vec2(3.0, 1.0));
+            painter.rect_filled(plate, CornerRadius::same(3), panel.gamma_multiply(0.82));
+            painter.galley(below, galley, ink);
+            continue;
+        }
         let Some(node) = graph.node(dot.id) else {
             continue;
         };
@@ -1673,6 +1981,236 @@ fn tooltip(ui: &mut Ui, node: &Node, graph: &Graph) {
 
 /// The card beside the constellation: what is in the middle, and what
 /// it is tied to, as a list to click.
+/// `text` in `font` and `color`, with the parts at `marks` marked as
+/// what was looked for.
+fn marked(
+    ui: &Ui,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    marks: &[Range<usize>],
+) -> egui::text::LayoutJob {
+    let plain = egui::TextFormat::simple(font, color);
+    let lit = crate::search::marked_format(ui, &plain);
+    let mut job = egui::text::LayoutJob::default();
+    let mut at = 0;
+    for mark in marks {
+        if mark.start < at || text.get(mark.clone()).is_none() {
+            continue;
+        }
+        job.append(&text[at..mark.start], 0.0, plain.clone());
+        job.append(&text[mark.clone()], 0.0, lit.clone());
+        at = mark.end;
+    }
+    job.append(&text[at..], 0.0, plain);
+    job
+}
+
+/// What a node is called where it is listed.
+fn called(node: &Node) -> String {
+    match node.kind {
+        NodeKind::Tag => format!("#{}", node.title),
+        _ => node.title.clone(),
+    }
+}
+
+/// Why the node `node` was found, as a line under its name, and whether
+/// what was typed is to be marked in it.
+fn why_line(graph: &Graph, node: &Node, why: &rel::Why) -> (String, bool) {
+    let of = |id: Id| graph.node(id).map(called).unwrap_or_default();
+    let said = |text: &str| (text.to_owned(), false);
+    match why {
+        rel::Why::Title if node.kind == NodeKind::Tag => said("a tag of this name"),
+        rel::Why::Title => match rel::when(node.at.unwrap_or(0)) {
+            day if node.at.is_some() => (format!("{}, {day}", node.kind.one()), false),
+            _ => said(node.kind.one()),
+        },
+        rel::Why::Tag(tag) => (format!("tagged {}", of(*tag)), true),
+        rel::Why::File => {
+            let name = (node.path.as_deref())
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned());
+            (name.unwrap_or_default(), true)
+        }
+        rel::Why::Text(line) => (line.clone(), true),
+        rel::Why::Detail => (node.detail.clone(), true),
+        rel::Why::Tie(how, with) => {
+            let with = of(*with);
+            let line = match (how, node.kind) {
+                (EdgeKind::Links, _) => format!("linked with {with}"),
+                (EdgeKind::In, NodeKind::Highlight) => format!("in {with}"),
+                (EdgeKind::In, _) => format!("has the highlight {with}"),
+                (EdgeKind::During, NodeKind::Event) => format!("went on during {with}"),
+                (EdgeKind::During, _) => format!("during {with}"),
+                (EdgeKind::SameDay, _) => format!("same day as {with}"),
+                (EdgeKind::Tagged, _) => format!("tagged {with}"),
+            };
+            (line, false)
+        }
+        rel::Why::Shares(tag, with) => (format!("{}, as {}", of(*tag), of(*with)), false),
+        rel::Why::Kind => said(node.kind.one()),
+    }
+}
+
+/// How many of the things found by their own words are listed, and of
+/// those found through a tie.
+const LISTED: (usize, usize) = (120, 60);
+
+/// What the search for `text` found, in place of the details of a
+/// thing: the best first, each with why it was found. `waits` says
+/// that a newer answer is on its way.
+fn found_list(
+    ui: &mut Ui,
+    pane: &mut RelationsPane,
+    graph: &Graph,
+    text: &str,
+    sought: Option<&Sought>,
+    waits: bool,
+    asked: &mut Vec<Action>,
+) {
+    let accent = theme::colors(ui.ctx()).accent;
+    ui.label(RichText::new("SEARCH").small().color(accent));
+    ui.add(egui::Label::new(RichText::new(text.trim()).heading()).wrap());
+    ui.checkbox(&mut pane.related, RELATED_TOO).on_hover_text(
+        "Also lists what has none of the words but is tied to a thing that has them:          the photo a note shows, what happened during an event, what shares a tag",
+    );
+    let Some(sought) = sought else {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().size(12.0));
+            ui.weak("Looking…");
+        });
+        return;
+    };
+    let found = match &sought.found {
+        Ok(found) => found,
+        Err(why) => {
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(why).color(ui.visuals().warn_fg_color)).wrap());
+            return;
+        }
+    };
+    let paths: Vec<PathBuf> = {
+        let mut paths: Vec<PathBuf> = (found.direct.iter())
+            .filter_map(|hit| graph.node(hit.id)?.path.clone())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    };
+    if !paths.is_empty()
+        && ui
+            .button(format!("{} files to a Files pane", paths.len()))
+            .on_hover_text(
+                "List the files that have these words in a Files pane, to copy, open or tag                  them together",
+            )
+            .clicked()
+    {
+        asked.push(Action::ShowFound(paths));
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let head = match found.is_empty() {
+            true => "NOTHING FOUND".to_owned(),
+            false => format!("FOUND ({})", found.direct.len()),
+        };
+        ui.label(RichText::new(head).small().weak());
+        if waits {
+            ui.add(egui::Spinner::new().size(10.0));
+        }
+    });
+    if found.is_empty() {
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "No thing of the sources has all of these words. What is hidden by a                      chip or lies outside the days chosen is not looked through.",
+                )
+                .weak(),
+            )
+            .wrap(),
+        );
+        return;
+    }
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let small = font_small(ui);
+    let (ink, weak) = (ui.visuals().text_color(), ui.visuals().weak_text_color());
+    let mut go: Option<(String, bool)> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("relations-found")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let mut row = |ui: &mut Ui, hit: &rel::Hit| {
+                let Some(node) = graph.node(hit.id) else {
+                    return;
+                };
+                let color = pane.color(ui, node.kind);
+                let name = short(&called(node), 44);
+                let marks = sought.ask.marks(&name, node.kind == NodeKind::Tag);
+                let r = ui
+                    .horizontal(|ui| {
+                        ui.label(RichText::new("⏺").color(color));
+                        let name = marked(ui, &name, body.clone(), ink, &marks);
+                        ui.add(egui::Button::new(name).frame(false))
+                    })
+                    .inner;
+                let r = r.on_hover_text(match &node.path {
+                    Some(path) => format!("{}\n{}", node.title, path.display()),
+                    None => node.title.clone(),
+                });
+                if r.double_clicked() {
+                    go = Some((node.key.clone(), true));
+                } else if r.clicked() {
+                    go = Some((node.key.clone(), false));
+                }
+                let (line, mark) = why_line(graph, node, &hit.why);
+                if !line.is_empty() {
+                    let marks = match mark {
+                        true => sought.ask.marks(&line, true),
+                        false => Vec::new(),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.add_space(18.0);
+                        let line = marked(ui, &line, small.clone(), weak, &marks);
+                        ui.add(egui::Label::new(line).wrap());
+                    });
+                }
+                ui.add_space(2.0);
+            };
+            for hit in found.direct.iter().take(LISTED.0) {
+                row(ui, hit);
+            }
+            if found.direct.len() > LISTED.0 {
+                ui.weak(format!(
+                    "and {} more: type another word to narrow them",
+                    found.direct.len() - LISTED.0
+                ));
+            }
+            if !found.related.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!("TIED TO THOSE ({})", found.related.len()))
+                        .small()
+                        .weak(),
+                );
+                for hit in found.related.iter().take(LISTED.1) {
+                    row(ui, hit);
+                }
+                if found.related.len() > LISTED.1 {
+                    ui.weak(format!("and {} more", found.related.len() - LISTED.1));
+                }
+            }
+        });
+    match go {
+        Some((key, true)) => {
+            if let Some(path) = graph.find(&key).and_then(|id| graph.node(id)?.path.clone()) {
+                asked.push(Action::Open(path));
+            }
+        }
+        Some((key, false)) => pane.travel(key),
+        None => {}
+    }
+}
+
 fn details(
     ui: &mut Ui,
     pane: &mut RelationsPane,
@@ -2638,6 +3176,49 @@ mod tests {
             panic!("a Relations pane")
         };
         assert_eq!(six.hues, [1, 2, 3, 4, 5, 255, HUES[6]]);
+    }
+
+    #[test]
+    fn a_search_is_a_middle_with_its_place_on_the_trail() {
+        let mut pane = RelationsPane::default();
+        pane.travel("#sea".to_owned());
+        // Each letter typed changes the search that is there.
+        pane.ask("b");
+        pane.ask("bo");
+        assert_eq!(pane.query(), Some("bo"));
+        assert_eq!(pane.look.trail, ["#sea"]);
+        // From what was found and back.
+        pane.travel("/notes/harbour.md".to_owned());
+        assert_eq!(pane.query(), None);
+        pane.back();
+        assert_eq!(pane.query(), Some("bo"));
+        // Emptied, what was there before is in the middle again.
+        pane.ask(" ");
+        assert_eq!(pane.look.center.as_deref(), Some("#sea"));
+        assert!(pane.look.trail.is_empty());
+        // And with nothing before, where the pane starts.
+        let mut pane = RelationsPane::default();
+        pane.ask("x");
+        pane.ask("");
+        assert_eq!(pane.look.center, None);
+    }
+
+    #[test]
+    fn what_was_looked_for_is_marked_part_by_part() {
+        egui::__run_test_ui(|ui| {
+            let font = egui::FontId::proportional(12.0);
+            let job = marked(
+                ui,
+                "a boat, two boats",
+                font,
+                Color32::WHITE,
+                &[2..6, 12..17],
+            );
+            let parts: Vec<&str> = (job.sections.iter())
+                .map(|section| &job.text[section.byte_range.start.0..section.byte_range.end.0])
+                .collect();
+            assert_eq!(parts, ["a ", "boat", ", two ", "boats", ""]);
+        });
     }
 
     #[test]

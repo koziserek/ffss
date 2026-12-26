@@ -276,7 +276,10 @@ fn thunderbird(path: &Path) -> Said {
                         piece.list(&category, Facet::Category, "");
                     }
                 }
-                "DESCRIPTION" => piece.tags.extend(super::pdf::hashtags(value)),
+                "DESCRIPTION" => {
+                    piece.tags.extend(super::pdf::hashtags(value));
+                    piece.text = super::search::kept(value);
+                }
                 _ => {}
             }
         }
@@ -454,6 +457,7 @@ fn apple(path: &Path) -> Said {
             .unwrap_or_default();
         if let Some(text) = at(row, description).text() {
             piece.tags = super::pdf::hashtags(text);
+            piece.text = super::search::kept(text);
         }
         if let Some(name) = calendar_name {
             piece.list(name, Facet::Category, CALENDARS);
@@ -585,6 +589,8 @@ mod tests {
         );
         assert_eq!(flight.end, Some(flight.at.unwrap() + 3 * 3600));
         assert_eq!(flight.tags, ["lisbon", "travel", "Work"]);
+        // What is written in it is kept for the search.
+        assert_eq!(&*flight.text, "Window seat");
         assert_eq!(flight.detail, "Airport, Work");
         assert_eq!(flight.lists_of("Work"), [(Facet::Category, CALENDARS)]);
         // A whole day is the day, wherever the clock is.
@@ -632,6 +638,8 @@ mod tests {
         assert_eq!(walk.title, "Walk");
         assert_eq!(walk.detail, "Hel, Home");
         assert_eq!(walk.tags, ["sea", "Home"]);
+        // What is written in it is kept for the search.
+        assert!(walk.text.contains('#'), "{}", walk.text);
         let day = &said.pieces[1];
         assert_eq!(day.at, Some(1_780_963_200));
         assert_eq!(day.end, Some(1_780_963_200 + DAY));

@@ -15,6 +15,8 @@
 //!   (`2026-06-14.md`), else `date:` or `created:` of its front
 //!   matter, else when the file was last changed.
 //! - **Its title** is its first heading, else its name.
+//! - **What it says** is kept for a search (`search.rs`): its text
+//!   without the front matter and without the blocks of code.
 //! - **A note can stand for a person**: one whose front matter says
 //!   `type: person` (or `contact`), that has the tag `person`, or that
 //!   lies in a folder named People, Persons or Contacts. Its name, and
@@ -41,6 +43,9 @@ pub struct Says {
     /// Whether it says that it stands for a person (`type: person`, or
     /// the tag `person`).
     pub person: bool,
+    /// Its text, without the front matter, the blocks of code and the
+    /// heading that is its title.
+    pub text: String,
 }
 
 /// The folders of a vault whose notes each stand for a person.
@@ -88,6 +93,12 @@ pub fn says(text: &str) -> Says {
         {
             said.title = Some(heading.trim().to_owned()).filter(|t| !t.is_empty());
             continue;
+        }
+        // One empty line at most between two that are not.
+        let blank = line.trim().is_empty();
+        if !(blank && (said.text.is_empty() || said.text.ends_with("\n\n"))) {
+            said.text.push_str(line.trim_end());
+            said.text.push('\n');
         }
         hashtags(line, &mut said.tags);
         links(line, &mut said.links);
@@ -235,6 +246,7 @@ pub fn note(path: &Path, dir: &Path) -> Said {
         .unwrap_or_default();
     piece.tags = says.tags;
     piece.links = says.links;
+    piece.text = super::search::kept(&says.text);
     // A note that stands for a person: by what it says, or by the
     // folder of the vault it is in.
     let in_people = (path.strip_prefix(dir).ok())
@@ -334,6 +346,13 @@ mod tests {
             vec!["Hel lighthouse", "IMG_2041.jpg", "../maps/hel spit.png"]
         );
         assert_eq!(said.date, day_of("2026-06-10"));
+        // What it says is kept without the front matter and the block
+        // of code. The heading stays: the title is another.
+        assert!(said.text.starts_with("# Packing\nTake the #camera"));
+        assert!(said.text.contains("the tower"));
+        assert!(!said.text.contains("not-a-tag"));
+        assert_eq!(says("# Only\n\n\nthis\n").text, "this\n");
+        assert!(!said.text.contains("2026-06-10"));
     }
 
     #[test]

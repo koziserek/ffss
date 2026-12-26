@@ -31,6 +31,8 @@ pub struct Event {
     /// The people invited to it, by the names the calendar has for
     /// them.
     pub people: Vec<String>,
+    /// What is written about it, kept for a search.
+    pub description: String,
 }
 
 /// The name (`CN`) among the parameters of a line, as of `ATTENDEE`.
@@ -148,6 +150,7 @@ pub fn events(text: &str) -> Vec<Event> {
                     })
                     .filter(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit()));
                 event.tags.extend(tags);
+                event.description = text.trim().to_owned();
             }
             _ => {}
         }
@@ -189,6 +192,7 @@ pub fn said_of(text: &str, key: &str, name: &str) -> Said {
             false => format!("{}, {name}", event.location),
         };
         piece.tags = event.tags;
+        piece.text = super::search::kept(&event.description);
         for category in &event.categories {
             piece.list(category, Facet::Category, "");
         }
@@ -227,6 +231,10 @@ mod tests {
         assert_eq!(events[0].categories, vec!["family", "travel"]);
         // Those invited, by name: an address alone names nobody.
         assert_eq!(events[0].people, vec!["Kowalska, Anna", "Tomek"]);
+        assert_eq!(
+            events[0].description,
+            "Bring the #camera and the long lens #sea"
+        );
         let call = day_of("2026-07-01").unwrap() + 9 * 3600;
         assert_eq!(
             (events[1].start, events[1].end),

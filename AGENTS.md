@@ -163,7 +163,12 @@ only the files that changed are read again, `watch.rs` hears when the
 files of the sources change, `matching.rs` says which names of
 different sources are one tag, as the user matched them, and holds
 two lists of names against each other with offers, by how the names
-are written or by their things being on the same days; the graph is
+are written or by their things being on the same days, `search.rs`
+looks for words among the things: what was typed as what is asked, the
+text kept of each thing for it (a note's body, a description, a
+caption, a highlight's words; never a whole PDF file), how much a
+word counts by where it is found, and the share of a score that goes
+along a tie to what was not found itself; the graph is
 put together from what was read (`assemble`) apart from the reading
 (`gather`), so that a change of the matching reads no file),
 `sqlite.rs` (reads SQLite database files, and the log beside them,
@@ -267,7 +272,9 @@ parts lie, and drawing them),
 `relations.rs` (the Relations pane: the sources it reads, what is tied
 to one thing drawn as two rings around it, everything dated on a
 timeline that can be sliced to some days, travelling between them, and
-saying that two tags are the same one, which is kept once for the app),
+saying that two tags are the same one, which is kept once for the app,
+and the search box: what is typed goes to the middle with what was
+found round it and listed beside it),
 `metadata.rs` (the Metadata pane: the tags and notes of the file or
 folder under the cursor to type, what its Properties say, and what a photo or music says of itself, read beside
 the window),

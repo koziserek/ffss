@@ -197,6 +197,13 @@ fn said_of(books: Vec<Book>) -> Said {
             }
             piece.detail = detail;
             piece.tags = hashtags(&mark.note);
+            // The words that were marked and what was typed with them,
+            // for the search.
+            let inside: Vec<&str> = [mark.text.trim(), mark.note.trim()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect();
+            piece.text = super::search::kept(&inside.join("\n"));
             piece.within = Some(within);
             said.pieces.push(piece);
         }
@@ -942,6 +949,9 @@ mod tests {
         let mark = &said.pieces[1];
         assert_eq!(mark.within, Some(0));
         assert_eq!(mark.detail, "The Sea, Chapter 2. Note: Like at #hel");
+        // What was marked and what was typed with it, for the search.
+        assert!(mark.text.ends_with("\nLike at #hel"), "{}", mark.text);
+        assert!(mark.text.len() > "\nLike at #hel".len());
         assert_eq!(mark.tags, ["hel"]);
         let utc = 1_780_963_200 + 12 * 3600;
         assert_eq!(

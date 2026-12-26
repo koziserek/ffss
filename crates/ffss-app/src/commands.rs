@@ -83,6 +83,10 @@ pub enum Cmd {
     /// Bring the Relations pane on screen, with the file under the cursor
     /// in its middle: what it is tied to by tags, links and days.
     ShowRelations,
+    /// Put the cursor in the search box of the Relations pane, which is
+    /// brought on screen first: a search through the names, the tags and
+    /// what is written in the things of its sources.
+    SearchRelations,
     /// Bring the Metadata pane on screen: the notes of a file, and what
     /// a photo or a piece of music says of itself.
     ShowMetadata,
@@ -363,6 +367,7 @@ impl Command for Cmd {
             Cmd::EmptyTrash,
             Cmd::ShowSpace,
             Cmd::ShowRelations,
+            Cmd::SearchRelations,
             Cmd::ShowMetadata,
             Cmd::Eject,
             Cmd::CompareFolders,
@@ -513,6 +518,7 @@ impl Command for Cmd {
             Cmd::EmptyTrash => "empty_trash".into(),
             Cmd::ShowSpace => "show_space".into(),
             Cmd::ShowRelations => "show_relations".into(),
+            Cmd::SearchRelations => "relations.search".into(),
             Cmd::ShowMetadata => "show_metadata".into(),
             Cmd::Eject => "eject".into(),
             Cmd::Trash => "trash".into(),
@@ -681,6 +687,9 @@ impl Command for Cmd {
             Cmd::ShowSpace => "Show what takes the space in this folder".into(),
             Cmd::ShowRelations => {
                 "Show what this file is tied to: tags, notes, events (Relations)".into()
+            }
+            Cmd::SearchRelations => {
+                "Search the relations: notes, photos, highlights and events by their words".into()
             }
             Cmd::ShowMetadata => {
                 "Show the metadata of the file: its notes, and what a photo or music says".into()
@@ -1002,8 +1011,12 @@ impl Command for Cmd {
             Cmd::ToggleDrawer(Edge::Left) => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowLeft)],
             Cmd::ToggleDrawer(Edge::Right) => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowRight)],
             Cmd::ToggleDrawer(Edge::Bottom) => vec![ks(cmd | Modifiers::SHIFT, Key::ArrowDown)],
-            // With Shift, so that it also works from a terminal.
-            Cmd::FocusMode => vec![ks(cmd | Modifiers::SHIFT, Key::F)],
+            // A key by itself that a terminal leaves to the app (see
+            // `terminal::leaves`), so that it also works from one.
+            Cmd::FocusMode => vec![ks(Modifiers::NONE, Key::F12)],
+            // As editors look for a text in all files: Ctrl and F with
+            // Shift, beside Ctrl and F for the names.
+            Cmd::SearchRelations => vec![ks(cmd | Modifiers::SHIFT, Key::F)],
             // What Ctrl does to the whole interface, Alt does to a picture.
             Cmd::PictureZoom(Zoom::In) => vec![ks(alt, Key::Plus), ks(alt, Key::Equals)],
             Cmd::PictureZoom(Zoom::Out) => vec![ks(alt, Key::Minus)],
@@ -1149,6 +1162,7 @@ impl Cmd {
             Cmd::EmptyTrash => Action::AskEmptyTrash,
             Cmd::ShowSpace => Action::ShowSpace,
             Cmd::ShowRelations => Action::ShowRelations(None),
+            Cmd::SearchRelations => Action::SearchRelations,
             Cmd::ShowMetadata => Action::ShowMetadata,
             Cmd::Eject => Action::EjectHere,
             Cmd::Trash => Action::Trash,

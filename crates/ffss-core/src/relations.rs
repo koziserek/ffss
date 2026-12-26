@@ -32,6 +32,13 @@
 //!   dated things in a span of time ([`Graph::dated`]), each through a
 //!   [`Filter`] of the kinds and the span the user switched on.
 //!
+//! - **A search** (`relations/search.rs`, [`Graph::search`]) finds the
+//!   things that have some words: in their names, their tags, and in
+//!   what is written inside them, which the readers keep beside the
+//!   graph for it (the body of a note, a description, a caption, what
+//!   was typed with a highlight and the words it marks). What is tied
+//!   to a thing that was found is found through it, for less.
+//!
 //! Each kind of source has a reader of its own: the photos are read
 //! here, with the tags of `tags.rs`, the date of `meta.rs` and the
 //! people their notes files name (`sidecar.rs`); notes in
@@ -46,10 +53,12 @@ mod library;
 pub mod matching;
 mod notes;
 mod pdf;
+pub mod search;
 mod watch;
 
 pub use cache::Facet;
 pub use matching::{Dimension, Matching, Name, Origin, Resolver, Shown};
+pub use search::{Ask, Found, Hit, Why};
 pub use watch::Watch;
 
 use cache::{Mark, Said};
@@ -391,6 +400,9 @@ pub struct Graph {
     /// For each node, the nodes it is tied to, and how.
     ties: Vec<Vec<(Id, EdgeKind)>>,
     edges: usize,
+    /// For each node, what is written inside it, as far as it is kept
+    /// for a search (`relations/search.rs`). Empty for most.
+    said: Vec<std::sync::Arc<str>>,
     /// What went wrong while reading, one line each: a source that is
     /// not there, a file that could not be read.
     pub problems: Vec<String>,
@@ -434,6 +446,7 @@ impl Graph {
         self.keys.insert(node.key.clone(), id);
         self.nodes.push(node);
         self.ties.push(Vec::new());
+        self.said.push(Default::default());
         id
     }
 
@@ -755,6 +768,9 @@ impl Graph {
                 detail: piece.detail.clone(),
                 source: Some(source),
             });
+            if !piece.text.is_empty() {
+                self.say(id, piece.text.clone());
+            }
             for name in &piece.tags {
                 for list in piece.lists_of(name) {
                     self.name(id, Some(source), list, name, Some(resolver));
@@ -1160,7 +1176,23 @@ fn photo(path: &Path) -> Said {
         Some((lat, lon)) => format!("{lat:.4}, {lon:.4}"),
         None => (path.parent()).map_or_else(String::new, |p| p.display().to_string()),
     };
-    piece.tags = crate::tags::of(path).given();
+    let noted = crate::tags::of(path);
+    piece.tags = noted.given();
+    // What is written about it: its title, its description and the
+    // comment kept on the file, each once.
+    let notes = noted.notes.as_ref().map(|seen| &seen.notes);
+    let mut caption: Vec<&str> = Vec::new();
+    let written = [
+        notes.and_then(|n| n.title.as_deref()),
+        notes.and_then(|n| n.description.as_deref()),
+        noted.comment.as_deref(),
+    ];
+    for text in written.into_iter().flatten().map(str::trim) {
+        if !text.is_empty() && !caption.contains(&text) {
+            caption.push(text);
+        }
+    }
+    piece.text = search::kept(&caption.join("\n"));
     if !crate::remote::is_inside(path) {
         let keywords = piece.tags.clone();
         for person in crate::sidecar::people(path) {

@@ -298,7 +298,8 @@ These are the keys ffss starts with. Not one of them is fixed: see
 | Ctrl+Alt+PageDown, Ctrl+Alt+PageUp | The next workspace, and the one before |
 | Ctrl+PageDown, Ctrl+PageUp | The next tab of the panel, and the one before |
 | Ctrl+Shift+← → ↓ | Show or hide the left, right or bottom drawer |
-| Ctrl+Shift+F | Focus mode: the window full screen with only the panes. The same keys, or Esc, bring the bars back |
+| F12 | Focus mode: the window full screen with only the panes. The same key, or Esc, brings the bars back |
+| Ctrl+Shift+F | Search the relations: the search box of the Relations pane, for the words in notes, captions, highlights and events |
 | Ctrl+, | Change the shortcuts |
 
 ### Your own keys

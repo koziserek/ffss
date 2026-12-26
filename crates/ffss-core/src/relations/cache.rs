@@ -16,6 +16,11 @@
 //!   the source. It is written by way of a file beside it, so that one
 //!   half written is never read, and one that cannot be read is as if
 //!   there were none: it is only ever a copy of what the sources say.
+//! - **What is written inside a thing is kept too** (`Piece::text`):
+//!   the body of a note, a description, a caption, the words of a
+//!   highlight, for the search of the Relations pane. So the file of a
+//!   vault holds about what the notes say, packed. [`clear`] takes all
+//!   that is kept away.
 //! - **Nothing is kept until [`set_root`] says where**, which only the
 //!   app's `main.rs` does: a test reads its sources each time.
 
@@ -30,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use super::{NodeKind, SourceKind};
 
 /// The version of what is kept. A file of another is not read.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// Which list of a source a name is of.
 #[derive(
@@ -110,6 +115,12 @@ pub struct Piece {
     /// that name.
     #[serde(default)]
     pub stands: Vec<String>,
+    /// What is written inside it, for a search (`search.rs`): the body
+    /// of a note, the description of an event, what was typed with a
+    /// highlight and the words it marks, the caption of a photo. Cut
+    /// to `search::LONGEST`.
+    #[serde(default, skip_serializing_if = "str::is_empty")]
+    pub text: std::sync::Arc<str>,
 }
 
 impl Piece {
@@ -127,6 +138,7 @@ impl Piece {
             within: None,
             links: Vec::new(),
             stands: Vec::new(),
+            text: Default::default(),
         }
     }
 }
@@ -287,6 +299,26 @@ pub fn usual_root() -> Option<PathBuf> {
     Some(dir.join("relations"))
 }
 
+/// Takes away all that is kept in `root` of every source, and says how
+/// many files that were. It is only ever a copy of what the sources
+/// say, and is made again the next time they are read.
+pub fn clear(root: &Path) -> std::io::Result<usize> {
+    let mut gone = 0;
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ending| ending == "lz4") && path.is_file() {
+            std::fs::remove_file(&path)?;
+            gone += 1;
+        }
+    }
+    Ok(gone)
+}
+
 /// The file what is read of `kind` at `path` is kept in.
 fn file_for(root: &Path, kind: SourceKind, path: &Path) -> PathBuf {
     // FNV-1a: a name that stays the same from run to run.
@@ -373,6 +405,7 @@ mod tests {
         let mut kept = Kept::default();
         let mut piece = Piece::new(NodeKind::Note, "a".into(), "A".into());
         piece.tags = vec!["sea".into()];
+        piece.text = "what it says".into();
         let said = Said {
             pieces: vec![piece],
             problem: None,
@@ -389,5 +422,10 @@ mod tests {
         // A file that is not one is as if there were none.
         std::fs::write(&file, b"nonsense").unwrap();
         assert!(load_from(&file).is_empty());
+        // All that is kept is taken away, and nothing else.
+        std::fs::write(dir.path().join("other.txt"), b"stays").unwrap();
+        assert_eq!(clear(dir.path()).unwrap(), 1);
+        assert!(!file.exists() && note.exists() && dir.path().join("other.txt").exists());
+        assert_eq!(clear(&dir.path().join("none")).unwrap(), 0);
     }
 }

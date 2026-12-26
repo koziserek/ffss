@@ -3241,14 +3241,14 @@ fn focus_mode_leaves_only_the_panes_and_the_same_keys_bring_the_bars_back() {
     for bar in bars {
         assert!(shown(&h, bar), "{bar} is not shown to begin with");
     }
-    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.key_press(Key::F12);
     h.run_steps(3);
     assert!(focus_mode(&h));
     for bar in bars {
         assert!(!shown(&h, bar), "{bar} still shows in focus mode");
     }
     assert!(shown(&h, "budget.csv"), "the panes are gone too");
-    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.key_press(Key::F12);
     h.run_steps(2);
     assert!(!focus_mode(&h));
     for bar in bars {
@@ -3457,7 +3457,7 @@ fn esc_is_the_shell_s_in_focus_mode_while_a_terminal_has_the_keys() {
     let mut h = harness(dir.path());
     wait_for(&mut h, "budget.csv");
     open_terminal(&mut h, "/bin/sh", &["-c", "exec cat -v"]);
-    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    h.key_press(Key::F12);
     h.run_steps(3);
     assert!(focus_mode(&h));
     h.key_press(Key::Escape);
@@ -3466,8 +3466,8 @@ fn esc_is_the_shell_s_in_focus_mode_while_a_terminal_has_the_keys() {
     h.key_press(Key::Enter);
     wait_for_terminal(&mut h, "^[a");
     assert!(focus_mode(&h), "Esc left focus mode from a terminal");
-    // The keys with Ctrl and Shift still leave it.
-    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    // F12 still leaves it: the terminal does not take that key.
+    h.key_press(Key::F12);
     h.run_steps(3);
     assert!(!focus_mode(&h));
 }
@@ -5660,7 +5660,7 @@ fn the_commander_preset_is_taken_and_f5_copies_to_the_other_files_pane() {
     let mut h = harness(&at);
     wait_for(&mut h, "budget.csv");
     // A key of the user's own, which no preset has.
-    let f12 = egui::KeyboardShortcut::new(Modifiers::NONE, Key::F12);
+    let f12 = egui::KeyboardShortcut::new(Modifiers::ALT, Key::F12);
     h.state_mut().state.keymap.assign(Cmd::Themes, None, f12);
     h.state_mut().run(Action::OpenShortcuts);
     h.run_steps(3);
@@ -6509,6 +6509,15 @@ fn related() -> tempfile::TempDir {
     dir
 }
 
+/// Clicks the button under the page of sources. The page is as long as
+/// what was found in the home of this computer, so the button is
+/// brought into view first.
+fn show_the_relations(h: &mut Harness<'static, FfssApp>) {
+    h.get_by_label("Show the relations").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Show the relations").click();
+}
+
 /// The Relations pane that is open.
 fn relations_of(h: &Harness<'static, FfssApp>) -> ffss_app::relations::RelationsPane {
     let desk = &h.state().desk;
@@ -6535,9 +6544,12 @@ fn a_calendar_on_the_web_is_added_by_its_address() {
         assert!(shown(&h, kind.label()), "{} is not offered", kind.label());
     }
     // An address typed makes the source a calendar on the web.
-    h.get_by_role(Role::TextInput).focus();
+    // The field of the page comes after the search box of the bar.
+    let field = h.get_all_by_role(Role::TextInput).last();
+    field.expect("no field for a path or an address").focus();
     h.run_steps(3);
-    h.get_by_role(Role::TextInput)
+    let field = h.get_all_by_role(Role::TextInput).last();
+    (field.expect("no field for a path or an address"))
         .type_text("webcal://p01-calendars.icloud.com/published/2/abc");
     h.run_steps(3);
     wait_for(&mut h, "Secret address in iCal format");
@@ -6590,7 +6602,7 @@ fn the_relations_pane_reads_its_sources_and_travels_by_a_tag() {
         kinds,
         [SourceKind::Notes, SourceKind::Photos, SourceKind::Calendar]
     );
-    h.get_by_label("Show the relations").click();
+    show_the_relations(&mut h);
     // The tag all three carry is the most given.
     wait_for(&mut h, "#lisbon 3");
     h.get_by_label("#lisbon 3").click();
@@ -6624,6 +6636,85 @@ fn the_relations_pane_reads_its_sources_and_travels_by_a_tag() {
         kept.contains(r#""kind":"Relations""#) && kept.contains("Calendar"),
         "{kept}"
     );
+}
+
+#[test]
+fn a_search_in_the_relations_pane_finds_words_and_what_is_tied_to_them() {
+    use ffss_app::relations::{RELATED_TOO, SEARCH};
+    use ffss_core::relations::{Source, SourceKind};
+    let dir = related();
+    let at = dir.path().to_owned();
+    std::fs::write(
+        at.join("harbour.md"),
+        "# Harbour\nFishing boats at dusk, in #lisbon.\n",
+    )
+    .unwrap();
+    let mut h = harness(&at);
+    wait_for(&mut h, "trip.md");
+    h.state_mut().run(Action::ShowRelations(None));
+    wait_for(&mut h, ffss_app::relations::NO_SOURCES);
+    {
+        let app = h.state_mut();
+        let tree = &mut app.desk.workspaces[app.desk.active].tree;
+        for tile in tree.tiles.tiles_mut() {
+            if let egui_tiles::Tile::Pane(ffss_app::panes::Pane::Relations(pane)) = tile {
+                pane.sources = [SourceKind::Notes, SourceKind::Photos, SourceKind::Calendar]
+                    .map(|kind| Source {
+                        kind,
+                        path: at.clone(),
+                        on: true,
+                    })
+                    .to_vec();
+            }
+        }
+    }
+    wait_for(&mut h, "#lisbon 4");
+    // The command puts the cursor in the box of the pane.
+    h.state_mut().run(Action::SearchRelations);
+    h.run_steps(3);
+    assert!(
+        h.get_by_label(SEARCH).is_focused(),
+        "the box has not the keys"
+    );
+    // A word that is only inside a note: the note, with its line.
+    h.get_by_label(SEARCH).type_text("BOATS");
+    wait_for(&mut h, "FOUND (1)");
+    assert!(shown(&h, "Fishing boats at dusk, in #lisbon."));
+    assert!(shown(&h, "Note: Harbour"), "the note is not on the ring");
+    // And what shares its tag, each with the tag and the note.
+    assert!(shown(&h, "TIED TO THOSE (3)"));
+    assert!(shown(&h, "#lisbon, as Harbour"));
+    for dot in ["Photo: beach.jpg", "Note: Trip", "Event: Flight to Lisbon"] {
+        assert!(shown(&h, dot), "{dot} is not on the outer ring");
+    }
+    // Without those that are only tied to it.
+    h.get_by_label(RELATED_TOO).click();
+    for _ in 0..200 {
+        h.run_steps(3);
+        if !shown(&h, "TIED TO THOSE") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!shown(&h, "TIED TO THOSE") && !shown(&h, "Photo: beach.jpg"));
+    assert!(!relations_of(&h).related);
+    // A click on what was found travels to it, and Back returns to
+    // the search.
+    h.get_by_label("Harbour").click();
+    wait_for(&mut h, "Show in Files");
+    assert!(!shown(&h, "FOUND (1)"));
+    h.get_by_label("⏴ Back").click();
+    wait_for(&mut h, "FOUND (1)");
+    // More words narrow it: a tag and a word, and a word nothing has.
+    h.get_by_label(SEARCH).click();
+    h.run_steps(3);
+    h.get_by_label(SEARCH).type_text(" #lisbon");
+    wait_for(&mut h, "tagged #lisbon");
+    h.get_by_label(SEARCH).type_text(" tram");
+    wait_for(&mut h, "NOTHING FOUND");
+    // What cannot be asked is said.
+    h.get_by_label(SEARCH).type_text(" kind:film");
+    wait_for(&mut h, "film is no kind");
 }
 
 #[test]
@@ -6691,7 +6782,7 @@ fn names_of_two_sources_are_matched_by_hand_and_taken_apart() {
     own.click();
     h.run_steps(2);
     assert_eq!(h.state().state.relations.matching().separate.len(), 1);
-    h.get_by_label("Show the relations").click();
+    show_the_relations(&mut h);
     wait_for(&mut h, "#Sea 1");
     assert!(shown(&h, "#sea 1"));
     // The menu says whether equal names are joined, and what a tag of
